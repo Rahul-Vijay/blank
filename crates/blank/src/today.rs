@@ -2,8 +2,8 @@ use blank_core::{ItemState, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, HighlightStyle, IntoElement, Render, StyledText, UnderlineStyle, Window, div,
-    prelude::*, px, relative, transparent_black,
+    Context, EventEmitter, HighlightStyle, IntoElement, Render, StyledText, UnderlineStyle, Window,
+    div, prelude::*, px, relative, transparent_black,
 };
 
 /// The rows of Today.
@@ -11,6 +11,15 @@ pub struct Today {
     items: Vec<TodayItem>,
     open: Option<i64>,
 }
+
+/// What a person decided on a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TodayEvent {
+    Approved(i64),
+    Undone(i64),
+}
+
+impl EventEmitter<TodayEvent> for Today {}
 
 impl Today {
     pub fn new(items: Vec<TodayItem>) -> Self {
@@ -57,7 +66,8 @@ impl Today {
         cx.notify();
     }
 
-    /// Changes only what is on screen, standing in until the database is connected.
+    /// Approves the row. The row changes on screen at once and the decision is passed on to
+    /// whoever listens.
     pub fn approve(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             if !item.asks() {
@@ -66,10 +76,12 @@ impl Today {
             item.state = ItemState::Approved;
             item.approved = Some("just now".to_string());
             cx.notify();
+            cx.emit(TodayEvent::Approved(id));
         }
     }
 
-    /// Takes an approval back. Does nothing unless the row is approved.
+    /// Takes an approval back. The row changes on screen at once and the decision is passed on
+    /// to whoever listens. Does nothing unless the row is approved.
     pub fn undo(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             if item.state != ItemState::Approved {
@@ -78,6 +90,7 @@ impl Today {
             item.state = ItemState::Waiting;
             item.approved = None;
             cx.notify();
+            cx.emit(TodayEvent::Undone(id));
         }
     }
 }

@@ -1025,11 +1025,13 @@ mod macos {
         }
     }
 
+    type Saved = Vec<(PathBuf, u32, u32)>;
+
     fn live_session(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
         output_dir: &Path,
-    ) -> Result<Vec<(PathBuf, u32, u32)>> {
+    ) -> Result<(Saved, Option<String>)> {
         let mut blank_window = None;
         let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
             let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
@@ -1105,7 +1107,62 @@ mod macos {
         });
         settle(cx);
 
-        Ok(saved)
+        let mut decided = None;
+        let waiting = cx.read(|cx| {
+            store
+                .read(cx)
+                .today()
+                .iter()
+                .find(|item| item.state == ItemState::Waiting)
+                .map(|item| (item.id, item.name.clone()))
+        });
+        if let Some((id, name)) = waiting {
+            let today = cx.read(|cx| view.read(cx).today().clone());
+            cx.update(|cx| {
+                today.update(cx, |today, cx| today.approve(id, cx));
+            });
+            wait_until(cx, "approving the row", |cx| !store.read(cx).is_busy())?;
+            let approved = cx.read(|cx| {
+                store
+                    .read(cx)
+                    .today()
+                    .iter()
+                    .find(|item| item.id == id)
+                    .is_some_and(|item| item.state == ItemState::Approved)
+            });
+            if !approved {
+                anyhow::bail!("approving \"{name}\" did not go through");
+            }
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join("live-approved-light.png");
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+
+            cx.update(|cx| {
+                today.update(cx, |today, cx| today.undo(id, cx));
+            });
+            wait_until(cx, "undoing the row", |cx| !store.read(cx).is_busy())?;
+            let asks = cx.read(|cx| {
+                store
+                    .read(cx)
+                    .today()
+                    .iter()
+                    .find(|item| item.id == id)
+                    .is_some_and(|item| item.asks())
+            });
+            if !asks {
+                anyhow::bail!("undoing \"{name}\" did not go through");
+            }
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join("live-undone-light.png");
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+            decided = Some(name);
+        }
+
+        Ok((saved, decided))
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -1129,7 +1186,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let saved = result?;
+        let (saved, decided) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -1138,6 +1195,9 @@ mod macos {
 
         for (path, width, height) in saved {
             println!("{} {}x{}", path.display(), width, height);
+        }
+        if let Some(name) = decided {
+            println!("approved and undid: {name}");
         }
 
         Ok(())

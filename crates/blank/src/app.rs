@@ -14,7 +14,7 @@ use crate::{
     bar::{Bar, BarEvent},
     list::ListView,
     store::{Phase, Store},
-    today::Today,
+    today::{Today, TodayEvent},
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -50,6 +50,7 @@ pub struct BlankWindow {
     _bar_subscription: Subscription,
     today: Entity<Today>,
     _today_subscription: Subscription,
+    _today_decisions: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
     store: Option<Entity<Store>>,
@@ -71,6 +72,9 @@ impl BlankWindow {
         });
         let today = cx.new(|_| Today::new(items));
         let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
+        let today_decisions = cx.subscribe(&today, |this, _, event: &TodayEvent, cx| {
+            this.decided(*event, cx);
+        });
         let list = cx.new(|_| ListView::new());
         Self {
             workspace,
@@ -80,6 +84,7 @@ impl BlankWindow {
             _bar_subscription: bar_subscription,
             today,
             _today_subscription: today_subscription,
+            _today_decisions: today_decisions,
             list,
             list_load: None,
             store: None,
@@ -160,6 +165,16 @@ impl BlankWindow {
     /// Whether the open list is still being read.
     pub fn is_reading_list(&self) -> bool {
         self.list_load.is_some()
+    }
+
+    fn decided(&mut self, event: TodayEvent, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        store.update(cx, |store, cx| match event {
+            TodayEvent::Approved(id) => store.approve(id, cx),
+            TodayEvent::Undone(id) => store.undo(id, cx),
+        });
     }
 
     fn current_place(&self) -> Place {

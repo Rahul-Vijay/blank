@@ -1,11 +1,14 @@
 //! The workspace as the windows see it.
 
 use blank_core::{APP_ID, ListPage, ListSummary, TodayItem};
-use blank_db::{Database, DbConfig};
+use blank_db::{Database, DbConfig, Outcome};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
 
 /// How many rows of a list a window reads at once.
 const LIST_ROWS: u32 = 500;
+
+/// The name the audit log gives to the person using this app.
+const OWNER: &str = "owner";
 
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +27,8 @@ pub struct Store {
     today: Vec<TodayItem>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
+    /// How many decisions are being carried out.
+    writes: usize,
 }
 
 /// The one store every window of the app shares.
@@ -48,6 +53,7 @@ impl Store {
                 lists: Vec::new(),
                 today: Vec::new(),
                 reading: None,
+                writes: 0,
             }
         })
     }
@@ -60,6 +66,7 @@ impl Store {
             lists: Vec::new(),
             today: Vec::new(),
             reading: None,
+            writes: 0,
         }
     }
 
@@ -81,6 +88,9 @@ impl Store {
 
     /// Reads again what the windows show. Does nothing while the workspace is not open.
     pub fn read(&mut self, cx: &mut Context<Self>) {
+        if self.writes > 0 {
+            return;
+        }
         let Some(db) = self.db.clone() else {
             return;
         };
@@ -131,6 +141,58 @@ impl Store {
         let db = self.db.clone()?;
         let id = id.to_string();
         Some(cx.background_spawn(async move { db.list_page(id, LIST_ROWS, 0).await }))
+    }
+
+    /// Approves a prepared row, then reads the workspace again.
+    pub fn approve(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else {
+            return;
+        };
+        self.write("approve", id, db.approve_proposal(id, OWNER), cx);
+    }
+
+    /// Takes an approval back, then reads the workspace again.
+    pub fn undo(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else {
+            return;
+        };
+        self.write("undo", id, db.undo_proposal(id, OWNER), cx);
+    }
+
+    fn write(
+        &mut self,
+        what: &'static str,
+        id: i64,
+        work: impl Future<Output = anyhow::Result<Outcome>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.writes += 1;
+        // A read that started before this decision would show the row as it was.
+        self.reading = None;
+        cx.spawn(async move |this, cx| {
+            match work.await {
+                Ok(Outcome::Done) => {}
+                Ok(Outcome::Failed(_)) => {
+                    tracing::warn!(what, id, "the workspace refused a decision")
+                }
+                Err(error) => {
+                    tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out")
+                }
+            }
+            this.update(cx, |store: &mut Store, cx| store.written(cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn written(&mut self, cx: &mut Context<Self>) {
+        self.writes -= 1;
+        self.read(cx);
+    }
+
+    /// Whether a read or a decision is still under way.
+    pub fn is_busy(&self) -> bool {
+        self.reading.is_some() || self.writes > 0
     }
 
     pub fn phase(&self) -> &Phase {
