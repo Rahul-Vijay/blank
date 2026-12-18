@@ -66,6 +66,12 @@ impl ListView {
         cx.notify();
     }
 
+    /// Goes back to the first row.
+    pub fn to_top(&mut self, cx: &mut Context<Self>) {
+        self.scroll = UniformListScrollHandle::new();
+        cx.notify();
+    }
+
     /// Says why this list could not be read and drops the page.
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.problem = Some(reason.into());

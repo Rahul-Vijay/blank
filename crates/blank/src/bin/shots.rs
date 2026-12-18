@@ -10,8 +10,8 @@ mod macos {
     use blank::store::{Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        ColumnKind, Fact, ItemState, ListColumn, ListPage, ListSummary, Memory, Place, Proof,
-        ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
+        ColumnKind, Fact, ItemState, ListColumn, ListPage, ListScope, ListSummary, Memory, Place,
+        Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
         Workspace,
     };
     use blank_db::DbConfig;
@@ -737,6 +737,61 @@ mod macos {
         view.into()
     }
 
+    /// The sample workspace with its leads split into three processes.
+    fn split_workspace() -> Workspace {
+        let mut workspace = sample_workspace();
+        workspace.lists[0].scopes = vec![
+            ListScope {
+                name: "Commercial".to_string(),
+                count: 31,
+            },
+            ListScope {
+                name: "Repairs".to_string(),
+                count: 29,
+            },
+            ListScope {
+                name: "Renewals".to_string(),
+                count: 24,
+            },
+        ];
+        workspace
+    }
+
+    fn blank_window_list_scopes(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(split_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+        });
+        view.into()
+    }
+
+    fn blank_window_list_scope(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(split_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.choose_scope(Some("Commercial".to_string()), cx);
+            let mut page = sample_leads();
+            page.rows.retain(|row| {
+                matches!(
+                    row.first().and_then(|cell| cell.as_deref()),
+                    Some(
+                        "Redwood Solar"
+                            | "Vanguard Cold Storage"
+                            | "Summit HVAC"
+                            | "Ironwood Storage"
+                    )
+                )
+            });
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(page, cx));
+        });
+        view.into()
+    }
+
     fn blank_window_list_empty(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -1385,6 +1440,24 @@ mod macos {
                 name: "window-list-narrow",
                 size: (760.0, 520.0),
                 build: blank_window_list,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-scopes",
+                size: (1440.0, 900.0),
+                build: blank_window_list_scopes,
+                hover: Some((290.0, 82.0)),
+            },
+            Scene {
+                name: "window-list-scope",
+                size: (1440.0, 900.0),
+                build: blank_window_list_scope,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-scopes-small",
+                size: (640.0, 420.0),
+                build: blank_window_list_scopes,
                 hover: None,
             },
             Scene {

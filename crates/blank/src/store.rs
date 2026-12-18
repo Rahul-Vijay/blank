@@ -136,11 +136,18 @@ impl Store {
         &self.today
     }
 
-    /// Reads a list's columns and its first rows. `None` while the workspace is not open.
-    pub fn list_page(&self, id: &str, cx: &App) -> Option<Task<anyhow::Result<ListPage>>> {
+    /// Reads a list's columns and its first rows, or with a `scope` the first rows of that
+    /// process. `None` while the workspace is not open.
+    pub fn list_page(
+        &self,
+        id: &str,
+        scope: Option<&str>,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<ListPage>>> {
         let db = self.db.clone()?;
         let id = id.to_string();
-        Some(cx.background_spawn(async move { db.list_page(id, None, LIST_ROWS, 0).await }))
+        let scope = scope.map(str::to_string);
+        Some(cx.background_spawn(async move { db.list_page(id, scope, LIST_ROWS, 0).await }))
     }
 
     /// Reads one thing's sheet. `None` while the workspace is not open.

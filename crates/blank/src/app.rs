@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
 use blank_core::{APP_ID, APP_NAME, Place, SheetRef, TodayItem, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Mark, MarkKind, TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features,
+    HeaderScope, Mark, MarkKind, TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader,
+    ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, Menu, MenuItem, Subscription,
@@ -64,6 +67,9 @@ pub struct BlankWindow {
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
     _list_events: Subscription,
+    /// The process chosen in each list, by the list's id. A list that is not here shows
+    /// all its rows.
+    chosen_scopes: HashMap<String, String>,
     /// The open sheets. The last one is on top.
     sheets: Vec<OpenSheet>,
     store: Option<Entity<Store>>,
@@ -105,6 +111,7 @@ impl BlankWindow {
             list,
             list_load: None,
             _list_events: list_events,
+            chosen_scopes: HashMap::new(),
             sheets: Vec::new(),
             store: None,
             _store_subscription: None,
@@ -186,7 +193,8 @@ impl BlankWindow {
         let Some(store) = self.store.as_ref() else {
             return;
         };
-        let Some(read) = store.read(cx).list_page(&id, cx) else {
+        let scope = self.current_scope();
+        let Some(read) = store.read(cx).list_page(&id, scope.as_deref(), cx) else {
             return;
         };
         self.list_load = Some(cx.spawn(async move |this, cx| {
@@ -198,12 +206,17 @@ impl BlankWindow {
                 }
                 this.list.update(cx, |list, cx| match result {
                     Ok(page) => {
-                        let count = this
-                            .workspace
-                            .lists
-                            .iter()
-                            .find(|list| list.id == id)
-                            .and_then(|list| list.count);
+                        let summary = this.workspace.lists.iter().find(|list| list.id == id);
+                        // With a process chosen, the rows are counted against that process.
+                        let count = match &scope {
+                            Some(scope) => summary.and_then(|list| {
+                                list.scopes
+                                    .iter()
+                                    .find(|one| &one.name == scope)
+                                    .map(|one| one.count)
+                            }),
+                            None => summary.and_then(|list| list.count),
+                        };
                         list.set_total(count, cx);
                         list.show(page, cx);
                     }
@@ -212,6 +225,39 @@ impl BlankWindow {
             })
             .ok();
         }));
+    }
+
+    /// The process chosen in the open list. `None` on Today, when the whole list is
+    /// shown, or when the list no longer has that process.
+    fn current_scope(&self) -> Option<String> {
+        let Place::List(id) = self.current_place() else {
+            return None;
+        };
+        let chosen = self.chosen_scopes.get(&id)?;
+        let list = self.workspace.lists.iter().find(|list| list.id == id)?;
+        (list.scopes.len() > 1 && list.scopes.iter().any(|scope| &scope.name == chosen))
+            .then(|| chosen.clone())
+    }
+
+    /// Shows one process of the open list, or with `None` all of it.
+    pub fn choose_scope(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
+        let Place::List(id) = self.current_place() else {
+            return;
+        };
+        if self.current_scope() == scope {
+            return;
+        }
+        match scope {
+            Some(scope) => {
+                self.chosen_scopes.insert(id, scope);
+            }
+            None => {
+                self.chosen_scopes.remove(&id);
+            }
+        }
+        self.list.update(cx, |list, cx| list.to_top(cx));
+        self.load_list(cx);
+        cx.notify();
     }
 
     /// Whether the open list is still being read.
@@ -391,6 +437,30 @@ impl Render for BlankWindow {
             top_bar = top_bar.mark(mark);
         }
 
+        let chosen_scope = self.current_scope();
+        let mut header = ViewHeader::new(title);
+        // A list split into two or more processes offers them beside its title.
+        if let Some(list) = active_list.filter(|list| list.scopes.len() > 1) {
+            let all = HeaderScope::new("scope-all", "All")
+                .chosen(chosen_scope.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.choose_scope(None, cx)));
+            header = header.scope(match list.count {
+                Some(count) => all.count(count.to_string()),
+                None => all,
+            });
+            for (index, scope) in list.scopes.iter().enumerate() {
+                let name = scope.name.clone();
+                header = header.scope(
+                    HeaderScope::new(("scope", index), scope.name.clone())
+                        .count(scope.count.to_string())
+                        .chosen(chosen_scope.as_deref() == Some(scope.name.as_str()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_scope(Some(name.clone()), cx)
+                        })),
+                );
+            }
+        }
+
         div()
             .id("blank-window")
             .key_context("BlankWindow")
@@ -417,7 +487,7 @@ impl Render for BlankWindow {
                         this.child(open.view.clone())
                     })
                     .when(self.sheets.is_empty(), |this| {
-                        this.child(ViewHeader::new(title))
+                        this.child(header)
                             .when(active_list.is_none(), |this| match &phase {
                                 Some(Phase::Opening) => this.child(
                                     div()
