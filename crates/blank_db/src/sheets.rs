@@ -1,7 +1,7 @@
 use crate::Database;
 use crate::lists::read_only;
 use anyhow::Context;
-use blank_core::Sheet;
+use blank_core::{Memory, Sheet};
 use sqlx::PgConnection;
 
 /// The kinds of sheet the workspace has.
@@ -13,8 +13,8 @@ pub(crate) async fn sheet_kinds(conn: &mut PgConnection) -> anyhow::Result<Vec<S
 }
 
 impl Database {
-    /// Everything the workspace says about one thing. `None` when there is no such thing,
-    /// or the workspace has no sheet of that kind.
+    /// Everything the workspace says about one thing, with the words captured about it.
+    /// `None` when there is no such thing, or the workspace has no sheet of that kind.
     pub fn sheet(
         &self,
         kind: impl Into<String>,
@@ -24,7 +24,7 @@ impl Database {
         let key = key.into();
         let db = self.clone();
         self.run(async move {
-            read_only(&db, async |conn| {
+            let built = read_only(&db, async |conn| {
                 let kinds = sheet_kinds(&mut *conn).await?;
                 if !kinds.contains(&kind) {
                     return Ok(None);
@@ -41,7 +41,22 @@ impl Database {
                 Ok(sheet)
             })
             .await
-            .context("read the sheet")
+            .context("read the sheet")?;
+            let Some(mut sheet) = built else {
+                return Ok(None);
+            };
+            let memory: Vec<(String, String, String)> =
+                sqlx::query_as("SELECT day, source, quote::text FROM blank_core.memory($1, $2)")
+                    .bind(&kind)
+                    .bind(&key)
+                    .fetch_all(db.core())
+                    .await
+                    .context("read what was captured about it")?;
+            sheet.memory = memory
+                .into_iter()
+                .map(|(day, source, quote)| Memory::from_stored(day, source, &quote))
+                .collect();
+            Ok(Some(sheet))
         })
     }
 }

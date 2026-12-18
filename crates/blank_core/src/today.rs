@@ -122,21 +122,7 @@ impl TodayItem {
             None
         };
         let source = text(card.get("source")).unwrap_or_default();
-        let quote = match card.get("quote") {
-            Some(serde_json::Value::Array(items)) => items
-                .iter()
-                .filter_map(|item| {
-                    let item = item.as_object()?;
-                    let text = match item.get("text") {
-                        Some(serde_json::Value::String(text)) if !text.is_empty() => text.clone(),
-                        _ => return None,
-                    };
-                    let marked = matches!(item.get("marked"), Some(serde_json::Value::Bool(true)));
-                    Some(QuotePiece { text, marked })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let quote = quote_pieces(card.get("quote"));
         let facts = match card.get("facts") {
             Some(serde_json::Value::Array(items)) => items
                 .iter()
@@ -229,6 +215,25 @@ pub(crate) fn text(value: Option<&serde_json::Value>) -> Option<String> {
         Some(serde_json::Value::String(text)) if !text.is_empty() => Some(text.clone()),
         Some(serde_json::Value::Number(number)) => Some(number.to_string()),
         _ => None,
+    }
+}
+
+/// Reads a quote's pieces from JSON, leaving out whatever is not a piece.
+pub(crate) fn quote_pieces(value: Option<&serde_json::Value>) -> Vec<QuotePiece> {
+    match value {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| {
+                let item = item.as_object()?;
+                let text = match item.get("text") {
+                    Some(serde_json::Value::String(text)) if !text.is_empty() => text.clone(),
+                    _ => return None,
+                };
+                let marked = matches!(item.get("marked"), Some(serde_json::Value::Bool(true)));
+                Some(QuotePiece { text, marked })
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

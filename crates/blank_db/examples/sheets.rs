@@ -1,5 +1,5 @@
-use blank_core::{Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
-use blank_db::{Database, DbConfig};
+use blank_core::{Memory, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
+use blank_db::{Database, DbConfig, FactOutcome, NewFact, NewProposal};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -123,6 +123,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     },
                 ],
             }],
+            memory: Vec::new(),
         };
         Ok::<_, anyhow::Error>(db.sheet("customer", "1").await? == Some(expected))
     });
@@ -173,6 +174,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                 }),
             }],
             groups: Vec::new(),
+            memory: Vec::new(),
         };
         Ok::<_, anyhow::Error>(db.sheet("job", "2").await? == Some(expected))
     });
@@ -189,6 +191,92 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         Ok::<_, anyhow::Error>(sneaky.is_err() && count == 2)
     });
     checks.result("a sheet cannot change anything", check7);
+
+    let check8 = db.block_on(async {
+        sqlx::raw_sql(include_str!("sheets/visit.sql"))
+            .execute(db.org())
+            .await?;
+        let fact = db
+            .record_fact(
+                "ai",
+                NewFact {
+                    kind: "visit".to_string(),
+                    data: r#"{"customer": "1"}"#.to_string(),
+                    source: "Call note".to_string(),
+                    quote: r#"[{"text": "Came by at ", "marked": false}, {"text": "noon", "marked": true}]"#.to_string(),
+                },
+            )
+            .await?;
+        match db.handle_fact(fact.id, "ai").await? {
+            FactOutcome::Prepared(ids) if ids.len() == 2 => {}
+            other => anyhow::bail!("expected two proposals from the visit, got {other:?}"),
+        }
+        let cards = [
+            (
+                r#"{"about": {"sheet": "customer", "key": "1"}, "name": "Typed", "source": "Note you typed", "quote": [{"text": "Prefers mornings."}]}"#,
+                false,
+            ),
+            (
+                r#"{"about": {"sheet": "customer", "key": "2"}, "name": "Other", "source": "Call note", "quote": [{"text": "Someone else."}]}"#,
+                false,
+            ),
+            (
+                r#"{"about": {"sheet": "customer", "key": "1"}, "name": "No words"}"#,
+                true,
+            ),
+        ];
+        for (card, held) in cards {
+            db.add_proposal(
+                "ai",
+                NewProposal {
+                    card: card.to_string(),
+                    changes: "[]".to_string(),
+                    held,
+                },
+            )
+            .await?;
+        }
+        let day: String = sqlx::query_scalar("SELECT to_char(current_date, 'Mon FMDD')")
+            .fetch_one(db.core())
+            .await?;
+        let quote = |text: &str, marked: bool| QuotePiece {
+            text: text.to_string(),
+            marked,
+        };
+        let first = db.sheet("customer", "1").await?;
+        let second = db.sheet("customer", "2").await?;
+        let job = db.sheet("job", "1").await?;
+        Ok::<_, anyhow::Error>(
+            first.is_some_and(|sheet| {
+                sheet.memory
+                    == vec![
+                        Memory {
+                            day: day.clone(),
+                            source: "Note you typed".to_string(),
+                            quote: vec![quote("Prefers mornings.", false)],
+                        },
+                        Memory {
+                            day: day.clone(),
+                            source: "Call note".to_string(),
+                            quote: vec![quote("Came by at ", false), quote("noon", true)],
+                        },
+                    ]
+            })
+                && second.is_some_and(|sheet| {
+                    sheet.memory
+                        == vec![Memory {
+                            day: day.clone(),
+                            source: "Call note".to_string(),
+                            quote: vec![quote("Someone else.", false)],
+                        }]
+                })
+                && job.is_some_and(|sheet| sheet.memory.is_empty()),
+        )
+    });
+    checks.result(
+        "what was captured about a thing is its memory, newest first and once per fact",
+        check8,
+    );
 
     match db.stop() {
         Ok(()) => checks.record("database stops", true),

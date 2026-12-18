@@ -1,7 +1,8 @@
 //! One thing's sheet: what a workspace says about a customer, a job, an invoice.
 //! Plain data, filled in by whatever reads the workspace.
 
-use crate::today::text;
+use crate::QuotePiece;
+use crate::today::{quote_pieces, text};
 
 /// Names one sheet: a kind of thing and which one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +36,30 @@ pub struct Sheet {
     pub fields: Vec<SheetField>,
     /// What it is linked to, each under its own heading.
     pub groups: Vec<SheetGroup>,
+    /// The words captured about it, newest first. Whatever reads the workspace adds them.
+    pub memory: Vec<Memory>,
+}
+
+/// Words captured about a thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Memory {
+    /// The day they were captured, for example "Dec 12".
+    pub day: String,
+    /// Where they came from, for example "Call note".
+    pub source: String,
+    pub quote: Vec<QuotePiece>,
+}
+
+impl Memory {
+    /// Builds one from what was stored. `quote` is JSON text, read as leniently as a card's.
+    pub fn from_stored(day: String, source: String, quote: &str) -> Memory {
+        let quote = serde_json::from_str::<serde_json::Value>(quote).ok();
+        Memory {
+            day,
+            source,
+            quote: quote_pieces(quote.as_ref()),
+        }
+    }
 }
 
 /// One labelled value on a sheet.
@@ -122,6 +147,7 @@ impl Sheet {
             sub,
             fields,
             groups,
+            memory: Vec::new(),
         })
     }
 
@@ -222,6 +248,7 @@ mod tests {
                         rows: Vec::new(),
                     },
                 ],
+                memory: Vec::new(),
             })
         );
         assert_eq!(Sheet::from_json("null"), None);
