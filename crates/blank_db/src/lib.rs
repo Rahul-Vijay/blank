@@ -23,7 +23,7 @@ pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
 pub use lists::{ColumnKind, List, ListColumn, ListPage};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
-pub use proposals::{NewProposal, Proposal, ProposalStatus};
+pub use proposals::{NewProposal, Proposal, ProposalStatus, TodayRow, When};
 
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";

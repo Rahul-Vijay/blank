@@ -39,6 +39,46 @@ pub struct Proposal {
     pub error: Option<String>,
 }
 
+/// A moment, written the way a person reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct When {
+    /// The time of day, for example "9:12 am".
+    pub clock: String,
+    /// The day, for example "Dec 18".
+    pub day: String,
+    /// Whether it was today.
+    pub today: bool,
+    /// How many seconds ago it was.
+    pub seconds_ago: i64,
+}
+
+/// A proposal as Today shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TodayRow {
+    pub id: i64,
+    pub status: ProposalStatus,
+    /// What the row says, as JSON text (an object).
+    pub card: String,
+    /// When it was prepared.
+    pub prepared: When,
+    /// When it was approved or failed.
+    pub decided: Option<When>,
+}
+
+type TodayDbRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    bool,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<bool>,
+    Option<i64>,
+);
+
 /// A proposal to store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewProposal {
@@ -249,6 +289,73 @@ impl Database {
                         error,
                     })
                 })
+                .collect()
+        })
+    }
+
+    /// What Today shows: every proposal that is still open, and those decided today.
+    /// Open ones come first, newest first, then approved ones, most recently approved first.
+    pub fn today(&self) -> impl Future<Output = anyhow::Result<Vec<TodayRow>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let rows: Vec<TodayDbRow> = sqlx::query_as(
+                "SELECT id, status, card::text, \
+                 to_char(created_at, 'FMHH12:MI am'), to_char(created_at, 'Mon FMDD'), \
+                 created_at::date = current_date, floor(extract(epoch FROM now() - created_at))::bigint, \
+                 to_char(decided_at, 'FMHH12:MI am'), to_char(decided_at, 'Mon FMDD'), \
+                 decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint \
+                 FROM blank_core.proposals \
+                 WHERE status IN ('waiting', 'held') OR decided_at::date = current_date \
+                 ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
+            )
+            .fetch_all(db.core())
+            .await
+            .context("read what Today shows")?;
+            rows.into_iter()
+                .map(
+                    |(
+                        id,
+                        status,
+                        card,
+                        prepared_clock,
+                        prepared_day,
+                        prepared_today,
+                        prepared_seconds_ago,
+                        decided_clock,
+                        decided_day,
+                        decided_today,
+                        decided_seconds_ago,
+                    )| {
+                        let decided = match (
+                            decided_clock,
+                            decided_day,
+                            decided_today,
+                            decided_seconds_ago,
+                        ) {
+                            (Some(clock), Some(day), Some(today), Some(seconds_ago)) => {
+                                Some(When {
+                                    clock,
+                                    day,
+                                    today,
+                                    seconds_ago,
+                                })
+                            }
+                            _ => None,
+                        };
+                        Ok(TodayRow {
+                            id,
+                            status: ProposalStatus::from_db(&status)?,
+                            card,
+                            prepared: When {
+                                clock: prepared_clock,
+                                day: prepared_day,
+                                today: prepared_today,
+                                seconds_ago: prepared_seconds_ago,
+                            },
+                            decided,
+                        })
+                    },
+                )
                 .collect()
         })
     }

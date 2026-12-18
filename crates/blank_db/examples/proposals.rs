@@ -333,6 +333,62 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     });
     checks.result("the audit log has the expected lines", check12);
 
+    let check_today = db.block_on(async {
+        let today = db.today().await?;
+        let mut seen_approved = false;
+        let mut order_ok = true;
+        for row in &today {
+            if row.status == ProposalStatus::Approved {
+                seen_approved = true;
+            } else if seen_approved {
+                order_ok = false;
+            }
+        }
+        let first = today.iter().find(|row| row.id == first_id);
+        let first_ok = first.is_some_and(|row| {
+            row.status == ProposalStatus::Approved
+                && row.decided.as_ref().is_some_and(|decided| {
+                    decided.today && (0..=600).contains(&decided.seconds_ago)
+                })
+        });
+        let prepared_ok = today.iter().all(|row| {
+            row.prepared.today
+                && (row.prepared.clock.ends_with("am") || row.prepared.clock.ends_with("pm"))
+        });
+        let held = today
+            .iter()
+            .any(|row| row.status == ProposalStatus::Held && row.decided.is_none());
+        let waiting = today
+            .iter()
+            .any(|row| row.status == ProposalStatus::Waiting && row.decided.is_none());
+        Ok::<_, anyhow::Error>(order_ok && first_ok && prepared_ok && held && waiting)
+    });
+    checks.result(
+        "today lists open proposals first, then what was approved today",
+        check_today,
+    );
+
+    let check_earlier = db.block_on(async {
+        sqlx::query(
+            "UPDATE blank_core.proposals SET decided_at = now() - interval '2 days' WHERE status IN ('approved', 'failed')",
+        )
+        .execute(db.core())
+        .await?;
+        let today = db.today().await?;
+        let no_decided = today.iter().all(|row| {
+            row.status != ProposalStatus::Approved && row.status != ProposalStatus::Failed
+        });
+        let waiting = today
+            .iter()
+            .any(|row| row.status == ProposalStatus::Waiting);
+        let held = today.iter().any(|row| row.status == ProposalStatus::Held);
+        Ok::<_, anyhow::Error>(no_decided && waiting && held)
+    });
+    checks.result(
+        "what was decided on an earlier day is no longer on today",
+        check_earlier,
+    );
+
     let before_restart = db.block_on(async {
         let list = db.proposals().await?;
         Ok::<_, anyhow::Error>(
