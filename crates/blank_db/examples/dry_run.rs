@@ -1,0 +1,377 @@
+use blank_db::{ChangeKind, Database, DbConfig, DryRunStep, SchemaChange, SchemaItem};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const JOBS_UP: &str = "CREATE TABLE org.jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), starts_on date); CREATE INDEX jobs_customer_idx ON org.jobs (customer_id);";
+const JOBS_DOWN: &str = "DROP TABLE org.jobs;";
+
+#[derive(Default)]
+struct Checks {
+    failed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: &str, ok: bool) {
+        if ok {
+            println!("PASS {name}");
+        } else {
+            println!("FAIL {name}");
+            self.failed = true;
+        }
+    }
+
+    fn result(&mut self, name: &str, result: anyhow::Result<bool>) {
+        match result {
+            Ok(ok) => self.record(name, ok),
+            Err(error) => {
+                println!("  error: {error:#}");
+                self.record(name, false);
+            }
+        }
+    }
+}
+
+fn main() {
+    let normal = match DbConfig::for_app("dev.blank.app") {
+        Ok(config) => config,
+        Err(error) => {
+            println!("FAIL read the app data directory: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    let state_dir = throwaway_state_dir();
+    let mut checks = Checks::default();
+
+    if let Err(error) = run(normal.install_dir, state_dir.clone(), &mut checks) {
+        println!("FAIL dry_run: {error:#}");
+        checks.failed = true;
+    }
+
+    if state_dir.exists() {
+        match std::fs::remove_dir_all(&state_dir) {
+            Ok(()) => checks.record("remove throwaway state directory", true),
+            Err(error) => {
+                println!("  error: {error:#}");
+                checks.record("remove throwaway state directory", false);
+            }
+        }
+    }
+
+    if checks.failed {
+        std::process::exit(1);
+    }
+}
+
+fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
+    let db = Database::start(DbConfig {
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
+    })?;
+
+    let setup = db.block_on(async {
+        sqlx::raw_sql(
+            "CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text); \
+             INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', 'second@example.com');",
+        )
+        .execute(db.org())
+        .await
+    });
+    if let Err(error) = setup {
+        println!("  error: {error}");
+        return Err(error.into());
+    }
+
+    let check1 = db.block_on(async {
+        let numbers: Vec<i32> =
+            sqlx::query_scalar("SELECT number FROM blank_core.own_sql_files ORDER BY number")
+                .fetch_all(db.core())
+                .await?;
+        Ok::<_, anyhow::Error>(numbers == vec![1, 2, 3])
+    });
+    checks.result("own_sql_files holds files 1, 2 and 3", check1);
+
+    let initial_schema = match db.block_on(db.org_schema()) {
+        Ok(items) => {
+            let ok = has_schema_item(&items, "table", "customers", Some(""))
+                && has_schema_item(&items, "column", "customers.email", Some("text"))
+                && has_schema_item(&items, "constraint", "customers.customers_pkey", None);
+            checks.record(
+                "org_schema has customers, customers.email and its primary key",
+                ok,
+            );
+            items
+        }
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record(
+                "org_schema has customers, customers.email and its primary key",
+                false,
+            );
+            Vec::new()
+        }
+    };
+
+    let good = db.block_on(db.dry_run(JOBS_UP, JOBS_DOWN));
+    let good_ok = match &good {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && has_change(&dry_run.changes, ChangeKind::Added, "table", "jobs")
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "column",
+                    "jobs.starts_on",
+                )
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "index",
+                    "jobs_customer_idx",
+                )
+                && dry_run.left_after_undo.is_empty()
+                && dry_run.rows_not_restored.is_empty()
+                && dry_run.undo_restores()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &good {
+        println!("  error: {error:#}");
+    }
+    checks.record("a good change is reported and undone completely", good_ok);
+
+    let schema_kept = db.block_on(db.org_schema());
+    checks.result(
+        "the org schema is the same after the dry run",
+        match schema_kept {
+            Ok(items) => Ok(items == initial_schema),
+            Err(error) => Err(error),
+        },
+    );
+
+    let incomplete = db.block_on(db.dry_run(JOBS_UP, "SELECT 1;"));
+    let incomplete_ok = match &incomplete {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && !dry_run.left_after_undo.is_empty()
+                && !dry_run.undo_restores()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &incomplete {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "an undo that does not undo leaves a difference",
+        incomplete_ok && table_is_gone(&db, "org.jobs").unwrap_or(false),
+    );
+
+    let lossy = db.block_on(db.dry_run(
+        "ALTER TABLE org.customers DROP COLUMN email;",
+        "ALTER TABLE org.customers ADD COLUMN email text;",
+    ));
+    let lossy_ok = match &lossy {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && dry_run.left_after_undo.is_empty()
+                && dry_run.rows_not_restored == vec!["customers".to_string()]
+                && !dry_run.undo_restores()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &lossy {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "an undo that loses rows is reported",
+        lossy_ok && non_null_emails_still_there(&db).unwrap_or(false),
+    );
+
+    check_refusal(
+        &db,
+        checks,
+        "a script that tries to commit is refused at up",
+        "CREATE TABLE org.sneaky (); COMMIT;",
+        "DROP TABLE org.sneaky;",
+        DryRunStep::Up,
+        None,
+        Some("org.sneaky"),
+    );
+
+    check_refusal(
+        &db,
+        checks,
+        "a commit hidden in a block is refused at up",
+        "DO $$ BEGIN CREATE TABLE org.sneaky (); COMMIT; END $$;",
+        "DROP TABLE org.sneaky;",
+        DryRunStep::Up,
+        None,
+        Some("org.sneaky"),
+    );
+
+    check_refusal(
+        &db,
+        checks,
+        "reaching for Blank's own tables is refused at up",
+        "DELETE FROM blank_core.own_sql_files;",
+        "SELECT 1;",
+        DryRunStep::Up,
+        Some("permission denied"),
+        None,
+    );
+    let own_count = db.block_on(async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blank_core.own_sql_files")
+            .fetch_one(db.core())
+            .await
+    });
+    checks.result(
+        "own_sql_files still holds 3 rows",
+        match own_count {
+            Ok(count) => Ok(count == 3),
+            Err(error) => Err(error.into()),
+        },
+    );
+
+    let failing_undo =
+        db.block_on(db.dry_run("CREATE TABLE org.jobs ();", "DROP TABLE org.no_such_table;"));
+    let failing_undo_ok = match &failing_undo {
+        Ok(dry_run) => {
+            matches!(
+                &dry_run.failure,
+                Some(failure) if failure.step == DryRunStep::Down
+            ) && !dry_run.changes.is_empty()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &failing_undo {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a failing undo is refused at down",
+        failing_undo_ok && table_is_gone(&db, "org.jobs").unwrap_or(false),
+    );
+
+    let core_doorway = db.block_on(async {
+        sqlx::query("SELECT blank.run('SELECT 1')")
+            .execute(db.core())
+            .await
+            .is_err()
+    });
+    checks.record("the core role cannot use the doorway", core_doorway);
+
+    match db.stop() {
+        Ok(()) => checks.record("database stops", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+    })?;
+    let restart_ok = db.block_on(async {
+        let own: i64 = sqlx::query_scalar("SELECT count(*) FROM blank_core.own_sql_files")
+            .fetch_one(db.core())
+            .await?;
+        let customers: i64 = sqlx::query_scalar("SELECT count(*) FROM org.customers")
+            .fetch_one(db.org())
+            .await?;
+        Ok::<_, anyhow::Error>(own == 3 && customers == 2)
+    });
+    checks.result(
+        "after a restart own_sql_files has 3 rows and customers has 2",
+        restart_ok,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops after restart", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops after restart", false);
+        }
+    }
+    drop(db);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_refusal(
+    db: &Database,
+    checks: &mut Checks,
+    name: &str,
+    up: &str,
+    down: &str,
+    step: DryRunStep,
+    message_part: Option<&str>,
+    gone_table: Option<&str>,
+) {
+    let result = db.block_on(db.dry_run(up, down));
+    let ok = match &result {
+        Ok(dry_run) => {
+            let refused = matches!(
+                &dry_run.failure,
+                Some(failure) if failure.step == step
+                    && message_part.is_none_or(|part| failure.message.contains(part))
+            );
+            let gone = gone_table
+                .map(|table| table_is_gone(db, table))
+                .transpose()
+                .map(|gone| gone.unwrap_or(true));
+            match gone {
+                Ok(gone) => refused && gone,
+                Err(error) => {
+                    println!("  error: {error:#}");
+                    false
+                }
+            }
+        }
+        Err(error) => {
+            println!("  error: {error:#}");
+            false
+        }
+    };
+    checks.record(name, ok);
+}
+
+fn table_is_gone(db: &Database, table: &str) -> anyhow::Result<bool> {
+    let table = table.to_string();
+    let gone = db.block_on(async {
+        sqlx::query_scalar::<_, bool>("SELECT to_regclass($1) IS NULL")
+            .bind(table)
+            .fetch_one(db.org())
+            .await
+    })?;
+    Ok(gone)
+}
+
+fn non_null_emails_still_there(db: &Database) -> anyhow::Result<bool> {
+    let count = db.block_on(async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM org.customers WHERE email IS NOT NULL")
+            .fetch_one(db.org())
+            .await
+    })?;
+    Ok(count == 2)
+}
+
+fn has_schema_item(items: &[SchemaItem], kind: &str, name: &str, definition: Option<&str>) -> bool {
+    items.iter().any(|item| {
+        item.kind == kind
+            && item.name == name
+            && definition.is_none_or(|definition| item.definition == definition)
+    })
+}
+
+fn has_change(changes: &[SchemaChange], change: ChangeKind, kind: &str, name: &str) -> bool {
+    changes
+        .iter()
+        .any(|item| item.change == change && item.kind == kind && item.name == name)
+}
+
+fn throwaway_state_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("blank_db_dry_run_{}_{}", std::process::id(), nanos))
+}
