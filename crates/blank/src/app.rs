@@ -1,4 +1,4 @@
-use blank_core::{APP_ID, APP_NAME, Place, Workspace, WorkspaceSession};
+use blank_core::{APP_ID, APP_NAME, Place, TodayItem, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
 use gpui::{
@@ -10,6 +10,7 @@ use gpui::{
 use crate::{
     actions::{CloseWindow, Dismiss, NewWindow, Quit},
     bar::{Bar, BarEvent},
+    today::Today,
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -43,23 +44,38 @@ pub struct BlankWindow {
     focus_handle: FocusHandle,
     bar: Entity<Bar>,
     _bar_subscription: Subscription,
+    today: Entity<Today>,
+    _today_subscription: Subscription,
 }
 
 impl BlankWindow {
-    pub fn new(workspace: Workspace, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        workspace: Workspace,
+        items: Vec<TodayItem>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let bar = cx.new(Bar::new);
         let bar_subscription = cx.subscribe(&bar, |_this, _, event, _cx| match event {
             BarEvent::Sent(text) => {
                 tracing::info!(characters = text.chars().count(), "bar sent text");
             }
         });
+        let today = cx.new(|_| Today::new(items));
+        let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
         Self {
             workspace,
             place: Place::Today,
             focus_handle: cx.focus_handle(),
             bar,
             _bar_subscription: bar_subscription,
+            today,
+            _today_subscription: today_subscription,
         }
+    }
+
+    pub fn today(&self) -> &Entity<Today> {
+        &self.today
     }
 
     /// Opens Today or one of the lists.
@@ -105,13 +121,13 @@ impl Render for BlankWindow {
             None => "Today".to_string(),
         };
 
+        let waiting = self.today.read(cx).waiting();
+        let today_empty = self.today.read(cx).is_empty();
         let today = TopBarMark::new("top-bar-today", "Today")
             .active(active_list.is_none())
             .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
-        let today = if self.workspace.waiting > 0 {
-            today
-                .count(self.workspace.waiting.to_string())
-                .pencil_count()
+        let today = if waiting > 0 {
+            today.count(waiting.to_string()).pencil_count()
         } else {
             today
         };
@@ -152,7 +168,7 @@ impl Render for BlankWindow {
                     .flex_1()
                     .min_h_0()
                     .child(ViewHeader::new(title))
-                    .when(active_list.is_none() && self.workspace.waiting == 0, |this| {
+                    .when(active_list.is_none() && today_empty, |this| {
                         this.child(
                             div()
                                 .pt(px(14.0))
@@ -167,6 +183,9 @@ impl Render for BlankWindow {
                                     "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
                                 ),
                         )
+                    })
+                    .when(active_list.is_none() && !today_empty, |this| {
+                        this.child(self.today.clone())
                     }),
             )
             .child(self.bar.clone())
@@ -216,7 +235,7 @@ pub fn open_blank_window(cx: &mut App) {
     };
 
     cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), window, cx));
+        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
         view.focus_handle(cx).focus(window, cx);
         view
     })

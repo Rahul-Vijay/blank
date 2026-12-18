@@ -5,7 +5,7 @@ mod macos {
     use anyhow::Result;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
-    use blank_core::{ListSummary, Place, Workspace};
+    use blank_core::{ItemState, ListSummary, Place, TodayItem, Workspace};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
@@ -30,7 +30,6 @@ mod macos {
 
     fn sample_workspace() -> Workspace {
         Workspace {
-            waiting: 4,
             lists: vec![
                 ListSummary {
                     id: "leads".to_string(),
@@ -51,13 +50,93 @@ mod macos {
         }
     }
 
+    fn sample_today() -> Vec<TodayItem> {
+        vec![
+            TodayItem {
+                id: 1,
+                state: ItemState::Waiting,
+                name: "Crestline Roof".to_string(),
+                meta: "Quote signed, 9:12 am".to_string(),
+                plan: "Start the job on Jan 1 with Sarah. Send invoice 1052.".to_string(),
+                done: Some("Job starts Jan 1 with Sarah. Invoice 1052 sent.".to_string()),
+                amount: Some("$6,500".to_string()),
+                count: None,
+                approved: None,
+                proof: None,
+            },
+            TodayItem {
+                id: 2,
+                state: ItemState::Waiting,
+                name: "Harbor Plumbing".to_string(),
+                meta: "Deposit received, 8:44 am".to_string(),
+                plan: "Mark the $2,000 deposit as paid. Open the Q1 pipe inspection for Dev."
+                    .to_string(),
+                done: Some(
+                    "$2,000 deposit marked paid. Q1 pipe inspection opened for Dev.".to_string(),
+                ),
+                amount: Some("$2,000".to_string()),
+                count: None,
+                approved: None,
+                proof: None,
+            },
+            TodayItem {
+                id: 3,
+                state: ItemState::Held,
+                name: "Northstar Co.".to_string(),
+                meta: "Reminder held until Dec 20".to_string(),
+                plan: "Mike said their accounts payable run clears on Dec 19.".to_string(),
+                done: None,
+                amount: Some("$8,400".to_string()),
+                count: None,
+                approved: None,
+                proof: None,
+            },
+            TodayItem {
+                id: 4,
+                state: ItemState::Waiting,
+                name: "14 routine invoices".to_string(),
+                meta: "0 anomalies".to_string(),
+                plan: "Each one matches a finished job. Open to check any of them.".to_string(),
+                done: Some("All 14 sent.".to_string()),
+                amount: Some("$28,400".to_string()),
+                count: Some(14),
+                approved: None,
+                proof: None,
+            },
+            TodayItem {
+                id: 5,
+                state: ItemState::Waiting,
+                name: "New rule".to_string(),
+                meta: "You described it at 8:30 am".to_string(),
+                plan: "Take a 40% deposit on commercial jobs over $15,000. Tested on a sample job: $18,000 total, $7,200 deposit.".to_string(),
+                done: Some("Commercial jobs over $15,000 now take a 40% deposit.".to_string()),
+                amount: None,
+                count: None,
+                approved: None,
+                proof: None,
+            },
+            TodayItem {
+                id: 6,
+                state: ItemState::Approved,
+                name: "Bayside Freight".to_string(),
+                meta: "Invoice paid, 8:01 am".to_string(),
+                plan: "Mark invoice 1038 as paid.".to_string(),
+                done: Some("Invoice 1038 marked paid.".to_string()),
+                amount: Some("$6,100".to_string()),
+                count: None,
+                approved: Some("8:05 am".to_string()),
+                proof: None,
+            },
+        ]
+    }
+
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|cx| BlankWindow::new(sample_workspace(), window, cx))
+        cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
     }
 
     fn blank_window_list(window: &mut Window, cx: &mut App) -> AnyView {
-        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), window, cx));
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
             view.go_to(Place::List("leads".to_string()), cx);
         });
@@ -65,7 +144,7 @@ mod macos {
     }
 
     fn blank_window_empty(window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|cx| BlankWindow::new(Workspace::default(), window, cx))
+        cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx))
             .into()
     }
 

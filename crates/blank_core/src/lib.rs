@@ -45,11 +45,9 @@ impl WorkspaceSession {
     }
 }
 
-/// What a window shows about a workspace: how much is waiting on Today, and its lists.
+/// What a window shows about a workspace besides Today: its lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
-    /// Rows on Today that still wait for an approval.
-    pub waiting: usize,
     /// The workspace's own lists, in the order the top bar shows them.
     pub lists: Vec<ListSummary>,
 }

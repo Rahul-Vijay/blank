@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod app;
 pub mod bar;
+pub mod today;
 
 use blank_theme::Theme;
 use gpui::App;
