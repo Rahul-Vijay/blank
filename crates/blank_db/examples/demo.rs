@@ -1,4 +1,4 @@
-use blank_db::{Database, DbConfig, MigrationProposal, Outcome};
+use blank_db::{Database, DbConfig, FactOutcome, MigrationProposal, NewFact, Outcome};
 use std::path::PathBuf;
 
 fn main() {
@@ -69,6 +69,72 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
             .await?;
         println!("Rows: loaded");
 
+        let (jan_1, tomorrow, today_words): (String, String, String) = sqlx::query_as(
+            "SELECT make_date(date_part('year', current_date)::int + 1, 1, 1)::text, (current_date + 1)::text, to_char(current_date, 'Mon FMDD')",
+        )
+        .fetch_one(db.core())
+        .await?;
+
+        let payment_id = record_and_handle(
+            &db,
+            "payment_received",
+            "Bayside Freight",
+            r#"{"customer": "Bayside Freight", "invoice": 1038, "amount": 6100}"#.to_string(),
+            "Bank notice",
+            r#"[{"text": "Incoming transfer from Bayside Freight, ", "marked": false}, {"text": "$6,100.00", "marked": true}, {"text": ", reference ", "marked": false}, {"text": "INV 1038", "marked": true}]"#.to_string(),
+        )
+        .await?;
+        record_and_handle(
+            &db,
+            "payment_received",
+            "Kestrel Foods",
+            r#"{"customer": "Kestrel Foods", "invoice": 1039, "amount": 1450}"#.to_string(),
+            "Bank notice",
+            r#"[{"text": "Incoming transfer from Kestrel Foods, ", "marked": false}, {"text": "$1,450.00", "marked": true}, {"text": ", reference ", "marked": false}, {"text": "INV 1039", "marked": true}]"#.to_string(),
+        )
+        .await?;
+        record_and_handle(
+            &db,
+            "invoices_due",
+            "14 routine invoices",
+            "{}".to_string(),
+            "",
+            "[]".to_string(),
+        )
+        .await?;
+        record_and_handle(
+            &db,
+            "payment_promised",
+            "Northstar Co.",
+            format!(r#"{{"customer": "Northstar Co.", "invoice": 1041, "until": "{tomorrow}", "note": "Mike said their accounts payable run clears on {today_words}."}}"#),
+            "Call note, last week",
+            format!(r#"[{{"text": "“Our AP run clears {today_words}. Please ", "marked": false}}, {{"text": "don’t resend the invoice before then", "marked": true}}, {{"text": ".”", "marked": false}}]"#),
+        )
+        .await?;
+        record_and_handle(
+            &db,
+            "deposit_received",
+            "Harbor Plumbing",
+            r#"{"customer": "Harbor Plumbing", "amount": 2000, "job": "Q1 pipe inspection", "owner": "Dev"}"#.to_string(),
+            "Note you typed",
+            r#"[{"text": "“Harbor ", "marked": false}, {"text": "wired half today, $2,000", "marked": true}, {"text": ". Get them on ", "marked": false}, {"text": "Dev’s schedule", "marked": true}, {"text": ".”", "marked": false}]"#.to_string(),
+        )
+        .await?;
+        record_and_handle(
+            &db,
+            "quote_signed",
+            "Crestline Roof",
+            format!(r#"{{"customer": "Crestline Roof", "title": "Roof replacement", "starts_on": "{jan_1}", "owner": "Sarah", "amount": 6500, "promised": ["Gutters included", "No Friday visits"]}}"#),
+            "Email from Tom at Crestline Roof",
+            r#"[{"text": "“Looks good, signed. Let’s ", "marked": false}, {"text": "start Jan 1", "marked": true}, {"text": ". Make sure ", "marked": false}, {"text": "gutters are included", "marked": true}, {"text": " and ", "marked": false}, {"text": "avoid Fridays", "marked": true}, {"text": ".”", "marked": false}]"#.to_string(),
+        )
+        .await?;
+
+        match db.approve_proposal(payment_id, "owner").await? {
+            Outcome::Done => {}
+            Outcome::Failed(reason) => anyhow::bail!("{reason}"),
+        }
+
         let lists = db.lists().await?;
         let line = lists
             .iter()
@@ -82,6 +148,16 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
             .collect::<Vec<_>>()
             .join(", ");
         println!("Lists: {line}");
+
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT status, coalesce(card->>'name', ''), coalesce(card->>'amount', '') FROM blank_core.proposals ORDER BY (status = 'approved'), id DESC",
+        )
+        .fetch_all(db.core())
+        .await?;
+        println!("Today:");
+        for (status, name, amount) in rows {
+            println!("  {status:<9} {name:<20} {amount}");
+        }
         Ok::<_, anyhow::Error>(())
     });
 
@@ -90,6 +166,40 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         Err(error) => {
             let _ = db.stop();
             Err(error)
+        }
+    }
+}
+
+async fn record_and_handle(
+    db: &Database,
+    kind: &str,
+    customer: &str,
+    data: String,
+    source: &str,
+    quote: String,
+) -> anyhow::Result<i64> {
+    let fact = db
+        .record_fact(
+            "ai",
+            NewFact {
+                kind: kind.to_string(),
+                data,
+                source: source.to_string(),
+                quote,
+            },
+        )
+        .await?;
+    match db.handle_fact(fact.id, "ai").await? {
+        FactOutcome::Prepared(ids) if ids.len() == 1 => Ok(ids[0]),
+        FactOutcome::Prepared(ids) => anyhow::bail!(
+            "{kind} for {customer} prepared {} proposals, expected one",
+            ids.len()
+        ),
+        FactOutcome::NoHandler => {
+            anyhow::bail!("{kind} for {customer} had no handler")
+        }
+        FactOutcome::Failed(reason) => {
+            anyhow::bail!("{kind} for {customer} failed: {reason}")
         }
     }
 }
