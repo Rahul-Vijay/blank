@@ -161,6 +161,33 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     }
     checks.record("a good change is reported and undone completely", good_ok);
 
+    let kinds = db.block_on(db.dry_run(
+        "CREATE RULE keep_customers AS ON DELETE TO org.customers DO INSTEAD NOTHING; \
+         CREATE TYPE org.address AS (street text, city text);",
+        "DROP TYPE org.address; DROP RULE keep_customers ON org.customers;",
+    ));
+    let kinds_ok = match &kinds {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "rule",
+                    "customers.keep_customers",
+                )
+                && has_change(&dry_run.changes, ChangeKind::Added, "type", "address")
+                && dry_run.undo_restores()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &kinds {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a rule and a type made of fields are seen and undone",
+        kinds_ok,
+    );
+
     let schema_kept = db.block_on(db.org_schema());
     checks.result(
         "the org schema is the same after the dry run",
