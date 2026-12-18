@@ -92,7 +92,14 @@ impl Store {
 /// Opens the app's own workspace, shares it with every window and closes it when the app quits.
 pub fn open_shared(cx: &mut App) {
     let store = match DbConfig::for_app(APP_ID) {
-        Ok(config) => Store::open(config, cx),
+        Ok(mut config) => {
+            if let Some(state_dir) = std::env::var_os("BLANK_STATE_DIR")
+                && !state_dir.is_empty()
+            {
+                config.state_dir = std::path::PathBuf::from(state_dir);
+            }
+            Store::open(config, cx)
+        }
         Err(error) => cx.new(|_| Store::failed(format!("{error:#}"))),
     };
     cx.set_global(SharedStore(store.clone()));
