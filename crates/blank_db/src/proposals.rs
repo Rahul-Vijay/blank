@@ -112,6 +112,69 @@ async fn record_approve_failure(
     Ok(())
 }
 
+async fn undo_in_tx(
+    conn: &mut PgConnection,
+    id: i64,
+    token: &str,
+    undo: &str,
+) -> anyhow::Result<Outcome> {
+    sqlx::query("SET LOCAL statement_timeout = '30s'")
+        .execute(&mut *conn)
+        .await
+        .context("set the undo statement timeout")?;
+    match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
+        .bind(undo)
+        .execute(&mut *conn)
+        .await
+    {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(database)) => {
+            return Ok(Outcome::Failed(dry_run::refusal_message(database.as_ref())));
+        }
+        Err(error) => return Err(error).context("take the proposal's changes back"),
+    }
+    sqlx::query("SELECT blank.proposal_undone($1, $2::uuid)")
+        .bind(id)
+        .bind(token)
+        .execute(&mut *conn)
+        .await
+        .context("record the undone proposal")?;
+    Ok(Outcome::Done)
+}
+
+async fn record_undo_failure(
+    db: &Database,
+    id: i64,
+    actor: &str,
+    message: &str,
+) -> anyhow::Result<()> {
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the undo failure transaction")?;
+    sqlx::query(
+        "UPDATE blank_core.proposals SET error = $2, token = NULL, token_actor = NULL WHERE id = $1",
+    )
+    .bind(id)
+    .bind(message)
+    .execute(&mut *tx)
+    .await
+    .context("record the failed undo")?;
+    audit::record(
+        &mut tx,
+        actor,
+        "proposal.undo_failed",
+        &format!("proposal:{id}"),
+        Some(message),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .context("commit the undo failure transaction")?;
+    Ok(())
+}
+
 impl Database {
     /// Stores a proposal. `actor` is who prepared it.
     pub fn add_proposal(
@@ -241,6 +304,62 @@ impl Database {
             let outcome = result?;
             if let Outcome::Failed(reason) = &outcome {
                 record_approve_failure(&db, id, &actor, reason).await?;
+            }
+            Ok(outcome)
+        })
+    }
+
+    /// Takes an approved proposal's row changes back. The proposal waits for approval again.
+    pub fn undo_proposal(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let key: Option<(String, String)> = sqlx::query_as(
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' RETURNING token::text, undo::text",
+            )
+            .bind(id)
+            .bind(&actor)
+            .fetch_optional(db.core())
+            .await
+            .context("issue the undo key")?;
+            let Some((token, undo)) = key else {
+                anyhow::bail!("proposal {id} is not approved");
+            };
+
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<Outcome> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the undo transaction")?;
+                match undo_in_tx(&mut tx, id, &token, &undo).await {
+                    Ok(Outcome::Done) => {
+                        tx.commit()
+                            .await
+                            .context("commit the undo transaction")?;
+                        Ok(Outcome::Done)
+                    }
+                    Ok(Outcome::Failed(message)) => {
+                        tx.rollback()
+                            .await
+                            .context("roll back the undo transaction")?;
+                        Ok(Outcome::Failed(message))
+                    }
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        Err(error)
+                    }
+                }
+            }
+            .await;
+            crate::close_quietly(conn).await;
+            let outcome = result?;
+            if let Outcome::Failed(message) = &outcome {
+                record_undo_failure(&db, id, &actor, message).await?;
             }
             Ok(outcome)
         })
