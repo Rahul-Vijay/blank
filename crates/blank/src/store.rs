@@ -5,7 +5,7 @@ use blank_db::{Database, DbConfig, Outcome};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
 
 /// How many rows of a list a window reads at once.
-const LIST_ROWS: u32 = 500;
+pub const LIST_ROWS: u32 = 500;
 
 /// The name the audit log gives to the person using this app.
 const OWNER: &str = "owner";
@@ -136,18 +136,20 @@ impl Store {
         &self.today
     }
 
-    /// Reads a list's columns and its first rows, or with a `scope` the first rows of that
-    /// process. `None` while the workspace is not open.
+    /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
+    /// `scope` those rows of that process. `None` while the workspace is not open.
     pub fn list_page(
         &self,
         id: &str,
         scope: Option<&str>,
+        limit: u32,
+        offset: u32,
         cx: &App,
     ) -> Option<Task<anyhow::Result<ListPage>>> {
         let db = self.db.clone()?;
         let id = id.to_string();
         let scope = scope.map(str::to_string);
-        Some(cx.background_spawn(async move { db.list_page(id, scope, LIST_ROWS, 0).await }))
+        Some(cx.background_spawn(async move { db.list_page(id, scope, limit, offset).await }))
     }
 
     /// Reads one thing's sheet. `None` while the workspace is not open.

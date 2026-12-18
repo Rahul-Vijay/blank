@@ -17,7 +17,7 @@ use crate::{
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
     sheet::{SheetEvent, SheetView},
-    store::{Phase, Store},
+    store::{LIST_ROWS, Phase, Store},
     today::{Today, TodayEvent},
 };
 
@@ -194,7 +194,10 @@ impl BlankWindow {
             return;
         };
         let scope = self.current_scope();
-        let Some(read) = store.read(cx).list_page(&id, scope.as_deref(), cx) else {
+        let Some(read) = store
+            .read(cx)
+            .list_page(&id, scope.as_deref(), LIST_ROWS, 0, cx)
+        else {
             return;
         };
         self.list_load = Some(cx.spawn(async move |this, cx| {
