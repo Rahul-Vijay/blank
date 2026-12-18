@@ -5,7 +5,7 @@ use anyhow::Context;
 use sqlx::PgConnection;
 use sqlx::types::Json;
 
-async fn apply_in_tx(
+pub(crate) async fn apply_in_tx(
     conn: &mut PgConnection,
     id: i64,
     token: &str,
@@ -104,7 +104,7 @@ async fn record_undo_failure(
     Ok(())
 }
 
-async fn record_apply_failure(
+pub(crate) async fn record_apply_failure(
     db: &Database,
     id: i64,
     actor: &str,
