@@ -1,8 +1,10 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, RenderOnce, SharedString, Window, WindowControlArea,
-    div, prelude::*, px,
+    AnyElement, App, IntoElement, RenderOnce, SharedString, Window, WindowControlArea, div,
+    prelude::*, px,
 };
+
+use crate::TextStyles;
 
 /// Default custom title bar height.
 pub const TITLE_BAR_HEIGHT: f32 = 38.0;
@@ -60,13 +62,7 @@ impl RenderOnce for TitleBar {
                     .pl(leading_inset)
                     .pr_3()
                     .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.ink)
-                            .child(self.title),
-                    ),
+                    .child(div().text_strong().text_color(colors.ink).child(self.title)),
             )
             .when(!self.trailing.is_empty(), |this| {
                 this.child(

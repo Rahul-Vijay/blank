@@ -1,10 +1,9 @@
 use blank_core::{APP_ID, APP_NAME, APP_VERSION, WorkspaceSession};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TitleBar, UI_FONT, ui_font_features};
+use blank_ui::{Button, TextStyles, TitleBar, UI_FONT, ui_font_features};
 use gpui::{
-    App, Bounds, Context, FocusHandle, Focusable, FontWeight, Global, Menu, MenuItem,
-    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*,
-    px, size,
+    App, Bounds, Context, FocusHandle, Focusable, Global, Menu, MenuItem, SystemMenuType,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use crate::actions::{CloseWindow, NewWindow, Quit};
@@ -103,11 +102,7 @@ impl Render for BlankWindow {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        div()
-                                            .text_2xl()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(colors.ink)
-                                            .child(APP_NAME),
+                                        div().text_title().text_color(colors.ink).child(APP_NAME),
                                     )
                                     .child(
                                         div()
@@ -117,14 +112,14 @@ impl Render for BlankWindow {
                                             .bg(colors.raised)
                                             .border_1()
                                             .border_color(colors.hairline_strong)
-                                            .text_xs()
+                                            .text_meta()
                                             .text_color(colors.ink_3)
                                             .child(format!("v{APP_VERSION}")),
                                     ),
                             )
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_body()
                                     .text_color(colors.ink_3)
                                     .text_center()
                                     .child(
