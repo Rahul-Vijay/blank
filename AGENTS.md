@@ -28,6 +28,7 @@ Builds are large. Keep them from multiplying:
   - `cargo fmt --all --check`
   - `cargo test -p <crate>`, only for a crate whose tests you changed
   - `cargo run`, only when you need to see the app
+  - `cargo run -p blank --features shots --bin blank-shots` saves pictures of the UI in `target/shots` without opening a window (macOS only).
 
 ## Code
 
