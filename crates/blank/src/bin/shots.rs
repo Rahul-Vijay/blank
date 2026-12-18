@@ -1,16 +1,18 @@
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
 
     use anyhow::Result;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
-    use blank::store::Store;
+    use blank::store::{Phase, Store};
     use blank::today::Today;
     use blank_core::{
         ColumnKind, Fact, ItemState, ListColumn, ListPage, ListSummary, Place, Proof, ProofLine,
         QuotePiece, TodayItem, Workspace,
     };
+    use blank_db::DbConfig;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
@@ -996,19 +998,120 @@ mod macos {
 
         Ok(())
     }
+
+    fn settle(cx: &VisualTestAppContext) {
+        for _ in 0..25 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        cx.run_until_parked();
+    }
+
+    fn live_session(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+        output_dir: &Path,
+    ) -> Result<Vec<(PathBuf, u32, u32)>> {
+        let mut blank_window = None;
+        let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
+            let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
+            blank_window = Some(view.clone());
+            cx.new(|_| SceneView(view.into()))
+        })?;
+        let _view: Entity<BlankWindow> = blank_window.expect("the window view is built");
+
+        let mut saved = Vec::new();
+
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-opening-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+
+        let started = Instant::now();
+        loop {
+            cx.run_until_parked();
+            let phase = cx.read(|cx| store.read(cx).phase().clone());
+            if !matches!(phase, Phase::Opening) {
+                break;
+            }
+            if started.elapsed() >= Duration::from_secs(120) {
+                anyhow::bail!("the workspace did not open in two minutes");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        settle(cx);
+
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-today-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+
+        Ok(saved)
+    }
+
+    pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
+        std::fs::create_dir_all(&output_dir)?;
+
+        let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
+        cx.update(|cx| {
+            blank_ui::load_fonts(cx)?;
+            Ok::<(), anyhow::Error>(())
+        })?;
+        cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));
+
+        let config = DbConfig {
+            install_dir: DbConfig::for_app(blank_core::APP_ID)?.install_dir,
+            state_dir: folder,
+        };
+        let store = cx.update(|cx| Store::open(config, cx));
+
+        let result = live_session(&mut cx, &store, &output_dir);
+        cx.update(|cx| store.update(cx, |store, _| store.close()));
+        let saved = result?;
+
+        let phase = cx.read(|cx| store.read(cx).phase().clone());
+        if let Phase::Failed(reason) = phase {
+            anyhow::bail!("{reason}");
+        }
+
+        for (path, width, height) in saved {
+            println!("{} {}x{}", path.display(), width, height);
+        }
+
+        Ok(())
+    }
 }
 
 fn main() {
     #[cfg(target_os = "macos")]
     {
-        let output_dir = std::env::args()
-            .nth(1)
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("target/shots"));
+        use std::path::PathBuf;
 
-        if let Err(error) = macos::run(output_dir) {
-            eprintln!("blank-shots failed: {error:#}");
-            std::process::exit(1);
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some("--workspace") {
+            let Some(folder) = args.get(1) else {
+                eprintln!("usage: blank-shots --workspace <folder> [output folder]");
+                std::process::exit(2);
+            };
+            let output_dir = args
+                .get(2)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("target/shots/live"));
+            if let Err(error) = macos::run_live(PathBuf::from(folder), output_dir) {
+                eprintln!("blank-shots failed: {error:#}");
+                std::process::exit(1);
+            }
+        } else {
+            let output_dir = args
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("target/shots"));
+
+            if let Err(error) = macos::run(output_dir) {
+                eprintln!("blank-shots failed: {error:#}");
+                std::process::exit(1);
+            }
         }
     }
 
