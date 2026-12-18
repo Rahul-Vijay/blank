@@ -15,6 +15,27 @@ pub struct AuditEntry {
     pub detail: String,
 }
 
+/// Adds a line to the audit log inside an existing transaction on the core pool.
+pub(crate) async fn record(
+    conn: &mut sqlx::PgConnection,
+    actor: &str,
+    action: &str,
+    subject: &str,
+    note: Option<&str>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO blank_core.audit_log (actor, action, subject, detail) VALUES ($1, $2, $3, CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('note', $4::text) END)",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(subject)
+    .bind(note)
+    .execute(conn)
+    .await
+    .context("add an audit log line")?;
+    Ok(())
+}
+
 impl Database {
     /// Every line of the audit log, oldest first.
     pub fn audit_log(

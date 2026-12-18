@@ -12,11 +12,13 @@ use tokio::runtime::Runtime;
 
 mod audit;
 mod dry_run;
+mod migrations;
 mod org_schema;
 mod own_sql;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
+pub use migrations::{Migration, MigrationStatus, Proposal};
 pub use org_schema::SchemaItem;
 
 /// The newest PostgreSQL 17 release available from the server archive.

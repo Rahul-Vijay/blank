@@ -1,18 +1,19 @@
 use crate::Database;
 use crate::org_schema::{self, SchemaItem};
 use anyhow::Context;
+use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
 
 /// What a change did to one thing in the org schema.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeKind {
     Added,
     Removed,
     Altered,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaChange {
     pub change: ChangeKind,
     /// The same words as `SchemaItem::kind`: "table", "column", "index" and so on.
@@ -24,21 +25,21 @@ pub struct SchemaChange {
     pub after: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DryRunStep {
     Up,
     Down,
 }
 
 /// A script the database refused to run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DryRunFailure {
     pub step: DryRunStep,
     pub message: String,
 }
 
 /// What happened when a change was tried inside a transaction that is always rolled back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DryRun {
     /// Set when the up or the down script failed.
     pub failure: Option<DryRunFailure>,
@@ -56,6 +57,33 @@ impl DryRun {
         self.failure.is_none()
             && self.left_after_undo.is_empty()
             && self.rows_not_restored.is_empty()
+    }
+
+    /// Why this change must not be applied, or `None` when undoing it puts everything back.
+    pub fn problem(&self) -> Option<String> {
+        if let Some(failure) = &self.failure {
+            return Some(match failure.step {
+                DryRunStep::Up => format!("The change could not run: {}", failure.message),
+                DryRunStep::Down => format!("The undo could not run: {}", failure.message),
+            });
+        }
+        if self.left_after_undo.is_empty() && self.rows_not_restored.is_empty() {
+            return None;
+        }
+        let mut parts: Vec<String> = self
+            .left_after_undo
+            .iter()
+            .map(|change| format!("{} {}", change.kind, change.name))
+            .collect();
+        parts.extend(
+            self.rows_not_restored
+                .iter()
+                .map(|table| format!("rows of {table}")),
+        );
+        Some(format!(
+            "Undoing this change would not put everything back: {}",
+            parts.join(", ")
+        ))
     }
 }
 
@@ -232,6 +260,42 @@ async fn attempt(conn: &mut PgConnection, up: &str, down: &str) -> anyhow::Resul
     })
 }
 
+/// Tries a change inside a transaction that is always rolled back.
+pub(crate) async fn check(db: &Database, up: &str, down: &str) -> anyhow::Result<DryRun> {
+    let up = up.trim().to_string();
+    let down = down.trim().to_string();
+    if up.is_empty() {
+        anyhow::bail!("the up script is empty");
+    }
+    if down.is_empty() {
+        anyhow::bail!("the down script is empty");
+    }
+
+    let mut conn = db.org().acquire().await.context("take an org connection")?;
+    let result: anyhow::Result<DryRun> = async {
+        let mut tx = sqlx::Connection::begin(&mut *conn)
+            .await
+            .context("begin the dry run transaction")?;
+        let outcome = attempt(&mut tx, &up, &down).await;
+        let rollback = tx
+            .rollback()
+            .await
+            .context("roll back the dry run transaction");
+        match (outcome, rollback) {
+            (Ok(dry_run), Ok(())) => Ok(dry_run),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
+    .await;
+    let close_result = conn.close().await.context("close the dry run connection");
+    match (result, close_result) {
+        (Ok(dry_run), Ok(())) => Ok(dry_run),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+    }
+}
+
 impl Database {
     /// Tries a change inside a transaction that is always rolled back.
     pub fn dry_run(
@@ -242,40 +306,7 @@ impl Database {
         let up = up.into();
         let down = down.into();
         let db = self.clone();
-        self.run(async move {
-            let up = up.trim().to_string();
-            let down = down.trim().to_string();
-            if up.is_empty() {
-                anyhow::bail!("the up script is empty");
-            }
-            if down.is_empty() {
-                anyhow::bail!("the down script is empty");
-            }
-
-            let mut conn = db.org().acquire().await.context("take an org connection")?;
-            let result: anyhow::Result<DryRun> = async {
-                let mut tx = sqlx::Connection::begin(&mut *conn)
-                    .await
-                    .context("begin the dry run transaction")?;
-                let outcome = attempt(&mut tx, &up, &down).await;
-                let rollback = tx
-                    .rollback()
-                    .await
-                    .context("roll back the dry run transaction");
-                match (outcome, rollback) {
-                    (Ok(dry_run), Ok(())) => Ok(dry_run),
-                    (Err(error), _) => Err(error),
-                    (Ok(_), Err(error)) => Err(error),
-                }
-            }
-            .await;
-            let close_result = conn.close().await.context("close the dry run connection");
-            match (result, close_result) {
-                (Ok(dry_run), Ok(())) => Ok(dry_run),
-                (Err(error), _) => Err(error),
-                (Ok(_), Err(error)) => Err(error),
-            }
-        })
+        self.run(async move { check(&db, &up, &down).await })
     }
 }
 

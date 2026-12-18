@@ -634,6 +634,7 @@ dependencies = [
  "dirs 7.0.0",
  "postgresql_embedded",
  "rand 0.10.5",
+ "serde",
  "sqlx",
  "tokio",
  "tracing",
