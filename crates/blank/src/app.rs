@@ -588,8 +588,9 @@ pub fn open_blank_window(cx: &mut App) {
         cx,
     );
     let cascade = px(WINDOW_CASCADE_STEP * ((window_number - 1) % 6) as f32);
-    bounds.origin.x += cascade;
-    bounds.origin.y += cascade;
+    // On whole pixels: with half a pixel the system makes the window one pixel taller.
+    bounds.origin.x = bounds.origin.x.floor() + cascade;
+    bounds.origin.y = bounds.origin.y.floor() + cascade;
 
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
