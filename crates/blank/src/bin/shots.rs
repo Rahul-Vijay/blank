@@ -1552,7 +1552,7 @@ mod macos {
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
         output_dir: &Path,
-    ) -> Result<(Saved, Option<String>)> {
+    ) -> Result<(Saved, Option<String>, Vec<String>)> {
         let mut blank_window = None;
         let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
             let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
@@ -1683,7 +1683,130 @@ mod macos {
             decided = Some(name);
         }
 
-        Ok((saved, decided))
+        let mut sheets = Vec::new();
+        let first_about = cx.read(|cx| {
+            store
+                .read(cx)
+                .today()
+                .iter()
+                .find_map(|item| item.about.as_ref().map(|_| (item.id, item.name.clone())))
+        });
+        if let Some((id, name)) = first_about {
+            let today = cx.read(|cx| view.read(cx).today().clone());
+            cx.update(|cx| {
+                today.update(cx, |today, cx| today.open_sheet(id, cx));
+            });
+            wait_until(cx, "reading the sheet", |cx| {
+                let window = view.read(cx);
+                window.sheet().is_some() && !window.is_reading_sheet()
+            })?;
+            let shown = cx.read(|cx| {
+                view.read(cx)
+                    .sheet()
+                    .and_then(|sheet| sheet.read(cx).shown().cloned())
+            });
+            let Some(shown) = shown else {
+                anyhow::bail!("the sheet of \"{name}\" could not be shown");
+            };
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join("live-sheet-light.png");
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+            sheets.push(shown.title.clone());
+
+            let linked = shown
+                .groups
+                .iter()
+                .flat_map(|group| group.rows.iter())
+                .find_map(|row| row.opens.clone().map(|opens| (row.name.clone(), opens)))
+                .or_else(|| {
+                    shown.fields.iter().find_map(|field| {
+                        field
+                            .opens
+                            .clone()
+                            .map(|opens| (field.value.clone(), opens))
+                    })
+                });
+            if let Some((linked_name, at)) = linked {
+                cx.update(|cx| {
+                    view.update(cx, |view, cx| view.open_sheet(at, cx));
+                });
+                wait_until(cx, "reading the sheet", |cx| {
+                    let window = view.read(cx);
+                    window.sheet().is_some() && !window.is_reading_sheet()
+                })?;
+                let shown = cx.read(|cx| {
+                    view.read(cx)
+                        .sheet()
+                        .and_then(|sheet| sheet.read(cx).shown().cloned())
+                });
+                let Some(shown) = shown else {
+                    anyhow::bail!("the sheet of \"{linked_name}\" could not be shown");
+                };
+                settle(cx);
+                let image = cx.capture_screenshot(window.into())?;
+                let path = output_dir.join("live-sheet-linked-light.png");
+                image.save(&path)?;
+                saved.push((path, image.width(), image.height()));
+                sheets.push(shown.title.clone());
+                cx.update(|cx| {
+                    view.update(cx, |view, cx| view.back(cx));
+                });
+                settle(cx);
+            }
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.back(cx));
+            });
+            settle(cx);
+            if cx.read(|cx| view.read(cx).sheet().is_some()) {
+                anyhow::bail!("going back did not close the sheet");
+            }
+        }
+
+        if let Some(list) = lists.first() {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+            });
+            wait_until(cx, "reading the list", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.open_row(0, cx));
+            });
+            if cx.read(|cx| view.read(cx).sheet().is_some()) {
+                wait_until(cx, "reading the sheet", |cx| {
+                    let window = view.read(cx);
+                    window.sheet().is_some() && !window.is_reading_sheet()
+                })?;
+                let shown = cx.read(|cx| {
+                    view.read(cx)
+                        .sheet()
+                        .and_then(|sheet| sheet.read(cx).shown().cloned())
+                });
+                let Some(shown) = shown else {
+                    anyhow::bail!("the sheet of the first row could not be shown");
+                };
+                settle(cx);
+                let image = cx.capture_screenshot(window.into())?;
+                let path = output_dir.join("live-sheet-list-light.png");
+                image.save(&path)?;
+                saved.push((path, image.width(), image.height()));
+                sheets.push(shown.title.clone());
+                cx.update(|cx| {
+                    view.update(cx, |view, cx| view.back(cx));
+                });
+                settle(cx);
+            }
+        }
+        cx.update(|cx| {
+            view.update(cx, |view, cx| view.go_to(Place::Today, cx));
+        });
+        settle(cx);
+
+        Ok((saved, decided, sheets))
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -1707,7 +1830,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided) = result?;
+        let (saved, decided, sheets) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -1720,6 +1843,7 @@ mod macos {
         if let Some(name) = decided {
             println!("approved and undid: {name}");
         }
+        println!("sheets opened: {}", sheets.join(", "));
 
         Ok(())
     }
