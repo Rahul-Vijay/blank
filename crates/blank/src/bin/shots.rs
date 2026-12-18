@@ -5,6 +5,7 @@ mod macos {
     use anyhow::Result;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
+    use blank::today::Today;
     use blank_core::{ItemState, ListSummary, Place, TodayItem, Workspace};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
@@ -146,6 +147,121 @@ mod macos {
     fn blank_window_empty(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx))
             .into()
+    }
+
+    fn blank_window_approved(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.today().clone().update(cx, |today, cx| {
+                today.approve(1, cx);
+                today.approve(4, cx);
+            });
+        });
+        view.into()
+    }
+
+    struct TodayStates {
+        today: Entity<Today>,
+    }
+
+    impl Render for TodayStates {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.today.clone())
+        }
+    }
+
+    fn today_states(_window: &mut Window, cx: &mut App) -> AnyView {
+        let today = cx.new(|_| {
+            Today::new(vec![
+                TodayItem {
+                    id: 1,
+                    state: ItemState::Waiting,
+                    name: "Crestline Roof".to_string(),
+                    meta: "Quote signed, 9:12 am".to_string(),
+                    plan: "Start the job on Jan 1 with Sarah. Send invoice 1052.".to_string(),
+                    done: None,
+                    amount: Some("$6,500".to_string()),
+                    count: None,
+                    approved: None,
+                    proof: None,
+                },
+                TodayItem {
+                    id: 2,
+                    state: ItemState::NeedsLook,
+                    name: "Kestrel Foods".to_string(),
+                    meta: "Invoice 1049".to_string(),
+                    plan: "Billed for 14 hours. The job log shows 11.".to_string(),
+                    done: None,
+                    amount: Some("$1,540".to_string()),
+                    count: None,
+                    approved: None,
+                    proof: None,
+                },
+                TodayItem {
+                    id: 3,
+                    state: ItemState::Held,
+                    name: "Northstar Co.".to_string(),
+                    meta: "Reminder held until Dec 20".to_string(),
+                    plan: "Mike said their accounts payable run clears on Dec 19.".to_string(),
+                    done: None,
+                    amount: Some("$8,400".to_string()),
+                    count: None,
+                    approved: None,
+                    proof: None,
+                },
+                TodayItem {
+                    id: 4,
+                    state: ItemState::Approved,
+                    name: "Bayside Freight".to_string(),
+                    meta: "Invoice paid, 8:01 am".to_string(),
+                    plan: "Mark invoice 1038 as paid.".to_string(),
+                    done: Some("Invoice 1038 marked paid.".to_string()),
+                    amount: Some("$6,100".to_string()),
+                    count: None,
+                    approved: Some("9:20 am".to_string()),
+                    proof: None,
+                },
+                TodayItem {
+                    id: 5,
+                    state: ItemState::Failed,
+                    name: "New rule".to_string(),
+                    meta: "You described it at 10:02 am".to_string(),
+                    plan: "The test failed on a job with no customer. Nothing was changed."
+                        .to_string(),
+                    done: None,
+                    amount: None,
+                    count: None,
+                    approved: None,
+                    proof: None,
+                },
+                TodayItem {
+                    id: 6,
+                    state: ItemState::Waiting,
+                    name: "14 routine invoices".to_string(),
+                    meta: "0 anomalies".to_string(),
+                    plan: "Each one matches a finished job. Open to check any of them.".to_string(),
+                    done: Some("All 14 sent.".to_string()),
+                    amount: Some("$28,400".to_string()),
+                    count: Some(14),
+                    approved: None,
+                    proof: None,
+                },
+            ])
+        });
+
+        cx.new(|_| TodayStates { today }).into()
     }
 
     struct ButtonsGallery;
@@ -324,6 +440,18 @@ mod macos {
                 name: "window-empty",
                 size: (1440.0, 900.0),
                 build: blank_window_empty,
+                hover: None,
+            },
+            Scene {
+                name: "window-approved",
+                size: (1440.0, 900.0),
+                build: blank_window_approved,
+                hover: None,
+            },
+            Scene {
+                name: "today-states",
+                size: (960.0, 414.0),
+                build: today_states,
                 hover: None,
             },
             Scene {
