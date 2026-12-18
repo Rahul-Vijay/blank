@@ -1,4 +1,5 @@
-use blank_db::{ColumnKind, Database, DbConfig, List, ListColumn};
+use blank_core::{ColumnKind, ListColumn, ListSummary};
+use blank_db::{Database, DbConfig};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,17 +105,17 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
     let check2 = db.block_on(async {
         let lists = db.lists().await?;
         let expected = vec![
-            List {
+            ListSummary {
                 id: "customers".to_string(),
                 name: "customers".to_string(),
                 count: Some(3),
             },
-            List {
+            ListSummary {
                 id: "open_leads".to_string(),
                 name: "Leads".to_string(),
                 count: Some(3),
             },
-            List {
+            ListSummary {
                 id: "zz_last".to_string(),
                 name: "zz_last".to_string(),
                 count: Some(1),

@@ -631,6 +631,7 @@ name = "blank_db"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blank_core",
  "dirs 7.0.0",
  "postgresql_embedded",
  "rand 0.10.5",
