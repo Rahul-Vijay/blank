@@ -671,9 +671,9 @@ impl Element for TextElement {
                     Bounds::new(
                         point(
                             bounds.left() + cursor_pos - scroll_offset,
-                            bounds.center().y - px(9.0),
+                            bounds.center().y - (window.line_height() - px(2.0)) / 2.0,
                         ),
-                        size(px(1.), px(18.)),
+                        size(px(1.), window.line_height() - px(2.0)),
                     ),
                     colors.ink,
                 )),
@@ -754,28 +754,13 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors;
-        let focused = self.focus_handle.is_focused(window);
-        let border_color = if !self.content.is_empty() && focused {
-            colors.ink_3
-        } else {
-            colors.hairline
-        };
-
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_1()
             .min_w_0()
+            .h_full()
             .items_center()
-            .h(px(40.0))
-            .px(px(12.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(border_color)
-            .bg(colors.raised)
-            .text_body()
-            .text_color(colors.ink)
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
@@ -808,6 +793,25 @@ impl Focusable for TextInput {
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
+
+/// The standard box a text field sits in. The holder adds the field and anything that
+/// belongs beside it, and may change the border colour.
+pub fn field_box(cx: &App) -> gpui::Div {
+    let colors = cx.theme().colors;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(40.0))
+        .px(px(12.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(colors.hairline)
+        .bg(colors.raised)
+        .overflow_hidden()
+        .text_body()
+        .text_color(colors.ink)
+}
 
 /// Registers the field's key bindings (key context "TextInput"). Call once at start-up.
 pub fn bind_text_input_keys(cx: &mut App) {

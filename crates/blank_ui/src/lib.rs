@@ -9,14 +9,14 @@ pub mod title_bar;
 pub use button::{Button, ButtonVariant};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use text::TextStyles;
-pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys};
+pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
 pub use title_bar::TitleBar;
 
 /// Common UI imports for view crates.
 pub mod prelude {
     pub use crate::{
         Button, ButtonVariant, TextInput, TextInputEvent, TextStyles, TitleBar, UI_FONT,
-        bind_text_input_keys, load_fonts, ui_font_features,
+        bind_text_input_keys, field_box, load_fonts, ui_font_features,
     };
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
 }
