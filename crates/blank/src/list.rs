@@ -8,11 +8,17 @@ use gpui::{
 
 const ROW_HEIGHT: f32 = 40.0;
 
+/// How close to the last row that has been read the rows on screen may come before the
+/// rows after it are asked for.
+const ROWS_AHEAD: usize = 100;
+
 /// What a person did in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListEvent {
     /// Something that opens a sheet was clicked.
     Opened(SheetRef),
+    /// The rows on screen are close to the last row that has been read, and the list holds more.
+    NearEnd,
 }
 
 impl EventEmitter<ListEvent> for ListView {}
@@ -34,6 +40,10 @@ pub struct ListView {
     scroll: UniformListScrollHandle,
     /// The row the keyboard is on.
     cursor: Option<usize>,
+    /// Whether the list holds rows after the ones that have been read.
+    more: bool,
+    /// Whether the rows after these have been asked for and have not come yet.
+    asked: bool,
 }
 
 impl ListView {
@@ -56,6 +66,8 @@ impl ListView {
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
         self.page = Some(page);
         self.problem = None;
+        self.more = false;
+        self.asked = false;
         cx.notify();
     }
 
@@ -68,6 +80,8 @@ impl ListView {
         self.problem = None;
         self.total = None;
         self.cursor = None;
+        self.more = false;
+        self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         cx.notify();
@@ -83,6 +97,34 @@ impl ListView {
     /// How many rows are shown, once the list has been read.
     pub fn row_count(&self) -> Option<usize> {
         self.page.as_ref().map(|page| page.rows.len())
+    }
+
+    /// Says whether the list holds rows after the ones shown. When it does, the view asks
+    /// for them once the rows on screen come near the last one.
+    pub fn set_more(&mut self, more: bool, cx: &mut Context<Self>) {
+        self.more = more;
+        self.asked = false;
+        cx.notify();
+    }
+
+    /// Adds the rows that follow the ones shown. Returns false, and adds nothing, when
+    /// they do not belong under the same columns or nothing is shown.
+    pub fn append(&mut self, more: ListPage, cx: &mut Context<Self>) -> bool {
+        let added = self.page.as_mut().is_some_and(|page| page.append(more));
+        if added {
+            cx.notify();
+        }
+        added
+    }
+
+    /// Asks once for the rows after the ones that have been read, when the rows on screen
+    /// end close to the last of them.
+    fn ask_for_more(&mut self, last_in_view: usize, cx: &mut Context<Self>) {
+        let read = self.page.as_ref().map_or(0, |page| page.rows.len());
+        if self.more && !self.asked && last_in_view + ROWS_AHEAD >= read {
+            self.asked = true;
+            cx.emit(ListEvent::NearEnd);
+        }
     }
 
     /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
@@ -131,6 +173,8 @@ impl ListView {
         self.figure_column = None;
         self.total = None;
         self.cursor = None;
+        self.more = false;
+        self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         cx.notify();
@@ -272,6 +316,7 @@ impl Render for ListView {
             row_count,
             cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
                 let colors = cx.theme().colors;
+                this.ask_for_more(range.end, cx);
                 let Some(page) = this.page.as_ref() else {
                     return Vec::new();
                 };

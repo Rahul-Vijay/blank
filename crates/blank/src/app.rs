@@ -66,6 +66,11 @@ pub struct BlankWindow {
     _today_decisions: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
+    /// The read of the rows after the ones the open list shows. Dropping it stops waiting
+    /// for its answer.
+    list_more: Option<Task<()>>,
+    /// How many rows of the open list are read when it is read again.
+    list_rows: u32,
     _list_events: Subscription,
     /// The process chosen in each list, by the list's id. A list that is not here shows
     /// all its rows.
@@ -98,6 +103,7 @@ impl BlankWindow {
         let list = cx.new(|_| ListView::new());
         let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
+            ListEvent::NearEnd => this.load_more(cx),
         });
         Self {
             workspace,
@@ -110,6 +116,8 @@ impl BlankWindow {
             _today_decisions: today_decisions,
             list,
             list_load: None,
+            list_more: None,
+            list_rows: LIST_ROWS,
             _list_events: list_events,
             chosen_scopes: HashMap::new(),
             sheets: Vec::new(),
@@ -178,15 +186,19 @@ impl BlankWindow {
         self.sheets.clear();
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
+            self.list_rows = LIST_ROWS;
         }
         self.place = place;
         self.load_list(cx);
         cx.notify();
     }
 
-    /// Reads the open list again. Does nothing on Today or without a workspace.
+    /// Reads the open list again, as far down as it has been read. Does nothing on Today
+    /// or without a workspace.
     fn load_list(&mut self, cx: &mut Context<Self>) {
         self.list_load = None;
+        // Rows that are on their way would be added to rows that are about to be replaced.
+        self.list_more = None;
         let Place::List(id) = self.current_place() else {
             return;
         };
@@ -194,10 +206,8 @@ impl BlankWindow {
             return;
         };
         let scope = self.current_scope();
-        let Some(read) = store
-            .read(cx)
-            .list_page(&id, scope.as_deref(), LIST_ROWS, 0, cx)
-        else {
+        let rows = self.list_rows;
+        let Some(read) = store.read(cx).list_page(&id, scope.as_deref(), rows, 0, cx) else {
             return;
         };
         self.list_load = Some(cx.spawn(async move |this, cx| {
@@ -220,11 +230,71 @@ impl BlankWindow {
                             }),
                             None => summary.and_then(|list| list.count),
                         };
+                        // A read that comes back full may have rows after it.
+                        let more = page.rows.len() as u64 >= u64::from(rows);
                         list.set_total(count, cx);
                         list.show(page, cx);
+                        list.set_more(more, cx);
                     }
                     Err(error) => list.fail(format!("{error:#}"), cx),
                 });
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the rows after the ones the open list shows, and adds them to it.
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        // While the list is being read again, its answer says whether there is more to read.
+        if self.list_load.is_some() || self.list_more.is_some() {
+            return;
+        }
+        let Place::List(id) = self.current_place() else {
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Some(offset) = self
+            .list
+            .read(cx)
+            .row_count()
+            .and_then(|rows| u32::try_from(rows).ok())
+        else {
+            return;
+        };
+        let scope = self.current_scope();
+        let Some(read) = store
+            .read(cx)
+            .list_page(&id, scope.as_deref(), LIST_ROWS, offset, cx)
+        else {
+            return;
+        };
+        self.list_more = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this: &mut BlankWindow, cx| {
+                this.list_more = None;
+                match result {
+                    Ok(page) => {
+                        let more = page.rows.len() as u64 >= u64::from(LIST_ROWS);
+                        let added = this.list.update(cx, |list, cx| {
+                            let added = list.append(page, cx);
+                            if added {
+                                list.set_more(more, cx);
+                            }
+                            added
+                        });
+                        if added {
+                            this.list_rows = this.list_rows.saturating_add(LIST_ROWS);
+                        } else {
+                            // The list changed while its next rows were read: read it again.
+                            this.load_list(cx);
+                        }
+                    }
+                    Err(error) => this
+                        .list
+                        .update(cx, |list, cx| list.fail(format!("{error:#}"), cx)),
+                }
             })
             .ok();
         }));
@@ -258,6 +328,7 @@ impl BlankWindow {
                 self.chosen_scopes.remove(&id);
             }
         }
+        self.list_rows = LIST_ROWS;
         self.list.update(cx, |list, cx| list.to_top(cx));
         self.load_list(cx);
         cx.notify();
