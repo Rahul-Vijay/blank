@@ -1,0 +1,417 @@
+use blank_db::{Database, DbConfig, NewProposal, Outcome, ProposalStatus};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const START_JOB: &str = r#"[{"op":"insert","table":"jobs","row":{"customer_id":1,"starts_on":"2027-01-01","owner":"Sarah"},"as":"job"},
+ {"op":"insert","table":"invoices","row":{"job_id":{"$ref":"job.id"},"customer_id":{"$ref":"job.customer_id"},"number":1052,"amount":6500}},
+ {"op":"update","table":"customers","key":{"id":1},"set":{"email":"office@example.com"}}]"#;
+
+#[derive(Default)]
+struct Checks {
+    failed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: &str, ok: bool) {
+        if ok {
+            println!("PASS {name}");
+        } else {
+            println!("FAIL {name}");
+            self.failed = true;
+        }
+    }
+
+    fn result(&mut self, name: &str, result: anyhow::Result<bool>) {
+        match result {
+            Ok(ok) => self.record(name, ok),
+            Err(error) => {
+                println!("  error: {error:#}");
+                self.record(name, false);
+            }
+        }
+    }
+}
+
+fn main() {
+    let normal = match DbConfig::for_app("dev.blank.app") {
+        Ok(config) => config,
+        Err(error) => {
+            println!("FAIL read the app data directory: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    let state_dir = throwaway_state_dir();
+    let mut checks = Checks::default();
+
+    if let Err(error) = run(normal.install_dir, state_dir.clone(), &mut checks) {
+        println!("FAIL proposals: {error:#}");
+        checks.failed = true;
+    }
+
+    if state_dir.exists() {
+        match std::fs::remove_dir_all(&state_dir) {
+            Ok(()) => checks.record("remove throwaway state directory", true),
+            Err(error) => {
+                println!("  error: {error:#}");
+                checks.record("remove throwaway state directory", false);
+            }
+        }
+    }
+
+    if checks.failed {
+        std::process::exit(1);
+    }
+}
+
+fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
+    let db = Database::start(DbConfig {
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
+    })?;
+
+    let setup = db.block_on(async {
+        sqlx::raw_sql(
+            "CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text, balance numeric(12,2) NOT NULL DEFAULT 0);
+             CREATE TABLE org.jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), starts_on date, owner text, label text GENERATED ALWAYS AS (upper(owner)) STORED);
+             CREATE TABLE org.invoices (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, job_id bigint REFERENCES org.jobs(id), customer_id bigint NOT NULL REFERENCES org.customers(id), number int NOT NULL UNIQUE, amount numeric(12,2) NOT NULL);
+             CREATE FUNCTION org.keep_balance() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+               IF TG_OP IN ('DELETE','UPDATE') THEN UPDATE org.customers SET balance = balance - OLD.amount WHERE id = OLD.customer_id; END IF;
+               IF TG_OP IN ('INSERT','UPDATE') THEN UPDATE org.customers SET balance = balance + NEW.amount WHERE id = NEW.customer_id; END IF;
+               RETURN NULL; END $f$;
+             CREATE TRIGGER invoices_balance AFTER INSERT OR UPDATE OR DELETE ON org.invoices FOR EACH ROW EXECUTE FUNCTION org.keep_balance();
+             INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', NULL);
+             INSERT INTO org.jobs (customer_id, starts_on, owner) VALUES (2, '2026-12-20', 'Dev');",
+        )
+        .execute(db.org())
+        .await
+    });
+    if let Err(error) = setup {
+        println!("  error: {error}");
+        return Err(error.into());
+    }
+
+    let mut before = String::new();
+    let mut first_id = 0i64;
+    let check1 = db.block_on(async {
+        before = rows_fingerprint(&db).await?;
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"First customer","plan":"Start the job on Jan 1 with Sarah. Send invoice 1052."}"#.to_string(),
+                    changes: START_JOB.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        first_id = proposal.id;
+        let list = db.proposals().await?;
+        let still = rows_fingerprint(&db).await?;
+        Ok::<_, anyhow::Error>(
+            proposal.status == ProposalStatus::Waiting && list.len() == 1 && still == before,
+        )
+    });
+    checks.result(
+        "a proposal is stored waiting and nothing is changed yet",
+        check1,
+    );
+
+    let check2 = db.block_on(async {
+        let outcome = db.approve_proposal(first_id, "owner").await?;
+        let owner: String = sqlx::query_scalar(
+            "SELECT j.owner FROM org.invoices i JOIN org.jobs j ON j.id = i.job_id WHERE i.number = 1052",
+        )
+        .fetch_one(db.org())
+        .await?;
+        let (email, balance): (Option<String>, String) =
+            sqlx::query_as("SELECT email, balance::text FROM org.customers WHERE id = 1")
+                .fetch_one(db.org())
+                .await?;
+        let status = status_of(&db, first_id).await?;
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done
+                && owner == "Sarah"
+                && email.as_deref() == Some("office@example.com")
+                && balance == "6500.00"
+                && status == Some(ProposalStatus::Approved),
+        )
+    });
+    checks.result(
+        "approving applies every change, the second using a value from the first",
+        check2,
+    );
+
+    let check3 = db.block_on(async {
+        let again = db.approve_proposal(first_id, "owner").await;
+        Ok::<_, anyhow::Error>(again.is_err())
+    });
+    checks.result("approving twice is refused", check3);
+
+    let check4 = db.block_on(async {
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Second customer"}"#.to_string(),
+                    changes: "[]".to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        let forged =
+            sqlx::query("SELECT blank.proposal_approved($1, gen_random_uuid(), '[]'::jsonb)")
+                .bind(proposal.id)
+                .execute(db.org())
+                .await;
+        let core_read = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blank_core.proposals")
+            .fetch_one(db.org())
+            .await;
+        let status = status_of(&db, proposal.id).await?;
+        Ok::<_, anyhow::Error>(
+            proposal.status == ProposalStatus::Waiting
+                && forged.is_err()
+                && core_read.is_err()
+                && status == Some(ProposalStatus::Waiting),
+        )
+    });
+    checks.result(
+        "org SQL cannot mark a proposal approved or read its table",
+        check4,
+    );
+
+    let check5 = db.block_on(async {
+        let outcome = db.undo_proposal(first_id, "owner").await?;
+        let now = rows_fingerprint(&db).await?;
+        let status = status_of(&db, first_id).await?;
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done && now == before && status == Some(ProposalStatus::Waiting),
+        )
+    });
+    checks.result(
+        "undo puts every row back and the proposal waits again",
+        check5,
+    );
+
+    let check6 = db.block_on(async {
+        let outcome = db.approve_proposal(first_id, "owner").await?;
+        let status = status_of(&db, first_id).await?;
+        Ok::<_, anyhow::Error>(outcome == Outcome::Done && status == Some(ProposalStatus::Approved))
+    });
+    checks.result("an undone proposal can be approved again", check6);
+
+    let check7 = db.block_on(async {
+        sqlx::query(
+            "UPDATE org.jobs SET owner = 'Dev' WHERE id = (SELECT job_id FROM org.invoices WHERE number = 1052)",
+        )
+        .execute(db.org())
+        .await?;
+        let outcome = db.undo_proposal(first_id, "owner").await?;
+        let invoice: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM org.invoices WHERE number = 1052)")
+                .fetch_one(db.org())
+                .await?;
+        let proposals = db.proposals().await?;
+        let mine = proposals.iter().find(|proposal| proposal.id == first_id);
+        let refused = match outcome {
+            Outcome::Failed(reason) => reason.contains("has changed since"),
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            refused
+                && invoice
+                && mine.is_some_and(|proposal| {
+                    proposal.status == ProposalStatus::Approved && proposal.error.is_some()
+                }),
+        )
+    });
+    checks.result(
+        "undo refuses when a row it would remove was edited since",
+        check7,
+    );
+
+    let mut failed_id = 0i64;
+    let check8 = db.block_on(async {
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"First customer"}"#.to_string(),
+                    changes: r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"name":"Changed"}},{"op":"insert","table":"invoices","row":{"customer_id":999,"number":1,"amount":1}}]"#.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        failed_id = proposal.id;
+        let outcome = db.approve_proposal(failed_id, "owner").await?;
+        let name: String =
+            sqlx::query_scalar("SELECT name FROM org.customers WHERE id = 1")
+                .fetch_one(db.org())
+                .await?;
+        let proposals = db.proposals().await?;
+        let mine = proposals.iter().find(|proposal| proposal.id == failed_id);
+        let refused = match outcome {
+            Outcome::Failed(reason) => reason.contains("foreign key"),
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            refused
+                && name == "First customer"
+                && mine.is_some_and(|proposal| {
+                    proposal.status == ProposalStatus::Failed && proposal.error.is_some()
+                }),
+        )
+    });
+    checks.result(
+        "a change the database refuses keeps nothing and marks the proposal failed",
+        check8,
+    );
+
+    let check9 = db.block_on(async {
+        let again = db.approve_proposal(failed_id, "owner").await;
+        Ok::<_, anyhow::Error>(again.is_err())
+    });
+    checks.result("a failed proposal cannot be approved", check9);
+
+    let check10 = db.block_on(async {
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Second customer"}"#.to_string(),
+                    changes: "[]".to_string(),
+                    held: true,
+                },
+            )
+            .await?;
+        let applying = db.approve_proposal(proposal.id, "owner").await;
+        Ok::<_, anyhow::Error>(proposal.status == ProposalStatus::Held && applying.is_err())
+    });
+    checks.result("a held proposal cannot be approved", check10);
+
+    let check11 = db.block_on(async {
+        let bad_card = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: "[]".to_string(),
+                    changes: "[]".to_string(),
+                    held: false,
+                },
+            )
+            .await;
+        let bad_changes = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: "{}".to_string(),
+                    changes: "{}".to_string(),
+                    held: false,
+                },
+            )
+            .await;
+        Ok::<_, anyhow::Error>(bad_card.is_err() && bad_changes.is_err())
+    });
+    checks.result(
+        "a card or a change list of the wrong shape is refused",
+        check11,
+    );
+
+    let check12 = db.block_on(async {
+        let entries = db.audit_log().await?;
+        let has = |actor: &str, action: &str| {
+            entries
+                .iter()
+                .any(|entry| entry.actor == actor && entry.action == action)
+        };
+        Ok::<_, anyhow::Error>(
+            has("ai", "proposal.added")
+                && has("owner", "proposal.approved")
+                && has("owner", "proposal.undone")
+                && has("owner", "proposal.undo_failed")
+                && has("owner", "proposal.failed"),
+        )
+    });
+    checks.result("the audit log has the expected lines", check12);
+
+    let before_restart = db.block_on(async {
+        let list = db.proposals().await?;
+        Ok::<_, anyhow::Error>(
+            list.into_iter()
+                .map(|proposal| (proposal.id, proposal.status))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let before_restart = match before_restart {
+        Ok(list) => Some(list),
+        Err(error) => {
+            println!("  error: {error:#}");
+            None
+        }
+    };
+    match db.stop() {
+        Ok(()) => checks.record("database stops", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+    })?;
+    let check13 = db.block_on(async {
+        let list = db.proposals().await?;
+        let after: Vec<(i64, ProposalStatus)> = list
+            .into_iter()
+            .map(|proposal| (proposal.id, proposal.status))
+            .collect();
+        Ok::<_, anyhow::Error>(
+            before_restart.is_some_and(|before| before == after && !after.is_empty()),
+        )
+    });
+    checks.result(
+        "proposals have the same ids and statuses after a restart",
+        check13,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops after restart", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops after restart", false);
+        }
+    }
+    drop(db);
+    Ok(())
+}
+
+async fn rows_fingerprint(db: &Database) -> anyhow::Result<String> {
+    let fingerprint: String = sqlx::query_scalar(
+        "SELECT blank.row_fingerprint('customers') || ' ' || blank.row_fingerprint('jobs') || ' ' || blank.row_fingerprint('invoices')",
+    )
+    .fetch_one(db.org())
+    .await?;
+    Ok(fingerprint)
+}
+
+async fn status_of(db: &Database, id: i64) -> anyhow::Result<Option<ProposalStatus>> {
+    Ok(db
+        .proposals()
+        .await?
+        .into_iter()
+        .find(|proposal| proposal.id == id)
+        .map(|proposal| proposal.status))
+}
+
+fn throwaway_state_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "blank_db_proposals_{}_{}",
+        std::process::id(),
+        nanos
+    ))
+}
