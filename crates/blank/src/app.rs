@@ -129,7 +129,6 @@ impl Render for BlankWindow {
                             .child(
                                 div().flex().items_center().gap_2().pt_2().child(
                                     Button::new("new-window-btn", "New Window")
-                                        .primary()
                                         .on_click(|_, _, cx| open_blank_window(cx)),
                                 ),
                             ),

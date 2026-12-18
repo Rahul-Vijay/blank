@@ -1,18 +1,18 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
+
+use crate::TextStyles;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// Visual style variant for [`Button`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
-    Primary,
     #[default]
-    Secondary,
-    Ghost,
+    Filled,
+    Text,
 }
 
 /// A themed clickable button component.
@@ -43,17 +43,12 @@ impl Button {
         self
     }
 
-    /// Uses the primary ink button style.
-    pub fn primary(self) -> Self {
-        self.variant(ButtonVariant::Primary)
+    /// Uses the plain-text action style.
+    pub fn text(self) -> Self {
+        self.variant(ButtonVariant::Text)
     }
 
-    /// Uses the subtle ghost button style.
-    pub fn ghost(self) -> Self {
-        self.variant(ButtonVariant::Ghost)
-    }
-
-    /// Disables pointer interaction and dims the button.
+    /// Disables pointer interaction and applies the disabled style.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -72,54 +67,69 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let Button {
+            id,
+            label,
+            variant,
+            disabled,
+            on_click,
+        } = self;
 
-        let (bg, hover_bg, active_bg, border_color, text_color) = match self.variant {
-            ButtonVariant::Primary => (
-                colors.ink,
-                colors.ink_hover,
-                colors.ink_2,
-                colors.ink,
-                colors.window,
-            ),
-            ButtonVariant::Secondary => (
-                colors.raised,
-                colors.raised,
-                colors.pressed,
-                colors.hairline_strong,
-                colors.ink,
-            ),
-            ButtonVariant::Ghost => (
-                gpui::transparent_black(),
-                colors.raised,
-                colors.pressed,
-                gpui::transparent_black(),
-                colors.ink_3,
-            ),
-        };
+        match variant {
+            ButtonVariant::Filled => {
+                let bg = if disabled { colors.pressed } else { colors.ink };
+                let label_color = if disabled {
+                    colors.ink_4
+                } else {
+                    colors.window
+                };
 
-        div()
-            .id(self.id)
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(30.0))
-            .px_3()
-            .rounded_md()
-            .border_1()
-            .border_color(border_color)
-            .bg(bg)
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_color)
-            .when(self.disabled, |this| this.opacity(0.5))
-            .when(!self.disabled, |this| {
-                this.cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg))
-                    .active(move |style| style.bg(active_bg))
-                    .when_some(self.on_click, |this, handler| {
-                        this.on_click(move |event, window, cx| handler(event, window, cx))
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(32.0))
+                    .px(px(12.0))
+                    .rounded(px(6.0))
+                    .bg(bg)
+                    .text_button()
+                    .text_color(label_color)
+                    .when(!disabled, |this| {
+                        this.cursor_pointer()
+                            .hover(move |style| style.bg(colors.ink_hover))
+                            .active(move |style| style.bg(colors.ink_2))
+                            .when_some(on_click, |this, handler| {
+                                this.on_click(move |event, window, cx| handler(event, window, cx))
+                            })
                     })
-            })
-            .child(self.label)
+                    .child(label)
+                    .into_any_element()
+            }
+            ButtonVariant::Text => {
+                let label_color = if disabled { colors.ink_4 } else { colors.ink_3 };
+
+                div()
+                    .id(id)
+                    .text_body()
+                    .text_color(label_color)
+                    .when(!disabled, |this| {
+                        this.cursor_pointer()
+                            .underline()
+                            .text_decoration_1()
+                            .text_decoration_color(colors.hairline_strong)
+                            .hover(move |style| {
+                                style
+                                    .text_color(colors.ink)
+                                    .text_decoration_color(colors.ink_3)
+                            })
+                            .when_some(on_click, |this, handler| {
+                                this.on_click(move |event, window, cx| handler(event, window, cx))
+                            })
+                    })
+                    .child(label)
+                    .into_any_element()
+            }
+        }
     }
 }
