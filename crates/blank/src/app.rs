@@ -1,4 +1,4 @@
-use blank_core::{APP_ID, APP_NAME, Workspace, WorkspaceSession};
+use blank_core::{APP_ID, APP_NAME, Place, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
 use gpui::{
@@ -36,6 +36,7 @@ impl WindowCounter {
 pub struct BlankWindow {
     _session: WorkspaceSession,
     workspace: Workspace,
+    place: Place,
     focus_handle: FocusHandle,
 }
 
@@ -49,7 +50,23 @@ impl BlankWindow {
         Self {
             _session: session,
             workspace,
+            place: Place::Today,
             focus_handle: cx.focus_handle(),
+        }
+    }
+
+    /// Opens Today or one of the lists.
+    pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.place = place;
+        cx.notify();
+    }
+
+    fn current_place(&self) -> Place {
+        match &self.place {
+            Place::List(id) if self.workspace.lists.iter().any(|list| &list.id == id) => {
+                self.place.clone()
+            }
+            _ => Place::Today,
         }
     }
 
@@ -67,8 +84,19 @@ impl Focusable for BlankWindow {
 impl Render for BlankWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let place = self.current_place();
+        let active_list = match &place {
+            Place::Today => None,
+            Place::List(id) => self.workspace.lists.iter().find(|list| &list.id == id),
+        };
+        let title = match active_list {
+            Some(list) => list.name.clone(),
+            None => "Today".to_string(),
+        };
 
-        let today = TopBarMark::new("top-bar-today", "Today").active(true);
+        let today = TopBarMark::new("top-bar-today", "Today")
+            .active(active_list.is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
         let today = if self.workspace.waiting > 0 {
             today
                 .count(self.workspace.waiting.to_string())
@@ -78,8 +106,15 @@ impl Render for BlankWindow {
         };
         let mut top_bar = TopBar::new().mark(today);
         for list in &self.workspace.lists {
+            let list_id = list.id.clone();
+            let active = matches!(&place, Place::List(open) if open == &list.id);
             top_bar = top_bar.mark(
-                TopBarMark::new(list.id.clone(), list.name.clone()).count(list.count.to_string()),
+                TopBarMark::new(list.id.clone(), list.name.clone())
+                    .count(list.count.to_string())
+                    .active(active)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.go_to(Place::List(list_id.clone()), cx)
+                    })),
             );
         }
 
@@ -104,8 +139,8 @@ impl Render for BlankWindow {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(ViewHeader::new("Today"))
-                    .when(self.workspace.waiting == 0, |this| {
+                    .child(ViewHeader::new(title))
+                    .when(active_list.is_none() && self.workspace.waiting == 0, |this| {
                         this.child(
                             div()
                                 .pt(px(14.0))
