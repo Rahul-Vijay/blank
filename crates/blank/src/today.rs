@@ -15,6 +15,8 @@ pub struct Today {
     /// Where the rows are scrolled to. Held here so the place is kept while another view
     /// is on screen.
     scroll: ScrollHandle,
+    /// The row the keyboard is on, by its id.
+    cursor: Option<i64>,
 }
 
 /// What a person did on a row.
@@ -34,6 +36,7 @@ impl Today {
             items,
             open: None,
             scroll: ScrollHandle::new(),
+            cursor: None,
         }
     }
 
@@ -47,6 +50,11 @@ impl Today {
                 .any(|item| item.id == open && item.proof.is_some())
         {
             self.open = None;
+        }
+        if let Some(cursor) = self.cursor
+            && !self.items.iter().any(|item| item.id == cursor)
+        {
+            self.cursor = None;
         }
         cx.notify();
     }
@@ -75,6 +83,39 @@ impl Today {
             Some(id)
         };
         cx.notify();
+    }
+
+    /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
+    /// in view. The first press puts it on the first row in view.
+    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.items.is_empty() {
+            return;
+        }
+        let at = self
+            .cursor
+            .and_then(|id| self.items.iter().position(|item| item.id == id));
+        let index = match at {
+            Some(index) => index.saturating_add_signed(by),
+            None => self.scroll.top_item(),
+        }
+        .min(self.items.len() - 1);
+        self.cursor = Some(self.items[index].id);
+        self.scroll.scroll_to_item(index);
+        cx.notify();
+    }
+
+    /// Opens or closes the proof of the row the keyboard is on.
+    pub fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.cursor {
+            self.toggle(id, cx);
+        }
+    }
+
+    /// Takes the keyboard off the rows.
+    pub fn clear_cursor(&mut self, cx: &mut Context<Self>) {
+        if self.cursor.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Approves the row. The row changes on screen at once and the decision is passed on to
@@ -184,6 +225,7 @@ impl Render for Today {
                 let id = item.id;
                 let approved = item.state == ItemState::Approved;
                 let is_open = self.open == Some(id) && item.proof.is_some();
+                let is_cursor = self.cursor == Some(id);
                 let drawer = if is_open {
                     item.proof.as_ref().map(|proof| {
                         div()
@@ -309,12 +351,25 @@ impl Render for Today {
                             .min_h(px(68.0))
                             .py(px(14.0))
                             .px(px(24.0))
+                            .when(is_cursor, |this| {
+                                // The row the keyboard is on: pressed, with a line down its left edge.
+                                this.bg(colors.pressed).child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left_0()
+                                        .w(px(2.0))
+                                        .bg(colors.ink),
+                                )
+                            })
                             .when(item.proof.is_some(), |this| {
-                                this.cursor_pointer()
-                                    .hover(move |style| style.bg(colors.raised))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.toggle(id, cx)),
-                                    )
+                                this.cursor_pointer().on_click(
+                                    cx.listener(move |this, _, _, cx| this.toggle(id, cx)),
+                                )
+                            })
+                            .when(item.proof.is_some() && !is_cursor, |this| {
+                                this.hover(move |style| style.bg(colors.raised))
                             })
                             .child(
                                 div()

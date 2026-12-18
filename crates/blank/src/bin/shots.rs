@@ -715,6 +715,12 @@ mod macos {
             .into()
     }
 
+    fn blank_window_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
     fn blank_window_name(window: &mut Window, cx: &mut App) -> AnyView {
         let mut items = sample_today();
         items[0].about = Some(SheetRef {
@@ -1636,6 +1642,18 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_list_keys,
                 keys: "down down down",
+            },
+            KeyScene {
+                name: "window-today-cursor",
+                size: (1440.0, 900.0),
+                build: blank_window_keys,
+                keys: "down down",
+            },
+            KeyScene {
+                name: "window-today-cursor-open",
+                size: (1440.0, 900.0),
+                build: blank_window_keys,
+                keys: "down enter",
             },
         ]
     }

@@ -389,6 +389,7 @@ impl BlankWindow {
             self.back(cx);
         } else {
             self.list.update(cx, |list, cx| list.clear_cursor(cx));
+            self.today.update(cx, |today, cx| today.clear_cursor(cx));
         }
     }
 
@@ -436,8 +437,9 @@ impl BlankWindow {
         if !self.sheets.is_empty() {
             return;
         }
-        if let Place::List(_) = self.current_place() {
-            self.list.update(cx, |list, cx| list.move_cursor(by, cx));
+        match self.current_place() {
+            Place::List(_) => self.list.update(cx, |list, cx| list.move_cursor(by, cx)),
+            Place::Today => self.today.update(cx, |today, cx| today.move_cursor(by, cx)),
         }
     }
 
@@ -445,8 +447,9 @@ impl BlankWindow {
         if !self.sheets.is_empty() {
             return;
         }
-        if let Place::List(_) = self.current_place() {
-            self.list.update(cx, |list, cx| list.open_cursor(cx));
+        match self.current_place() {
+            Place::List(_) => self.list.update(cx, |list, cx| list.open_cursor(cx)),
+            Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
     }
 }
