@@ -34,21 +34,14 @@ impl WindowCounter {
 
 /// Root view for each `blank` application window.
 pub struct BlankWindow {
-    _session: WorkspaceSession,
     workspace: Workspace,
     place: Place,
     focus_handle: FocusHandle,
 }
 
 impl BlankWindow {
-    pub fn new(
-        session: WorkspaceSession,
-        workspace: Workspace,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(workspace: Workspace, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            _session: session,
             workspace,
             place: Place::Today,
             focus_handle: cx.focus_handle(),
@@ -203,7 +196,7 @@ pub fn open_blank_window(cx: &mut App) {
     };
 
     cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| BlankWindow::new(session, Workspace::default(), window, cx));
+        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), window, cx));
         view.focus_handle(cx).focus(window, cx);
         view
     })

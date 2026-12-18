@@ -4,7 +4,7 @@ mod macos {
 
     use anyhow::Result;
     use blank::app::BlankWindow;
-    use blank_core::{ListSummary, Place, Workspace, WorkspaceSession};
+    use blank_core::{ListSummary, Place, Workspace};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
@@ -51,14 +51,12 @@ mod macos {
     }
 
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
-        let session = WorkspaceSession::new(1);
-        cx.new(|cx| BlankWindow::new(session, sample_workspace(), window, cx))
+        cx.new(|cx| BlankWindow::new(sample_workspace(), window, cx))
             .into()
     }
 
     fn blank_window_list(window: &mut Window, cx: &mut App) -> AnyView {
-        let session = WorkspaceSession::new(1);
-        let view = cx.new(|cx| BlankWindow::new(session, sample_workspace(), window, cx));
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), window, cx));
         view.update(cx, |view, cx| {
             view.go_to(Place::List("leads".to_string()), cx);
         });
@@ -66,8 +64,7 @@ mod macos {
     }
 
     fn blank_window_empty(window: &mut Window, cx: &mut App) -> AnyView {
-        let session = WorkspaceSession::new(1);
-        cx.new(|cx| BlankWindow::new(session, Workspace::default(), window, cx))
+        cx.new(|cx| BlankWindow::new(Workspace::default(), window, cx))
             .into()
     }
 
