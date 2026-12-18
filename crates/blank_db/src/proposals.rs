@@ -3,6 +3,7 @@ use crate::audit;
 use crate::dry_run;
 use crate::migrations::Outcome;
 use anyhow::Context;
+use blank_core::{ItemState, Moment, TodayItem};
 use sqlx::PgConnection;
 
 /// Where a proposal stands.
@@ -39,32 +40,6 @@ pub struct Proposal {
     pub error: Option<String>,
 }
 
-/// A moment, written the way a person reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct When {
-    /// The time of day, for example "9:12 am".
-    pub clock: String,
-    /// The day, for example "Dec 18".
-    pub day: String,
-    /// Whether it was today.
-    pub today: bool,
-    /// How many seconds ago it was.
-    pub seconds_ago: i64,
-}
-
-/// A proposal as Today shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TodayRow {
-    pub id: i64,
-    pub status: ProposalStatus,
-    /// What the row says, as JSON text (an object).
-    pub card: String,
-    /// When it was prepared.
-    pub prepared: When,
-    /// When it was approved or failed.
-    pub decided: Option<When>,
-}
-
 type TodayDbRow = (
     i64,
     String,
@@ -77,6 +52,7 @@ type TodayDbRow = (
     Option<String>,
     Option<bool>,
     Option<i64>,
+    Option<String>,
 );
 
 /// A proposal to store.
@@ -295,7 +271,7 @@ impl Database {
 
     /// What Today shows: every proposal that is still open, and those decided today.
     /// Open ones come first, newest first, then approved ones, most recently approved first.
-    pub fn today(&self) -> impl Future<Output = anyhow::Result<Vec<TodayRow>>> + Send + 'static {
+    pub fn today(&self) -> impl Future<Output = anyhow::Result<Vec<TodayItem>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             let rows: Vec<TodayDbRow> = sqlx::query_as(
@@ -303,7 +279,8 @@ impl Database {
                  to_char(created_at, 'FMHH12:MI am'), to_char(created_at, 'Mon FMDD'), \
                  created_at::date = current_date, floor(extract(epoch FROM now() - created_at))::bigint, \
                  to_char(decided_at, 'FMHH12:MI am'), to_char(decided_at, 'Mon FMDD'), \
-                 decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint \
+                 decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint, \
+                 error \
                  FROM blank_core.proposals \
                  WHERE status IN ('waiting', 'held') OR decided_at::date = current_date \
                  ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
@@ -325,6 +302,7 @@ impl Database {
                         decided_day,
                         decided_today,
                         decided_seconds_ago,
+                        error,
                     )| {
                         let decided = match (
                             decided_clock,
@@ -333,7 +311,7 @@ impl Database {
                             decided_seconds_ago,
                         ) {
                             (Some(clock), Some(day), Some(today), Some(seconds_ago)) => {
-                                Some(When {
+                                Some(Moment {
                                     clock,
                                     day,
                                     today,
@@ -342,18 +320,26 @@ impl Database {
                             }
                             _ => None,
                         };
-                        Ok(TodayRow {
+                        let prepared = Moment {
+                            clock: prepared_clock,
+                            day: prepared_day,
+                            today: prepared_today,
+                            seconds_ago: prepared_seconds_ago,
+                        };
+                        let state = match ProposalStatus::from_db(&status)? {
+                            ProposalStatus::Waiting => ItemState::Waiting,
+                            ProposalStatus::Held => ItemState::Held,
+                            ProposalStatus::Approved => ItemState::Approved,
+                            ProposalStatus::Failed => ItemState::Failed,
+                        };
+                        Ok(TodayItem::from_card(
                             id,
-                            status: ProposalStatus::from_db(&status)?,
-                            card,
-                            prepared: When {
-                                clock: prepared_clock,
-                                day: prepared_day,
-                                today: prepared_today,
-                                seconds_ago: prepared_seconds_ago,
-                            },
-                            decided,
-                        })
+                            state,
+                            &card,
+                            &prepared,
+                            decided.as_ref(),
+                            error.as_deref(),
+                        ))
                     },
                 )
                 .collect()

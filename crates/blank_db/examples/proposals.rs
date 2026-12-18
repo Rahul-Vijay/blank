@@ -1,3 +1,4 @@
+use blank_core::ItemState;
 use blank_db::{Database, DbConfig, NewProposal, Outcome, ProposalStatus};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -338,7 +339,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let mut seen_approved = false;
         let mut order_ok = true;
         for row in &today {
-            if row.status == ProposalStatus::Approved {
+            if row.state == ItemState::Approved {
                 seen_approved = true;
             } else if seen_approved {
                 order_ok = false;
@@ -346,21 +347,14 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }
         let first = today.iter().find(|row| row.id == first_id);
         let first_ok = first.is_some_and(|row| {
-            row.status == ProposalStatus::Approved
-                && row.decided.as_ref().is_some_and(|decided| {
-                    decided.today && (0..=600).contains(&decided.seconds_ago)
-                })
+            row.state == ItemState::Approved && row.approved.as_deref() == Some("just now")
         });
-        let prepared_ok = today.iter().all(|row| {
-            row.prepared.today
-                && (row.prepared.clock.ends_with("am") || row.prepared.clock.ends_with("pm"))
-        });
-        let held = today
+        let prepared_ok = today
             .iter()
-            .any(|row| row.status == ProposalStatus::Held && row.decided.is_none());
-        let waiting = today
-            .iter()
-            .any(|row| row.status == ProposalStatus::Waiting && row.decided.is_none());
+            .filter(|row| row.state == ItemState::Waiting)
+            .all(|row| row.meta.ends_with("am") || row.meta.ends_with("pm"));
+        let held = today.iter().any(|row| row.state == ItemState::Held);
+        let waiting = today.iter().any(|row| row.state == ItemState::Waiting);
         Ok::<_, anyhow::Error>(order_ok && first_ok && prepared_ok && held && waiting)
     });
     checks.result(
@@ -375,13 +369,11 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         .execute(db.core())
         .await?;
         let today = db.today().await?;
-        let no_decided = today.iter().all(|row| {
-            row.status != ProposalStatus::Approved && row.status != ProposalStatus::Failed
-        });
-        let waiting = today
+        let no_decided = today
             .iter()
-            .any(|row| row.status == ProposalStatus::Waiting);
-        let held = today.iter().any(|row| row.status == ProposalStatus::Held);
+            .all(|row| row.state != ItemState::Approved && row.state != ItemState::Failed);
+        let waiting = today.iter().any(|row| row.state == ItemState::Waiting);
+        let held = today.iter().any(|row| row.state == ItemState::Held);
         Ok::<_, anyhow::Error>(no_decided && waiting && held)
     });
     checks.result(
