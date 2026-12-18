@@ -381,6 +381,18 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         check_earlier,
     );
 
+    let check_day = db.block_on(async {
+        let day = db.day().await?;
+        // The same day, put together another way.
+        let (weekday, month, number): (String, String, i32) = sqlx::query_as(
+            "SELECT trim(to_char(current_date, 'Day')), trim(to_char(current_date, 'Month')), extract(day FROM current_date)::int",
+        )
+        .fetch_one(db.core())
+        .await?;
+        Ok::<_, anyhow::Error>(day == format!("{weekday}, {month} {number}"))
+    });
+    checks.result("the day reads like Friday, December 18", check_day);
+
     let before_restart = db.block_on(async {
         let list = db.proposals().await?;
         Ok::<_, anyhow::Error>(

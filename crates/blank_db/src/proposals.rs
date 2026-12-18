@@ -464,6 +464,18 @@ impl Database {
         })
     }
 
+    /// The day as Today's title says it: `Friday, December 18`. It is the database's own
+    /// day, the one that decides what `today` counts as today.
+    pub fn day(&self) -> impl Future<Output = anyhow::Result<String>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query_scalar::<_, String>("SELECT to_char(current_date, 'FMDay, FMMonth FMDD')")
+                .fetch_one(db.core())
+                .await
+                .context("read the day")
+        })
+    }
+
     /// Applies a waiting proposal's row changes and marks it approved, in one transaction.
     pub fn approve_proposal(
         &self,
