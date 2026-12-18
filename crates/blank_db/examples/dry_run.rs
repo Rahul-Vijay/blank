@@ -188,6 +188,48 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         kinds_ok,
     );
 
+    let rights = db.block_on(db.dry_run(
+        "GRANT SELECT ON org.customers TO blank_core; \
+         ALTER TABLE org.customers ENABLE ROW LEVEL SECURITY; \
+         ALTER ROLE org SET statement_timeout = '5s';",
+        "ALTER ROLE org RESET statement_timeout; \
+         ALTER TABLE org.customers DISABLE ROW LEVEL SECURITY;",
+    ));
+    let rights_ok = match &rights {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && has_change(&dry_run.changes, ChangeKind::Added, "rights", "customers")
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "row security",
+                    "customers",
+                )
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "role settings",
+                    "org everywhere",
+                )
+                && dry_run.left_after_undo.len() == 1
+                && has_change(
+                    &dry_run.left_after_undo,
+                    ChangeKind::Added,
+                    "rights",
+                    "customers",
+                )
+                && !dry_run.undo_restores()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &rights {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a right that is given and not taken back is reported",
+        rights_ok,
+    );
+
     let schema_kept = db.block_on(db.org_schema());
     checks.result(
         "the org schema is the same after the dry run",
