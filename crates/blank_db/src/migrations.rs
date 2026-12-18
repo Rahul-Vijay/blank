@@ -137,6 +137,18 @@ pub(crate) async fn record_apply_failure(
     Ok(())
 }
 
+/// True when a proposal on Today points at this migration.
+async fn decided_on_today(db: &Database, id: i64) -> anyhow::Result<bool> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blank_core.proposals WHERE migration_id = $1)",
+    )
+    .bind(id)
+    .fetch_one(db.core())
+    .await
+    .context("check whether the migration has a row on Today")?;
+    Ok(exists)
+}
+
 type MigrationRow = (
     i64,
     String,
@@ -211,6 +223,9 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
+            if decided_on_today(&db, id).await? {
+                anyhow::bail!("migration {id} is decided on Today");
+            }
             let key: Option<(String, String, String)> = sqlx::query_as(
                 "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'proposed' RETURNING token::text, up_sql, down_sql",
             )
@@ -268,6 +283,9 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
+            if decided_on_today(&db, id).await? {
+                anyhow::bail!("migration {id} is decided on Today");
+            }
             let key: Option<(String, String, String)> = sqlx::query_as(
                 "UPDATE blank_core.migrations m SET token = gen_random_uuid(), token_actor = $2 WHERE m.id = $1 AND m.status = 'applied' AND m.apply_order = (SELECT max(apply_order) FROM blank_core.migrations WHERE status = 'applied') RETURNING token::text, up_sql, down_sql",
             )
@@ -382,6 +400,9 @@ impl Database {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
+            if decided_on_today(&db, id).await? {
+                anyhow::bail!("migration {id} is decided on Today");
+            }
             let mut tx = db
                 .core()
                 .begin()
