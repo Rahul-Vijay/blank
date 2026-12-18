@@ -2,9 +2,11 @@ use blank_core::{ItemState, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, EventEmitter, HighlightStyle, IntoElement, Render, ScrollHandle, StyledText,
-    UnderlineStyle, Window, div, prelude::*, px, relative, transparent_black,
+    Context, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px,
+    relative, transparent_black,
 };
+
+use crate::quote::quoted;
 
 /// The rows of Today.
 pub struct Today {
@@ -170,27 +172,6 @@ impl Render for Today {
                 let is_open = self.open == Some(id) && item.proof.is_some();
                 let drawer = if is_open {
                     item.proof.as_ref().map(|proof| {
-                        let mut quote_text = String::new();
-                        let mut highlights = Vec::new();
-                        for piece in &proof.quote {
-                            let start = quote_text.len();
-                            quote_text.push_str(&piece.text);
-                            if piece.marked {
-                                highlights.push((
-                                    start..quote_text.len(),
-                                    HighlightStyle {
-                                        color: Some(colors.ink),
-                                        underline: Some(UnderlineStyle {
-                                            thickness: px(1.0),
-                                            color: Some(colors.pencil),
-                                            wavy: false,
-                                        }),
-                                        ..Default::default()
-                                    },
-                                ));
-                            }
-                        }
-
                         div()
                             .pt(px(2.0))
                             .pr(px(140.0))
@@ -206,18 +187,7 @@ impl Render for Today {
                                 )
                             })
                             .when(!proof.quote.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .max_w(px(480.0))
-                                        .pl(px(12.0))
-                                        .border_l_2()
-                                        .border_color(colors.hairline_strong)
-                                        .text_body()
-                                        .text_color(colors.ink_2)
-                                        .child(
-                                            StyledText::new(quote_text).with_highlights(highlights),
-                                        ),
-                                )
+                                this.child(quoted(&proof.quote, cx))
                             })
                             .when(!proof.facts.is_empty(), |this| {
                                 this.child(
