@@ -9,40 +9,6 @@ pub enum ThemeMode {
     Dark,
 }
 
-impl ThemeMode {
-    /// Derives a theme mode from the OS window appearance.
-    pub fn from_appearance(appearance: WindowAppearance) -> Self {
-        match appearance {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::Dark,
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Self::Light,
-        }
-    }
-
-    /// Maps this theme mode to the corresponding GPUI window appearance.
-    pub fn to_appearance(self) -> WindowAppearance {
-        match self {
-            Self::Light => WindowAppearance::Light,
-            Self::Dark => WindowAppearance::Dark,
-        }
-    }
-
-    /// Returns the opposite theme mode.
-    pub fn toggled(self) -> Self {
-        match self {
-            Self::Light => Self::Dark,
-            Self::Dark => Self::Light,
-        }
-    }
-
-    /// Human-readable display label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-        }
-    }
-}
-
 /// Semantic color tokens used across all `blank` UI surfaces and components.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeColors {
@@ -114,7 +80,6 @@ impl ThemeColors {
 pub struct Theme {
     pub mode: ThemeMode,
     pub colors: ThemeColors,
-    follow_system: bool,
 }
 
 impl Global for Theme {}
@@ -125,7 +90,6 @@ impl Theme {
         Self {
             mode,
             colors: ThemeColors::for_mode(mode),
-            follow_system: true,
         }
     }
 
@@ -139,43 +103,10 @@ impl Theme {
         Self::for_mode(ThemeMode::Light)
     }
 
-    /// Initializes the global theme from the current platform appearance.
+    /// Initializes the global light theme and native window chrome.
     pub fn init(cx: &mut App) {
-        let mode = ThemeMode::from_appearance(cx.window_appearance());
-        cx.set_global(Self::for_mode(mode));
-    }
-
-    /// Explicitly overrides the active theme mode and updates native window chrome.
-    pub fn set_mode(mode: ThemeMode, cx: &mut App) {
-        cx.set_global(Self {
-            mode,
-            colors: ThemeColors::for_mode(mode),
-            follow_system: false,
-        });
-        cx.set_window_appearance(Some(mode.to_appearance()));
-        cx.refresh_windows();
-    }
-
-    /// Toggles between Light and Dark mode.
-    pub fn toggle(cx: &mut App) {
-        let next = cx.theme().mode.toggled();
-        Self::set_mode(next, cx);
-    }
-
-    /// Syncs the global theme with a system appearance change unless manually overridden.
-    pub fn sync_system_appearance(appearance: WindowAppearance, cx: &mut App) {
-        let should_sync = cx.try_global::<Self>().is_none_or(|t| t.follow_system);
-        if !should_sync {
-            return;
-        }
-        let mode = ThemeMode::from_appearance(appearance);
-        cx.set_global(Self::for_mode(mode));
-        cx.refresh_windows();
-    }
-
-    /// Returns `true` if the theme is currently following the OS appearance.
-    pub fn follows_system(&self) -> bool {
-        self.follow_system
+        cx.set_global(Self::light());
+        cx.set_window_appearance(Some(WindowAppearance::Light));
     }
 }
 
@@ -187,28 +118,5 @@ pub trait ActiveTheme {
 impl ActiveTheme for App {
     fn theme(&self) -> &Theme {
         self.global::<Theme>()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::TestAppContext;
-
-    #[gpui::test]
-    fn initializes_and_toggles_theme(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Theme::init(cx);
-            let initial = cx.theme().mode;
-            assert!(cx.theme().follows_system());
-
-            Theme::toggle(cx);
-            assert_eq!(cx.theme().mode, initial.toggled());
-            assert!(!cx.theme().follows_system());
-
-            // Manual override should ignore subsequent system appearance syncs.
-            Theme::sync_system_appearance(initial.to_appearance(), cx);
-            assert_eq!(cx.theme().mode, initial.toggled());
-        });
     }
 }

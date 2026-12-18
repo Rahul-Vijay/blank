@@ -1,13 +1,13 @@
 use blank_core::{APP_ID, APP_NAME, APP_VERSION, WorkspaceSession};
-use blank_theme::{ActiveTheme, Theme};
+use blank_theme::ActiveTheme;
 use blank_ui::{Button, TitleBar};
 use gpui::{
-    App, Bounds, Context, FocusHandle, Focusable, FontWeight, Global, Menu, MenuItem, Subscription,
+    App, Bounds, Context, FocusHandle, Focusable, FontWeight, Global, Menu, MenuItem,
     SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*,
     px, size,
 };
 
-use crate::actions::{CloseWindow, NewWindow, Quit, ToggleTheme};
+use crate::actions::{CloseWindow, NewWindow, Quit};
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
 const DEFAULT_WINDOW_HEIGHT: f32 = 900.0;
@@ -37,19 +37,13 @@ impl WindowCounter {
 pub struct BlankWindow {
     session: WorkspaceSession,
     focus_handle: FocusHandle,
-    _subscriptions: Vec<Subscription>,
 }
 
 impl BlankWindow {
-    pub fn new(session: WorkspaceSession, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let appearance_subscription = cx.observe_window_appearance(window, |_this, window, cx| {
-            Theme::sync_system_appearance(window.appearance(), cx);
-        });
-
+    pub fn new(session: WorkspaceSession, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             session,
             focus_handle: cx.focus_handle(),
-            _subscriptions: vec![appearance_subscription],
         }
     }
 
@@ -66,9 +60,7 @@ impl Focusable for BlankWindow {
 
 impl Render for BlankWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let colors = theme.colors;
-        let next_mode_label = format!("{} mode", theme.mode.toggled().label());
+        let colors = cx.theme().colors;
 
         div()
             .id("blank-window")
@@ -80,13 +72,7 @@ impl Render for BlankWindow {
             .size_full()
             .bg(colors.background)
             .text_color(colors.text)
-            .child(
-                TitleBar::new(self.session.window_title()).trailing(
-                    Button::new("titlebar-toggle-theme", next_mode_label.clone())
-                        .ghost()
-                        .on_click(|_, _, cx| Theme::toggle(cx)),
-                ),
-            )
+            .child(TitleBar::new(self.session.window_title()))
             .child(
                 div()
                     .flex()
@@ -142,20 +128,11 @@ impl Render for BlankWindow {
                                     ),
                             )
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .pt_2()
-                                    .child(
-                                        Button::new("new-window-btn", "New Window")
-                                            .primary()
-                                            .on_click(|_, _, cx| open_blank_window(cx)),
-                                    )
-                                    .child(
-                                        Button::new("toggle-theme-btn", next_mode_label)
-                                            .on_click(|_, _, cx| Theme::toggle(cx)),
-                                    ),
+                                div().flex().items_center().gap_2().pt_2().child(
+                                    Button::new("new-window-btn", "New Window")
+                                        .primary()
+                                        .on_click(|_, _, cx| open_blank_window(cx)),
+                                ),
                             ),
                     ),
             )
@@ -167,8 +144,6 @@ pub fn install_menus(cx: &mut App) {
     cx.set_menus([
         Menu::new(APP_NAME).items([
             MenuItem::os_submenu("Services", SystemMenuType::Services),
-            MenuItem::separator(),
-            MenuItem::action("Toggle Theme", ToggleTheme),
             MenuItem::separator(),
             MenuItem::action(format!("Quit {APP_NAME}"), Quit),
         ]),
@@ -212,40 +187,4 @@ pub fn open_blank_window(cx: &mut App) {
         view
     })
     .detach_and_log_err(cx);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{TestAppContext, VisualTestContext};
-
-    #[gpui::test]
-    async fn opens_and_toggles_theme_via_action(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Theme::init(cx);
-            cx.on_action(|_: &ToggleTheme, cx| Theme::toggle(cx));
-        });
-
-        let initial_mode = cx.update(|cx| cx.theme().mode);
-
-        let window = cx
-            .update(|cx| {
-                cx.open_window(Default::default(), |window, cx| {
-                    cx.new(|cx| BlankWindow::new(WorkspaceSession::new(1), window, cx))
-                })
-            })
-            .await
-            .unwrap();
-
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        let root = window.root(&mut cx).unwrap();
-        let focus_handle = root.read_with(&cx, |view, _| view.focus_handle.clone());
-
-        cx.update(|window, cx| {
-            focus_handle.dispatch_action(&ToggleTheme, window, cx);
-        });
-
-        let toggled_mode = cx.update(|_, cx| cx.theme().mode);
-        assert_eq!(toggled_mode, initial_mode.toggled());
-    }
 }

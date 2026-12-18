@@ -7,7 +7,7 @@ use blank_theme::Theme;
 use gpui::App;
 
 use crate::{
-    actions::{NewWindow, Quit, ToggleTheme, bind_default_keys},
+    actions::{NewWindow, Quit, bind_default_keys},
     app::{install_menus, open_blank_window},
 };
 
@@ -19,7 +19,6 @@ pub fn run() {
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &NewWindow, cx| open_blank_window(cx));
-        cx.on_action(|_: &ToggleTheme, cx| Theme::toggle(cx));
 
         cx.on_window_closed(|cx, _window_id| {
             if cx.windows().is_empty() {

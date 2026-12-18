@@ -46,7 +46,6 @@ cargo fmt --all --check
 ## Keyboard Shortcuts
 
 - `Cmd+N` — Open a new window
-- `Cmd+Shift+T` — Toggle Light / Dark theme
 - `Cmd+W` — Close active window
 - `Cmd+Q` — Quit application
 
