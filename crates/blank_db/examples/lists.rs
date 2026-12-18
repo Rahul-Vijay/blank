@@ -109,18 +109,21 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 id: "customers".to_string(),
                 name: "customers".to_string(),
                 count: Some(3),
+                aside: None,
                 scopes: Vec::new(),
             },
             ListSummary {
                 id: "open_leads".to_string(),
                 name: "Leads".to_string(),
                 count: Some(3),
+                aside: None,
                 scopes: Vec::new(),
             },
             ListSummary {
                 id: "zz_last".to_string(),
                 name: "zz_last".to_string(),
                 count: Some(1),
+                aside: None,
                 scopes: Vec::new(),
             },
         ];
@@ -335,10 +338,12 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
             ListScope {
                 name: "Repairs".to_string(),
                 count: 2,
+                aside: None,
             },
             ListScope {
                 name: "Commercial".to_string(),
                 count: 1,
+                aside: None,
             },
         ];
         let expected_columns = vec![
@@ -390,6 +395,59 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
         )
     });
     checks.result("choosing a process gives only its rows", check12);
+
+    let check13 = db.block_on(async {
+        sqlx::raw_sql(include_str!("lists/asides.sql"))
+            .execute(db.org())
+            .await?;
+        let lists = db.lists().await?;
+        let split = lists.iter().find(|list| list.id == "split_leads");
+        let said = split.map(|list| {
+            (
+                list.aside.clone(),
+                list.scopes
+                    .iter()
+                    .map(|scope| (scope.name.clone(), scope.aside.clone()))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let expected = (
+            Some("$7,951 quoted".to_string()),
+            vec![
+                ("Repairs".to_string(), Some("$6,500 quoted".to_string())),
+                ("Commercial".to_string(), Some("$1,451 quoted".to_string())),
+            ],
+        );
+        let wordy = lists.iter().find(|list| list.id == "wordy");
+        let plain = lists.iter().find(|list| list.id == "open_leads");
+        Ok::<_, anyhow::Error>(
+            said == Some(expected)
+                && wordy.is_some_and(|list| list.aside == Some(["word"; 16].join(" ")))
+                && plain.is_some_and(|list| list.aside.is_none()),
+        )
+    });
+    checks.result(
+        "a list says one line beside its title, about all of it and about each process",
+        check13,
+    );
+
+    let check14 = db.block_on(async {
+        let lists = db.lists().await?;
+        let silent = ["no_aside", "failing_aside", "greedy"].iter().all(|id| {
+            lists
+                .iter()
+                .any(|list| list.id == *id && list.aside.is_none() && list.count == Some(1))
+        });
+        let changed: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM org.leads WHERE note = 'changed by an aside'")
+                .fetch_one(db.org())
+                .await?;
+        Ok::<_, anyhow::Error>(silent && changed == 0)
+    });
+    checks.result(
+        "a list whose line cannot be worked out says nothing, and nothing is changed",
+        check14,
+    );
 
     match db.stop() {
         Ok(()) => checks.record("database stops", true),

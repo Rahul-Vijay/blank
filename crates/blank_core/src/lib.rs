@@ -65,6 +65,9 @@ pub struct ListScope {
     pub name: String,
     /// How many of the list's rows belong to it.
     pub count: u64,
+    /// The one line the list says beside its title while this process is shown. `None`
+    /// when it says nothing.
+    pub aside: Option<String>,
 }
 
 /// One list as the top bar shows it.
@@ -76,6 +79,9 @@ pub struct ListSummary {
     pub name: String,
     /// How many rows the list holds. `None` when it could not be counted.
     pub count: Option<u64>,
+    /// The one line the list says beside its title: `$312,400 open`. `None` when it says
+    /// nothing.
+    pub aside: Option<String>,
     /// The processes the list is split into, in order. Empty when it is not split.
     pub scopes: Vec<ListScope>,
 }

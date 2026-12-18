@@ -5,7 +5,15 @@ use blank_core::{ColumnKind, ListColumn, ListPage, ListScope, ListSummary};
 use sqlx::PgConnection;
 
 type PageRow = (Vec<Option<String>>, Vec<Option<String>>);
-type ListRow = (String, String, Option<i64>, Option<String>, Option<i64>);
+type ListRow = (
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+);
 
 fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
     match text {
@@ -54,9 +62,15 @@ impl Database {
         self.run(async move {
             read_only(&db, async |conn| {
                 // One row for each list and process. A list that is not split has one row.
+                // What a list says about all of it is worked out once, not once for each
+                // of its processes.
                 let rows: Vec<ListRow> = sqlx::query_as(
-                    "SELECT l.id, l.name, l.row_count, s.name, s.row_count \
-                       FROM blank.lists() WITH ORDINALITY AS l(id, name, row_count, place) \
+                    "WITH l AS MATERIALIZED ( \
+                         SELECT f.id, f.name, f.row_count, f.place, blank.list_aside(f.id) AS aside \
+                           FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)) \
+                     SELECT l.id, l.name, l.row_count, l.aside, s.name, s.row_count, \
+                            CASE WHEN s.name IS NOT NULL THEN blank.list_aside(l.id, s.name) END \
+                       FROM l \
                        LEFT JOIN LATERAL blank.list_scopes(l.id) WITH ORDINALITY \
                             AS s(name, row_count, place) ON true \
                       ORDER BY l.place, s.place",
@@ -64,12 +78,13 @@ impl Database {
                 .fetch_all(&mut *conn)
                 .await?;
                 let mut lists: Vec<ListSummary> = Vec::new();
-                for (id, name, count, scope, scope_count) in rows {
+                for (id, name, count, aside, scope, scope_count, scope_aside) in rows {
                     if lists.last().is_none_or(|list| list.id != id) {
                         lists.push(ListSummary {
                             id,
                             name,
                             count: count.and_then(|count| u64::try_from(count).ok()),
+                            aside,
                             scopes: Vec::new(),
                         });
                     }
@@ -79,6 +94,7 @@ impl Database {
                             count: scope_count
                                 .and_then(|count| u64::try_from(count).ok())
                                 .unwrap_or(0),
+                            aside: scope_aside,
                         });
                     }
                 }

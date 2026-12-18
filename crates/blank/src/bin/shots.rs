@@ -56,18 +56,21 @@ mod macos {
                     id: "leads".to_string(),
                     name: "Leads".to_string(),
                     count: Some(84),
+                    aside: None,
                     scopes: Vec::new(),
                 },
                 ListSummary {
                     id: "jobs".to_string(),
                     name: "Jobs".to_string(),
                     count: Some(41),
+                    aside: None,
                     scopes: Vec::new(),
                 },
                 ListSummary {
                     id: "invoices".to_string(),
                     name: "Invoices".to_string(),
                     count: Some(63),
+                    aside: None,
                     scopes: Vec::new(),
                 },
             ],
@@ -780,14 +783,17 @@ mod macos {
             ListScope {
                 name: "Commercial".to_string(),
                 count: 31,
+                aside: None,
             },
             ListScope {
                 name: "Repairs".to_string(),
                 count: 29,
+                aside: None,
             },
             ListScope {
                 name: "Renewals".to_string(),
                 count: 24,
+                aside: None,
             },
         ];
         workspace
