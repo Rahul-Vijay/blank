@@ -1,4 +1,4 @@
-use blank_core::{ItemState, TodayItem};
+use blank_core::{ItemState, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
@@ -15,6 +15,20 @@ pub struct Today {
 impl Today {
     pub fn new(items: Vec<TodayItem>) -> Self {
         Self { items, open: None }
+    }
+
+    /// Shows freshly read rows. A row already on screen keeps its place.
+    pub fn set_items(&mut self, fresh: Vec<TodayItem>, cx: &mut Context<Self>) {
+        self.items = keep_places(&self.items, fresh);
+        if let Some(open) = self.open
+            && !self
+                .items
+                .iter()
+                .any(|item| item.id == open && item.proof.is_some())
+        {
+            self.open = None;
+        }
+        cx.notify();
     }
 
     /// Whether there is no row at all.

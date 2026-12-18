@@ -1,6 +1,6 @@
 //! The workspace as the windows see it.
 
-use blank_core::{APP_ID, ListSummary};
+use blank_core::{APP_ID, ListSummary, TodayItem};
 use blank_db::{Database, DbConfig};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
 
@@ -18,6 +18,7 @@ pub struct Store {
     db: Option<Database>,
     phase: Phase,
     lists: Vec<ListSummary>,
+    today: Vec<TodayItem>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
 }
@@ -42,6 +43,7 @@ impl Store {
                 db: None,
                 phase: Phase::Opening,
                 lists: Vec::new(),
+                today: Vec::new(),
                 reading: None,
             }
         })
@@ -53,6 +55,7 @@ impl Store {
             db: None,
             phase: Phase::Failed(reason.into()),
             lists: Vec::new(),
+            today: Vec::new(),
             reading: None,
         }
     }
@@ -80,19 +83,28 @@ impl Store {
         };
         self.reading = Some(cx.spawn(async move |this, cx| {
             let lists = db.lists().await;
-            this.update(cx, |store: &mut Store, cx| store.read_done(lists, cx))
-                .ok();
+            let today = db.today().await;
+            this.update(cx, |store: &mut Store, cx| {
+                store.read_done(lists, today, cx)
+            })
+            .ok();
         }));
     }
 
-    fn read_done(&mut self, lists: anyhow::Result<Vec<ListSummary>>, cx: &mut Context<Self>) {
+    fn read_done(
+        &mut self,
+        lists: anyhow::Result<Vec<ListSummary>>,
+        today: anyhow::Result<Vec<TodayItem>>,
+        cx: &mut Context<Self>,
+    ) {
         self.reading = None;
-        match lists {
-            Ok(lists) => {
+        match (lists, today) {
+            (Ok(lists), Ok(today)) => {
                 self.lists = lists;
+                self.today = today;
                 self.phase = Phase::Open;
             }
-            Err(error) => {
+            (Err(error), _) | (_, Err(error)) => {
                 let reason = format!("{error:#}");
                 tracing::error!(%reason, "the workspace could not be read");
                 self.phase = Phase::Failed(reason);
@@ -104,6 +116,11 @@ impl Store {
     /// The workspace's lists, in the order the top bar shows them.
     pub fn lists(&self) -> &[ListSummary] {
         &self.lists
+    }
+
+    /// Today's rows, as last read.
+    pub fn today(&self) -> &[TodayItem] {
+        &self.today
     }
 
     pub fn phase(&self) -> &Phase {

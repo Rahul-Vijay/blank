@@ -87,7 +87,13 @@ impl BlankWindow {
 
     /// Takes what the store last read.
     fn copy_from(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
-        self.workspace.lists = store.read(cx).lists().to_vec();
+        let (lists, items) = {
+            let store = store.read(cx);
+            (store.lists().to_vec(), store.today().to_vec())
+        };
+        self.workspace.lists = lists;
+        self.today
+            .update(cx, |today, cx| today.set_items(items, cx));
     }
 
     /// A window on the app's workspace.

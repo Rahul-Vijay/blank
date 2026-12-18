@@ -1036,7 +1036,7 @@ mod macos {
             blank_window = Some(view.clone());
             cx.new(|_| SceneView(view.into()))
         })?;
-        let _view: Entity<BlankWindow> = blank_window.expect("the window view is built");
+        let view: Entity<BlankWindow> = blank_window.expect("the window view is built");
 
         let mut saved = Vec::new();
 
@@ -1059,6 +1059,31 @@ mod macos {
         let path = output_dir.join("live-today-light.png");
         image.save(&path)?;
         saved.push((path, image.width(), image.height()));
+
+        let first_with_proof = cx.read(|cx| {
+            store
+                .read(cx)
+                .today()
+                .iter()
+                .find(|item| item.proof.is_some())
+                .map(|item| item.id)
+        });
+        if let Some(id) = first_with_proof {
+            let today = cx.read(|cx| view.read(cx).today().clone());
+            cx.update(|cx| {
+                today.update(cx, |today, cx| today.toggle(id, cx));
+            });
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join("live-today-open-light.png");
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+
+            cx.update(|cx| {
+                today.update(cx, |today, cx| today.toggle(id, cx));
+            });
+            settle(cx);
+        }
 
         Ok(saved)
     }
