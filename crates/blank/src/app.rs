@@ -12,7 +12,7 @@ use gpui::{
 use crate::{
     actions::{CloseWindow, Dismiss, NewWindow, Quit},
     bar::{Bar, BarEvent},
-    list::ListView,
+    list::{ListEvent, ListView},
     sheet::{SheetEvent, SheetView},
     store::{Phase, Store},
     today::{Today, TodayEvent},
@@ -63,6 +63,7 @@ pub struct BlankWindow {
     _today_decisions: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
+    _list_events: Subscription,
     /// The open sheets. The last one is on top.
     sheets: Vec<OpenSheet>,
     store: Option<Entity<Store>>,
@@ -89,6 +90,9 @@ impl BlankWindow {
             this.today_event(event, cx);
         });
         let list = cx.new(|_| ListView::new());
+        let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
+            ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
+        });
         Self {
             workspace,
             place: Place::Today,
@@ -100,6 +104,7 @@ impl BlankWindow {
             _today_decisions: today_decisions,
             list,
             list_load: None,
+            _list_events: list_events,
             sheets: Vec::new(),
             store: None,
             _store_subscription: None,

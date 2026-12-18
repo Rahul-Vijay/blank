@@ -1,10 +1,19 @@
-use blank_core::{ColumnKind, ColumnRoom, ListPage};
+use blank_core::{ColumnKind, ColumnRoom, ListPage, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, Div, IntoElement, Render, UniformListScrollHandle, Window, div, prelude::*, px,
-    relative, uniform_list,
+    Context, Div, EventEmitter, IntoElement, Render, UniformListScrollHandle, Window, div,
+    prelude::*, px, relative, uniform_list,
 };
+
+/// What a person did in a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListEvent {
+    /// Something that opens a sheet was clicked.
+    Opened(SheetRef),
+}
+
+impl EventEmitter<ListEvent> for ListView {}
 
 /// One list's rows under its column names.
 #[derive(Default)]
@@ -62,6 +71,18 @@ impl ListView {
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         cx.notify();
+    }
+
+    /// Asks for the sheet of the thing a row is about: what the cell that names the row
+    /// opens. Does nothing when that cell opens nothing.
+    pub fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let opens = self
+            .page
+            .as_ref()
+            .and_then(|page| self.name_column.and_then(|column| page.opens(row, column)));
+        if let Some(at) = opens {
+            cx.emit(ListEvent::Opened(at));
+        }
     }
 }
 
@@ -196,6 +217,15 @@ impl Render for ListView {
                             .text_body()
                             .text_color(colors.ink_2)
                             .hover(move |style| style.bg(colors.raised));
+                        if this
+                            .name_column
+                            .and_then(|column| page.opens(row_index, column))
+                            .is_some()
+                        {
+                            element = element.cursor_pointer().on_click(
+                                cx.listener(move |this, _, _, cx| this.open_row(row_index, cx)),
+                            );
+                        }
                         for (index, column) in page.columns.iter().enumerate() {
                             let room = this.rooms[index];
                             let is_name = this.name_column == Some(index);
@@ -216,7 +246,29 @@ impl Render for ListView {
                             if is_name {
                                 row_cell = row_cell.text_strong().text_color(colors.ink);
                             }
-                            element = element.child(row_cell.child(text));
+                            if !is_name && let Some(at) = page.opens(row_index, index) {
+                                row_cell = row_cell.flex();
+                                if column.kind == ColumnKind::Number {
+                                    row_cell = row_cell.justify_end();
+                                }
+                                element = element.child(
+                                    row_cell.child(
+                                        div()
+                                            .id(("list-cell", index))
+                                            .min_w_0()
+                                            .truncate()
+                                            .cursor_pointer()
+                                            .hover(|style| style.underline())
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.stop_propagation();
+                                                cx.emit(ListEvent::Opened(at.clone()));
+                                            }))
+                                            .child(text),
+                                    ),
+                                );
+                            } else {
+                                element = element.child(row_cell.child(text));
+                            }
                         }
                         element
                     })

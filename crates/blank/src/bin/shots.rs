@@ -601,6 +601,100 @@ mod macos {
         }
     }
 
+    fn sample_jobs() -> ListPage {
+        let cell = |value: &str| Some(value.to_string());
+        let key = |job: &str, customer: &str| {
+            vec![
+                Some(job.to_string()),
+                Some(customer.to_string()),
+                None,
+                None,
+                None,
+            ]
+        };
+        ListPage {
+            columns: vec![
+                ListColumn {
+                    name: "Job".to_string(),
+                    kind: ColumnKind::Text,
+                    sheet: Some("job".to_string()),
+                },
+                ListColumn {
+                    name: "Customer".to_string(),
+                    kind: ColumnKind::Text,
+                    sheet: Some("customer".to_string()),
+                },
+                ListColumn {
+                    name: "Owner".to_string(),
+                    kind: ColumnKind::Text,
+                    sheet: None,
+                },
+                ListColumn {
+                    name: "Starts".to_string(),
+                    kind: ColumnKind::Date,
+                    sheet: None,
+                },
+                ListColumn {
+                    name: "Price".to_string(),
+                    kind: ColumnKind::Number,
+                    sheet: None,
+                },
+            ],
+            keys: vec![
+                key("1", "1"),
+                key("2", "2"),
+                key("3", "3"),
+                key("4", "4"),
+                key("5", "5"),
+                key("6", "6"),
+            ],
+            rows: vec![
+                vec![
+                    cell("Roof inspection"),
+                    cell("Marlow Bakery"),
+                    cell("Sarah"),
+                    cell("Dec 14"),
+                    cell("$380"),
+                ],
+                vec![
+                    cell("Gutter repair"),
+                    cell("Alder & Finch Dental"),
+                    cell("Dev"),
+                    cell("Dec 14"),
+                    cell("$1,450"),
+                ],
+                vec![
+                    cell("Leak repair"),
+                    cell("Kestrel Foods"),
+                    cell("Sarah"),
+                    cell("Dec 13"),
+                    cell("$1,120"),
+                ],
+                vec![
+                    cell("Flashing replacement"),
+                    cell("Ironwood Storage"),
+                    cell("Dev"),
+                    cell("Dec 13"),
+                    cell("$3,900"),
+                ],
+                vec![
+                    cell("Curb flashing"),
+                    cell("Summit HVAC"),
+                    cell("Sarah"),
+                    cell("Dec 10"),
+                    cell("$2,250"),
+                ],
+                vec![
+                    cell("December retainer"),
+                    cell("Northstar Co."),
+                    cell("Sarah"),
+                    cell("Nov 19"),
+                    cell("$8,400"),
+                ],
+            ],
+        }
+    }
+
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
@@ -724,6 +818,17 @@ mod macos {
                     cx,
                 )
             });
+        });
+        view.into()
+    }
+
+    fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("jobs".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_jobs(), cx));
         });
         view.into()
     }
@@ -1253,6 +1358,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_list_first_rows,
                 hover: None,
+            },
+            Scene {
+                name: "window-list-links",
+                size: (1440.0, 900.0),
+                build: blank_window_list_links,
+                hover: Some((600.0, 156.0)),
             },
             Scene {
                 name: "window-sheet",
