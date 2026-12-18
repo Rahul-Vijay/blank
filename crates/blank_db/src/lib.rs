@@ -42,7 +42,7 @@ pub struct Database {
 }
 
 struct Inner {
-    runtime: Runtime,
+    runtime: Option<Runtime>,
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
     org: PgPool,
@@ -126,7 +126,7 @@ impl Database {
 
         Ok(Database {
             inner: Arc::new(Inner {
-                runtime,
+                runtime: Some(runtime),
                 postgresql: Mutex::new(Some(postgresql)),
                 core,
                 org,
@@ -151,13 +151,13 @@ impl Database {
         F: Future<Output = T> + Send + 'static,
         T: Send + 'static,
     {
-        let handle = self.inner.runtime.handle().clone();
+        let handle = self.inner.runtime().handle().clone();
         async move { Ok(handle.spawn(future).await?) }
     }
 
     /// Runs a future on the database's runtime and waits for it. Not for the UI thread.
     pub fn block_on<F: Future>(&self, future: F) -> F::Output {
-        self.inner.runtime.block_on(future)
+        self.inner.runtime().block_on(future)
     }
 
     /// Closes the pools and stops the server. Also attempted when the last clone is dropped.
@@ -167,6 +167,12 @@ impl Database {
 }
 
 impl Inner {
+    fn runtime(&self) -> &Runtime {
+        self.runtime
+            .as_ref()
+            .expect("the database runtime is available until the database is dropped")
+    }
+
     fn stop(&self) -> anyhow::Result<()> {
         let postgresql = self.postgresql.lock().unwrap().take();
         let Some(postgresql) = postgresql else {
@@ -176,7 +182,7 @@ impl Inner {
             drop(postgresql);
             return Ok(());
         }
-        self.runtime.block_on(async move {
+        self.runtime().block_on(async move {
             self.core.close().await;
             self.org.close().await;
             if postgresql.status() == Status::Started {
@@ -195,6 +201,9 @@ impl Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         let _ = self.stop();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
     }
 }
 
