@@ -295,12 +295,8 @@ pub(crate) async fn check(db: &Database, up: &str, down: &str) -> anyhow::Result
         }
     }
     .await;
-    let close_result = conn.close().await.context("close the dry run connection");
-    match (result, close_result) {
-        (Ok(dry_run), Ok(())) => Ok(dry_run),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
-    }
+    crate::close_quietly(conn).await;
+    result
 }
 
 impl Database {

@@ -195,6 +195,14 @@ impl Database {
     }
 }
 
+/// Closes a connection that ran AI-written SQL instead of returning it to the pool. The work
+/// on it is already committed or rolled back, so a failure here is only logged.
+pub(crate) async fn close_quietly(conn: sqlx::pool::PoolConnection<sqlx::Postgres>) {
+    if let Err(error) = conn.close().await {
+        tracing::warn!(%error, "could not close an org connection");
+    }
+}
+
 impl Inner {
     fn runtime(&self) -> &Runtime {
         self.runtime

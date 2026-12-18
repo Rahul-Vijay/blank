@@ -239,12 +239,8 @@ impl Database {
                 }
             }
             .await;
-            let close_result = conn.close().await.context("close the apply connection");
-            let outcome = match (result, close_result) {
-                (Ok(outcome), Ok(())) => outcome,
-                (Err(error), _) => return Err(error),
-                (Ok(_), Err(error)) => return Err(error),
-            };
+            crate::close_quietly(conn).await;
+            let outcome = result?;
             if let Outcome::Failed(reason) = &outcome {
                 record_apply_failure(&db, id, &actor, reason).await?;
             }
@@ -296,12 +292,8 @@ impl Database {
                 }
             }
             .await;
-            let close_result = conn.close().await.context("close the undo connection");
-            let outcome = match (result, close_result) {
-                (Ok(outcome), Ok(())) => outcome,
-                (Err(error), _) => return Err(error),
-                (Ok(_), Err(error)) => return Err(error),
-            };
+            crate::close_quietly(conn).await;
+            let outcome = result?;
             if let Outcome::Failed(message) = &outcome {
                 record_undo_failure(&db, id, &actor, message).await?;
             }
