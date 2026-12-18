@@ -121,6 +121,7 @@ impl RenderOnce for Button {
                             .hover(move |style| {
                                 style
                                     .text_color(colors.ink)
+                                    .underline()
                                     .text_decoration_color(colors.ink_3)
                             })
                             .when_some(on_click, |this, handler| {
