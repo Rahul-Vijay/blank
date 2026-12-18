@@ -61,8 +61,8 @@ pub struct ListSummary {
     pub id: String,
     /// The name people see.
     pub name: String,
-    /// How many rows the list holds.
-    pub count: usize,
+    /// How many rows the list holds. `None` when it could not be counted.
+    pub count: Option<u64>,
 }
 
 /// Where a window is: on Today or in one of the lists.

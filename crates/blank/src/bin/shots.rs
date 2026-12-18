@@ -38,17 +38,17 @@ mod macos {
                 ListSummary {
                     id: "leads".to_string(),
                     name: "Leads".to_string(),
-                    count: 84,
+                    count: Some(84),
                 },
                 ListSummary {
                     id: "jobs".to_string(),
                     name: "Jobs".to_string(),
-                    count: 41,
+                    count: Some(41),
                 },
                 ListSummary {
                     id: "invoices".to_string(),
                     name: "Invoices".to_string(),
-                    count: 63,
+                    count: Some(63),
                 },
             ],
         }

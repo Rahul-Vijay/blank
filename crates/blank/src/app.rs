@@ -146,14 +146,16 @@ impl Render for BlankWindow {
         for (index, list) in self.workspace.lists.iter().enumerate() {
             let list_id = list.id.clone();
             let active = matches!(&place, Place::List(open) if open == &list.id);
-            top_bar = top_bar.mark(
-                TopBarMark::new(("top-bar-list", index), list.name.clone())
-                    .count(list.count.to_string())
-                    .active(active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.go_to(Place::List(list_id.clone()), cx)
-                    })),
-            );
+            let mark = TopBarMark::new(("top-bar-list", index), list.name.clone())
+                .active(active)
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.go_to(Place::List(list_id.clone()), cx)),
+                );
+            let mark = match list.count {
+                Some(count) => mark.count(count.to_string()),
+                None => mark,
+            };
+            top_bar = top_bar.mark(mark);
         }
 
         div()
