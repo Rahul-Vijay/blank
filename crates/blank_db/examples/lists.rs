@@ -1,4 +1,4 @@
-use blank_core::{ColumnKind, ListColumn, ListSummary};
+use blank_core::{ColumnKind, ListColumn, ListSummary, SheetRef};
 use blank_db::{Database, DbConfig};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -269,6 +269,54 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
     });
     checks.result("reading a list cannot change anything", check9);
 
+    let check10 = db.block_on(async {
+        sqlx::raw_sql(include_str!("lists/links.sql"))
+            .execute(db.org())
+            .await?;
+        let page = db.list_page("linked_leads", 50, 0).await?;
+        let plain = db.list_page("customers", 2, 0).await?;
+        let expected_columns = vec![
+            ListColumn {
+                name: "Customer".to_string(),
+                kind: ColumnKind::Text,
+                sheet: Some("customer".to_string()),
+            },
+            column("Stage", ColumnKind::Text),
+        ];
+        let expected_rows = vec![
+            cells(&[Some("First customer"), Some("Quote sent")]),
+            cells(&[Some("Second customer"), Some("New")]),
+            cells(&[Some("Third & last"), Some("Lost")]),
+        ];
+        let expected_keys = vec![
+            vec![Some("1".to_string()), Some("1".to_string())],
+            vec![Some("2".to_string()), Some("2".to_string())],
+            vec![Some("3".to_string()), Some("3".to_string())],
+        ];
+        let plain_keys = vec![
+            vec![None::<String>, None::<String>],
+            vec![None::<String>, None::<String>],
+        ];
+        Ok::<_, anyhow::Error>(
+            page.columns == expected_columns
+                && page.rows == expected_rows
+                && page.keys == expected_keys
+                && page.opens(1, 0)
+                    == Some(SheetRef {
+                        kind: "customer".to_string(),
+                        key: "2".to_string(),
+                    })
+                && page.opens(1, 1).is_none()
+                && page.opens(9, 0).is_none()
+                && plain.keys == plain_keys
+                && plain.opens(0, 1).is_none(),
+        )
+    });
+    checks.result(
+        "a list says which cells open a sheet, and key columns are not shown",
+        check10,
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
@@ -284,6 +332,7 @@ fn column(name: &str, kind: ColumnKind) -> ListColumn {
     ListColumn {
         name: name.to_string(),
         kind,
+        sheet: None,
     }
 }
 

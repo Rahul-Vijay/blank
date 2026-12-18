@@ -342,26 +342,32 @@ mod macos {
             ListColumn {
                 name: "Customer".to_string(),
                 kind: ColumnKind::Text,
+                sheet: None,
             },
             ListColumn {
                 name: "Stage".to_string(),
                 kind: ColumnKind::Text,
+                sheet: None,
             },
             ListColumn {
                 name: "Next step".to_string(),
                 kind: ColumnKind::Text,
+                sheet: None,
             },
             ListColumn {
                 name: "Last contact".to_string(),
                 kind: ColumnKind::Date,
+                sheet: None,
             },
             ListColumn {
                 name: "Signed".to_string(),
                 kind: ColumnKind::Flag,
+                sheet: None,
             },
             ListColumn {
                 name: "Value".to_string(),
                 kind: ColumnKind::Number,
+                sheet: None,
             },
         ]
     }
@@ -370,6 +376,7 @@ mod macos {
         let cell = |value: &str| Some(value.to_string());
         ListPage {
             columns: leads_columns(),
+            keys: Vec::new(),
             rows: vec![
                 vec![
                     cell("Crestline Roof"),
@@ -491,6 +498,7 @@ mod macos {
                     ListPage {
                         columns: leads_columns(),
                         rows: Vec::new(),
+                        keys: Vec::new(),
                     },
                     cx,
                 )
@@ -531,6 +539,7 @@ mod macos {
                     ListPage {
                         columns: leads_columns(),
                         rows,
+                        keys: Vec::new(),
                     },
                     cx,
                 )
@@ -561,6 +570,7 @@ mod macos {
                     ListPage {
                         columns: leads_columns(),
                         rows,
+                        keys: Vec::new(),
                     },
                     cx,
                 )

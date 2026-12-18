@@ -1,7 +1,10 @@
 use crate::Database;
+use crate::sheets::sheet_kinds;
 use anyhow::Context;
 use blank_core::{ColumnKind, ListColumn, ListPage, ListSummary};
 use sqlx::PgConnection;
+
+type PageRow = (Vec<Option<String>>, Vec<Option<String>>);
 
 fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
     match text {
@@ -80,28 +83,35 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             read_only(&db, async |conn| {
-                let columns: Vec<(String, String)> =
-                    sqlx::query_as("SELECT name, kind FROM blank.list_columns($1)")
+                let kinds = sheet_kinds(&mut *conn).await?;
+                let columns: Vec<(String, String, Option<String>)> =
+                    sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
                         .bind(&id)
                         .fetch_all(&mut *conn)
                         .await?;
                 let columns = columns
                     .into_iter()
-                    .map(|(name, kind)| {
+                    .map(|(name, kind, sheet)| {
                         Ok(ListColumn {
                             name,
                             kind: column_kind(&kind)?,
+                            sheet: sheet.filter(|sheet| kinds.contains(sheet)),
                         })
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
-                let rows: Vec<Vec<Option<String>>> =
-                    sqlx::query_scalar("SELECT r FROM blank.list_rows($1, $2, $3) AS r")
+                let read: Vec<PageRow> =
+                    sqlx::query_as("SELECT cells, keys FROM blank.list_rows($1, $2, $3)")
                         .bind(&id)
                         .bind(limit)
                         .bind(offset)
                         .fetch_all(&mut *conn)
                         .await?;
-                Ok(ListPage { columns, rows })
+                let (rows, keys) = read.into_iter().unzip();
+                Ok(ListPage {
+                    columns,
+                    rows,
+                    keys,
+                })
             })
             .await
             .context("read the list")

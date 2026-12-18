@@ -1,5 +1,7 @@
 //! A list as a window shows it. Plain data, filled in by whatever reads the workspace.
 
+use crate::SheetRef;
+
 /// What a column holds, which decides how the window lays it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColumnKind {
@@ -16,6 +18,8 @@ pub struct ListColumn {
     /// The column's own name, which is also what people see above it.
     pub name: String,
     pub kind: ColumnKind,
+    /// The kind of sheet a cell in this column opens, if it opens one.
+    pub sheet: Option<String>,
 }
 
 /// Part of a list's rows.
@@ -24,6 +28,9 @@ pub struct ListPage {
     pub columns: Vec<ListColumn>,
     /// One entry per row, one cell per column. A cell is text ready to show, or `None` when it is empty.
     pub rows: Vec<Vec<Option<String>>>,
+    /// For each row, one entry per column: the key of the sheet that cell opens, if it
+    /// opens one. May be empty when no cell opens anything.
+    pub keys: Vec<Vec<Option<String>>>,
 }
 
 /// How much room a column asks for across the window.
@@ -36,6 +43,16 @@ pub enum ColumnRoom {
 }
 
 impl ListPage {
+    /// The sheet a cell opens, if it opens one.
+    pub fn opens(&self, row: usize, column: usize) -> Option<SheetRef> {
+        let kind = self.columns.get(column)?.sheet.as_ref()?;
+        let key = self.keys.get(row)?.get(column)?.as_ref()?;
+        Some(SheetRef {
+            kind: kind.clone(),
+            key: key.clone(),
+        })
+    }
+
     /// The column that names each row: the first one that holds text.
     pub fn name_column(&self) -> Option<usize> {
         self.columns
@@ -89,34 +106,42 @@ mod tests {
                 ListColumn {
                     name: "id".to_string(),
                     kind: ColumnKind::Number,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Customer".to_string(),
                     kind: ColumnKind::Text,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Stage".to_string(),
                     kind: ColumnKind::Text,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Last note".to_string(),
                     kind: ColumnKind::Text,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Value".to_string(),
                     kind: ColumnKind::Number,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Signed".to_string(),
                     kind: ColumnKind::Flag,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Due".to_string(),
                     kind: ColumnKind::Date,
+                    sheet: None,
                 },
                 ListColumn {
                     name: "Seen".to_string(),
                     kind: ColumnKind::Date,
+                    sheet: None,
                 },
             ],
             rows: vec![
@@ -139,6 +164,7 @@ mod tests {
                     Some("false".to_string()),
                 ],
             ],
+            keys: Vec::new(),
         };
 
         assert_eq!(page.name_column(), Some(1));
