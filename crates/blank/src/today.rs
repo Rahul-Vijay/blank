@@ -1,4 +1,4 @@
-use blank_core::{ItemState, TodayItem, keep_places};
+use blank_core::{ItemState, SheetRef, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
@@ -17,11 +17,13 @@ pub struct Today {
     scroll: ScrollHandle,
 }
 
-/// What a person decided on a row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a person did on a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TodayEvent {
     Approved(i64),
     Undone(i64),
+    /// The row's name was clicked. Carries the sheet it opens.
+    Opened(SheetRef),
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -101,6 +103,18 @@ impl Today {
             item.refused = None;
             cx.notify();
             cx.emit(TodayEvent::Undone(id));
+        }
+    }
+
+    /// Asks for the sheet of what a row is about. Does nothing when the row names none.
+    pub fn open_sheet(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(about) = self
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| item.about.clone())
+        {
+            cx.emit(TodayEvent::Opened(about));
         }
     }
 }
@@ -323,10 +337,21 @@ impl Render for Today {
                                             .overflow_hidden()
                                             .child(
                                                 div()
+                                                    .id(("today-name", index))
                                                     .flex_none()
                                                     .whitespace_nowrap()
                                                     .text_strong()
                                                     .text_color(colors.ink)
+                                                    .when(item.about.is_some(), |this| {
+                                                        this.cursor_pointer()
+                                                            .hover(|style| style.underline())
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.open_sheet(id, cx);
+                                                                },
+                                                            ))
+                                                    })
                                                     .child(item.name.clone()),
                                             )
                                             .child(

@@ -86,7 +86,7 @@ impl BlankWindow {
         let today = cx.new(|_| Today::new(items));
         let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
         let today_decisions = cx.subscribe(&today, |this, _, event: &TodayEvent, cx| {
-            this.decided(*event, cx);
+            this.today_event(event, cx);
         });
         let list = cx.new(|_| ListView::new());
         Self {
@@ -298,14 +298,24 @@ impl BlankWindow {
         self.sheets.last().is_some_and(|open| open.load.is_some())
     }
 
-    fn decided(&mut self, event: TodayEvent, cx: &mut Context<Self>) {
-        let Some(store) = self.store.clone() else {
-            return;
-        };
-        store.update(cx, |store, cx| match event {
-            TodayEvent::Approved(id) => store.approve(id, cx),
-            TodayEvent::Undone(id) => store.undo(id, cx),
-        });
+    fn today_event(&mut self, event: &TodayEvent, cx: &mut Context<Self>) {
+        match event {
+            TodayEvent::Opened(at) => self.open_sheet(at.clone(), cx),
+            TodayEvent::Approved(id) => {
+                let Some(store) = self.store.clone() else {
+                    return;
+                };
+                let id = *id;
+                store.update(cx, |store, cx| store.approve(id, cx));
+            }
+            TodayEvent::Undone(id) => {
+                let Some(store) = self.store.clone() else {
+                    return;
+                };
+                let id = *id;
+                store.update(cx, |store, cx| store.undo(id, cx));
+            }
+        }
     }
 
     fn current_place(&self) -> Place {

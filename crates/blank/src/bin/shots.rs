@@ -606,6 +606,16 @@ mod macos {
             .into()
     }
 
+    fn blank_window_name(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut items = sample_today();
+        items[0].about = Some(SheetRef {
+            kind: "customer".to_string(),
+            key: "1".to_string(),
+        });
+        cx.new(|cx| BlankWindow::new(sample_workspace(), items, window, cx))
+            .into()
+    }
+
     fn blank_window_list(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -1195,6 +1205,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window,
                 hover: Some((200.0, 22.0)),
+            },
+            Scene {
+                name: "window-name",
+                size: (1440.0, 900.0),
+                build: blank_window_name,
+                hover: Some((70.0, 129.0)),
             },
             Scene {
                 name: "window-small",
