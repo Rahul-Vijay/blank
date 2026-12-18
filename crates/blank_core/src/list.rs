@@ -94,6 +94,19 @@ impl ListPage {
         })
     }
 
+    /// Adds the rows that follow these. Returns false, and adds nothing, when `more` does
+    /// not have the same columns.
+    pub fn append(&mut self, more: ListPage) -> bool {
+        if more.columns != self.columns {
+            return false;
+        }
+        // `keys` may be shorter than `rows`. Line them up, so the new keys stay with the new rows.
+        self.keys.resize(self.rows.len(), Vec::new());
+        self.rows.extend(more.rows);
+        self.keys.extend(more.keys);
+        true
+    }
+
     /// The column that names each row: the first one that holds text.
     pub fn name_column(&self) -> Option<usize> {
         self.columns
@@ -252,5 +265,47 @@ mod tests {
         assert_eq!(fit(60), vec![true, true, false, false, false, true]);
         assert_eq!(fit(40), vec![true, false, false, false, false, true]);
         assert_eq!(fit(0), vec![true, false, false, false, false, true]);
+    }
+
+    #[test]
+    fn appended_rows_keep_their_own_keys() {
+        let columns = vec![ListColumn {
+            name: "Customer".to_string(),
+            kind: ColumnKind::Text,
+            sheet: Some("customer".to_string()),
+        }];
+        let row = |text: &str| vec![Some(text.to_string())];
+        let mut page = ListPage {
+            columns: columns.clone(),
+            rows: vec![row("Crestline Roof")],
+            keys: Vec::new(),
+        };
+
+        assert!(page.append(ListPage {
+            columns: columns.clone(),
+            rows: vec![row("Harbor Plumbing")],
+            keys: vec![row("7")],
+        }));
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(page.opens(0, 0), None);
+        assert_eq!(
+            page.opens(1, 0),
+            Some(SheetRef {
+                kind: "customer".to_string(),
+                key: "7".to_string(),
+            })
+        );
+
+        let other = vec![ListColumn {
+            name: "Job".to_string(),
+            kind: ColumnKind::Text,
+            sheet: None,
+        }];
+        assert!(!page.append(ListPage {
+            columns: other,
+            rows: vec![row("Storm check")],
+            keys: Vec::new(),
+        }));
+        assert_eq!(page.rows.len(), 2);
     }
 }
