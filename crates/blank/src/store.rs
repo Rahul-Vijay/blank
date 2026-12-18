@@ -1,8 +1,11 @@
 //! The workspace as the windows see it.
 
-use blank_core::{APP_ID, ListSummary, TodayItem};
+use blank_core::{APP_ID, ListPage, ListSummary, TodayItem};
 use blank_db::{Database, DbConfig};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
+
+/// How many rows of a list a window reads at once.
+const LIST_ROWS: u32 = 500;
 
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +124,13 @@ impl Store {
     /// Today's rows, as last read.
     pub fn today(&self) -> &[TodayItem] {
         &self.today
+    }
+
+    /// Reads a list's columns and its first rows. `None` while the workspace is not open.
+    pub fn list_page(&self, id: &str, cx: &App) -> Option<Task<anyhow::Result<ListPage>>> {
+        let db = self.db.clone()?;
+        let id = id.to_string();
+        Some(cx.background_spawn(async move { db.list_page(id, LIST_ROWS, 0).await }))
     }
 
     pub fn phase(&self) -> &Phase {

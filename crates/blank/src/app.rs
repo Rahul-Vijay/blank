@@ -5,8 +5,8 @@ use blank_ui::{
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, Menu, MenuItem, Subscription,
-    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*,
-    px, size,
+    SystemMenuType, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
+    prelude::*, px, size,
 };
 
 use crate::{
@@ -51,6 +51,7 @@ pub struct BlankWindow {
     today: Entity<Today>,
     _today_subscription: Subscription,
     list: Entity<ListView>,
+    list_load: Option<Task<()>>,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
 }
@@ -80,6 +81,7 @@ impl BlankWindow {
             today,
             _today_subscription: today_subscription,
             list,
+            list_load: None,
             store: None,
             _store_subscription: None,
         }
@@ -102,6 +104,7 @@ impl BlankWindow {
         this.copy_from(&store, cx);
         this._store_subscription = Some(cx.observe(&store, |this, store, cx| {
             this.copy_from(&store, cx);
+            this.load_list(cx);
             cx.notify();
         }));
         this.store = Some(store);
@@ -122,7 +125,41 @@ impl BlankWindow {
             self.list.update(cx, |list, cx| list.clear(cx));
         }
         self.place = place;
+        self.load_list(cx);
         cx.notify();
+    }
+
+    /// Reads the open list again. Does nothing on Today or without a workspace.
+    fn load_list(&mut self, cx: &mut Context<Self>) {
+        self.list_load = None;
+        let Place::List(id) = self.current_place() else {
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Some(read) = store.read(cx).list_page(&id, cx) else {
+            return;
+        };
+        self.list_load = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this: &mut BlankWindow, cx| {
+                this.list_load = None;
+                if this.place != Place::List(id) {
+                    return;
+                }
+                this.list.update(cx, |list, cx| match result {
+                    Ok(page) => list.show(page, cx),
+                    Err(error) => list.fail(format!("{error:#}"), cx),
+                });
+            })
+            .ok();
+        }));
+    }
+
+    /// Whether the open list is still being read.
+    pub fn is_reading_list(&self) -> bool {
+        self.list_load.is_some()
     }
 
     fn current_place(&self) -> Place {

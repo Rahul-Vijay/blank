@@ -1085,6 +1085,26 @@ mod macos {
             settle(cx);
         }
 
+        let lists = cx.read(|cx| store.read(cx).lists().to_vec());
+        for (index, list) in lists.iter().enumerate() {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+            });
+            wait_until(cx, "reading the list", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join(format!("live-list-{}-light.png", index + 1));
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+        }
+        cx.update(|cx| {
+            view.update(cx, |view, cx| view.go_to(Place::Today, cx));
+        });
+        settle(cx);
+
         Ok(saved)
     }
 
