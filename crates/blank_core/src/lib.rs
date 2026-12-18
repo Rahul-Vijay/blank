@@ -41,6 +41,35 @@ impl WorkspaceSession {
     }
 }
 
+/// What a window shows about a workspace: how much is waiting on Today, and its lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Workspace {
+    /// Rows on Today that still wait for an approval.
+    pub waiting: usize,
+    /// The workspace's own lists, in the order the top bar shows them.
+    pub lists: Vec<ListSummary>,
+}
+
+/// One list as the top bar shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListSummary {
+    /// Stays the same when the list is renamed.
+    pub id: String,
+    /// The name people see.
+    pub name: String,
+    /// How many rows the list holds.
+    pub count: usize,
+}
+
+/// Where a window is: on Today or in one of the lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Today,
+    /// The id of a list.
+    List(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
