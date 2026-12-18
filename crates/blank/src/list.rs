@@ -155,6 +155,7 @@ impl Render for ListView {
                         let row = &page.rows[row_index];
                         let mut element = div()
                             .id(("list-row", row_index))
+                            .w_full()
                             .flex()
                             .items_center()
                             .gap(px(16.0))

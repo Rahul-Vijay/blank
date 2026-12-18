@@ -7,7 +7,8 @@ mod macos {
     use blank::bar::Bar;
     use blank::today::Today;
     use blank_core::{
-        Fact, ItemState, ListSummary, Place, Proof, ProofLine, QuotePiece, TodayItem, Workspace,
+        ColumnKind, Fact, ItemState, ListColumn, ListPage, ListSummary, Place, Proof, ProofLine,
+        QuotePiece, TodayItem, Workspace,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
@@ -327,6 +328,124 @@ mod macos {
         ]
     }
 
+    fn leads_columns() -> Vec<ListColumn> {
+        vec![
+            ListColumn {
+                name: "Customer".to_string(),
+                kind: ColumnKind::Text,
+            },
+            ListColumn {
+                name: "Stage".to_string(),
+                kind: ColumnKind::Text,
+            },
+            ListColumn {
+                name: "Next step".to_string(),
+                kind: ColumnKind::Text,
+            },
+            ListColumn {
+                name: "Last contact".to_string(),
+                kind: ColumnKind::Date,
+            },
+            ListColumn {
+                name: "Signed".to_string(),
+                kind: ColumnKind::Flag,
+            },
+            ListColumn {
+                name: "Value".to_string(),
+                kind: ColumnKind::Number,
+            },
+        ]
+    }
+
+    fn sample_leads() -> ListPage {
+        let cell = |value: &str| Some(value.to_string());
+        ListPage {
+            columns: leads_columns(),
+            rows: vec![
+                vec![
+                    cell("Crestline Roof"),
+                    cell("Signed"),
+                    cell("Start job on Jan 1"),
+                    cell("Dec 18"),
+                    cell("true"),
+                    cell("$6,500"),
+                ],
+                vec![
+                    cell("Redwood Solar"),
+                    cell("Signed"),
+                    cell("Two-crew install, 50% deposit"),
+                    cell("Dec 17"),
+                    cell("true"),
+                    cell("$18,200"),
+                ],
+                vec![
+                    cell("Vanguard Cold Storage"),
+                    cell("Signed"),
+                    cell("Retrofit, invoice on net 15"),
+                    cell("Dec 17"),
+                    cell("true"),
+                    cell("$9,400"),
+                ],
+                vec![
+                    cell("Summit HVAC"),
+                    cell("Quote sent"),
+                    cell("Opened quote twice, quiet 4 days"),
+                    cell("Dec 14"),
+                    cell("false"),
+                    cell("$14,500"),
+                ],
+                vec![
+                    cell("Ironwood Storage"),
+                    cell("Quote sent"),
+                    cell("Quote expires Dec 31"),
+                    cell("Dec 11"),
+                    cell("false"),
+                    cell("$22,750"),
+                ],
+                vec![
+                    cell("Kestrel Foods"),
+                    cell("Quote sent"),
+                    cell("No reply in 15 days"),
+                    cell("Dec 3"),
+                    cell("false"),
+                    cell("$7,800"),
+                ],
+                vec![
+                    cell("Bayside Freight"),
+                    cell("Talking"),
+                    cell("Asked for a smaller scope"),
+                    cell("Dec 16"),
+                    cell("false"),
+                    cell("$11,200"),
+                ],
+                vec![
+                    cell("Alder & Finch Dental"),
+                    cell("New"),
+                    cell("Site visit booked for Dec 22"),
+                    cell("Dec 15"),
+                    cell("false"),
+                    cell("$3,900"),
+                ],
+                vec![
+                    cell("Marlow Bakery"),
+                    cell("New"),
+                    cell("Call back after 3 pm"),
+                    cell("Dec 18"),
+                    cell("false"),
+                    None,
+                ],
+                vec![
+                    cell("Harbor Plumbing"),
+                    cell("Deposit paid"),
+                    cell("Job opens when approved"),
+                    cell("Dec 18"),
+                    cell("true"),
+                    cell("$4,000"),
+                ],
+            ],
+        }
+    }
+
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
@@ -336,6 +455,77 @@ mod macos {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
             view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+        });
+        view.into()
+    }
+
+    fn blank_window_list_small(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+        });
+        view.into()
+    }
+
+    fn blank_window_list_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list().clone().update(cx, |list, cx| {
+                list.show(
+                    ListPage {
+                        columns: leads_columns(),
+                        rows: Vec::new(),
+                    },
+                    cx,
+                )
+            });
+        });
+        view.into()
+    }
+
+    fn blank_window_list_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.fail("division by zero", cx));
+        });
+        view.into()
+    }
+
+    fn blank_window_list_long(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list().clone().update(cx, |list, cx| {
+                let rows = (1..=500)
+                    .map(|number| {
+                        vec![
+                            Some(format!("Customer {number}")),
+                            Some("Talking".to_string()),
+                            Some("Send the updated quote".to_string()),
+                            Some("Dec 18".to_string()),
+                            Some("false".to_string()),
+                            Some("$1,000".to_string()),
+                        ]
+                    })
+                    .collect();
+                list.show(
+                    ListPage {
+                        columns: leads_columns(),
+                        rows,
+                    },
+                    cx,
+                )
+            });
         });
         view.into()
     }
@@ -661,6 +851,30 @@ mod macos {
                 name: "window-list",
                 size: (1440.0, 900.0),
                 build: blank_window_list,
+                hover: Some((400.0, 270.0)),
+            },
+            Scene {
+                name: "window-list-small",
+                size: (640.0, 420.0),
+                build: blank_window_list_small,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-empty",
+                size: (1440.0, 900.0),
+                build: blank_window_list_empty,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-failed",
+                size: (1440.0, 900.0),
+                build: blank_window_list_failed,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-long",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long,
                 hover: None,
             },
             Scene {
