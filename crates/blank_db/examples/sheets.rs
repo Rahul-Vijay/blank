@@ -278,6 +278,42 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         check8,
     );
 
+    let check9 = db.block_on(async {
+        db.add_proposal(
+            "ai",
+            NewProposal {
+                card: r#"{"about": {"sheet": "ghost", "key": "1"}, "name": "Ghost"}"#.to_string(),
+                changes: "[]".to_string(),
+                held: false,
+            },
+        )
+        .await?;
+        let today = db.today().await?;
+        let about = |name: &str| {
+            today
+                .iter()
+                .find(|item| item.name == name)
+                .map(|item| item.about.clone())
+        };
+        Ok::<_, anyhow::Error>(
+            about("Typed")
+                == Some(Some(SheetRef {
+                    kind: "customer".to_string(),
+                    key: "1".to_string(),
+                }))
+                && about("Other")
+                    == Some(Some(SheetRef {
+                        kind: "customer".to_string(),
+                        key: "2".to_string(),
+                    }))
+                && about("Ghost") == Some(None),
+        )
+    });
+    checks.result(
+        "a row on Today says what it is about, when that can be opened",
+        check9,
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {

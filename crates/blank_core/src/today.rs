@@ -1,5 +1,7 @@
 //! What Today shows. Plain data, filled in by whatever prepares the rows.
 
+use crate::SheetRef;
+
 /// Where a Today row stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemState {
@@ -22,6 +24,8 @@ pub struct TodayItem {
     pub state: ItemState,
     /// Who or what the row is about.
     pub name: String,
+    /// The sheet that says more about it, when there is one.
+    pub about: Option<SheetRef>,
     /// A few words beside the name: what happened and when.
     pub meta: String,
     /// What will be done, or why nothing was, in a sentence or two.
@@ -65,6 +69,10 @@ impl TodayItem {
             _ => serde_json::Map::new(),
         };
         let name = text(card.get("name")).unwrap_or_default();
+        let about = card
+            .get("about")
+            .and_then(serde_json::Value::as_object)
+            .and_then(SheetRef::from_object);
         let state = if state == ItemState::Waiting
             && matches!(card.get("look"), Some(serde_json::Value::Bool(true)))
         {
@@ -173,6 +181,7 @@ impl TodayItem {
             id,
             state,
             name,
+            about,
             meta,
             plan,
             done,
@@ -245,6 +254,7 @@ mod tests {
     fn a_card_becomes_a_today_row() {
         let card = r#"{
             "name": "Crestline Roof",
+            "about": {"sheet": "customer", "key": 12},
             "meta": "Quote signed",
             "plan": "Start the job on Jan 1.",
             "done": "Job starts Jan 1.",
@@ -284,6 +294,10 @@ mod tests {
                 id: 1,
                 state: ItemState::NeedsLook,
                 name: "Crestline Roof".to_string(),
+                about: Some(SheetRef {
+                    kind: "customer".to_string(),
+                    key: "12".to_string(),
+                }),
                 meta: "Quote signed, 9:12 am".to_string(),
                 plan: "Start the job on Jan 1.".to_string(),
                 done: Some("Job starts Jan 1.".to_string()),
@@ -347,6 +361,7 @@ mod tests {
                 id: 2,
                 state: ItemState::Waiting,
                 name: "A".to_string(),
+                about: None,
                 meta: "Dec 17".to_string(),
                 plan: String::new(),
                 done: None,
@@ -464,6 +479,7 @@ mod tests {
             id,
             state: ItemState::Waiting,
             name: name.to_string(),
+            about: None,
             meta: String::new(),
             plan: String::new(),
             done: None,

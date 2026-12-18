@@ -1,7 +1,9 @@
 use crate::Database;
 use crate::audit;
 use crate::dry_run;
+use crate::lists::read_only;
 use crate::migrations::Outcome;
+use crate::sheets::sheet_kinds;
 use anyhow::Context;
 use blank_core::{ItemState, Moment, TodayItem};
 use sqlx::PgConnection;
@@ -382,7 +384,8 @@ impl Database {
             .fetch_all(db.core())
             .await
             .context("read what Today shows")?;
-            rows.into_iter()
+            let mut items: Vec<TodayItem> = rows
+                .into_iter()
                 .map(
                     |(
                         id,
@@ -436,7 +439,28 @@ impl Database {
                         ))
                     },
                 )
-                .collect()
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            if items.iter().any(|item| item.about.is_some()) {
+                // A name opens a sheet only when the workspace has that kind of sheet.
+                let kinds = match read_only(&db, async |conn| sheet_kinds(&mut *conn).await).await
+                {
+                    Ok(kinds) => kinds,
+                    Err(error) => {
+                        tracing::warn!("Could not read which sheets the workspace has: {error:#}");
+                        Vec::new()
+                    }
+                };
+                for item in &mut items {
+                    if item
+                        .about
+                        .as_ref()
+                        .is_some_and(|about| !kinds.contains(&about.kind))
+                    {
+                        item.about = None;
+                    }
+                }
+            }
+            Ok(items)
         })
     }
 
