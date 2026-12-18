@@ -86,9 +86,9 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             sqlx::query_scalar("SELECT number FROM blank_core.own_sql_files ORDER BY number")
                 .fetch_all(db.core())
                 .await?;
-        Ok::<_, anyhow::Error>(numbers == vec![1, 2, 3])
+        Ok::<_, anyhow::Error>(numbers == vec![1, 2, 3, 4])
     });
-    checks.result("own_sql_files holds files 1, 2 and 3", check1);
+    checks.result("own_sql_files holds files 1, 2, 3 and 4", check1);
 
     let initial_schema = match db.block_on(db.org_schema()) {
         Ok(items) => {
@@ -224,9 +224,9 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .await
     });
     checks.result(
-        "own_sql_files still holds 3 rows",
+        "own_sql_files still holds 4 rows",
         match own_count {
-            Ok(count) => Ok(count == 3),
+            Ok(count) => Ok(count == 4),
             Err(error) => Err(error.into()),
         },
     );
@@ -278,10 +278,10 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let customers: i64 = sqlx::query_scalar("SELECT count(*) FROM org.customers")
             .fetch_one(db.org())
             .await?;
-        Ok::<_, anyhow::Error>(own == 3 && customers == 2)
+        Ok::<_, anyhow::Error>(own == 4 && customers == 2)
     });
     checks.result(
-        "after a restart own_sql_files has 3 rows and customers has 2",
+        "after a restart own_sql_files has 4 rows and customers has 2",
         restart_ok,
     );
     match db.stop() {
