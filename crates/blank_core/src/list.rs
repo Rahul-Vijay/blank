@@ -25,3 +25,135 @@ pub struct ListPage {
     /// One entry per row, one cell per column. A cell is text ready to show, or `None` when it is empty.
     pub rows: Vec<Vec<Option<String>>>,
 }
+
+/// How much room a column asks for across the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColumnRoom {
+    /// Room for about this many characters.
+    Fixed(u32),
+    /// A share of whatever the fixed columns leave over.
+    Share(f32),
+}
+
+impl ListPage {
+    /// The column that names each row: the first one that holds text.
+    pub fn name_column(&self) -> Option<usize> {
+        self.columns
+            .iter()
+            .position(|column| column.kind == ColumnKind::Text)
+    }
+
+    /// How much room each column asks for, in the order of `columns`.
+    pub fn rooms(&self) -> Vec<ColumnRoom> {
+        let name_column = self.name_column();
+        self.columns
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                let name_len = column.name.chars().count();
+                let longest = self
+                    .rows
+                    .iter()
+                    .filter_map(|row| row.get(i))
+                    .filter_map(|cell| cell.as_ref())
+                    .map(|text| text.chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .max(name_len);
+                if name_column == Some(i) {
+                    ColumnRoom::Share(1.3)
+                } else {
+                    match column.kind {
+                        ColumnKind::Number => ColumnRoom::Fixed(longest.clamp(8, 16) as u32),
+                        ColumnKind::Date => ColumnRoom::Fixed(longest.clamp(8, 18) as u32),
+                        ColumnKind::Flag => ColumnRoom::Fixed(name_len.clamp(4, 12) as u32),
+                        ColumnKind::Text if longest <= 14 => {
+                            ColumnRoom::Fixed(longest.max(6) as u32)
+                        }
+                        ColumnKind::Text => ColumnRoom::Share(longest.min(48) as f32 / 14.0),
+                    }
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rooms_follow_what_each_column_holds() {
+        let page = ListPage {
+            columns: vec![
+                ListColumn {
+                    name: "id".to_string(),
+                    kind: ColumnKind::Number,
+                },
+                ListColumn {
+                    name: "Customer".to_string(),
+                    kind: ColumnKind::Text,
+                },
+                ListColumn {
+                    name: "Stage".to_string(),
+                    kind: ColumnKind::Text,
+                },
+                ListColumn {
+                    name: "Last note".to_string(),
+                    kind: ColumnKind::Text,
+                },
+                ListColumn {
+                    name: "Value".to_string(),
+                    kind: ColumnKind::Number,
+                },
+                ListColumn {
+                    name: "Signed".to_string(),
+                    kind: ColumnKind::Flag,
+                },
+                ListColumn {
+                    name: "Due".to_string(),
+                    kind: ColumnKind::Date,
+                },
+                ListColumn {
+                    name: "Seen".to_string(),
+                    kind: ColumnKind::Date,
+                },
+            ],
+            rows: vec![
+                vec![
+                    Some("1".to_string()),
+                    Some("Crestline Roof".to_string()),
+                    Some("Quote sent".to_string()),
+                    Some("Wants gutters included, no Friday visits".to_string()),
+                    Some("$6,500".to_string()),
+                    Some("true".to_string()),
+                    Some("Dec 20".to_string()),
+                    Some("Dec 18, 9:12 am".to_string()),
+                ],
+                vec![
+                    Some("2".to_string()),
+                    Some("Harbor Plumbing".to_string()),
+                    Some("New".to_string()),
+                    None,
+                    Some("$1,234,567,890.00".to_string()),
+                    Some("false".to_string()),
+                ],
+            ],
+        };
+
+        assert_eq!(page.name_column(), Some(1));
+        assert_eq!(
+            page.rooms(),
+            vec![
+                ColumnRoom::Fixed(8),
+                ColumnRoom::Share(1.3),
+                ColumnRoom::Fixed(10),
+                ColumnRoom::Share(40.0 / 14.0),
+                ColumnRoom::Fixed(16),
+                ColumnRoom::Fixed(6),
+                ColumnRoom::Fixed(8),
+                ColumnRoom::Fixed(15),
+            ]
+        );
+    }
+}

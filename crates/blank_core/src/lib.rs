@@ -6,7 +6,7 @@
 mod list;
 mod today;
 
-pub use list::{ColumnKind, ListColumn, ListPage};
+pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage};
 pub use today::{Fact, ItemState, Proof, ProofLine, QuotePiece, TodayItem};
 
 /// Human-readable application name.
