@@ -3,7 +3,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
     Context, HighlightStyle, IntoElement, Render, StyledText, UnderlineStyle, Window, div,
-    prelude::*, px, transparent_black,
+    prelude::*, px, relative, transparent_black,
 };
 
 /// The rows of Today.
@@ -220,6 +220,55 @@ impl Render for Today {
                                                         .child(fact.value.clone()),
                                                 )
                                         })),
+                                )
+                            })
+                            .when(!proof.lines.is_empty(), |this| {
+                                this.child(div().flex().flex_col().children(
+                                    proof.lines.iter().enumerate().map(|(line_index, line)| {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .h(px(28.0))
+                                            .gap(px(16.0))
+                                            .text_body()
+                                            .text_color(colors.ink_2)
+                                            .when(line_index > 0, |this| {
+                                                this.border_t_1().border_color(colors.hairline)
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .w(relative(0.37))
+                                                    .truncate()
+                                                    .text_color(colors.ink)
+                                                    .child(line.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(line.detail.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .w(px(72.0))
+                                                    .text_right()
+                                                    .whitespace_nowrap()
+                                                    .text_color(colors.ink)
+                                                    .child(line.amount.clone()),
+                                            )
+                                    }),
+                                ))
+                            })
+                            .when_some(proof.more.clone(), |this, more| {
+                                this.child(
+                                    div()
+                                        .mt(px(8.0))
+                                        .text_body()
+                                        .text_color(colors.ink_3)
+                                        .child(more),
                                 )
                             })
                     })

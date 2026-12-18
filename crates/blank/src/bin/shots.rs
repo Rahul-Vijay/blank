@@ -377,6 +377,16 @@ mod macos {
         view.into()
     }
 
+    fn blank_window_batch(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.today().clone().update(cx, |today, cx| {
+                today.toggle(4, cx);
+            });
+        });
+        view.into()
+    }
+
     struct TodayStates {
         today: Entity<Today>,
     }
@@ -675,6 +685,12 @@ mod macos {
                 name: "today-open-approved",
                 size: (1440.0, 900.0),
                 build: blank_window_open_approved,
+                hover: None,
+            },
+            Scene {
+                name: "today-batch",
+                size: (1440.0, 900.0),
+                build: blank_window_batch,
                 hover: None,
             },
             Scene {
