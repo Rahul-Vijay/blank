@@ -42,6 +42,44 @@ pub enum ColumnRoom {
     Share(f32),
 }
 
+/// Room between two columns, in characters.
+const BETWEEN: u32 = 3;
+/// Room at the two edges of a row, in characters.
+const EDGES: u32 = 4;
+
+impl ColumnRoom {
+    /// The least room the column reads well in, in characters.
+    fn least(self) -> u32 {
+        match self {
+            ColumnRoom::Fixed(chars) => chars,
+            ColumnRoom::Share(share) => (share * 14.0).round().clamp(15.0, 24.0) as u32,
+        }
+    }
+}
+
+/// Which columns to show when there is room for about `chars` characters across. The
+/// columns in `always` stay whatever the room. Of the others, the ones furthest along
+/// are left out first, and only as many as it takes.
+pub fn columns_that_fit(rooms: &[ColumnRoom], always: &[Option<usize>], chars: u32) -> Vec<bool> {
+    let mut shown = vec![true; rooms.len()];
+    for index in (0..rooms.len()).rev() {
+        let needed = EDGES
+            + rooms
+                .iter()
+                .zip(&shown)
+                .filter(|(_, shown)| **shown)
+                .map(|(room, _)| room.least() + BETWEEN)
+                .sum::<u32>();
+        if needed <= chars {
+            break;
+        }
+        if !always.contains(&Some(index)) {
+            shown[index] = false;
+        }
+    }
+    shown
+}
+
 impl ListPage {
     /// The sheet a cell opens, if it opens one.
     pub fn opens(&self, row: usize, column: usize) -> Option<SheetRef> {
@@ -58,6 +96,13 @@ impl ListPage {
         self.columns
             .iter()
             .position(|column| column.kind == ColumnKind::Text)
+    }
+
+    /// The column whose figure always stays on screen: the last one that holds a number.
+    pub fn figure_column(&self) -> Option<usize> {
+        self.columns
+            .iter()
+            .rposition(|column| column.kind == ColumnKind::Number)
     }
 
     /// How much room each column asks for, in the order of `columns`.
@@ -181,5 +226,26 @@ mod tests {
                 ColumnRoom::Fixed(15),
             ]
         );
+    }
+
+    #[test]
+    fn columns_leave_from_the_far_end_when_room_runs_out() {
+        let rooms = [
+            ColumnRoom::Share(1.3),
+            ColumnRoom::Fixed(12),
+            ColumnRoom::Share(32.0 / 14.0),
+            ColumnRoom::Fixed(12),
+            ColumnRoom::Fixed(6),
+            ColumnRoom::Fixed(8),
+        ];
+        let always = [Some(0), Some(5)];
+        let fit = |chars| columns_that_fit(&rooms, &always, chars);
+        assert_eq!(fit(180), vec![true; 6]);
+        assert_eq!(fit(102), vec![true; 6]);
+        assert_eq!(fit(101), vec![true, true, true, true, false, true]);
+        assert_eq!(fit(80), vec![true, true, true, false, false, true]);
+        assert_eq!(fit(60), vec![true, true, false, false, false, true]);
+        assert_eq!(fit(40), vec![true, false, false, false, false, true]);
+        assert_eq!(fit(0), vec![true, false, false, false, false, true]);
     }
 }
