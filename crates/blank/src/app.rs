@@ -561,15 +561,19 @@ impl BlankWindow {
         }
     }
 
-    /// Puts the keyboard on the first or the last row of the list that is showing. A sheet
+    /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
     /// has none.
     fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
         if !self.sheets.is_empty() {
             return;
         }
-        if let Place::List(_) = self.current_place() {
-            self.list
-                .update(cx, |list, cx| list.move_cursor_to_end(last, cx));
+        match self.current_place() {
+            Place::List(_) => self
+                .list
+                .update(cx, |list, cx| list.move_cursor_to_end(last, cx)),
+            Place::Today => self
+                .today
+                .update(cx, |today, cx| today.move_cursor_to_end(last, cx)),
         }
     }
 

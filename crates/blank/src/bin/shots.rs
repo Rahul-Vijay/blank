@@ -1780,6 +1780,18 @@ mod macos {
                 build: blank_window_list_long_keys,
                 keys: "x end",
             },
+            KeyScene {
+                name: "window-today-end-small",
+                size: (640.0, 420.0),
+                build: blank_window_keys,
+                keys: "end",
+            },
+            KeyScene {
+                name: "window-today-home-small",
+                size: (640.0, 420.0),
+                build: blank_window_keys,
+                keys: "end home",
+            },
         ]
     }
 

@@ -133,6 +133,11 @@ impl Today {
         self.set_cursor(index, cx);
     }
 
+    /// Puts the keyboard on the first row, or with `last` on the last one.
+    pub fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        self.set_cursor(if last { usize::MAX } else { 0 }, cx);
+    }
+
     /// Opens or closes the proof of the row the keyboard is on.
     pub fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.cursor {
