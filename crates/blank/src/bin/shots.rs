@@ -879,37 +879,6 @@ mod macos {
         view.into()
     }
 
-    fn blank_window_list_first_rows(window: &mut Window, cx: &mut App) -> AnyView {
-        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
-        view.update(cx, |view, cx| {
-            view.go_to(Place::List("leads".to_string()), cx);
-            view.list().clone().update(cx, |list, cx| {
-                let rows = (1..=40)
-                    .map(|number| {
-                        vec![
-                            Some(format!("Customer {number}")),
-                            Some("Talking".to_string()),
-                            Some("Send the updated quote".to_string()),
-                            Some("Dec 18".to_string()),
-                            Some("false".to_string()),
-                            Some("$1,000".to_string()),
-                        ]
-                    })
-                    .collect();
-                list.set_total(Some(1284), cx);
-                list.show(
-                    ListPage {
-                        columns: leads_columns(),
-                        rows,
-                        keys: Vec::new(),
-                    },
-                    cx,
-                )
-            });
-        });
-        view.into()
-    }
-
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -1504,12 +1473,6 @@ mod macos {
                 name: "window-list-long",
                 size: (1440.0, 900.0),
                 build: blank_window_list_long,
-                hover: None,
-            },
-            Scene {
-                name: "window-list-first-rows",
-                size: (1440.0, 900.0),
-                build: blank_window_list_first_rows,
                 hover: None,
             },
             Scene {

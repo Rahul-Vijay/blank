@@ -219,20 +219,8 @@ impl BlankWindow {
                 }
                 this.list.update(cx, |list, cx| match result {
                     Ok(page) => {
-                        let summary = this.workspace.lists.iter().find(|list| list.id == id);
-                        // With a process chosen, the rows are counted against that process.
-                        let count = match &scope {
-                            Some(scope) => summary.and_then(|list| {
-                                list.scopes
-                                    .iter()
-                                    .find(|one| &one.name == scope)
-                                    .map(|one| one.count)
-                            }),
-                            None => summary.and_then(|list| list.count),
-                        };
                         // A read that comes back full may have rows after it.
                         let more = page.rows.len() as u64 >= u64::from(rows);
-                        list.set_total(count, cx);
                         list.show(page, cx);
                         list.set_more(more, cx);
                     }
