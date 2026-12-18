@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::{
-    actions::{CloseWindow, Dismiss, NewWindow, Quit},
+    actions::{CloseWindow, Dismiss, NewWindow, PasteInBar, Quit},
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
     sheet::{SheetEvent, SheetView},
@@ -416,6 +416,10 @@ impl BlankWindow {
             cx.stop_propagation();
         }
     }
+
+    fn paste_in_bar(&mut self, _: &PasteInBar, window: &mut Window, cx: &mut Context<Self>) {
+        self.bar.update(cx, |bar, cx| bar.paste(window, cx));
+    }
 }
 
 impl Focusable for BlankWindow {
@@ -494,6 +498,7 @@ impl Render for BlankWindow {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::paste_in_bar))
             .on_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()

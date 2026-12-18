@@ -1,6 +1,6 @@
 use gpui::{App, KeyBinding, actions};
 
-actions!(blank, [Quit, NewWindow, CloseWindow, Dismiss]);
+actions!(blank, [Quit, NewWindow, CloseWindow, Dismiss, PasteInBar]);
 
 /// Registers default application keybindings for the current platform.
 pub fn bind_default_keys(cx: &mut App) {
@@ -10,6 +10,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("cmd-n", NewWindow, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("escape", Dismiss, Some("BlankWindow")),
+        KeyBinding::new("cmd-v", PasteInBar, Some("BlankWindow")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -18,5 +19,6 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("ctrl-n", NewWindow, None),
         KeyBinding::new("ctrl-w", CloseWindow, None),
         KeyBinding::new("escape", Dismiss, Some("BlankWindow")),
+        KeyBinding::new("ctrl-v", PasteInBar, Some("BlankWindow")),
     ]);
 }

@@ -79,6 +79,17 @@ impl Bar {
         true
     }
 
+    /// Puts the caret in the field and pastes there. Does nothing while the bar shows work
+    /// under way or what was done.
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.state, BarState::Ready) {
+            return;
+        }
+        self.focus_field(window, cx);
+        self.field
+            .update(cx, |field, cx| field.paste_clipboard(window, cx));
+    }
+
     /// Shows that work has started on the text now in the field. `status` is a few words, shown
     /// at the right.
     pub fn set_working(
