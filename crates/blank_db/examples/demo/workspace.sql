@@ -41,6 +41,17 @@ CREATE TABLE org.invoices (
     paid_on     date
 );
 
+-- What the firm buys and what it last paid. There are many of these: every material comes
+-- in each colour and each line.
+CREATE TABLE org.materials (
+    id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name     text NOT NULL UNIQUE,
+    supplier text NOT NULL,
+    unit     text NOT NULL,
+    in_stock integer NOT NULL DEFAULT 0,
+    price    numeric(12,2) NOT NULL
+);
+
 -- The lists the top bar shows. A column named in "links" as a key is not shown: it tells
 -- which sheet a name in that row opens. Nor is the column named as "scope": it splits the
 -- list by process, and the processes are offered beside the list's title.
@@ -74,6 +85,14 @@ COMMENT ON VIEW org.invoice_list IS
     '{"list": {"name": "Invoices", "order": 3, "formats": {"Amount": "FM$999,999,990"},
                "links": {"Invoice": {"sheet": "invoice", "key": "invoice_id"},
                          "Customer": {"sheet": "customer", "key": "customer_id"}}}}';
+
+CREATE VIEW org.material_list AS
+SELECT m.name AS "Material", m.supplier AS "Supplier", m.unit AS "Unit",
+       m.in_stock AS "In stock", m.price AS "Price"
+  FROM org.materials m
+ ORDER BY m.name;
+COMMENT ON VIEW org.material_list IS
+    '{"list": {"name": "Materials", "order": 4, "formats": {"Price": "FM$999,990.00"}}}';
 
 -- Money the way this firm writes it.
 CREATE FUNCTION org.money(amount numeric) RETURNS text LANGUAGE sql IMMUTABLE AS $f$

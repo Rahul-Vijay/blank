@@ -45,7 +45,7 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         let migration = match db
             .propose_migration(
                 "ai",
-                "Set up leads, jobs and invoices",
+                "Set up leads, jobs, invoices and materials",
                 include_str!("demo/workspace.sql"),
                 include_str!("demo/undo.sql"),
             )

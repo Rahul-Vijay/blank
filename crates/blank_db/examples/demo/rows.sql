@@ -72,3 +72,32 @@ SELECT c.id, v.title, v.owner, v.price, current_date - v.finished - 2, current_d
        ) AS v(customer, title, owner, price, finished)
   JOIN org.customers c ON c.name = v.customer
  ORDER BY v.finished, v.price DESC;
+
+-- The price book: twelve materials, each in ten colours and ten lines.
+INSERT INTO org.materials (name, supplier, unit, in_stock, price)
+SELECT format('%s, %s, %s', kind.name, colour.name, line.name),
+       (ARRAY['Atlas Supply', 'Northgate', 'Keystone Metal', 'Harbor Roofing'])
+           [(1 + (kind.place + colour.place) % 4)::int],
+       kind.unit,
+       ((kind.place * 7 + colour.place * 13 + line.place * 5) % 60)::int,
+       round(kind.price * (1 + line.place * 0.08) + colour.place * 0.35, 2)
+  FROM (VALUES
+        (1,  'Architectural shingle', 'Bundle', 38.50),
+        (2,  'Three-tab shingle',     'Bundle', 29.00),
+        (3,  'Ridge cap',             'Bundle', 54.00),
+        (4,  'Drip edge',             'Length',  9.80),
+        (5,  'Step flashing',         'Box',    41.00),
+        (6,  'Valley flashing',       'Roll',   62.00),
+        (7,  'Gutter section',        'Length', 14.20),
+        (8,  'Downpipe',              'Length', 12.60),
+        (9,  'Gutter guard',          'Length',  8.40),
+        (10, 'Underlayment',          'Roll',   88.00),
+        (11, 'Roof vent',             'Each',   23.50),
+        (12, 'Pipe boot',             'Each',   11.90)
+       ) AS kind(place, name, unit, price)
+ CROSS JOIN unnest(ARRAY['Charcoal', 'Slate', 'Weathered wood', 'Driftwood', 'Onyx', 'Pewter',
+                         'Terracotta', 'Forest', 'Sand', 'White'])
+            WITH ORDINALITY AS colour(name, place)
+ CROSS JOIN unnest(ARRAY['Classic', 'Classic Plus', 'Heritage', 'Heritage Plus', 'Storm',
+                         'Storm Plus', 'Coastal', 'Coastal Plus', 'Summit', 'Summit Plus'])
+            WITH ORDINALITY AS line(name, place);
