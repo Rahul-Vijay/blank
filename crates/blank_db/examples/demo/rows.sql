@@ -3,20 +3,20 @@ INSERT INTO org.customers (name) VALUES
     ('Ironwood Storage'), ('Kestrel Foods'), ('Bayside Freight'), ('Alder & Finch Dental'),
     ('Marlow Bakery'), ('Harbor Plumbing'), ('Northstar Co.');
 
-INSERT INTO org.leads (customer_id, stage, next_step, last_contact, value)
-SELECT c.id, v.stage, v.next_step, current_date - v.days_ago, v.value
+INSERT INTO org.leads (customer_id, process, stage, next_step, last_contact, value)
+SELECT c.id, v.process::org.process, v.stage, v.next_step, current_date - v.days_ago, v.value
   FROM (VALUES
-        ('Crestline Roof',        'Quote sent',  'Waiting for the signed quote',              2,  6500),
-        ('Redwood Solar',         'Signed',      'Two-crew install, 50% deposit',             2, 18200),
-        ('Vanguard Cold Storage', 'Signed',      'Retrofit, invoice on net 15',               2,  9400),
-        ('Summit HVAC',           'Quote sent',  'Opened quote twice, quiet 4 days',          5, 14500),
-        ('Ironwood Storage',      'Quote sent',  'Quote expires at the end of the month',     8, 22750),
-        ('Kestrel Foods',         'Quote sent',  'No reply in 15 days',                      16,  7800),
-        ('Bayside Freight',       'Talking',     'Asked for a smaller scope',                 3, 11200),
-        ('Alder & Finch Dental',  'New',         'Site visit booked for next week',           4,  3900),
-        ('Marlow Bakery',         'New',         'Call back after 3 pm',                      1,  1850),
-        ('Harbor Plumbing',       'Deposit due', 'Waiting for the $2,000 deposit',            1,  4000)
-       ) AS v(customer, stage, next_step, days_ago, value)
+        ('Crestline Roof',        'Repairs',    'Quote sent',  'Waiting for the signed quote',              2,  6500),
+        ('Redwood Solar',         'Commercial', 'Signed',      'Two-crew install, 50% deposit',             2, 18200),
+        ('Vanguard Cold Storage', 'Commercial', 'Signed',      'Retrofit, invoice on net 15',               2,  9400),
+        ('Summit HVAC',           'Commercial', 'Quote sent',  'Opened quote twice, quiet 4 days',          5, 14500),
+        ('Ironwood Storage',      'Commercial', 'Quote sent',  'Quote expires at the end of the month',     8, 22750),
+        ('Kestrel Foods',         'Renewals',   'Quote sent',  'No reply in 15 days',                      16,  7800),
+        ('Bayside Freight',       'Renewals',   'Talking',     'Asked for a smaller scope',                 3, 11200),
+        ('Alder & Finch Dental',  'Repairs',    'New',         'Site visit booked for next week',           4,  3900),
+        ('Marlow Bakery',         'Repairs',    'New',         'Call back after 3 pm',                      1,  1850),
+        ('Harbor Plumbing',       'Repairs',    'Deposit due', 'Waiting for the $2,000 deposit',            1,  4000)
+       ) AS v(customer, process, stage, next_step, days_ago, value)
   JOIN org.customers c ON c.name = v.customer;
 
 -- Earlier work that is already invoiced.

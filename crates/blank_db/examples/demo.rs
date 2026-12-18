@@ -163,7 +163,17 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
                     .count
                     .map(|count| count.to_string())
                     .unwrap_or_else(|| "?".to_string());
-                format!("{} {count}", list.name)
+                if list.scopes.is_empty() {
+                    format!("{} {count}", list.name)
+                } else {
+                    let scopes = list
+                        .scopes
+                        .iter()
+                        .map(|scope| format!("{} {}", scope.name, scope.count))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{} {count} ({scopes})", list.name)
+                }
             })
             .collect::<Vec<_>>()
             .join(", ");

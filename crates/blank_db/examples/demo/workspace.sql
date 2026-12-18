@@ -4,9 +4,13 @@ CREATE TABLE org.customers (
     name text NOT NULL UNIQUE
 );
 
+-- The firm sells in three ways, each with its own run of leads.
+CREATE TYPE org.process AS ENUM ('Commercial', 'Repairs', 'Renewals');
+
 CREATE TABLE org.leads (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     customer_id  bigint NOT NULL REFERENCES org.customers (id),
+    process      org.process NOT NULL DEFAULT 'Repairs',
     stage        text NOT NULL DEFAULT 'New',
     next_step    text,
     last_contact date,
@@ -38,14 +42,17 @@ CREATE TABLE org.invoices (
 );
 
 -- The lists the top bar shows. A column named in "links" as a key is not shown: it tells
--- which sheet a name in that row opens.
+-- which sheet a name in that row opens. Nor is the column named as "scope": it splits the
+-- list by process, and the processes are offered beside the list's title.
 CREATE VIEW org.lead_list AS
 SELECT c.name AS "Customer", l.stage AS "Stage", l.next_step AS "Next step",
-       l.last_contact AS "Last contact", l.value AS "Value", l.customer_id AS customer_id
+       l.last_contact AS "Last contact", l.value AS "Value", l.process AS "Process",
+       l.customer_id AS customer_id
   FROM org.leads l JOIN org.customers c ON c.id = l.customer_id
  ORDER BY l.last_contact DESC NULLS LAST, l.id;
 COMMENT ON VIEW org.lead_list IS
-    '{"list": {"name": "Leads", "order": 1, "formats": {"Value": "FM$999,999,990"},
+    '{"list": {"name": "Leads", "order": 1, "scope": "Process",
+               "formats": {"Value": "FM$999,999,990"},
                "links": {"Customer": {"sheet": "customer", "key": "customer_id"}}}}';
 
 CREATE VIEW org.job_list AS

@@ -18,4 +18,5 @@ DROP TABLE org.invoices;
 DROP SEQUENCE org.invoice_numbers;
 DROP TABLE org.jobs;
 DROP TABLE org.leads;
+DROP TYPE org.process;
 DROP TABLE org.customers;
