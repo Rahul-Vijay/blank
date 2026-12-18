@@ -38,6 +38,65 @@ async fn apply_in_tx(
     Ok(Outcome::Done)
 }
 
+async fn undo_in_tx(
+    conn: &mut PgConnection,
+    id: i64,
+    token: &str,
+    down: &str,
+) -> anyhow::Result<Outcome> {
+    sqlx::query("SET LOCAL statement_timeout = '30s'")
+        .execute(&mut *conn)
+        .await
+        .context("set the undo statement timeout")?;
+    match dry_run::run_script(conn, down)
+        .await
+        .context("apply the down script")?
+    {
+        ScriptOutcome::Ran => {}
+        ScriptOutcome::Refused(message) => return Ok(Outcome::Failed(message)),
+    }
+    sqlx::query("SELECT blank.migration_undone($1, $2::uuid)")
+        .bind(id)
+        .bind(token)
+        .execute(&mut *conn)
+        .await
+        .context("record the undone migration")?;
+    Ok(Outcome::Done)
+}
+
+async fn record_undo_failure(
+    db: &Database,
+    id: i64,
+    actor: &str,
+    message: &str,
+) -> anyhow::Result<()> {
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the undo failure transaction")?;
+    sqlx::query(
+        "UPDATE blank_core.migrations SET error = $2, token = NULL, token_actor = NULL WHERE id = $1",
+    )
+    .bind(id)
+    .bind(message)
+    .execute(&mut *tx)
+    .await
+    .context("record the failed undo")?;
+    audit::record(
+        &mut tx,
+        actor,
+        "migration.undo_failed",
+        &format!("migration:{id}"),
+        Some(message),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .context("commit the undo failure transaction")?;
+    Ok(())
+}
+
 async fn record_apply_failure(
     db: &Database,
     id: i64,
@@ -188,6 +247,63 @@ impl Database {
             };
             if let Outcome::Failed(reason) = &outcome {
                 record_apply_failure(&db, id, &actor, reason).await?;
+            }
+            Ok(outcome)
+        })
+    }
+
+    pub fn undo_migration(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.schema_changes.lock().await;
+            let key: Option<(String, String)> = sqlx::query_as(
+                "UPDATE blank_core.migrations m SET token = gen_random_uuid(), token_actor = $2 WHERE m.id = $1 AND m.status = 'applied' AND m.apply_order = (SELECT max(apply_order) FROM blank_core.migrations WHERE status = 'applied') RETURNING token::text, down_sql",
+            )
+            .bind(id)
+            .bind(&actor)
+            .fetch_optional(db.core())
+            .await
+            .context("issue the undo key")?;
+            let Some((token, down)) = key else {
+                anyhow::bail!("migration {id} is not the most recent applied change");
+            };
+
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<Outcome> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the undo transaction")?;
+                match undo_in_tx(&mut tx, id, &token, &down).await {
+                    Ok(Outcome::Done) => {
+                        tx.commit().await.context("commit the undo transaction")?;
+                        Ok(Outcome::Done)
+                    }
+                    Ok(Outcome::Failed(message)) => {
+                        tx.rollback()
+                            .await
+                            .context("roll back the undo transaction")?;
+                        Ok(Outcome::Failed(message))
+                    }
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        Err(error)
+                    }
+                }
+            }
+            .await;
+            let close_result = conn.close().await.context("close the undo connection");
+            let outcome = match (result, close_result) {
+                (Ok(outcome), Ok(())) => outcome,
+                (Err(error), _) => return Err(error),
+                (Ok(_), Err(error)) => return Err(error),
+            };
+            if let Outcome::Failed(message) = &outcome {
+                record_undo_failure(&db, id, &actor, message).await?;
             }
             Ok(outcome)
         })
