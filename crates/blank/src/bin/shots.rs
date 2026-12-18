@@ -1750,6 +1750,12 @@ mod macos {
                 build: blank_window_list_long_keys,
                 keys: "pagedown pagedown pageup",
             },
+            KeyScene {
+                name: "window-today-page-small",
+                size: (640.0, 420.0),
+                build: blank_window_keys,
+                keys: "pagedown",
+            },
         ]
     }
 

@@ -538,14 +538,18 @@ impl BlankWindow {
         }
     }
 
-    /// Moves the keyboard's row a screenful in the list that is showing. A sheet has none.
+    /// Moves the keyboard's row a screenful in the view that is showing. A sheet has none.
     fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
         if !self.sheets.is_empty() {
             return;
         }
-        if let Place::List(_) = self.current_place() {
-            self.list
-                .update(cx, |list, cx| list.move_cursor_page(down, cx));
+        match self.current_place() {
+            Place::List(_) => self
+                .list
+                .update(cx, |list, cx| list.move_cursor_page(down, cx)),
+            Place::Today => self
+                .today
+                .update(cx, |today, cx| today.move_cursor_page(down, cx)),
         }
     }
 

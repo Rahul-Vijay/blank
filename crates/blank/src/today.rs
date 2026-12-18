@@ -85,23 +85,52 @@ impl Today {
         cx.notify();
     }
 
-    /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
-    /// in view. The first press puts it on the first row in view.
-    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// Where the keyboard's row is among the rows.
+    fn cursor_index(&self) -> Option<usize> {
+        self.cursor
+            .and_then(|id| self.items.iter().position(|item| item.id == id))
+    }
+
+    /// Puts the keyboard on the row at `index`, or on the last row when there are fewer,
+    /// and keeps that row in view.
+    fn set_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.items.is_empty() {
             return;
         }
-        let at = self
-            .cursor
-            .and_then(|id| self.items.iter().position(|item| item.id == id));
-        let index = match at {
-            Some(index) => index.saturating_add_signed(by),
-            None => self.scroll.top_item(),
-        }
-        .min(self.items.len() - 1);
+        let index = index.min(self.items.len() - 1);
         self.cursor = Some(self.items[index].id);
         self.scroll.scroll_to_item(index);
         cx.notify();
+    }
+
+    /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
+    /// in view. The first press puts it on the first row in view.
+    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let index = match self.cursor_index() {
+            Some(index) => index.saturating_add_signed(by),
+            None => self.scroll.top_item(),
+        };
+        self.set_cursor(index, cx);
+    }
+
+    /// Moves the keyboard's row a screenful down, or up when `down` is false. Without a
+    /// row yet, it starts from the first one in view.
+    pub fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        // The rows differ in height, so a screenful is what is in view right now.
+        let page = self
+            .scroll
+            .bottom_item()
+            .saturating_sub(self.scroll.top_item())
+            .max(1);
+        let from = self
+            .cursor_index()
+            .unwrap_or_else(|| self.scroll.top_item());
+        let index = if down {
+            from.saturating_add(page)
+        } else {
+            from.saturating_sub(page)
+        };
+        self.set_cursor(index, cx);
     }
 
     /// Opens or closes the proof of the row the keyboard is on.
