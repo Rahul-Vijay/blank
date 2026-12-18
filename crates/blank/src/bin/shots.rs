@@ -5,16 +5,18 @@ mod macos {
     use anyhow::Result;
     use blank::app::BlankWindow;
     use blank_core::WorkspaceSession;
-    use blank_theme::{Theme, ThemeMode};
+    use blank_theme::{ActiveTheme, Theme, ThemeMode};
+    use blank_ui::{Button, UI_FONT, ui_font_features};
     use gpui::{
-        AnyView, App, AppContext, Context, IntoElement, Render, VisualTestAppContext, Window, px,
-        size,
+        AnyView, App, AppContext, Context, IntoElement, Modifiers, Render, VisualTestAppContext,
+        Window, div, point, prelude::*, px, size,
     };
 
     struct Scene {
         name: &'static str,
         size: (f32, f32),
         build: fn(&mut Window, &mut App) -> AnyView,
+        hover: Option<(f32, f32)>,
     }
 
     struct SceneView(AnyView);
@@ -30,17 +32,62 @@ mod macos {
         cx.new(|cx| BlankWindow::new(session, window, cx)).into()
     }
 
+    struct ButtonsGallery;
+
+    impl Render for ButtonsGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(div().flex().child(Button::new("b1", "Approve")))
+                .child(
+                    div()
+                        .flex()
+                        .child(Button::new("b2", "Approve").disabled(true)),
+                )
+                .child(div().flex().child(Button::new("b3", "Undo").text()))
+                .child(
+                    div()
+                        .flex()
+                        .child(Button::new("b4", "Undo").text().disabled(true)),
+                )
+        }
+    }
+
+    fn buttons_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ButtonsGallery).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
                 name: "window",
                 size: (1440.0, 900.0),
                 build: blank_window,
+                hover: None,
             },
             Scene {
                 name: "window-small",
                 size: (640.0, 420.0),
                 build: blank_window,
+                hover: None,
+            },
+            Scene {
+                name: "buttons",
+                size: (480.0, 240.0),
+                build: buttons_gallery,
+                hover: Some((34.0, 130.0)),
             },
         ]
     }
@@ -72,6 +119,21 @@ mod macos {
                 let path = output_dir.join(format!("{}-{}.png", scene.name, palette_name));
                 image.save(&path)?;
                 println!("{} {}x{}", path.display(), image.width(), image.height());
+
+                if let Some((x, y)) = scene.hover {
+                    cx.simulate_mouse_move(
+                        window.into(),
+                        point(px(x), px(y)),
+                        None,
+                        Modifiers::default(),
+                    );
+                    cx.run_until_parked();
+                    let image = cx.capture_screenshot(window.into())?;
+                    let path =
+                        output_dir.join(format!("{}-hover-{}.png", scene.name, palette_name));
+                    image.save(&path)?;
+                    println!("{} {}x{}", path.display(), image.width(), image.height());
+                }
 
                 cx.update_window(window.into(), |_, window, _| window.remove_window())?;
             }
