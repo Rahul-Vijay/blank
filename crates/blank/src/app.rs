@@ -2,11 +2,15 @@ use blank_core::{APP_ID, APP_NAME, Place, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
 use gpui::{
-    App, Bounds, Context, FocusHandle, Focusable, Global, Menu, MenuItem, SystemMenuType,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, Global, Menu, MenuItem, Subscription,
+    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*,
+    px, size,
 };
 
-use crate::actions::{CloseWindow, NewWindow, Quit};
+use crate::{
+    actions::{CloseWindow, NewWindow, Quit},
+    bar::{Bar, BarEvent},
+};
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
 const DEFAULT_WINDOW_HEIGHT: f32 = 900.0;
@@ -37,14 +41,24 @@ pub struct BlankWindow {
     workspace: Workspace,
     place: Place,
     focus_handle: FocusHandle,
+    bar: Entity<Bar>,
+    _bar_subscription: Subscription,
 }
 
 impl BlankWindow {
     pub fn new(workspace: Workspace, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let bar = cx.new(Bar::new);
+        let bar_subscription = cx.subscribe(&bar, |_this, _, event, _cx| match event {
+            BarEvent::Sent(text) => {
+                tracing::info!(characters = text.chars().count(), "bar sent text");
+            }
+        });
         Self {
             workspace,
             place: Place::Today,
             focus_handle: cx.focus_handle(),
+            bar,
+            _bar_subscription: bar_subscription,
         }
     }
 
@@ -150,6 +164,7 @@ impl Render for BlankWindow {
                         )
                     }),
             )
+            .child(self.bar.clone())
     }
 }
 
