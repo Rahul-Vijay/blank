@@ -64,6 +64,8 @@ struct Inner {
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
     org: PgPool,
+    /// The time zone every session uses.
+    time_zone: String,
     /// Held while anything is written to the org side, so one change is applied at a time.
     org_writes: tokio::sync::Mutex<()>,
     /// Held while the server runs, so no other program opens the same folder.
@@ -139,18 +141,19 @@ impl Database {
                 "Local Postgres server is running"
             );
 
-            let (core_password, org_password) =
+            let (core_password, org_password, time_zone) =
                 prepare_database(&postgresql, &superuser_password).await?;
             let port = postgresql.settings().port;
-            let core = connect_role(port, "blank_core", &core_password).await?;
-            let org = connect_role(port, "org", &org_password).await?;
+            let core = connect_role(port, "blank_core", &core_password, &time_zone).await?;
+            let org = connect_role(port, "org", &org_password, &time_zone).await?;
+            tracing::info!(time_zone = %time_zone, "Sessions use the computer's time zone");
             tracing::info!("Connected the blank_core and org pools");
             own_sql::apply(&core)
                 .await
                 .context("apply Blank's own SQL files")?;
-            Ok::<_, anyhow::Error>((postgresql, core, org))
+            Ok::<_, anyhow::Error>((postgresql, core, org, time_zone))
         })?;
-        let (postgresql, core, org) = started;
+        let (postgresql, core, org, time_zone) = started;
 
         Ok(Database {
             inner: Arc::new(Inner {
@@ -158,6 +161,7 @@ impl Database {
                 postgresql: Mutex::new(Some(postgresql)),
                 core,
                 org,
+                time_zone,
                 org_writes: tokio::sync::Mutex::new(()),
                 folder_lock: Mutex::new(Some(folder_lock)),
             }),
@@ -172,6 +176,11 @@ impl Database {
     /// Pool connected as role `org`: the only way SQL written by an AI is ever run.
     pub fn org(&self) -> &PgPool {
         &self.inner.org
+    }
+
+    /// The time zone times and dates are shown in, as the tz database names it.
+    pub fn time_zone(&self) -> &str {
+        &self.inner.time_zone
     }
 
     /// Runs a future on the database's own Tokio runtime. The returned future can be
@@ -312,10 +321,52 @@ fn random_password() -> String {
         .collect()
 }
 
+/// Names the computer's own time zone may go by in the tz database, such as
+/// "Asia/Kolkata", best first. Empty when it cannot be told from here.
+fn system_time_zones() -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(zone) = std::env::var("TZ") {
+        let zone = zone.trim_start_matches(':');
+        if !zone.is_empty() {
+            names.push(zone.to_string());
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(target) = std::fs::read_link("/etc/localtime")
+        && let Some(name) = target
+            .to_str()
+            .and_then(|path| path.split("zoneinfo/").nth(1))
+        && !name.is_empty()
+    {
+        names.push(name.to_string());
+    }
+    names
+}
+
+/// The time zone every session uses: the computer's own when the server knows it by
+/// that name, otherwise the one the server was set up with.
+async fn pick_time_zone(admin: &PgPool) -> anyhow::Result<String> {
+    for name in system_time_zones() {
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
+                .bind(&name)
+                .fetch_one(admin)
+                .await
+                .context("look the time zone up")?;
+        if known {
+            return Ok(name);
+        }
+    }
+    sqlx::query_scalar("SELECT current_setting('log_timezone')")
+        .fetch_one(admin)
+        .await
+        .context("read the server's own time zone")
+}
+
 async fn prepare_database(
     postgresql: &PostgreSQL,
     superuser_password: &str,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<(String, String, String)> {
     let port = postgresql.settings().port;
     tracing::info!("Preparing the blank database and its roles");
 
@@ -324,9 +375,13 @@ async fn prepare_database(
     let admin = connect_superuser(port, "postgres", superuser_password)
         .await
         .context("connect to local Postgres server as superuser")?;
-    let result = prepare_roles_and_database(&admin, &core_password, &org_password).await;
+    let result = async {
+        prepare_roles_and_database(&admin, &core_password, &org_password).await?;
+        pick_time_zone(&admin).await
+    }
+    .await;
     admin.close().await;
-    result?;
+    let time_zone = result?;
 
     let app_admin = connect_superuser(port, "blank", superuser_password)
         .await
@@ -336,7 +391,7 @@ async fn prepare_database(
     result?;
 
     tracing::info!("Prepared the blank database and its roles");
-    Ok((core_password, org_password))
+    Ok((core_password, org_password, time_zone))
 }
 
 async fn connect_superuser(
@@ -357,7 +412,12 @@ async fn connect_superuser(
         .await
 }
 
-async fn connect_role(port: u16, role: &str, password: &str) -> anyhow::Result<PgPool> {
+async fn connect_role(
+    port: u16,
+    role: &str,
+    password: &str,
+    time_zone: &str,
+) -> anyhow::Result<PgPool> {
     let options = PgConnectOptions::new_without_pgpass()
         .host("127.0.0.1")
         .port(port)
@@ -365,8 +425,19 @@ async fn connect_role(port: u16, role: &str, password: &str) -> anyhow::Result<P
         .password(password)
         .database("blank")
         .ssl_mode(PgSslMode::Disable);
+    let time_zone = time_zone.to_string();
     PgPoolOptions::new()
         .max_connections(4)
+        .after_connect(move |conn, _meta| {
+            let time_zone = time_zone.clone();
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('TimeZone', $1, false)")
+                    .bind(time_zone)
+                    .execute(&mut *conn)
+                    .await?;
+                Ok(())
+            })
+        })
         .connect_with(options)
         .await
         .with_context(|| format!("connect to the blank database as {role}"))
