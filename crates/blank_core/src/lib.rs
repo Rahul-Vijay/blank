@@ -3,8 +3,10 @@
 //! Keep non-UI models, persistence, and business rules here so they stay decoupled
 //! from GPUI and compile quickly during iteration.
 
+mod list;
 mod today;
 
+pub use list::{ColumnKind, ListColumn, ListPage};
 pub use today::{Fact, ItemState, Proof, ProofLine, QuotePiece, TodayItem};
 
 /// Human-readable application name.
