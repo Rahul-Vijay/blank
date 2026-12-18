@@ -1,6 +1,6 @@
 use blank_core::{APP_ID, APP_NAME, APP_VERSION, WorkspaceSession};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TitleBar};
+use blank_ui::{Button, TitleBar, UI_FONT, ui_font_features};
 use gpui::{
     App, Bounds, Context, FocusHandle, Focusable, FontWeight, Global, Menu, MenuItem,
     SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*,
@@ -72,6 +72,10 @@ impl Render for BlankWindow {
             .size_full()
             .bg(colors.window)
             .text_color(colors.ink)
+            .font_family(UI_FONT)
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .font_features(ui_font_features())
             .child(TitleBar::new(self.session.window_title()))
             .child(
                 div()

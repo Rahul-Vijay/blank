@@ -14,6 +14,9 @@ use crate::{
 /// Launches the `blank` GPUI desktop application.
 pub fn run() {
     gpui_platform::application().run(|cx: &mut App| {
+        if let Err(error) = blank_ui::load_fonts(cx) {
+            tracing::error!(%error, "failed to load fonts");
+        }
         Theme::init(cx);
         bind_default_keys(cx);
 
