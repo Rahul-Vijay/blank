@@ -371,6 +371,44 @@ impl Database {
         })
     }
 
+    pub fn reject_migration(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin the rejection transaction")?;
+            let result = sqlx::query(
+                "UPDATE blank_core.migrations SET status = 'rejected', decided_at = now() WHERE id = $1 AND status = 'proposed'",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("reject the migration")?;
+            if result.rows_affected() == 0 {
+                anyhow::bail!("migration {id} is not waiting for approval");
+            }
+            audit::record(
+                &mut tx,
+                &actor,
+                "migration.rejected",
+                &format!("migration:{id}"),
+                None,
+            )
+            .await?;
+            tx.commit()
+                .await
+                .context("commit the rejection transaction")?;
+            Ok(())
+        })
+    }
+
     /// Every migration, newest first.
     pub fn migrations(
         &self,
