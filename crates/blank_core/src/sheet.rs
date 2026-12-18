@@ -1,0 +1,207 @@
+//! One thing's sheet: what a workspace says about a customer, a job, an invoice.
+//! Plain data, filled in by whatever reads the workspace.
+
+use crate::today::text;
+
+/// Names one sheet: a kind of thing and which one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetRef {
+    /// The kind of thing, as the workspace names it.
+    pub kind: String,
+    /// Which one.
+    pub key: String,
+}
+
+impl SheetRef {
+    /// Reads `"sheet"` and `"key"` from a JSON object. `None` unless both are there.
+    pub(crate) fn from_object(
+        object: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<SheetRef> {
+        let kind = match object.get("sheet") {
+            Some(serde_json::Value::String(kind)) if !kind.is_empty() => kind.clone(),
+            _ => return None,
+        };
+        let key = text(object.get("key"))?;
+        Some(SheetRef { kind, key })
+    }
+}
+
+/// Everything about one thing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sheet {
+    pub title: String,
+    /// A few words under the title.
+    pub sub: String,
+    pub fields: Vec<SheetField>,
+    /// What it is linked to, each under its own heading.
+    pub groups: Vec<SheetGroup>,
+}
+
+/// One labelled value on a sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetField {
+    pub label: String,
+    pub value: String,
+    /// The sheet the value opens, if it opens one.
+    pub opens: Option<SheetRef>,
+}
+
+/// Linked things under one heading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetGroup {
+    pub name: String,
+    pub rows: Vec<SheetRow>,
+}
+
+/// One linked thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetRow {
+    pub name: String,
+    pub detail: String,
+    pub amount: String,
+    /// The sheet the row opens, if it opens one.
+    pub opens: Option<SheetRef>,
+}
+
+impl Sheet {
+    /// Builds a sheet from what the workspace's own function returned.
+    ///
+    /// `built` is JSON text written by the workspace, so it is read leniently: a part that
+    /// is missing or holds the wrong kind of value is left out, never an error. `None`
+    /// when it is not an object with a title, which is how a workspace says there is no
+    /// such thing.
+    pub fn from_json(built: &str) -> Option<Sheet> {
+        let built = match serde_json::from_str::<serde_json::Value>(built) {
+            Ok(serde_json::Value::Object(built)) => built,
+            _ => return None,
+        };
+        let title = text(built.get("title"))?;
+        let sub = text(built.get("sub")).unwrap_or_default();
+        let fields = match built.get("fields") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    let item = item.as_object()?;
+                    Some(SheetField {
+                        label: text(item.get("label"))?,
+                        value: text(item.get("value"))?,
+                        opens: SheetRef::from_object(item),
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let groups = match built.get("groups") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    let item = item.as_object()?;
+                    let name = text(item.get("name"))?;
+                    let rows = match item.get("rows") {
+                        Some(serde_json::Value::Array(rows)) => rows
+                            .iter()
+                            .filter_map(|row| {
+                                let row = row.as_object()?;
+                                Some(SheetRow {
+                                    name: text(row.get("name"))?,
+                                    detail: text(row.get("detail")).unwrap_or_default(),
+                                    amount: text(row.get("amount")).unwrap_or_default(),
+                                    opens: SheetRef::from_object(row),
+                                })
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    Some(SheetGroup { name, rows })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Some(Sheet {
+            title,
+            sub,
+            fields,
+            groups,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sheet_is_read_leniently() {
+        let built = r#"{
+            "title": "Northstar Co.",
+            "sub": "Customer, 2 jobs",
+            "fields": [
+                {"label": "Open balance", "value": "$8,400"},
+                {"label": "Job", "value": "December retainer", "sheet": "job", "key": 5},
+                {"label": "No value"},
+                "bad item"
+            ],
+            "groups": [
+                {"name": "Invoices", "rows": [
+                    {"name": 1041, "detail": "14 days overdue", "amount": "$8,400", "sheet": "invoice", "key": "5"},
+                    {"name": "No link", "sheet": "invoice"},
+                    {"detail": "no name"}
+                ]},
+                {"name": "Empty"},
+                {"rows": []}
+            ]
+        }"#;
+        let sheet = Sheet::from_json(built);
+        assert_eq!(
+            sheet,
+            Some(Sheet {
+                title: "Northstar Co.".to_string(),
+                sub: "Customer, 2 jobs".to_string(),
+                fields: vec![
+                    SheetField {
+                        label: "Open balance".to_string(),
+                        value: "$8,400".to_string(),
+                        opens: None,
+                    },
+                    SheetField {
+                        label: "Job".to_string(),
+                        value: "December retainer".to_string(),
+                        opens: Some(SheetRef {
+                            kind: "job".to_string(),
+                            key: "5".to_string(),
+                        }),
+                    },
+                ],
+                groups: vec![
+                    SheetGroup {
+                        name: "Invoices".to_string(),
+                        rows: vec![
+                            SheetRow {
+                                name: "1041".to_string(),
+                                detail: "14 days overdue".to_string(),
+                                amount: "$8,400".to_string(),
+                                opens: Some(SheetRef {
+                                    kind: "invoice".to_string(),
+                                    key: "5".to_string(),
+                                }),
+                            },
+                            SheetRow {
+                                name: "No link".to_string(),
+                                detail: String::new(),
+                                amount: String::new(),
+                                opens: None,
+                            },
+                        ],
+                    },
+                    SheetGroup {
+                        name: "Empty".to_string(),
+                        rows: Vec::new(),
+                    },
+                ],
+            })
+        );
+        assert_eq!(Sheet::from_json("null"), None);
+        assert_eq!(Sheet::from_json(r#""hello""#), None);
+        assert_eq!(Sheet::from_json(r#"{"sub": "no title"}"#), None);
+    }
+}

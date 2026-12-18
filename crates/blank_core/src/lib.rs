@@ -4,9 +4,11 @@
 //! from GPUI and compile quickly during iteration.
 
 mod list;
+mod sheet;
 mod today;
 
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage};
+pub use sheet::{Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};
 
 /// Human-readable application name.

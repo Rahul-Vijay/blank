@@ -224,7 +224,7 @@ pub struct Moment {
     pub seconds_ago: i64,
 }
 
-fn text(value: Option<&serde_json::Value>) -> Option<String> {
+pub(crate) fn text(value: Option<&serde_json::Value>) -> Option<String> {
     match value {
         Some(serde_json::Value::String(text)) if !text.is_empty() => Some(text.clone()),
         Some(serde_json::Value::Number(number)) => Some(number.to_string()),
