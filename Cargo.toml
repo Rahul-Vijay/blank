@@ -20,6 +20,13 @@ blank_ui = { path = "crates/blank_ui" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 
+# Database
+dirs = "7"
+postgresql_embedded = "0.22"
+rand = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
 # Utilities & logging
 anyhow = "1"
 tracing = "0.1"
