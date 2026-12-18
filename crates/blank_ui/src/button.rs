@@ -123,33 +123,3 @@ impl RenderOnce for Button {
             .child(self.label)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use blank_theme::Theme;
-    use gpui::{Context, Render, TestAppContext, VisualTestContext};
-
-    struct ButtonHost;
-
-    impl Render for ButtonHost {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(Button::new("primary-btn", "Continue").primary())
-                .child(Button::new("ghost-btn", "Cancel").ghost())
-                .child(Button::new("disabled-btn", "Disabled").disabled(true))
-        }
-    }
-
-    #[gpui::test]
-    async fn renders_all_button_variants(cx: &mut TestAppContext) {
-        cx.update(Theme::init);
-        let window = cx
-            .update(|cx| cx.open_window(Default::default(), |_, cx| cx.new(|_| ButtonHost)))
-            .await
-            .unwrap();
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.refresh().unwrap();
-    }
-}

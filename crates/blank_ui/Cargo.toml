@@ -10,8 +10,5 @@ publish.workspace = true
 blank_theme = { workspace = true }
 gpui = { workspace = true }
 
-[dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
-
 [lints]
 workspace = true

@@ -18,7 +18,7 @@ crates/
 # Run the desktop application
 cargo run
 
-# Run all workspace tests (including GPUI component & window tests)
+# Run all workspace tests
 cargo test --workspace
 
 # Lint and format checks
