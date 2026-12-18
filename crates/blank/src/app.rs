@@ -9,8 +9,8 @@ use gpui::{
 
 use crate::actions::{CloseWindow, NewWindow, Quit, ToggleTheme};
 
-const DEFAULT_WINDOW_WIDTH: f32 = 960.0;
-const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
+const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 900.0;
 const MIN_WINDOW_WIDTH: f32 = 640.0;
 const MIN_WINDOW_HEIGHT: f32 = 420.0;
 const WINDOW_CASCADE_STEP: f32 = 28.0;
