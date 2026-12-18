@@ -13,6 +13,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0002_org_schema.sql",
         include_str!("../sql/0002_org_schema.sql"),
     ),
+    (
+        3,
+        "0003_row_fingerprint.sql",
+        include_str!("../sql/0003_row_fingerprint.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.

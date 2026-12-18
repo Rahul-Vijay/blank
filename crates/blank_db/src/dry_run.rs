@@ -1,0 +1,335 @@
+use crate::Database;
+use crate::org_schema::{self, SchemaItem};
+use anyhow::Context;
+use sqlx::PgConnection;
+use sqlx::postgres::PgDatabaseError;
+
+/// What a change did to one thing in the org schema.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Removed,
+    Altered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchemaChange {
+    pub change: ChangeKind,
+    /// The same words as `SchemaItem::kind`: "table", "column", "index" and so on.
+    pub kind: String,
+    pub name: String,
+    /// The definition before the change. `None` when the thing was added.
+    pub before: Option<String>,
+    /// The definition after the change. `None` when the thing was removed.
+    pub after: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DryRunStep {
+    Up,
+    Down,
+}
+
+/// A script the database refused to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DryRunFailure {
+    pub step: DryRunStep,
+    pub message: String,
+}
+
+/// What happened when a change was tried inside a transaction that is always rolled back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DryRun {
+    /// Set when the up or the down script failed.
+    pub failure: Option<DryRunFailure>,
+    /// What the up script adds, removes or alters.
+    pub changes: Vec<SchemaChange>,
+    /// What is still different after the down script. Empty when the structure is back.
+    pub left_after_undo: Vec<SchemaChange>,
+    /// Tables whose rows are not the same after the down script as before the up script.
+    pub rows_not_restored: Vec<String>,
+}
+
+impl DryRun {
+    /// True when both scripts ran and undoing puts back both the structure and the rows.
+    pub fn undo_restores(&self) -> bool {
+        self.failure.is_none()
+            && self.left_after_undo.is_empty()
+            && self.rows_not_restored.is_empty()
+    }
+}
+
+/// Compares two org schema listings by `(kind, name)`.
+pub(crate) fn compare(before: &[SchemaItem], after: &[SchemaItem]) -> Vec<SchemaChange> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let before_map: BTreeMap<(&str, &str), &str> = before
+        .iter()
+        .map(|item| {
+            (
+                (item.kind.as_str(), item.name.as_str()),
+                item.definition.as_str(),
+            )
+        })
+        .collect();
+    let after_map: BTreeMap<(&str, &str), &str> = after
+        .iter()
+        .map(|item| {
+            (
+                (item.kind.as_str(), item.name.as_str()),
+                item.definition.as_str(),
+            )
+        })
+        .collect();
+    let keys: BTreeSet<(&str, &str)> = before_map.keys().chain(after_map.keys()).copied().collect();
+
+    let mut changes = Vec::new();
+    for (kind, name) in keys {
+        match (before_map.get(&(kind, name)), after_map.get(&(kind, name))) {
+            (None, Some(after_definition)) => changes.push(SchemaChange {
+                change: ChangeKind::Added,
+                kind: kind.to_string(),
+                name: name.to_string(),
+                before: None,
+                after: Some((*after_definition).to_string()),
+            }),
+            (Some(before_definition), None) => changes.push(SchemaChange {
+                change: ChangeKind::Removed,
+                kind: kind.to_string(),
+                name: name.to_string(),
+                before: Some((*before_definition).to_string()),
+                after: None,
+            }),
+            (Some(before_definition), Some(after_definition))
+                if before_definition != after_definition =>
+            {
+                changes.push(SchemaChange {
+                    change: ChangeKind::Altered,
+                    kind: kind.to_string(),
+                    name: name.to_string(),
+                    before: Some((*before_definition).to_string()),
+                    after: Some((*after_definition).to_string()),
+                });
+            }
+            _ => {}
+        }
+    }
+    changes
+}
+
+enum ScriptOutcome {
+    Ran,
+    Refused(String),
+}
+
+async fn run_script(conn: &mut PgConnection, script: &str) -> Result<ScriptOutcome, sqlx::Error> {
+    match sqlx::query("SELECT blank.run($1)")
+        .bind(script)
+        .execute(&mut *conn)
+        .await
+    {
+        Ok(_) => Ok(ScriptOutcome::Ran),
+        Err(sqlx::Error::Database(database)) => {
+            let mut message = database.message().to_string();
+            if let Some(pg) = database.try_downcast_ref::<PgDatabaseError>() {
+                if let Some(detail) = pg.detail() {
+                    message.push_str(&format!("\nDetail: {detail}"));
+                }
+                if let Some(hint) = pg.hint() {
+                    message.push_str(&format!("\nHint: {hint}"));
+                }
+            }
+            Ok(ScriptOutcome::Refused(message))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn row_fingerprints(conn: &mut PgConnection) -> anyhow::Result<Vec<(String, String)>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT c.relname::text, blank.row_fingerprint(c.relname::text) \
+         FROM pg_catalog.pg_class c \
+         WHERE c.relnamespace = 'org'::regnamespace AND c.relkind IN ('r', 'p')",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read row fingerprints")?;
+    Ok(rows)
+}
+
+fn tables_with_changed_rows(
+    before: &[(String, String)],
+    after: &[(String, String)],
+) -> Vec<String> {
+    use std::collections::BTreeMap;
+
+    let after_map: BTreeMap<&str, &str> = after
+        .iter()
+        .map(|(table, fingerprint)| (table.as_str(), fingerprint.as_str()))
+        .collect();
+    let mut changed: Vec<String> = before
+        .iter()
+        .filter(|(table, fingerprint)| {
+            after_map
+                .get(table.as_str())
+                .is_some_and(|after_fingerprint| *after_fingerprint != fingerprint.as_str())
+        })
+        .map(|(table, _)| table.clone())
+        .collect();
+    changed.sort();
+    changed
+}
+
+async fn attempt(conn: &mut PgConnection, up: &str, down: &str) -> anyhow::Result<DryRun> {
+    sqlx::query("SET LOCAL statement_timeout = '30s'")
+        .execute(&mut *conn)
+        .await
+        .context("set the dry run statement timeout")?;
+
+    let before = org_schema::read(conn).await?;
+    let rows_before = row_fingerprints(conn).await?;
+
+    if let ScriptOutcome::Refused(message) =
+        run_script(conn, up).await.context("try the up script")?
+    {
+        return Ok(DryRun {
+            failure: Some(DryRunFailure {
+                step: DryRunStep::Up,
+                message,
+            }),
+            changes: Vec::new(),
+            left_after_undo: Vec::new(),
+            rows_not_restored: Vec::new(),
+        });
+    }
+    let after_up = org_schema::read(conn).await?;
+    let changes = compare(&before, &after_up);
+
+    if let ScriptOutcome::Refused(message) = run_script(conn, down)
+        .await
+        .context("try the down script")?
+    {
+        return Ok(DryRun {
+            failure: Some(DryRunFailure {
+                step: DryRunStep::Down,
+                message,
+            }),
+            changes,
+            left_after_undo: Vec::new(),
+            rows_not_restored: Vec::new(),
+        });
+    }
+    let after_down = org_schema::read(conn).await?;
+    let left_after_undo = compare(&before, &after_down);
+    let rows_after = row_fingerprints(conn).await?;
+    let rows_not_restored = tables_with_changed_rows(&rows_before, &rows_after);
+
+    Ok(DryRun {
+        failure: None,
+        changes,
+        left_after_undo,
+        rows_not_restored,
+    })
+}
+
+impl Database {
+    /// Tries a change inside a transaction that is always rolled back.
+    pub fn dry_run(
+        &self,
+        up: impl Into<String>,
+        down: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<DryRun>> + Send + 'static {
+        let up = up.into();
+        let down = down.into();
+        let db = self.clone();
+        self.run(async move {
+            let up = up.trim().to_string();
+            let down = down.trim().to_string();
+            if up.is_empty() {
+                anyhow::bail!("the up script is empty");
+            }
+            if down.is_empty() {
+                anyhow::bail!("the down script is empty");
+            }
+
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<DryRun> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the dry run transaction")?;
+                let outcome = attempt(&mut tx, &up, &down).await;
+                let rollback = tx
+                    .rollback()
+                    .await
+                    .context("roll back the dry run transaction");
+                match (outcome, rollback) {
+                    (Ok(dry_run), Ok(())) => Ok(dry_run),
+                    (Err(error), _) => Err(error),
+                    (Ok(_), Err(error)) => Err(error),
+                }
+            }
+            .await;
+            let close_result = conn.close().await.context("close the dry run connection");
+            match (result, close_result) {
+                (Ok(dry_run), Ok(())) => Ok(dry_run),
+                (Err(error), _) => Err(error),
+                (Ok(_), Err(error)) => Err(error),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: &str, name: &str, definition: &str) -> SchemaItem {
+        SchemaItem {
+            kind: kind.to_string(),
+            name: name.to_string(),
+            definition: definition.to_string(),
+        }
+    }
+
+    #[test]
+    fn compare_reports_added_removed_and_altered() {
+        let before = vec![
+            item("table", "customers", ""),
+            item("column", "customers.email", "text"),
+            item("column", "customers.old", "text"),
+        ];
+        let after = vec![
+            item("table", "customers", ""),
+            item("column", "customers.email", "text not null"),
+            item("column", "customers.new", "integer"),
+        ];
+
+        let changes = compare(&before, &after);
+        assert_eq!(
+            changes,
+            vec![
+                SchemaChange {
+                    change: ChangeKind::Altered,
+                    kind: "column".to_string(),
+                    name: "customers.email".to_string(),
+                    before: Some("text".to_string()),
+                    after: Some("text not null".to_string()),
+                },
+                SchemaChange {
+                    change: ChangeKind::Added,
+                    kind: "column".to_string(),
+                    name: "customers.new".to_string(),
+                    before: None,
+                    after: Some("integer".to_string()),
+                },
+                SchemaChange {
+                    change: ChangeKind::Removed,
+                    kind: "column".to_string(),
+                    name: "customers.old".to_string(),
+                    before: Some("text".to_string()),
+                    after: None,
+                },
+            ]
+        );
+    }
+}

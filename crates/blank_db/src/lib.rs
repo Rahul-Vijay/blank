@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
 
+mod dry_run;
 mod org_schema;
 mod own_sql;
 
+pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
 pub use org_schema::SchemaItem;
 
 /// The newest PostgreSQL 17 release available from the server archive.
