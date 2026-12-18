@@ -1,5 +1,6 @@
 use crate::Database;
 use crate::audit;
+use crate::dry_run;
 use anyhow::Context;
 
 /// Where a fact stands.
@@ -48,6 +49,56 @@ pub struct NewFact {
     pub data: String,
     pub source: String,
     pub quote: String,
+}
+
+/// What became of handling a fact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactOutcome {
+    /// The ids of the proposals prepared from it. May be empty.
+    Prepared(Vec<i64>),
+    /// The workspace has no function for facts of this kind. The fact is kept and can be handled later.
+    NoHandler,
+    /// The workspace's function failed or returned something Blank cannot use. Nothing was stored.
+    Failed(String),
+}
+
+enum HandleResult {
+    NoHandler,
+    Refused(String),
+    Prepared(String),
+}
+
+async fn record_fact_failure(
+    db: &Database,
+    id: i64,
+    actor: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the failure transaction")?;
+    sqlx::query(
+        "UPDATE blank_core.facts SET status = 'failed', error = $2 WHERE id = $1 AND status <> 'prepared'",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await
+    .context("record the failed fact")?;
+    audit::record(
+        &mut tx,
+        actor,
+        "fact.failed",
+        &format!("fact:{id}"),
+        Some(reason),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .context("commit the failure transaction")?;
+    Ok(())
 }
 
 impl Database {
@@ -122,6 +173,130 @@ impl Database {
                     })
                 })
                 .collect()
+        })
+    }
+
+    /// Runs the workspace's own function for a stored fact and stores what it prepares.
+    pub fn handle_fact(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<FactOutcome>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let row: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT kind, data::text, status FROM blank_core.facts WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_optional(db.core())
+            .await
+            .context("read the fact")?;
+            let Some((kind, data, status)) = row else {
+                anyhow::bail!("there is no fact {id}");
+            };
+            if status == "prepared" {
+                anyhow::bail!("fact {id} has already been handled");
+            }
+
+            let handled = crate::lists::read_only(&db, async |conn| {
+                let has: bool = sqlx::query_scalar("SELECT blank.has_handler($1)")
+                    .bind(&kind)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .context("check for a handler")?;
+                if !has {
+                    return Ok(HandleResult::NoHandler);
+                }
+                match sqlx::query_scalar::<_, String>(
+                    "SELECT coalesce(jsonb_agg(h), '[]'::jsonb)::text FROM blank.handle($1, $2::jsonb) AS h",
+                )
+                .bind(&kind)
+                .bind(&data)
+                .fetch_one(&mut *conn)
+                .await
+                {
+                    Ok(prepared) => Ok(HandleResult::Prepared(prepared)),
+                    Err(sqlx::Error::Database(database)) => Ok(HandleResult::Refused(
+                        dry_run::refusal_message(database.as_ref()),
+                    )),
+                    Err(error) => Err(error).context("run the workspace's handler"),
+                }
+            })
+            .await
+            .context("handle the fact")?;
+
+            match handled {
+                HandleResult::NoHandler => {
+                    let mut tx = db
+                        .core()
+                        .begin()
+                        .await
+                        .context("begin the unhandled fact transaction")?;
+                    sqlx::query(
+                        "UPDATE blank_core.facts SET status = 'unhandled', error = NULL WHERE id = $1 AND status <> 'prepared'",
+                    )
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .context("mark the fact unhandled")?;
+                    audit::record(
+                        &mut tx,
+                        &actor,
+                        "fact.unhandled",
+                        &format!("fact:{id}"),
+                        None,
+                    )
+                    .await?;
+                    tx.commit()
+                        .await
+                        .context("commit the unhandled fact transaction")?;
+                    Ok(FactOutcome::NoHandler)
+                }
+                HandleResult::Refused(reason) => {
+                    record_fact_failure(&db, id, &actor, &reason).await?;
+                    Ok(FactOutcome::Failed(reason))
+                }
+                HandleResult::Prepared(prepared) => {
+                    let mut tx = db
+                        .core()
+                        .begin()
+                        .await
+                        .context("begin the prepared fact transaction")?;
+                    let ids = match sqlx::query_scalar::<_, i64>(
+                        "SELECT new_id FROM blank_core.fact_prepared($1, $2, $3::jsonb) AS new_id",
+                    )
+                    .bind(id)
+                    .bind(&actor)
+                    .bind(&prepared)
+                    .fetch_all(&mut *tx)
+                    .await
+                    {
+                        Ok(ids) => ids,
+                        Err(sqlx::Error::Database(database)) => {
+                            drop(tx);
+                            let reason = dry_run::refusal_message(database.as_ref());
+                            record_fact_failure(&db, id, &actor, &reason).await?;
+                            return Ok(FactOutcome::Failed(reason));
+                        }
+                        Err(error) => {
+                            return Err(error).context("store what the handler prepared");
+                        }
+                    };
+                    audit::record(
+                        &mut tx,
+                        &actor,
+                        "fact.prepared",
+                        &format!("fact:{id}"),
+                        None,
+                    )
+                    .await?;
+                    tx.commit()
+                        .await
+                        .context("commit the prepared fact transaction")?;
+                    Ok(FactOutcome::Prepared(ids))
+                }
+            }
         })
     }
 }

@@ -51,7 +51,7 @@ pub struct ListPage {
 
 /// Runs `work` on an org connection inside a read-only transaction with a statement
 /// timeout, then closes the connection instead of returning it to the pool.
-async fn read_only<T>(
+pub(crate) async fn read_only<T>(
     db: &Database,
     work: impl AsyncFnOnce(&mut PgConnection) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
