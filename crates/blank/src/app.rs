@@ -55,6 +55,7 @@ pub struct BlankWindow {
     list_load: Option<Task<()>>,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
+    _activation: Option<Subscription>,
 }
 
 impl BlankWindow {
@@ -89,6 +90,7 @@ impl BlankWindow {
             list_load: None,
             store: None,
             _store_subscription: None,
+            _activation: None,
         }
     }
 
@@ -113,6 +115,13 @@ impl BlankWindow {
             cx.notify();
         }));
         this.store = Some(store);
+        this._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active()
+                && let Some(store) = this.store.clone()
+            {
+                store.update(cx, |store, cx| store.read(cx));
+            }
+        }));
         this
     }
 
