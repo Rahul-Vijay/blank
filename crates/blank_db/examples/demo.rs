@@ -64,6 +64,11 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         }
         println!("Structure: applied, {changes} changes");
 
+        sqlx::raw_sql(include_str!("demo/rows.sql"))
+            .execute(db.org())
+            .await?;
+        println!("Rows: loaded");
+
         let lists = db.lists().await?;
         let line = lists
             .iter()
