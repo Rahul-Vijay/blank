@@ -32,6 +32,7 @@ anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-segmentation = "1"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
