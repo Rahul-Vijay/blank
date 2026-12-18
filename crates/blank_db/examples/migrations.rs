@@ -1,4 +1,7 @@
-use blank_db::{Database, DbConfig, DryRunStep, MigrationProposal, MigrationStatus, Outcome};
+use blank_core::ItemState;
+use blank_db::{
+    Database, DbConfig, DryRunStep, MigrationProposal, MigrationStatus, Outcome, ProposalStatus,
+};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,6 +21,11 @@ const TASKS_UP: &str = "CREATE TABLE org.tasks (id bigint PRIMARY KEY);";
 const TASKS_DOWN: &str = "DROP TABLE org.tasks;";
 const VISITS_UP: &str = "CREATE TABLE org.visits (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), day date NOT NULL);";
 const VISITS_DOWN: &str = "DROP TABLE org.visits;";
+const RATES_UP: &str = "CREATE TABLE org.rates (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, rate numeric(8,2) NOT NULL);";
+const RATES_DOWN: &str = "DROP TABLE org.rates;";
+const STAFF_UP: &str = "CREATE TABLE org.staff (id bigint PRIMARY KEY);";
+const STAFF_DOWN: &str = "DROP TABLE org.staff;";
+const RULE_CARD: &str = r#"{"name":"New rule","plan":"Keep a list of hourly rates.","done":"Hourly rates are kept in their own list."}"#;
 
 #[derive(Default)]
 struct Checks {
@@ -418,6 +426,153 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     checks.result(
         "an added column can be undone only while nothing was put in it",
         check15,
+    );
+
+    let mut rate_migration_id = 0i64;
+    let mut rate_proposal_id = 0i64;
+
+    let rule_waiting_check = db.block_on(async {
+        let migration = match db
+            .propose_migration("ai", "Keep a list of hourly rates", RATES_UP, RATES_DOWN)
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        rate_migration_id = migration.id;
+        let proposal = db.add_rule("ai", rate_migration_id, RULE_CARD).await?;
+        rate_proposal_id = proposal.id;
+        let today = db.today().await?;
+        let row = today.iter().find(|item| item.id == rate_proposal_id);
+        let again = db.add_rule("ai", rate_migration_id, RULE_CARD).await;
+        Ok::<_, anyhow::Error>(
+            migration.status == MigrationStatus::Proposed
+                && proposal.status == ProposalStatus::Waiting
+                && proposal.migration == Some(rate_migration_id)
+                && row.is_some_and(|item| {
+                    item.state == ItemState::Waiting && item.name == "New rule"
+                })
+                && again.is_err()
+                && !table_exists(&db, "org.rates").await?,
+        )
+    });
+    checks.result(
+        "a proposed change can wait on Today as a row",
+        rule_waiting_check,
+    );
+
+    let rule_elsewhere_check = db.block_on(async {
+        let apply = db.apply_migration(rate_migration_id, "owner").await;
+        let reject = db.reject_migration(rate_migration_id, "owner").await;
+        Ok::<_, anyhow::Error>(
+            apply.is_err()
+                && reject.is_err()
+                && status_of(&db, rate_migration_id).await? == Some(MigrationStatus::Proposed),
+        )
+    });
+    checks.result(
+        "a change that waits on Today cannot be decided elsewhere",
+        rule_elsewhere_check,
+    );
+
+    let rule_approve_check = db.block_on(async {
+        let outcome = db.approve_proposal(rate_proposal_id, "owner").await?;
+        let today = db.today().await?;
+        let row = today.iter().find(|item| item.id == rate_proposal_id);
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done
+                && table_exists(&db, "org.rates").await?
+                && status_of(&db, rate_migration_id).await? == Some(MigrationStatus::Applied)
+                && row.is_some_and(|item| item.state == ItemState::Approved),
+        )
+    });
+    checks.result("approving the row applies the change", rule_approve_check);
+
+    let rule_undo_rows_check = db.block_on(async {
+        sqlx::query("INSERT INTO org.rates (name, rate) VALUES ('Roofer', 85)")
+            .execute(db.org())
+            .await?;
+        let outcome = db.undo_proposal(rate_proposal_id, "owner").await?;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM org.rates")
+            .fetch_one(db.org())
+            .await?;
+        let proposals = db.proposals().await?;
+        let mine = proposals.iter().find(|p| p.id == rate_proposal_id);
+        let refused = match outcome {
+            Outcome::Failed(reason) => reason.contains("rates"),
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            refused
+                && count == 1
+                && status_of(&db, rate_migration_id).await? == Some(MigrationStatus::Applied)
+                && mine.is_some_and(|p| p.status == ProposalStatus::Approved && p.error.is_some()),
+        )
+    });
+    checks.result(
+        "undoing the row is refused while the change holds rows",
+        rule_undo_rows_check,
+    );
+
+    let rule_undo_again_check = db.block_on(async {
+        sqlx::query("DELETE FROM org.rates")
+            .execute(db.org())
+            .await?;
+        let first_undo = db.undo_proposal(rate_proposal_id, "owner").await?;
+        let proposals_after_undo = db.proposals().await?;
+        let waiting = proposals_after_undo
+            .iter()
+            .find(|p| p.id == rate_proposal_id)
+            .is_some_and(|p| p.status == ProposalStatus::Waiting);
+        let undone = first_undo == Outcome::Done
+            && !table_exists(&db, "org.rates").await?
+            && status_of(&db, rate_migration_id).await? == Some(MigrationStatus::Undone)
+            && waiting;
+        let again = db.approve_proposal(rate_proposal_id, "owner").await?;
+        let applied_again = again == Outcome::Done
+            && table_exists(&db, "org.rates").await?
+            && status_of(&db, rate_migration_id).await? == Some(MigrationStatus::Applied);
+        let second_undo = db.undo_proposal(rate_proposal_id, "owner").await?;
+        Ok::<_, anyhow::Error>(
+            undone
+                && applied_again
+                && second_undo == Outcome::Done
+                && !table_exists(&db, "org.rates").await?,
+        )
+    });
+    checks.result(
+        "undoing the row undoes the change, and it can be approved again",
+        rule_undo_again_check,
+    );
+
+    let rule_impossible_check = db.block_on(async {
+        let migration = match db
+            .propose_migration("ai", "Keep a list of staff", STAFF_UP, STAFF_DOWN)
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let staff_migration_id = migration.id;
+        let proposal = db.add_rule("ai", staff_migration_id, RULE_CARD).await?;
+        let staff_row_id = proposal.id;
+        sqlx::raw_sql(STAFF_UP).execute(db.org()).await?;
+        let outcome = db.approve_proposal(staff_row_id, "owner").await?;
+        let proposals = db.proposals().await?;
+        let mine = proposals.iter().find(|p| p.id == staff_row_id);
+        let failed = match outcome {
+            Outcome::Failed(reason) => reason.contains("already exists"),
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            failed
+                && mine.is_some_and(|p| p.status == ProposalStatus::Failed)
+                && status_of(&db, staff_migration_id).await? == Some(MigrationStatus::Failed),
+        )
+    });
+    checks.result(
+        "a row whose change stopped being possible fails and says why",
+        rule_impossible_check,
     );
 
     let check16 = db.block_on(async {
