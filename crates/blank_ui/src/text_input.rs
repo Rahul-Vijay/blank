@@ -264,12 +264,6 @@ impl TextInput {
         else {
             return 0;
         };
-        if position.y < bounds.top() {
-            return 0;
-        }
-        if position.y > bounds.bottom() {
-            return self.content.len();
-        }
         line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset)
     }
 
