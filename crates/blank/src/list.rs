@@ -118,27 +118,53 @@ impl ListView {
         }
     }
 
-    /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
-    /// in view. The first press puts it on the first row in view.
-    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// Puts the keyboard on `row`, or on the last row when the list has fewer, and keeps
+    /// that row in view.
+    fn set_cursor(&mut self, row: usize, cx: &mut Context<Self>) {
         let count = self.page.as_ref().map_or(0, |page| page.rows.len());
         if count == 0 {
             return;
         }
-        let row = match self.cursor {
-            Some(row) => row.saturating_add_signed(by),
-            None => self.first_row_in_view(),
-        }
-        .min(count - 1);
+        let row = row.min(count - 1);
         self.cursor = Some(row);
         self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         cx.notify();
+    }
+
+    /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
+    /// in view. The first press puts it on the first row in view.
+    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let row = match self.cursor {
+            Some(row) => row.saturating_add_signed(by),
+            None => self.first_row_in_view(),
+        };
+        self.set_cursor(row, cx);
+    }
+
+    /// Moves the keyboard's row a screenful down, or up when `down` is false. One row of
+    /// the screen before stays in view. Without a row yet, it starts from the first one
+    /// in view.
+    pub fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let page = self.rows_in_view().saturating_sub(1).max(1);
+        let from = self.cursor.unwrap_or_else(|| self.first_row_in_view());
+        let row = if down {
+            from.saturating_add(page)
+        } else {
+            from.saturating_sub(page)
+        };
+        self.set_cursor(row, cx);
     }
 
     /// The first row that is wholly in view.
     fn first_row_in_view(&self) -> usize {
         let scrolled = -f32::from(self.scroll.0.borrow().base_handle.offset().y);
         (scrolled.max(0.0) / ROW_HEIGHT).ceil() as usize
+    }
+
+    /// How many whole rows fit on screen. At least one.
+    fn rows_in_view(&self) -> usize {
+        let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
+        ((height / ROW_HEIGHT) as usize).max(1)
     }
 
     /// Opens the sheet of the row the keyboard is on.

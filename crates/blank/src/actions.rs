@@ -10,6 +10,8 @@ actions!(
         PasteInBar,
         MoveDown,
         MoveUp,
+        MovePageDown,
+        MovePageUp,
         OpenRow
     ]
 );
@@ -25,6 +27,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", PasteInBar, Some("BlankWindow")),
         KeyBinding::new("down", MoveDown, Some("BlankWindow")),
         KeyBinding::new("up", MoveUp, Some("BlankWindow")),
+        KeyBinding::new("pagedown", MovePageDown, Some("BlankWindow")),
+        KeyBinding::new("pageup", MovePageUp, Some("BlankWindow")),
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
     ]);
 
@@ -37,6 +41,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("ctrl-v", PasteInBar, Some("BlankWindow")),
         KeyBinding::new("down", MoveDown, Some("BlankWindow")),
         KeyBinding::new("up", MoveUp, Some("BlankWindow")),
+        KeyBinding::new("pagedown", MovePageDown, Some("BlankWindow")),
+        KeyBinding::new("pageup", MovePageUp, Some("BlankWindow")),
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
     ]);
 }

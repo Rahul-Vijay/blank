@@ -890,33 +890,46 @@ mod macos {
         view.into()
     }
 
+    fn long_leads() -> ListPage {
+        let rows = (1..=500)
+            .map(|number| {
+                vec![
+                    Some(format!("Customer {number}")),
+                    Some("Talking".to_string()),
+                    Some("Send the updated quote".to_string()),
+                    Some("Dec 18".to_string()),
+                    Some("false".to_string()),
+                    Some("$1,000".to_string()),
+                ]
+            })
+            .collect();
+        ListPage {
+            columns: leads_columns(),
+            rows,
+            keys: Vec::new(),
+        }
+    }
+
     fn blank_window_list_long(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
             view.go_to(Place::List("leads".to_string()), cx);
-            view.list().clone().update(cx, |list, cx| {
-                let rows = (1..=500)
-                    .map(|number| {
-                        vec![
-                            Some(format!("Customer {number}")),
-                            Some("Talking".to_string()),
-                            Some("Send the updated quote".to_string()),
-                            Some("Dec 18".to_string()),
-                            Some("false".to_string()),
-                            Some("$1,000".to_string()),
-                        ]
-                    })
-                    .collect();
-                list.show(
-                    ListPage {
-                        columns: leads_columns(),
-                        rows,
-                        keys: Vec::new(),
-                    },
-                    cx,
-                )
-            });
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(long_leads(), cx));
         });
+        view.into()
+    }
+
+    fn blank_window_list_long_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(long_leads(), cx));
+        });
+        view.focus_handle(cx).focus(window, cx);
         view.into()
     }
 
@@ -1724,6 +1737,18 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_keys,
                 keys: "down enter",
+            },
+            KeyScene {
+                name: "window-list-page-down",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long_keys,
+                keys: "pagedown pagedown",
+            },
+            KeyScene {
+                name: "window-list-page-up",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long_keys,
+                keys: "pagedown pagedown pageup",
             },
         ]
     }

@@ -13,7 +13,10 @@ use gpui::{
 };
 
 use crate::{
-    actions::{CloseWindow, Dismiss, MoveDown, MoveUp, NewWindow, OpenRow, PasteInBar, Quit},
+    actions::{
+        CloseWindow, Dismiss, MoveDown, MovePageDown, MovePageUp, MoveUp, NewWindow, OpenRow,
+        PasteInBar, Quit,
+    },
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
     sheet::{SheetEvent, SheetView},
@@ -516,6 +519,14 @@ impl BlankWindow {
         self.move_cursor(-1, cx);
     }
 
+    fn move_page_down(&mut self, _: &MovePageDown, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_page(true, cx);
+    }
+
+    fn move_page_up(&mut self, _: &MovePageUp, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_page(false, cx);
+    }
+
     /// Moves the keyboard's row in the view that is showing. A sheet has none.
     fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
         if !self.sheets.is_empty() {
@@ -524,6 +535,17 @@ impl BlankWindow {
         match self.current_place() {
             Place::List(_) => self.list.update(cx, |list, cx| list.move_cursor(by, cx)),
             Place::Today => self.today.update(cx, |today, cx| today.move_cursor(by, cx)),
+        }
+    }
+
+    /// Moves the keyboard's row a screenful in the list that is showing. A sheet has none.
+    fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        if !self.sheets.is_empty() {
+            return;
+        }
+        if let Place::List(_) = self.current_place() {
+            self.list
+                .update(cx, |list, cx| list.move_cursor_page(down, cx));
         }
     }
 
@@ -633,6 +655,8 @@ impl Render for BlankWindow {
             .on_action(cx.listener(Self::paste_in_bar))
             .on_action(cx.listener(Self::move_down))
             .on_action(cx.listener(Self::move_up))
+            .on_action(cx.listener(Self::move_page_down))
+            .on_action(cx.listener(Self::move_page_up))
             .on_action(cx.listener(Self::open_row))
             .on_key_down(cx.listener(Self::key_down))
             .flex()
