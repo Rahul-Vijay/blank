@@ -1,6 +1,8 @@
 use blank_db::{Database, DbConfig, FactOutcome, MigrationProposal, NewFact, Outcome};
 use std::path::PathBuf;
 
+const RULE_CARD: &str = r#"{"name": "New rule", "meta": "You described it", "plan": "Take a 40% deposit on jobs over $15,000. Tested on a sample job: $18,000 total, $7,200 deposit.", "done": "Jobs over $15,000 now take a 40% deposit.", "source": "You typed", "quote": [{"text": "“For ", "marked": false}, {"text": "jobs over 15k", "marked": true}, {"text": ", take a ", "marked": false}, {"text": "40% deposit", "marked": true}, {"text": " before we start.”", "marked": false}], "facts": [{"label": "Applies to", "value": "All jobs"}, {"label": "Over", "value": "$15,000"}, {"label": "Deposit", "value": "40%"}]}"#;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() != 1 {
@@ -93,6 +95,24 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
             r#"[{"text": "Incoming transfer from Kestrel Foods, ", "marked": false}, {"text": "$1,450.00", "marked": true}, {"text": ", reference ", "marked": false}, {"text": "INV 1039", "marked": true}]"#.to_string(),
         )
         .await?;
+        let rule = match db
+            .propose_migration(
+                "ai",
+                "Take a 40% deposit on jobs over $15,000",
+                include_str!("demo/rule.sql"),
+                include_str!("demo/rule_undo.sql"),
+            )
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(report) => anyhow::bail!(
+                "{}",
+                report
+                    .problem()
+                    .unwrap_or_else(|| "the rule was refused".to_string())
+            ),
+        };
+        db.add_rule("ai", rule.id, RULE_CARD).await?;
         record_and_handle(
             &db,
             "invoices_due",
