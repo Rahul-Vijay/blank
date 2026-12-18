@@ -1,6 +1,6 @@
 use blank_core::{APP_ID, APP_NAME, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
-use blank_ui::{TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
+use blank_ui::{TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
 use gpui::{
     App, Bounds, Context, FocusHandle, Focusable, Global, Menu, MenuItem, SystemMenuType,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
@@ -104,7 +104,23 @@ impl Render for BlankWindow {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(ViewHeader::new("Today")),
+                    .child(ViewHeader::new("Today"))
+                    .when(self.workspace.waiting == 0, |this| {
+                        this.child(
+                            div()
+                                .pt(px(14.0))
+                                .pr(px(140.0))
+                                .pb(px(18.0))
+                                .pl(px(48.0))
+                                .border_t_1()
+                                .border_color(colors.hairline)
+                                .text_body()
+                                .text_color(colors.ink_3)
+                                .child(
+                                    "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                ),
+                        )
+                    }),
             )
     }
 }
