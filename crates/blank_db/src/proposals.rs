@@ -464,7 +464,7 @@ impl Database {
             let rule: Option<Rule> = match migration_id {
                 Some(migration_id) => {
                     let row: Option<(String, String, String)> = sqlx::query_as(
-                        "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'proposed' RETURNING token::text, up_sql, down_sql",
+                        "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status IN ('proposed', 'undone') RETURNING token::text, up_sql, down_sql",
                     )
                     .bind(migration_id)
                     .bind(&actor)
