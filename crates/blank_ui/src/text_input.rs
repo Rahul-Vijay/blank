@@ -685,7 +685,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    colors.pressed,
+                    colors.hairline_strong,
                 )),
                 None,
             )
