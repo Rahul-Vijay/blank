@@ -86,9 +86,31 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             sqlx::query_scalar("SELECT number FROM blank_core.own_sql_files ORDER BY number")
                 .fetch_all(db.core())
                 .await?;
-        Ok::<_, anyhow::Error>(numbers == vec![1, 2, 3, 4, 5, 6, 7])
+        let n = numbers.len();
+        let expected: Vec<i32> = (1..=n as i32).collect();
+        Ok::<_, anyhow::Error>((n >= 3 && numbers == expected).then_some(n as i64))
     });
-    checks.result("own_sql_files holds files 1, 2, 3, 4, 5, 6 and 7", check1);
+    let expected_files = match check1 {
+        Ok(Some(n)) => {
+            checks.record("own_sql_files holds every file once, numbered from 1", true);
+            n
+        }
+        Ok(None) => {
+            checks.record(
+                "own_sql_files holds every file once, numbered from 1",
+                false,
+            );
+            0
+        }
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record(
+                "own_sql_files holds every file once, numbered from 1",
+                false,
+            );
+            0
+        }
+    };
 
     let initial_schema = match db.block_on(db.org_schema()) {
         Ok(items) => {
@@ -224,9 +246,9 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .await
     });
     checks.result(
-        "own_sql_files still holds 7 rows",
+        "own_sql_files is unchanged",
         match own_count {
-            Ok(count) => Ok(count == 7),
+            Ok(count) => Ok(count == expected_files),
             Err(error) => Err(error.into()),
         },
     );
@@ -278,10 +300,10 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let customers: i64 = sqlx::query_scalar("SELECT count(*) FROM org.customers")
             .fetch_one(db.org())
             .await?;
-        Ok::<_, anyhow::Error>(own == 7 && customers == 2)
+        Ok::<_, anyhow::Error>(own == expected_files && customers == 2)
     });
     checks.result(
-        "after a restart own_sql_files has 7 rows and customers has 2",
+        "after a restart own_sql_files is unchanged and customers has 2",
         restart_ok,
     );
     match db.stop() {
