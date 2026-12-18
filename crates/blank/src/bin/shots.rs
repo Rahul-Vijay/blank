@@ -1286,6 +1286,42 @@ mod macos {
         cx.new(|_| ViewHeaderGallery).into()
     }
 
+    /// Longer than a header has room for, to see it cut short.
+    const LONG_ASIDE: &str = "1,200 materials from 4 suppliers, 38 of them out of stock and 112 more running low this week, with more on the way";
+
+    struct ViewHeaderAsideGallery;
+
+    impl Render for ViewHeaderAsideGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(ViewHeader::new("Today").aside("Friday, December 18"))
+                .child(
+                    ViewHeader::new("Leads")
+                        .scope(HeaderScope::new("c-all", "All").count("84").chosen(true))
+                        .scope(HeaderScope::new("c-commercial", "Commercial").count("31"))
+                        .scope(HeaderScope::new("c-repairs", "Repairs").count("29"))
+                        .scope(HeaderScope::new("c-renewals", "Renewals").count("24"))
+                        .aside("$312,400 open"),
+                )
+                .child(ViewHeader::new("Materials").aside(LONG_ASIDE))
+        }
+    }
+
+    fn view_header_aside_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ViewHeaderAsideGallery).into()
+    }
+
     struct FieldGallery {
         placeholder: Entity<TextInput>,
         focused: Entity<TextInput>,
@@ -1570,6 +1606,12 @@ mod macos {
                 size: (480.0, 120.0),
                 build: view_header_gallery,
                 hover: Some((190.0, 38.0)),
+            },
+            Scene {
+                name: "view-header-aside",
+                size: (720.0, 180.0),
+                build: view_header_aside_gallery,
+                hover: None,
             },
             Scene {
                 name: "sheet",

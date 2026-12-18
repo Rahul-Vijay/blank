@@ -17,12 +17,13 @@ const SCOPE_LIFT: f32 = 1.66;
 /// Lifts 12 px text in a 16 px line onto the baseline of 14 px text in a 20 px line.
 const COUNT_LIFT: f32 = 1.33;
 
-/// The header at the top of a view: its title in large type and, when the view is split
-/// into processes, those processes beside it.
+/// The header at the top of a view: its title in large type, beside it the processes the
+/// view is split into, and at the far end one line of context.
 #[derive(IntoElement)]
 pub struct ViewHeader {
     title: SharedString,
     scopes: Vec<HeaderScope>,
+    aside: Option<SharedString>,
 }
 
 impl ViewHeader {
@@ -31,12 +32,19 @@ impl ViewHeader {
         Self {
             title: title.into(),
             scopes: Vec::new(),
+            aside: None,
         }
     }
 
     /// Appends one of the processes the view is split into.
     pub fn scope(mut self, scope: HeaderScope) -> Self {
         self.scopes.push(scope);
+        self
+    }
+
+    /// One line of context at the far end of the header: the day, or what a list adds up to.
+    pub fn aside(mut self, aside: impl Into<SharedString>) -> Self {
+        self.aside = Some(aside.into());
         self
     }
 }
@@ -72,6 +80,18 @@ impl RenderOnce for ViewHeader {
                         .overflow_hidden()
                         .pb(px(SCOPE_LIFT))
                         .children(self.scopes),
+                )
+            })
+            .when_some(self.aside, |this, aside| {
+                this.child(
+                    div()
+                        .ml_auto()
+                        .min_w_0()
+                        .pb(px(SCOPE_LIFT))
+                        .text_body()
+                        .text_color(colors.ink_3)
+                        .truncate()
+                        .child(aside),
                 )
             })
     }
