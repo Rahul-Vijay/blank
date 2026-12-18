@@ -1,4 +1,4 @@
-use blank_core::{ColumnKind, ListColumn, ListSummary, SheetRef};
+use blank_core::{ColumnKind, ListColumn, ListScope, ListSummary, SheetRef};
 use blank_db::{Database, DbConfig};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,16 +109,19 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 id: "customers".to_string(),
                 name: "customers".to_string(),
                 count: Some(3),
+                scopes: Vec::new(),
             },
             ListSummary {
                 id: "open_leads".to_string(),
                 name: "Leads".to_string(),
                 count: Some(3),
+                scopes: Vec::new(),
             },
             ListSummary {
                 id: "zz_last".to_string(),
                 name: "zz_last".to_string(),
                 count: Some(1),
+                scopes: Vec::new(),
             },
         ];
         Ok::<_, anyhow::Error>(lists == expected)
@@ -315,6 +318,44 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
     checks.result(
         "a list says which cells open a sheet, and key columns are not shown",
         check10,
+    );
+
+    let check11 = db.block_on(async {
+        sqlx::raw_sql(include_str!("lists/scopes.sql"))
+            .execute(db.org())
+            .await?;
+        let lists = db.lists().await?;
+        let split = lists.iter().find(|list| list.id == "split_leads");
+        let others_whole = lists
+            .iter()
+            .filter(|list| list.id != "split_leads")
+            .all(|list| list.scopes.is_empty());
+        let page = db.list_page("split_leads", 50, 0).await?;
+        let expected_scopes = vec![
+            ListScope {
+                name: "Repairs".to_string(),
+                count: 2,
+            },
+            ListScope {
+                name: "Commercial".to_string(),
+                count: 1,
+            },
+        ];
+        let expected_columns = vec![
+            column("Customer", ColumnKind::Text),
+            column("Stage", ColumnKind::Text),
+        ];
+        Ok::<_, anyhow::Error>(
+            split.is_some_and(|list| {
+                list.name == "Split" && list.count == Some(4) && list.scopes == expected_scopes
+            }) && others_whole
+                && page.columns == expected_columns
+                && page.rows.len() == 4,
+        )
+    });
+    checks.result(
+        "a list split by process says its processes and does not show that column",
+        check11,
     );
 
     match db.stop() {

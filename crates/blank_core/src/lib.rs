@@ -56,6 +56,15 @@ pub struct Workspace {
     pub lists: Vec<ListSummary>,
 }
 
+/// One of the processes a list is split into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListScope {
+    /// The process's name, as the list's rows hold it.
+    pub name: String,
+    /// How many of the list's rows belong to it.
+    pub count: u64,
+}
+
 /// One list as the top bar shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListSummary {
@@ -65,6 +74,8 @@ pub struct ListSummary {
     pub name: String,
     /// How many rows the list holds. `None` when it could not be counted.
     pub count: Option<u64>,
+    /// The processes the list is split into, in order. Empty when it is not split.
+    pub scopes: Vec<ListScope>,
 }
 
 /// Where a window is: on Today or in one of the lists.

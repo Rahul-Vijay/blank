@@ -1,10 +1,11 @@
 use crate::Database;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
-use blank_core::{ColumnKind, ListColumn, ListPage, ListSummary};
+use blank_core::{ColumnKind, ListColumn, ListPage, ListScope, ListSummary};
 use sqlx::PgConnection;
 
 type PageRow = (Vec<Option<String>>, Vec<Option<String>>);
+type ListRow = (String, String, Option<i64>, Option<String>, Option<i64>);
 
 fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
     match text {
@@ -52,18 +53,36 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             read_only(&db, async |conn| {
-                let rows: Vec<(String, String, Option<i64>)> =
-                    sqlx::query_as("SELECT id, name, row_count FROM blank.lists()")
-                        .fetch_all(&mut *conn)
-                        .await?;
-                Ok(rows
-                    .into_iter()
-                    .map(|(id, name, count)| ListSummary {
-                        id,
-                        name,
-                        count: count.and_then(|count| u64::try_from(count).ok()),
-                    })
-                    .collect())
+                // One row for each list and process. A list that is not split has one row.
+                let rows: Vec<ListRow> = sqlx::query_as(
+                    "SELECT l.id, l.name, l.row_count, s.name, s.row_count \
+                       FROM blank.lists() WITH ORDINALITY AS l(id, name, row_count, place) \
+                       LEFT JOIN LATERAL blank.list_scopes(l.id) WITH ORDINALITY \
+                            AS s(name, row_count, place) ON true \
+                      ORDER BY l.place, s.place",
+                )
+                .fetch_all(&mut *conn)
+                .await?;
+                let mut lists: Vec<ListSummary> = Vec::new();
+                for (id, name, count, scope, scope_count) in rows {
+                    if lists.last().is_none_or(|list| list.id != id) {
+                        lists.push(ListSummary {
+                            id,
+                            name,
+                            count: count.and_then(|count| u64::try_from(count).ok()),
+                            scopes: Vec::new(),
+                        });
+                    }
+                    if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
+                        list.scopes.push(ListScope {
+                            name,
+                            count: scope_count
+                                .and_then(|count| u64::try_from(count).ok())
+                                .unwrap_or(0),
+                        });
+                    }
+                }
+                Ok(lists)
             })
             .await
             .context("read the lists")

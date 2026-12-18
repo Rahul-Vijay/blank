@@ -44,16 +44,19 @@ mod macos {
                     id: "leads".to_string(),
                     name: "Leads".to_string(),
                     count: Some(84),
+                    scopes: Vec::new(),
                 },
                 ListSummary {
                     id: "jobs".to_string(),
                     name: "Jobs".to_string(),
                     count: Some(41),
+                    scopes: Vec::new(),
                 },
                 ListSummary {
                     id: "invoices".to_string(),
                     name: "Invoices".to_string(),
                     count: Some(63),
+                    scopes: Vec::new(),
                 },
             ],
         }
