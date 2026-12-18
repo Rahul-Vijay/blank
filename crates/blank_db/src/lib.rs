@@ -20,7 +20,7 @@ mod proposals;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
-pub use lists::List;
+pub use lists::{ColumnKind, List, ListColumn, ListPage};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use proposals::{NewProposal, Proposal, ProposalStatus};
