@@ -154,6 +154,7 @@ async fn undo_in_tx(
     id: i64,
     token: &str,
     undo: &str,
+    rule: Option<&Rule>,
 ) -> anyhow::Result<Outcome> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
@@ -169,6 +170,14 @@ async fn undo_in_tx(
             return Ok(Outcome::Failed(dry_run::refusal_message(database.as_ref())));
         }
         Err(error) => return Err(error).context("take the proposal's changes back"),
+    }
+    if let Some(rule) = rule {
+        match crate::migrations::undo_in_tx(conn, rule.id, &rule.token, &rule.up, &rule.down)
+            .await?
+        {
+            Outcome::Done => {}
+            Outcome::Failed(message) => return Ok(Outcome::Failed(message)),
+        }
     }
     sqlx::query("SELECT blank.proposal_undone($1, $2::uuid)")
         .bind(id)
@@ -527,16 +536,44 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
-            let key: Option<(String, String)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' RETURNING token::text, undo::text",
+            let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' RETURNING token::text, undo::text, migration_id",
             )
             .bind(id)
             .bind(&actor)
             .fetch_optional(db.core())
             .await
             .context("issue the undo key")?;
-            let Some((token, undo)) = key else {
+            let Some((token, undo, migration_id)) = key else {
                 anyhow::bail!("proposal {id} is not approved");
+            };
+            let rule: Option<Rule> = match migration_id {
+                Some(migration_id) => {
+                    let row: Option<(String, String, String)> = sqlx::query_as(
+                        "UPDATE blank_core.migrations m SET token = gen_random_uuid(), token_actor = $2 WHERE m.id = $1 AND m.status = 'applied' AND m.apply_order = (SELECT max(apply_order) FROM blank_core.migrations WHERE status = 'applied') RETURNING token::text, up_sql, down_sql",
+                    )
+                    .bind(migration_id)
+                    .bind(&actor)
+                    .fetch_optional(db.core())
+                    .await
+                    .context("issue the migration's undo key")?;
+                    match row {
+                        Some((token, up, down)) => Some(Rule {
+                            id: migration_id,
+                            token,
+                            up,
+                            down,
+                        }),
+                        None => {
+                            let message =
+                                "A newer change to the workspace has to be undone first."
+                                    .to_string();
+                            record_undo_failure(&db, id, &actor, &message).await?;
+                            return Ok(Outcome::Failed(message));
+                        }
+                    }
+                }
+                None => None,
             };
 
             let mut conn = db.org().acquire().await.context("take an org connection")?;
@@ -544,7 +581,7 @@ impl Database {
                 let mut tx = sqlx::Connection::begin(&mut *conn)
                     .await
                     .context("begin the undo transaction")?;
-                match undo_in_tx(&mut tx, id, &token, &undo).await {
+                match undo_in_tx(&mut tx, id, &token, &undo, rule.as_ref()).await {
                     Ok(Outcome::Done) => {
                         tx.commit()
                             .await
@@ -568,6 +605,9 @@ impl Database {
             let outcome = result?;
             if let Outcome::Failed(message) = &outcome {
                 record_undo_failure(&db, id, &actor, message).await?;
+                if let Some(rule) = &rule {
+                    crate::migrations::record_undo_failure(&db, rule.id, &actor, message).await?;
+                }
             }
             Ok(outcome)
         })

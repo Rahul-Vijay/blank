@@ -38,7 +38,7 @@ pub(crate) async fn apply_in_tx(
     Ok(Outcome::Done)
 }
 
-async fn undo_in_tx(
+pub(crate) async fn undo_in_tx(
     conn: &mut PgConnection,
     id: i64,
     token: &str,
@@ -71,7 +71,7 @@ async fn undo_in_tx(
     Ok(Outcome::Done)
 }
 
-async fn record_undo_failure(
+pub(crate) async fn record_undo_failure(
     db: &Database,
     id: i64,
     actor: &str,
