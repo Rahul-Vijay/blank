@@ -2,6 +2,8 @@ use anyhow::Context;
 use postgresql_embedded::{PostgreSQL, SettingsBuilder, Status, VersionReq};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+use sqlx::{AssertSqlSafe, PgPool};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -86,6 +88,7 @@ impl Database {
             .config("listen_addresses", "127.0.0.1")
             .build();
 
+        let superuser_password = password;
         let postgresql = runtime.block_on(async move {
             let mut postgresql = PostgreSQL::new(settings);
             tracing::info!("Preparing local Postgres server");
@@ -108,6 +111,8 @@ impl Database {
                 port = postgresql.settings().port,
                 "Local Postgres server is running"
             );
+
+            prepare_database(&postgresql, &superuser_password).await?;
             Ok::<_, anyhow::Error>(postgresql)
         })?;
 
@@ -184,4 +189,133 @@ fn random_password() -> String {
         .take(32)
         .map(char::from)
         .collect()
+}
+
+async fn prepare_database(postgresql: &PostgreSQL, superuser_password: &str) -> anyhow::Result<()> {
+    let port = postgresql.settings().port;
+    tracing::info!("Preparing the blank database and its roles");
+
+    let admin = connect_superuser(port, "postgres", superuser_password)
+        .await
+        .context("connect to local Postgres server as superuser")?;
+    let result = prepare_roles_and_database(&admin).await;
+    admin.close().await;
+    result?;
+
+    let app_admin = connect_superuser(port, "blank", superuser_password)
+        .await
+        .context("connect to the blank database as superuser")?;
+    let result = prepare_schemas(&app_admin).await;
+    app_admin.close().await;
+    result?;
+
+    tracing::info!("Prepared the blank database and its roles");
+    Ok(())
+}
+
+async fn connect_superuser(
+    port: u16,
+    database: &str,
+    superuser_password: &str,
+) -> Result<PgPool, sqlx::Error> {
+    let options = PgConnectOptions::new_without_pgpass()
+        .host("127.0.0.1")
+        .port(port)
+        .username(SUPERUSER)
+        .password(superuser_password)
+        .database(database)
+        .ssl_mode(PgSslMode::Disable);
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+}
+
+async fn prepare_roles_and_database(admin: &PgPool) -> anyhow::Result<()> {
+    sqlx::query(
+        "DO $$ BEGIN \
+           IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'blank_core') THEN \
+             CREATE ROLE blank_core LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; \
+           END IF; \
+           IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'org') THEN \
+             CREATE ROLE org LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; \
+           END IF; \
+         END $$",
+    )
+    .execute(admin)
+    .await
+    .context("create the blank_core and org roles")?;
+
+    let core_password = random_password();
+    let org_password = random_password();
+    sqlx::query(AssertSqlSafe(format!(
+        "ALTER ROLE blank_core WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{core_password}'"
+    )))
+    .execute(admin)
+    .await
+    .context("set the blank_core password")?;
+    sqlx::query(AssertSqlSafe(format!(
+        "ALTER ROLE org WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{org_password}'"
+    )))
+    .execute(admin)
+    .await
+    .context("set the org password")?;
+
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blank')")
+            .fetch_one(admin)
+            .await
+            .context("check for the blank database")?;
+    if !exists {
+        sqlx::query("CREATE DATABASE blank OWNER blank_core")
+            .execute(admin)
+            .await
+            .context("create the blank database")?;
+    }
+    sqlx::query("ALTER DATABASE blank OWNER TO blank_core")
+        .execute(admin)
+        .await
+        .context("set the blank database owner")?;
+    sqlx::query("REVOKE ALL ON DATABASE blank FROM PUBLIC")
+        .execute(admin)
+        .await
+        .context("revoke public rights on the blank database")?;
+    sqlx::query("GRANT CONNECT ON DATABASE blank TO org")
+        .execute(admin)
+        .await
+        .context("allow org to connect to the blank database")?;
+
+    Ok(())
+}
+
+async fn prepare_schemas(admin: &PgPool) -> anyhow::Result<()> {
+    sqlx::query("REVOKE ALL ON SCHEMA public FROM PUBLIC")
+        .execute(admin)
+        .await
+        .context("revoke public rights on schema public")?;
+    sqlx::query("CREATE SCHEMA IF NOT EXISTS blank_core AUTHORIZATION blank_core")
+        .execute(admin)
+        .await
+        .context("create schema blank_core")?;
+    sqlx::query("ALTER SCHEMA blank_core OWNER TO blank_core")
+        .execute(admin)
+        .await
+        .context("set the blank_core schema owner")?;
+    sqlx::query("CREATE SCHEMA IF NOT EXISTS org AUTHORIZATION org")
+        .execute(admin)
+        .await
+        .context("create schema org")?;
+    sqlx::query("ALTER SCHEMA org OWNER TO org")
+        .execute(admin)
+        .await
+        .context("set the org schema owner")?;
+    sqlx::query("ALTER ROLE blank_core IN DATABASE blank SET search_path = blank_core")
+        .execute(admin)
+        .await
+        .context("set the blank_core search path")?;
+    sqlx::query("ALTER ROLE org IN DATABASE blank SET search_path = org")
+        .execute(admin)
+        .await
+        .context("set the org search path")?;
+    Ok(())
 }
