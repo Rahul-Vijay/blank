@@ -1,4 +1,4 @@
-use blank_db::{Database, DbConfig, DryRunStep, MigrationStatus, Outcome, Proposal};
+use blank_db::{Database, DbConfig, DryRunStep, MigrationProposal, MigrationStatus, Outcome};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -100,7 +100,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .propose_migration("ai", "Add a list of jobs", JOBS_UP, JOBS_DOWN)
             .await?
         {
-            Proposal::Recorded(migration) => {
+            MigrationProposal::Recorded(migration) => {
                 jobs_id = migration.id;
                 Ok::<_, anyhow::Error>(
                     migration.title == "Add a list of jobs"
@@ -109,7 +109,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                         && !table_exists(&db, "org.jobs").await?,
                 )
             }
-            Proposal::Refused(_) => Ok(false),
+            MigrationProposal::Refused(_) => Ok(false),
         }
     });
     checks.result("a good proposal is recorded and not applied yet", check1);
@@ -119,8 +119,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .propose_migration("ai", "Stop storing customer email", LOSSY_UP, LOSSY_DOWN)
             .await?
         {
-            Proposal::Refused(report) => report,
-            Proposal::Recorded(_) => return Ok(false),
+            MigrationProposal::Refused(report) => report,
+            MigrationProposal::Recorded(_) => return Ok(false),
         };
         let count = db.migrations().await?.len();
         Ok::<_, anyhow::Error>(
@@ -139,8 +139,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             )
             .await?
         {
-            Proposal::Refused(report) => report,
-            Proposal::Recorded(_) => return Ok(false),
+            MigrationProposal::Refused(report) => report,
+            MigrationProposal::Recorded(_) => return Ok(false),
         };
         let failed_at_up =
             matches!(&report.failure, Some(failure) if failure.step == DryRunStep::Up);
@@ -176,8 +176,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             )
             .await?
         {
-            Proposal::Recorded(migration) => migration,
-            Proposal::Refused(_) => return Ok(false),
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
         };
         phone_id = migration.id;
         let forged = sqlx::query("SELECT blank.migration_applied($1, gen_random_uuid())")
@@ -245,8 +245,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .propose_migration("ai", "Add a list of crews", CREWS_UP, CREWS_DOWN)
             .await?
         {
-            Proposal::Recorded(migration) => migration,
-            Proposal::Refused(_) => return Ok(false),
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
         };
         let id = migration.id;
         sqlx::raw_sql(CREWS_UP).execute(db.org()).await?;
@@ -273,8 +273,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .propose_migration("ai", "Remove the note text", NOTE_UP, NOTE_DOWN)
             .await?
         {
-            Proposal::Recorded(migration) => migration,
-            Proposal::Refused(_) => return Ok(false),
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
         };
         let id = migration.id;
         sqlx::query("INSERT INTO org.notes (body) VALUES ('Call back on Monday')")
@@ -306,8 +306,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             .propose_migration("ai", "Add a list of tasks", TASKS_UP, TASKS_DOWN)
             .await?
         {
-            Proposal::Recorded(migration) => migration,
-            Proposal::Refused(_) => return Ok(false),
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
         };
         let id = migration.id;
         db.reject_migration(id, "owner").await?;

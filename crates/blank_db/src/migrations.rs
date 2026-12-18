@@ -179,7 +179,7 @@ pub struct Migration {
 
 /// What became of a proposal.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Proposal {
+pub enum MigrationProposal {
     /// Stored and waiting for a person to approve it.
     Recorded(Migration),
     /// Not stored: a script failed, or undoing would not put everything back. The report says which.
@@ -315,7 +315,7 @@ impl Database {
         title: impl Into<String>,
         up: impl Into<String>,
         down: impl Into<String>,
-    ) -> impl Future<Output = anyhow::Result<Proposal>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<MigrationProposal>> + Send + 'static {
         let actor = actor.into();
         let title = title.into();
         let up = up.into();
@@ -330,7 +330,7 @@ impl Database {
             let down = down.trim().to_string();
             let report = dry_run::check(&db, &up, &down).await?;
             if report.problem().is_some() {
-                return Ok(Proposal::Refused(report));
+                return Ok(MigrationProposal::Refused(report));
             }
 
             let mut tx = db
@@ -359,7 +359,7 @@ impl Database {
             tx.commit()
                 .await
                 .context("commit the proposal transaction")?;
-            Ok(Proposal::Recorded(Migration {
+            Ok(MigrationProposal::Recorded(Migration {
                 id,
                 title,
                 up_sql: up,

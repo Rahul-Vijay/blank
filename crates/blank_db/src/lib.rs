@@ -18,7 +18,7 @@ mod own_sql;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
-pub use migrations::{Migration, MigrationStatus, Outcome, Proposal};
+pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 
 /// The newest PostgreSQL 17 release available from the server archive.
