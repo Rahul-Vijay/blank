@@ -1,5 +1,6 @@
 //! Reusable GPUI UI primitives and layout components for `blank`.
 
+pub mod back_link;
 pub mod button;
 pub mod fonts;
 pub mod key_hint;
@@ -9,6 +10,7 @@ pub mod text_input;
 pub mod top_bar;
 pub mod view_header;
 
+pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;

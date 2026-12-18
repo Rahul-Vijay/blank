@@ -14,7 +14,7 @@ mod macos {
     };
     use blank_db::DbConfig;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
-    use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
+    use blank_ui::{BackLink, Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
         AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, Modifiers, Render,
         VisualTestAppContext, Window, div, point, prelude::*, px, size,
@@ -791,6 +791,32 @@ mod macos {
         cx.new(|_| ButtonsGallery).into()
     }
 
+    struct BackLinkGallery;
+
+    impl Render for BackLinkGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(div().flex().child(BackLink::new("back", "Today")))
+        }
+    }
+
+    fn back_link_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| BackLinkGallery).into()
+    }
+
     struct FieldGallery {
         placeholder: Entity<TextInput>,
         focused: Entity<TextInput>,
@@ -1003,6 +1029,12 @@ mod macos {
                 size: (480.0, 240.0),
                 build: buttons_gallery,
                 hover: Some((34.0, 130.0)),
+            },
+            Scene {
+                name: "back-link",
+                size: (240.0, 72.0),
+                build: back_link_gallery,
+                hover: Some((60.0, 36.0)),
             },
             Scene {
                 name: "field",
