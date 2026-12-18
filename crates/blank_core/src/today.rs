@@ -43,6 +43,374 @@ impl TodayItem {
     pub fn asks(&self) -> bool {
         matches!(self.state, ItemState::Waiting | ItemState::NeedsLook)
     }
+
+    /// Builds a Today row from a stored card.
+    ///
+    /// `card` is JSON text written by the workspace's own functions, so it is read
+    /// leniently: a key that is missing or holds the wrong kind of value is left out,
+    /// never an error. `state` is where the row stands; a waiting row whose card says
+    /// `"look": true` becomes `NeedsLook`. `reason` is why applying it failed, if it did.
+    pub fn from_card(
+        id: i64,
+        state: ItemState,
+        card: &str,
+        prepared: &Moment,
+        decided: Option<&Moment>,
+        reason: Option<&str>,
+    ) -> TodayItem {
+        let card = match serde_json::from_str::<serde_json::Value>(card) {
+            Ok(serde_json::Value::Object(card)) => card,
+            _ => serde_json::Map::new(),
+        };
+        let name = text(card.get("name")).unwrap_or_default();
+        let state = if state == ItemState::Waiting
+            && matches!(card.get("look"), Some(serde_json::Value::Bool(true)))
+        {
+            ItemState::NeedsLook
+        } else {
+            state
+        };
+        let when = if prepared.today {
+            &prepared.clock
+        } else {
+            &prepared.day
+        };
+        let meta = if state == ItemState::Held {
+            text(card.get("meta")).unwrap_or_default()
+        } else {
+            match text(card.get("meta")) {
+                Some(meta) => format!("{meta}, {when}"),
+                None => when.clone(),
+            }
+        };
+        let plan = if state == ItemState::Failed {
+            let mut plan = "This could not be applied, so nothing was changed.".to_string();
+            if let Some(line) = reason
+                .into_iter()
+                .flat_map(str::lines)
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+            {
+                plan.push_str(" The reason: ");
+                plan.push_str(line);
+            }
+            plan
+        } else {
+            text(card.get("plan")).unwrap_or_default()
+        };
+        let done = text(card.get("done"));
+        let amount = text(card.get("amount"));
+        let count = card
+            .get("count")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|count| u32::try_from(count).ok());
+        let approved = match (state, decided) {
+            (ItemState::Approved, Some(decided)) => Some(if decided.seconds_ago < 60 {
+                "just now".to_string()
+            } else if decided.today {
+                decided.clock.clone()
+            } else {
+                decided.day.clone()
+            }),
+            _ => None,
+        };
+        let source = text(card.get("source")).unwrap_or_default();
+        let quote = match card.get("quote") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    let item = item.as_object()?;
+                    let text = match item.get("text") {
+                        Some(serde_json::Value::String(text)) if !text.is_empty() => text.clone(),
+                        _ => return None,
+                    };
+                    let marked = matches!(item.get("marked"), Some(serde_json::Value::Bool(true)));
+                    Some(QuotePiece { text, marked })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let facts = match card.get("facts") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    let item = item.as_object()?;
+                    let label = text(item.get("label"))?;
+                    let value = text(item.get("value"))?;
+                    Some(Fact { label, value })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let lines = match card.get("lines") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| {
+                    let item = item.as_object()?;
+                    let name = text(item.get("name"))?;
+                    let detail = text(item.get("detail")).unwrap_or_default();
+                    let amount = text(item.get("amount")).unwrap_or_default();
+                    Some(ProofLine {
+                        name,
+                        detail,
+                        amount,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let more = text(card.get("more"));
+        let proof = if !source.is_empty()
+            || !quote.is_empty()
+            || !facts.is_empty()
+            || !lines.is_empty()
+            || more.is_some()
+        {
+            Some(Proof {
+                source,
+                quote,
+                facts,
+                lines,
+                more,
+            })
+        } else {
+            None
+        };
+        TodayItem {
+            id,
+            state,
+            name,
+            meta,
+            plan,
+            done,
+            amount,
+            count,
+            approved,
+            proof,
+        }
+    }
+}
+
+/// A moment, written the way a person reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moment {
+    /// The time of day, for example "9:12 am".
+    pub clock: String,
+    /// The day, for example "Dec 18".
+    pub day: String,
+    /// Whether it was today.
+    pub today: bool,
+    /// How many seconds ago it was.
+    pub seconds_ago: i64,
+}
+
+fn text(value: Option<&serde_json::Value>) -> Option<String> {
+    match value {
+        Some(serde_json::Value::String(text)) if !text.is_empty() => Some(text.clone()),
+        Some(serde_json::Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_becomes_a_today_row() {
+        let card = r#"{
+            "name": "Crestline Roof",
+            "meta": "Quote signed",
+            "plan": "Start the job on Jan 1.",
+            "done": "Job starts Jan 1.",
+            "amount": "$6,500",
+            "count": 14,
+            "look": true,
+            "source": "Email from Tom",
+            "quote": [
+                {"text": "Looks good", "marked": true},
+                {"text": " signed.", "marked": false},
+                {"text": ""},
+                "bad item"
+            ],
+            "facts": [
+                {"label": "Starts", "value": "Jan 1"},
+                {"label": "Invoice", "value": 1052},
+                {"label": "Missing"}
+            ],
+            "lines": [
+                {"name": "Alder", "detail": "Gutter repair", "amount": "$1,450"},
+                {"detail": "no name"}
+            ],
+            "more": "8 more"
+        }"#;
+        let prepared = Moment {
+            clock: "9:12 am".to_string(),
+            day: "Dec 18".to_string(),
+            today: true,
+            seconds_ago: 120,
+        };
+        let row = TodayItem::from_card(1, ItemState::Waiting, card, &prepared, None, None);
+        assert_eq!(row.state, ItemState::NeedsLook);
+        assert_eq!(row.meta, "Quote signed, 9:12 am");
+        assert_eq!(
+            row,
+            TodayItem {
+                id: 1,
+                state: ItemState::NeedsLook,
+                name: "Crestline Roof".to_string(),
+                meta: "Quote signed, 9:12 am".to_string(),
+                plan: "Start the job on Jan 1.".to_string(),
+                done: Some("Job starts Jan 1.".to_string()),
+                amount: Some("$6,500".to_string()),
+                count: Some(14),
+                approved: None,
+                proof: Some(Proof {
+                    source: "Email from Tom".to_string(),
+                    quote: vec![
+                        QuotePiece {
+                            text: "Looks good".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: " signed.".to_string(),
+                            marked: false,
+                        },
+                    ],
+                    facts: vec![
+                        Fact {
+                            label: "Starts".to_string(),
+                            value: "Jan 1".to_string(),
+                        },
+                        Fact {
+                            label: "Invoice".to_string(),
+                            value: "1052".to_string(),
+                        },
+                    ],
+                    lines: vec![ProofLine {
+                        name: "Alder".to_string(),
+                        detail: "Gutter repair".to_string(),
+                        amount: "$1,450".to_string(),
+                    }],
+                    more: Some("8 more".to_string()),
+                }),
+            }
+        );
+
+        let held = TodayItem::from_card(1, ItemState::Held, card, &prepared, None, None);
+        assert_eq!(held.state, ItemState::Held);
+        assert_eq!(held.meta, "Quote signed");
+
+        let earlier = Moment {
+            clock: "9:12 am".to_string(),
+            day: "Dec 17".to_string(),
+            today: false,
+            seconds_ago: 86_400,
+        };
+        let earlier_row = TodayItem::from_card(
+            2,
+            ItemState::Waiting,
+            r#"{"name":"A"}"#,
+            &earlier,
+            None,
+            None,
+        );
+        assert_eq!(
+            earlier_row,
+            TodayItem {
+                id: 2,
+                state: ItemState::Waiting,
+                name: "A".to_string(),
+                meta: "Dec 17".to_string(),
+                plan: String::new(),
+                done: None,
+                amount: None,
+                count: None,
+                approved: None,
+                proof: None,
+            }
+        );
+
+        let just_now = Moment {
+            clock: "9:11 am".to_string(),
+            day: "Dec 18".to_string(),
+            today: true,
+            seconds_ago: 30,
+        };
+        let approved_row = TodayItem::from_card(
+            3,
+            ItemState::Approved,
+            "{}",
+            &prepared,
+            Some(&just_now),
+            None,
+        );
+        assert_eq!(approved_row.approved.as_deref(), Some("just now"));
+        let today_decided = Moment {
+            clock: "8:05 am".to_string(),
+            day: "Dec 18".to_string(),
+            today: true,
+            seconds_ago: 4000,
+        };
+        let approved_row = TodayItem::from_card(
+            3,
+            ItemState::Approved,
+            "{}",
+            &prepared,
+            Some(&today_decided),
+            None,
+        );
+        assert_eq!(approved_row.approved.as_deref(), Some("8:05 am"));
+        let earlier_decided = Moment {
+            clock: "8:05 am".to_string(),
+            day: "Dec 17".to_string(),
+            today: false,
+            seconds_ago: 4000,
+        };
+        let approved_row = TodayItem::from_card(
+            3,
+            ItemState::Approved,
+            "{}",
+            &prepared,
+            Some(&earlier_decided),
+            None,
+        );
+        assert_eq!(approved_row.approved.as_deref(), Some("Dec 17"));
+
+        let failed_row = TodayItem::from_card(
+            4,
+            ItemState::Failed,
+            r#"{"name":"A"}"#,
+            &prepared,
+            None,
+            Some("\n  the row has changed since \nDetail: more"),
+        );
+        assert_eq!(
+            failed_row.plan,
+            "This could not be applied, so nothing was changed. The reason: the row has changed since"
+        );
+        let failed_without_reason = TodayItem::from_card(
+            4,
+            ItemState::Failed,
+            r#"{"name":"A"}"#,
+            &prepared,
+            None,
+            None,
+        );
+        assert_eq!(
+            failed_without_reason.plan,
+            "This could not be applied, so nothing was changed."
+        );
+
+        let not_json =
+            TodayItem::from_card(5, ItemState::Waiting, "not json", &prepared, None, None);
+        assert_eq!(not_json.name, "");
+        assert_eq!(not_json.proof, None);
+        let not_object =
+            TodayItem::from_card(5, ItemState::Waiting, "[1, 2]", &prepared, None, None);
+        assert_eq!(not_object.name, "");
+        assert_eq!(not_object.proof, None);
+    }
 }
 
 /// What a row is based on, shown when the row is opened.

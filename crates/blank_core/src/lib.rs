@@ -7,7 +7,7 @@ mod list;
 mod today;
 
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage};
-pub use today::{Fact, ItemState, Proof, ProofLine, QuotePiece, TodayItem};
+pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem};
 
 /// Human-readable application name.
 pub const APP_NAME: &str = "blank";

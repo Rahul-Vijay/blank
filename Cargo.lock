@@ -625,6 +625,9 @@ dependencies = [
 [[package]]
 name = "blank_core"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "blank_db"
