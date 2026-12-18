@@ -12,57 +12,82 @@ pub enum ThemeMode {
 /// Semantic color tokens used across all `blank` UI surfaces and components.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeColors {
-    pub background: Hsla,
-    pub surface: Hsla,
-    pub surface_elevated: Hsla,
-    pub border: Hsla,
-    pub border_subtle: Hsla,
-    pub text: Hsla,
-    pub text_muted: Hsla,
-    pub accent: Hsla,
-    pub accent_hover: Hsla,
-    pub accent_active: Hsla,
-    pub accent_text: Hsla,
-    pub element_hover: Hsla,
-    pub element_active: Hsla,
+    /// Window background.
+    pub window: Hsla,
+    /// Hovered or opened row, input field.
+    pub raised: Hsla,
+    /// Pressed or selected row, disabled button.
+    pub pressed: Hsla,
+    /// 1 px lines between rows.
+    pub hairline: Hsla,
+    /// Stronger line: quote bar, key outline.
+    pub hairline_strong: Hsla,
+    /// Main text, anything a person has approved, the button fill.
+    pub ink: Hsla,
+    /// The button under the pointer.
+    pub ink_hover: Hsla,
+    /// Secondary text, the button while pressed.
+    pub ink_2: Hsla,
+    /// Quiet text: labels, meta, column names.
+    pub ink_3: Hsla,
+    /// Disabled text only.
+    pub ink_4: Hsla,
+    /// Anything the AI prepared that nobody has approved yet.
+    pub pencil: Hsla,
+    /// Dashed line under an AI-prepared value.
+    pub pencil_line: Hsla,
+    /// Background behind an AI-prepared summary line.
+    pub pencil_wash: Hsla,
+    /// The approved mark.
+    pub emerald: Hsla,
+    /// Needs a look.
+    pub amber: Hsla,
+    /// Failed.
+    pub red: Hsla,
 }
 
 impl ThemeColors {
     /// Dark theme semantic palette.
     pub fn dark() -> Self {
         Self {
-            background: rgb(0x111214).into(),
-            surface: rgb(0x181a1f).into(),
-            surface_elevated: rgb(0x20232a).into(),
-            border: rgb(0x2b2f38).into(),
-            border_subtle: rgb(0x22252c).into(),
-            text: rgb(0xf2f4f8).into(),
-            text_muted: rgb(0x8c93a3).into(),
-            accent: rgb(0x4f7cff).into(),
-            accent_hover: rgb(0x638bff).into(),
-            accent_active: rgb(0x3d68eb).into(),
-            accent_text: rgb(0xffffff).into(),
-            element_hover: rgb(0x252932).into(),
-            element_active: rgb(0x2e3340).into(),
+            window: rgb(0x090c0b).into(),
+            raised: rgb(0x121614).into(),
+            pressed: rgb(0x1b1f1d).into(),
+            hairline: rgb(0x222725).into(),
+            hairline_strong: rgb(0x383f3c).into(),
+            ink: rgb(0xeef1f0).into(),
+            ink_hover: rgb(0xffffff).into(),
+            ink_2: rgb(0xb1b9b6).into(),
+            ink_3: rgb(0x7f8985).into(),
+            ink_4: rgb(0x555d5a).into(),
+            pencil: rgb(0x8dd0e7).into(),
+            pencil_line: rgb(0x4b6e79).into(),
+            pencil_wash: rgb(0x162021).into(),
+            emerald: rgb(0x59d9a2).into(),
+            amber: rgb(0xeec066).into(),
+            red: rgb(0xf47b74).into(),
         }
     }
 
     /// Light theme semantic palette.
     pub fn light() -> Self {
         Self {
-            background: rgb(0xf7f8fa).into(),
-            surface: rgb(0xffffff).into(),
-            surface_elevated: rgb(0xf0f2f5).into(),
-            border: rgb(0xdce0e8).into(),
-            border_subtle: rgb(0xe8ebf0).into(),
-            text: rgb(0x14171f).into(),
-            text_muted: rgb(0x5d6475).into(),
-            accent: rgb(0x2e5bff).into(),
-            accent_hover: rgb(0x1f4be8).into(),
-            accent_active: rgb(0x193ec4).into(),
-            accent_text: rgb(0xffffff).into(),
-            element_hover: rgb(0xebedf2).into(),
-            element_active: rgb(0xe0e4ec).into(),
+            window: rgb(0xffffff).into(),
+            raised: rgb(0xf2f5f4).into(),
+            pressed: rgb(0xe6ebe9).into(),
+            hairline: rgb(0xdce1df).into(),
+            hairline_strong: rgb(0xbec4c2).into(),
+            ink: rgb(0x141a18).into(),
+            ink_hover: rgb(0x2b322f).into(),
+            ink_2: rgb(0x474f4c).into(),
+            ink_3: rgb(0x626b68).into(),
+            ink_4: rgb(0x9fa7a3).into(),
+            pencil: rgb(0x106ba5).into(),
+            pencil_line: rgb(0x6095bf).into(),
+            pencil_wash: rgb(0xeaf5ff).into(),
+            emerald: rgb(0x007f51).into(),
+            amber: rgb(0x9a6500).into(),
+            red: rgb(0xc52c2a).into(),
         }
     }
 

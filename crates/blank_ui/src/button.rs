@@ -43,7 +43,7 @@ impl Button {
         self
     }
 
-    /// Uses the primary accent button style.
+    /// Uses the primary ink button style.
     pub fn primary(self) -> Self {
         self.variant(ButtonVariant::Primary)
     }
@@ -75,25 +75,25 @@ impl RenderOnce for Button {
 
         let (bg, hover_bg, active_bg, border_color, text_color) = match self.variant {
             ButtonVariant::Primary => (
-                colors.accent,
-                colors.accent_hover,
-                colors.accent_active,
-                colors.accent,
-                colors.accent_text,
+                colors.ink,
+                colors.ink_hover,
+                colors.ink_2,
+                colors.ink,
+                colors.window,
             ),
             ButtonVariant::Secondary => (
-                colors.surface_elevated,
-                colors.element_hover,
-                colors.element_active,
-                colors.border,
-                colors.text,
+                colors.raised,
+                colors.raised,
+                colors.pressed,
+                colors.hairline_strong,
+                colors.ink,
             ),
             ButtonVariant::Ghost => (
                 gpui::transparent_black(),
-                colors.element_hover,
-                colors.element_active,
+                colors.raised,
+                colors.pressed,
                 gpui::transparent_black(),
-                colors.text_muted,
+                colors.ink_3,
             ),
         };
 

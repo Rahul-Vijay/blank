@@ -70,8 +70,8 @@ impl Render for BlankWindow {
             .flex()
             .flex_col()
             .size_full()
-            .bg(colors.background)
-            .text_color(colors.text)
+            .bg(colors.window)
+            .text_color(colors.ink)
             .child(TitleBar::new(self.session.window_title()))
             .child(
                 div()
@@ -90,9 +90,9 @@ impl Render for BlankWindow {
                             .max_w(px(440.0))
                             .p_8()
                             .rounded_xl()
-                            .bg(colors.surface)
+                            .bg(colors.window)
                             .border_1()
-                            .border_color(colors.border_subtle)
+                            .border_color(colors.hairline)
                             .child(
                                 div()
                                     .flex()
@@ -102,7 +102,7 @@ impl Render for BlankWindow {
                                         div()
                                             .text_2xl()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(colors.text)
+                                            .text_color(colors.ink)
                                             .child(APP_NAME),
                                     )
                                     .child(
@@ -110,18 +110,18 @@ impl Render for BlankWindow {
                                             .px_2()
                                             .py(px(2.0))
                                             .rounded_md()
-                                            .bg(colors.surface_elevated)
+                                            .bg(colors.raised)
                                             .border_1()
-                                            .border_color(colors.border)
+                                            .border_color(colors.hairline_strong)
                                             .text_xs()
-                                            .text_color(colors.text_muted)
+                                            .text_color(colors.ink_3)
                                             .child(format!("v{APP_VERSION}")),
                                     ),
                             )
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(colors.text_muted)
+                                    .text_color(colors.ink_3)
                                     .text_center()
                                     .child(
                                         "A blank GPUI canvas ready for what you're building next.",

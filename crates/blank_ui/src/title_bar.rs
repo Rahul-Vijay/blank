@@ -48,9 +48,9 @@ impl RenderOnce for TitleBar {
             .justify_between()
             .w_full()
             .h(px(TITLE_BAR_HEIGHT))
-            .bg(colors.surface)
+            .bg(colors.window)
             .border_b_1()
-            .border_color(colors.border_subtle)
+            .border_color(colors.hairline)
             .child(
                 div()
                     .flex()
@@ -64,7 +64,7 @@ impl RenderOnce for TitleBar {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.text)
+                            .text_color(colors.ink)
                             .child(self.title),
                     ),
             )
