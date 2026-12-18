@@ -42,12 +42,19 @@ async fn undo_in_tx(
     conn: &mut PgConnection,
     id: i64,
     token: &str,
+    up: &str,
     down: &str,
 ) -> anyhow::Result<Outcome> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
         .await
         .context("set the undo statement timeout")?;
+    if let Some(reason) = dry_run::undo_loses(conn, up, down)
+        .await
+        .context("check the undo before applying it")?
+    {
+        return Ok(Outcome::Failed(reason));
+    }
     match dry_run::run_script(conn, down)
         .await
         .context("apply the down script")?
@@ -248,6 +255,10 @@ impl Database {
         })
     }
 
+    /// Undoes the most recent applied change.
+    ///
+    /// Undoing is refused, and nothing is changed, when it would lose rows that were
+    /// added or changed since the change was applied.
     pub fn undo_migration(
         &self,
         id: i64,
@@ -257,15 +268,15 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
-            let key: Option<(String, String)> = sqlx::query_as(
-                "UPDATE blank_core.migrations m SET token = gen_random_uuid(), token_actor = $2 WHERE m.id = $1 AND m.status = 'applied' AND m.apply_order = (SELECT max(apply_order) FROM blank_core.migrations WHERE status = 'applied') RETURNING token::text, down_sql",
+            let key: Option<(String, String, String)> = sqlx::query_as(
+                "UPDATE blank_core.migrations m SET token = gen_random_uuid(), token_actor = $2 WHERE m.id = $1 AND m.status = 'applied' AND m.apply_order = (SELECT max(apply_order) FROM blank_core.migrations WHERE status = 'applied') RETURNING token::text, up_sql, down_sql",
             )
             .bind(id)
             .bind(&actor)
             .fetch_optional(db.core())
             .await
             .context("issue the undo key")?;
-            let Some((token, down)) = key else {
+            let Some((token, up, down)) = key else {
                 anyhow::bail!("migration {id} is not the most recent applied change");
             };
 
@@ -274,7 +285,7 @@ impl Database {
                 let mut tx = sqlx::Connection::begin(&mut *conn)
                     .await
                     .context("begin the undo transaction")?;
-                match undo_in_tx(&mut tx, id, &token, &down).await {
+                match undo_in_tx(&mut tx, id, &token, &up, &down).await {
                     Ok(Outcome::Done) => {
                         tx.commit().await.context("commit the undo transaction")?;
                         Ok(Outcome::Done)

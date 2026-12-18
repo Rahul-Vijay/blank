@@ -272,6 +272,67 @@ pub(crate) async fn attempt(
     })
 }
 
+/// Why undoing a change now would lose something, or `None` when it would not.
+///
+/// Runs the down script and then the up script inside a savepoint that is always
+/// rolled back. When that leaves the structure and every row as they are now, nothing
+/// was put into what the change added, so undoing is safe. Call it inside a transaction.
+pub(crate) async fn undo_loses(
+    conn: &mut PgConnection,
+    up: &str,
+    down: &str,
+) -> anyhow::Result<Option<String>> {
+    let before = org_schema::read(conn).await?;
+    let rows_before = row_fingerprints(conn).await?;
+
+    sqlx::query("SAVEPOINT undo_check")
+        .execute(&mut *conn)
+        .await
+        .context("start the undo check")?;
+
+    let outcome: anyhow::Result<Option<String>> = async {
+        if let ScriptOutcome::Refused(message) =
+            run_script(conn, down).await.context("try the down script")?
+        {
+            return Ok(Some(format!("The undo could not run: {message}")));
+        }
+        if let ScriptOutcome::Refused(message) =
+            run_script(conn, up).await.context("try the up script again")?
+        {
+            return Ok(Some(format!(
+                "Blank could not check that undoing this is safe: {message}"
+            )));
+        }
+        let after = org_schema::read(conn).await?;
+        if !compare(&before, &after).is_empty() {
+            return Ok(Some(
+                "Blank could not check that undoing this is safe: the structure did not come back the same"
+                    .to_string(),
+            ));
+        }
+        let rows_after = row_fingerprints(conn).await?;
+        let lost = tables_with_changed_rows(&rows_before, &rows_after);
+        if !lost.is_empty() {
+            return Ok(Some(format!(
+                "Undoing this change would lose rows added or changed since it was applied: {}",
+                lost.join(", ")
+            )));
+        }
+        Ok(None)
+    }
+    .await;
+
+    let rollback = sqlx::query("ROLLBACK TO SAVEPOINT undo_check")
+        .execute(&mut *conn)
+        .await
+        .context("end the undo check");
+    match (outcome, rollback) {
+        (Ok(verdict), Ok(_)) => Ok(verdict),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+    }
+}
+
 /// Tries a change inside a transaction that is always rolled back.
 pub(crate) async fn check(db: &Database, up: &str, down: &str) -> anyhow::Result<DryRun> {
     let up = up.trim().to_string();
