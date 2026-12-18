@@ -28,7 +28,7 @@ Builds are large. Keep them from multiplying:
   - `cargo fmt --all --check`
   - `cargo test -p <crate>`, only for a crate whose tests you changed
   - `cargo run`, only when you need to see the app
-  - `cargo run -q -p blank_db --example <name>` runs a database check on a throwaway data folder (`boot`, `dry_run`, `migrations`, `proposals`, `lists`, `facts`).
+  - `cargo run -q -p blank_db --example <name>` runs a database check on a throwaway data folder (`boot`, `dry_run`, `migrations`, `proposals`, `lists`, `facts`, `sheets`).
   - `cargo run -q -p blank_db --example demo -- <new folder>` builds a sample workspace in a folder that does not exist yet, and keeps it.
   - `BLANK_STATE_DIR=<folder> cargo run` opens the app on that folder instead of the normal one.
   - `cargo run -p blank --features shots --bin blank-shots` saves pictures of the UI in `target/shots` without opening a window (macOS only).

@@ -18,6 +18,7 @@ mod migrations;
 mod org_schema;
 mod own_sql;
 mod proposals;
+mod sheets;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};

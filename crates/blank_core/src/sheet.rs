@@ -124,6 +124,30 @@ impl Sheet {
             groups,
         })
     }
+
+    /// Drops every link to a kind of sheet that is not in `kinds`, so that whatever still
+    /// has a link can be opened.
+    pub fn keep_links_to(&mut self, kinds: &[String]) {
+        let known = |opens: &Option<SheetRef>| {
+            opens
+                .as_ref()
+                .is_some_and(|opens| kinds.contains(&opens.kind))
+        };
+        for field in &mut self.fields {
+            if !known(&field.opens) {
+                field.opens = None;
+            }
+        }
+        for row in self
+            .groups
+            .iter_mut()
+            .flat_map(|group| group.rows.iter_mut())
+        {
+            if !known(&row.opens) {
+                row.opens = None;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
