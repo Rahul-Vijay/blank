@@ -1,0 +1,427 @@
+use blank_db::{Database, DbConfig, DryRunStep, MigrationStatus, Outcome, Proposal};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const JOBS_UP: &str = "CREATE TABLE org.jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), starts_on date);";
+const JOBS_DOWN: &str = "DROP TABLE org.jobs;";
+const PHONE_UP: &str = "ALTER TABLE org.customers ADD COLUMN phone text;";
+const PHONE_DOWN: &str = "ALTER TABLE org.customers DROP COLUMN phone;";
+const LOSSY_UP: &str = "ALTER TABLE org.customers DROP COLUMN email;";
+const LOSSY_DOWN: &str = "ALTER TABLE org.customers ADD COLUMN email text;";
+const FORBIDDEN_UP: &str = "CREATE TABLE blank_core.x ();";
+const FORBIDDEN_DOWN: &str = "SELECT 1;";
+const CREWS_UP: &str = "CREATE TABLE org.crews (id bigint PRIMARY KEY);";
+const CREWS_DOWN: &str = "DROP TABLE org.crews;";
+const NOTE_UP: &str = "ALTER TABLE org.notes DROP COLUMN body;";
+const NOTE_DOWN: &str = "ALTER TABLE org.notes ADD COLUMN body text;";
+const TASKS_UP: &str = "CREATE TABLE org.tasks (id bigint PRIMARY KEY);";
+const TASKS_DOWN: &str = "DROP TABLE org.tasks;";
+
+#[derive(Default)]
+struct Checks {
+    failed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: &str, ok: bool) {
+        if ok {
+            println!("PASS {name}");
+        } else {
+            println!("FAIL {name}");
+            self.failed = true;
+        }
+    }
+
+    fn result(&mut self, name: &str, result: anyhow::Result<bool>) {
+        match result {
+            Ok(ok) => self.record(name, ok),
+            Err(error) => {
+                println!("  error: {error:#}");
+                self.record(name, false);
+            }
+        }
+    }
+}
+
+fn main() {
+    let normal = match DbConfig::for_app("dev.blank.app") {
+        Ok(config) => config,
+        Err(error) => {
+            println!("FAIL read the app data directory: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    let state_dir = throwaway_state_dir();
+    let mut checks = Checks::default();
+
+    if let Err(error) = run(normal.install_dir, state_dir.clone(), &mut checks) {
+        println!("FAIL migrations: {error:#}");
+        checks.failed = true;
+    }
+
+    if state_dir.exists() {
+        match std::fs::remove_dir_all(&state_dir) {
+            Ok(()) => checks.record("remove throwaway state directory", true),
+            Err(error) => {
+                println!("  error: {error:#}");
+                checks.record("remove throwaway state directory", false);
+            }
+        }
+    }
+
+    if checks.failed {
+        std::process::exit(1);
+    }
+}
+
+fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
+    let db = Database::start(DbConfig {
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
+    })?;
+
+    let setup = db.block_on(async {
+        sqlx::raw_sql(
+            "CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text); \
+             INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', 'second@example.com'); \
+             CREATE TABLE org.notes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body text);",
+        )
+        .execute(db.org())
+        .await
+    });
+    if let Err(error) = setup {
+        println!("  error: {error}");
+        return Err(error.into());
+    }
+
+    let mut jobs_id = 1i64;
+    let check1 = db.block_on(async {
+        match db
+            .propose_migration("ai", "Add a list of jobs", JOBS_UP, JOBS_DOWN)
+            .await?
+        {
+            Proposal::Recorded(migration) => {
+                jobs_id = migration.id;
+                Ok::<_, anyhow::Error>(
+                    migration.title == "Add a list of jobs"
+                        && migration.status == MigrationStatus::Proposed
+                        && migration.preview.undo_restores()
+                        && !table_exists(&db, "org.jobs").await?,
+                )
+            }
+            Proposal::Refused(_) => Ok(false),
+        }
+    });
+    checks.result("a good proposal is recorded and not applied yet", check1);
+
+    let check2 = db.block_on(async {
+        let report = match db
+            .propose_migration("ai", "Stop storing customer email", LOSSY_UP, LOSSY_DOWN)
+            .await?
+        {
+            Proposal::Refused(report) => report,
+            Proposal::Recorded(_) => return Ok(false),
+        };
+        let count = db.migrations().await?.len();
+        Ok::<_, anyhow::Error>(
+            report.rows_not_restored == vec!["customers".to_string()] && count == 1,
+        )
+    });
+    checks.result("a proposal whose undo loses rows is refused", check2);
+
+    let check3 = db.block_on(async {
+        let report = match db
+            .propose_migration(
+                "ai",
+                "Create a forbidden table",
+                FORBIDDEN_UP,
+                FORBIDDEN_DOWN,
+            )
+            .await?
+        {
+            Proposal::Refused(report) => report,
+            Proposal::Recorded(_) => return Ok(false),
+        };
+        let failed_at_up =
+            matches!(&report.failure, Some(failure) if failure.step == DryRunStep::Up);
+        let count = db.migrations().await?.len();
+        Ok::<_, anyhow::Error>(failed_at_up && count == 1)
+    });
+    checks.result("a proposal the database refuses is not stored", check3);
+
+    let check4 = db.block_on(async {
+        let outcome = db.apply_migration(jobs_id, "owner").await?;
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done
+                && table_exists(&db, "org.jobs").await?
+                && status_of(&db, jobs_id).await? == Some(MigrationStatus::Applied),
+        )
+    });
+    checks.result("the jobs migration applies and is marked applied", check4);
+
+    let check5 = db.block_on(async {
+        let applied = db.apply_migration(jobs_id, "owner").await;
+        Ok::<_, anyhow::Error>(applied.is_err())
+    });
+    checks.result("applying an already applied migration is refused", check5);
+
+    let mut phone_id = 2i64;
+    let check6 = db.block_on(async {
+        let migration = match db
+            .propose_migration(
+                "ai",
+                "Add a phone number to customers",
+                PHONE_UP,
+                PHONE_DOWN,
+            )
+            .await?
+        {
+            Proposal::Recorded(migration) => migration,
+            Proposal::Refused(_) => return Ok(false),
+        };
+        phone_id = migration.id;
+        let forged = sqlx::query("SELECT blank.migration_applied($1, gen_random_uuid())")
+            .bind(phone_id)
+            .execute(db.org())
+            .await;
+        let status = status_of(&db, phone_id).await?;
+        let core_read = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blank_core.migrations")
+            .fetch_one(db.org())
+            .await;
+        Ok::<_, anyhow::Error>(
+            migration.status == MigrationStatus::Proposed
+                && forged.is_err()
+                && status == Some(MigrationStatus::Proposed)
+                && core_read.is_err(),
+        )
+    });
+    checks.result(
+        "org SQL cannot mark a migration applied or read its table",
+        check6,
+    );
+
+    let check7 = db.block_on(async {
+        let outcome = db.apply_migration(phone_id, "owner").await?;
+        Ok::<_, anyhow::Error>(outcome == Outcome::Done)
+    });
+    checks.result("the phone migration applies", check7);
+
+    let check8 = db.block_on(async {
+        let undo = db.undo_migration(jobs_id, "owner").await;
+        Ok::<_, anyhow::Error>(
+            undo.is_err()
+                && status_of(&db, jobs_id).await? == Some(MigrationStatus::Applied)
+                && table_exists(&db, "org.jobs").await?,
+        )
+    });
+    checks.result(
+        "undoing an older migration while a newer one is applied is refused",
+        check8,
+    );
+
+    let check9 = db.block_on(async {
+        let phone = db.undo_migration(phone_id, "owner").await?;
+        let jobs = db.undo_migration(jobs_id, "owner").await?;
+        let schema = db.org_schema().await?;
+        let phone_column_gone = !schema
+            .iter()
+            .any(|item| item.kind == "column" && item.name == "customers.phone");
+        Ok::<_, anyhow::Error>(
+            phone == Outcome::Done
+                && jobs == Outcome::Done
+                && status_of(&db, phone_id).await? == Some(MigrationStatus::Undone)
+                && status_of(&db, jobs_id).await? == Some(MigrationStatus::Undone)
+                && !table_exists(&db, "org.jobs").await?
+                && phone_column_gone,
+        )
+    });
+    checks.result(
+        "the phone and jobs migrations undo and put the schema back",
+        check9,
+    );
+
+    let check10 = db.block_on(async {
+        let migration = match db
+            .propose_migration("ai", "Add a list of crews", CREWS_UP, CREWS_DOWN)
+            .await?
+        {
+            Proposal::Recorded(migration) => migration,
+            Proposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        sqlx::raw_sql(CREWS_UP).execute(db.org()).await?;
+        let outcome = db.apply_migration(id, "owner").await?;
+        let migrations = db.migrations().await?;
+        let mine = migrations.iter().find(|m| m.id == id);
+        let ok = match outcome {
+            Outcome::Failed(reason) => {
+                reason.contains("already exists")
+                    && mine
+                        .is_some_and(|m| m.status == MigrationStatus::Failed && m.error.is_some())
+            }
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(ok && table_exists(&db, "org.crews").await?)
+    });
+    checks.result(
+        "a change that stopped being possible is marked failed",
+        check10,
+    );
+
+    let check11 = db.block_on(async {
+        let migration = match db
+            .propose_migration("ai", "Remove the note text", NOTE_UP, NOTE_DOWN)
+            .await?
+        {
+            Proposal::Recorded(migration) => migration,
+            Proposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        sqlx::query("INSERT INTO org.notes (body) VALUES ('Call back on Monday')")
+            .execute(db.org())
+            .await?;
+        let outcome = db.apply_migration(id, "owner").await?;
+        let migrations = db.migrations().await?;
+        let mine = migrations.iter().find(|m| m.id == id);
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM org.notes WHERE body = 'Call back on Monday'")
+                .fetch_one(db.org())
+                .await?;
+        let ok = match outcome {
+            Outcome::Failed(reason) => {
+                reason.contains("rows of notes")
+                    && mine.is_some_and(|m| m.status == MigrationStatus::Failed)
+            }
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(ok && count == 1)
+    });
+    checks.result(
+        "an undo that stopped being safe is caught at apply time",
+        check11,
+    );
+
+    let check12 = db.block_on(async {
+        let migration = match db
+            .propose_migration("ai", "Add a list of tasks", TASKS_UP, TASKS_DOWN)
+            .await?
+        {
+            Proposal::Recorded(migration) => migration,
+            Proposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        db.reject_migration(id, "owner").await?;
+        let status = status_of(&db, id).await?;
+        let applying = db.apply_migration(id, "owner").await;
+        Ok::<_, anyhow::Error>(status == Some(MigrationStatus::Rejected) && applying.is_err())
+    });
+    checks.result("a rejected proposal cannot be applied", check12);
+
+    let check13 = db.block_on(async {
+        let entries = db.audit_log().await?;
+        let has = |actor: &str, action: &str| {
+            entries
+                .iter()
+                .any(|entry| entry.actor == actor && entry.action == action)
+        };
+        let pairs = has("ai", "migration.proposed")
+            && has("owner", "migration.applied")
+            && has("owner", "migration.undone")
+            && has("owner", "migration.failed")
+            && has("owner", "migration.rejected");
+        let before = entries.len();
+        let update = sqlx::query("UPDATE blank_core.audit_log SET actor = 'x'")
+            .execute(db.core())
+            .await;
+        let delete = sqlx::query("DELETE FROM blank_core.audit_log")
+            .execute(db.core())
+            .await;
+        let after = db.audit_log().await?.len();
+        Ok::<_, anyhow::Error>(pairs && update.is_err() && delete.is_err() && after == before)
+    });
+    checks.result(
+        "the audit log has the expected lines and cannot be changed",
+        check13,
+    );
+
+    let before_restart = db.block_on(async {
+        let list = db.migrations().await?;
+        Ok::<_, anyhow::Error>(
+            list.into_iter()
+                .map(|migration| (migration.id, migration.status))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let before_restart = match before_restart {
+        Ok(list) => Some(list),
+        Err(error) => {
+            println!("  error: {error:#}");
+            None
+        }
+    };
+    match db.stop() {
+        Ok(()) => checks.record("database stops", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+    })?;
+    let check14 = db.block_on(async {
+        let list = db.migrations().await?;
+        let after: Vec<(i64, MigrationStatus)> = list
+            .into_iter()
+            .map(|migration| (migration.id, migration.status))
+            .collect();
+        Ok::<_, anyhow::Error>(
+            before_restart.is_some_and(|before| before == after && !after.is_empty()),
+        )
+    });
+    checks.result(
+        "migrations have the same ids and statuses after a restart",
+        check14,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops after restart", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops after restart", false);
+        }
+    }
+    drop(db);
+    Ok(())
+}
+
+async fn table_exists(db: &Database, table: &str) -> anyhow::Result<bool> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(table)
+        .fetch_one(db.org())
+        .await?;
+    Ok(exists)
+}
+
+async fn status_of(db: &Database, id: i64) -> anyhow::Result<Option<MigrationStatus>> {
+    Ok(db
+        .migrations()
+        .await?
+        .into_iter()
+        .find(|migration| migration.id == id)
+        .map(|migration| migration.status))
+}
+
+fn throwaway_state_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "blank_db_migrations_{}_{}",
+        std::process::id(),
+        nanos
+    ))
+}
