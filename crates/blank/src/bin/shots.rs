@@ -1678,12 +1678,13 @@ mod macos {
     }
 
     type Saved = Vec<(PathBuf, u32, u32)>;
+    type LiveOutcome = (Saved, Option<String>, Vec<String>, Option<String>);
 
     fn live_session(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
         output_dir: &Path,
-    ) -> Result<(Saved, Option<String>, Vec<String>)> {
+    ) -> Result<LiveOutcome> {
         let mut blank_window = None;
         let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
             let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
@@ -1753,6 +1754,44 @@ mod macos {
             let path = output_dir.join(format!("live-list-{}-light.png", index + 1));
             image.save(&path)?;
             saved.push((path, image.width(), image.height()));
+        }
+        let mut process = None;
+        if let Some(list) = lists.iter().find(|list| list.scopes.len() > 1) {
+            let id = list.id.clone();
+            let scope = list.scopes[0].clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+            });
+            wait_until(cx, "reading the list", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            let name = scope.name.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.choose_scope(Some(name), cx));
+            });
+            wait_until(cx, "reading the process", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            let shown = cx.read(|cx| view.read(cx).list().read(cx).row_count());
+            if shown != usize::try_from(scope.count).ok() {
+                anyhow::bail!(
+                    "choosing \"{}\" showed {shown:?} rows, not {}",
+                    scope.name,
+                    scope.count
+                );
+            }
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join("live-list-scope-light.png");
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.choose_scope(None, cx));
+            });
+            wait_until(cx, "reading the list", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            process = Some(format!("{}, {} rows", scope.name, scope.count));
         }
         cx.update(|cx| {
             view.update(cx, |view, cx| view.go_to(Place::Today, cx));
@@ -1937,7 +1976,7 @@ mod macos {
         });
         settle(cx);
 
-        Ok((saved, decided, sheets))
+        Ok((saved, decided, sheets, process))
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -1961,7 +2000,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets) = result?;
+        let (saved, decided, sheets, process) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -1975,6 +2014,9 @@ mod macos {
             println!("approved and undid: {name}");
         }
         println!("sheets opened: {}", sheets.join(", "));
+        if let Some(process) = process {
+            println!("process chosen: {process}");
+        }
 
         Ok(())
     }

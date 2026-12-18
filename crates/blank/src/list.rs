@@ -72,6 +72,11 @@ impl ListView {
         cx.notify();
     }
 
+    /// How many rows are shown, once the list has been read.
+    pub fn row_count(&self) -> Option<usize> {
+        self.page.as_ref().map(|page| page.rows.len())
+    }
+
     /// Says why this list could not be read and drops the page.
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.problem = Some(reason.into());
