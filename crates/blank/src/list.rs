@@ -1,6 +1,6 @@
 use blank_core::{ColumnKind, ColumnRoom, ListPage};
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
     Context, Div, IntoElement, Render, Window, div, prelude::*, px, relative, uniform_list,
 };
@@ -11,6 +11,7 @@ pub struct ListView {
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
+    problem: Option<String>,
 }
 
 impl ListView {
@@ -23,11 +24,22 @@ impl ListView {
         self.rooms = page.rooms();
         self.name_column = page.name_column();
         self.page = Some(page);
+        self.problem = None;
         cx.notify();
     }
 
     /// Shows nothing, while another list is being read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.page = None;
+        self.rooms.clear();
+        self.name_column = None;
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Says why this list could not be read and drops the page.
+    pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
+        self.problem = Some(reason.into());
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -55,6 +67,44 @@ impl Render for ListView {
         let colors = cx.theme().colors;
         let root = div().flex().flex_col().flex_1().min_h_0();
 
+        if let Some(problem) = self.problem.as_ref() {
+            return root.child(
+                div()
+                    .flex()
+                    .gap(px(12.0))
+                    .pt(px(14.0))
+                    .px(px(24.0))
+                    .pb(px(18.0))
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(4.0))
+                            .child(Mark::new(MarkKind::Fail)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_body()
+                                    .text_color(colors.red)
+                                    .child("Blank could not read this list. Nothing was changed."),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(2.0))
+                                    .text_meta()
+                                    .text_color(colors.ink_3)
+                                    .child(problem.clone()),
+                            ),
+                    ),
+            );
+        }
+
         let Some(page) = self.page.as_ref() else {
             return root;
         };
@@ -75,6 +125,20 @@ impl Render for ListView {
                 header_cell = header_cell.text_right();
             }
             header = header.child(header_cell.child(column.name.clone()));
+        }
+
+        if page.rows.is_empty() {
+            return root.child(header).child(
+                div()
+                    .pt(px(14.0))
+                    .px(px(24.0))
+                    .pb(px(18.0))
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .text_body()
+                    .text_color(colors.ink_3)
+                    .child("This list is empty."),
+            );
         }
 
         let row_count = page.rows.len();
