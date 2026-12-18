@@ -6,7 +6,9 @@ mod macos {
     use blank::app::BlankWindow;
     use blank::bar::Bar;
     use blank::today::Today;
-    use blank_core::{ItemState, ListSummary, Place, TodayItem, Workspace};
+    use blank_core::{
+        Fact, ItemState, ListSummary, Place, Proof, ProofLine, QuotePiece, TodayItem, Workspace,
+    };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
@@ -63,7 +65,63 @@ mod macos {
                 amount: Some("$6,500".to_string()),
                 count: None,
                 approved: None,
-                proof: None,
+                proof: Some(Proof {
+                    source: "Email from Tom at Crestline Roof, today at 9:12 am".to_string(),
+                    quote: vec![
+                        QuotePiece {
+                            text: "“Looks good, signed. Let’s ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "start Jan 1".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ". Make sure ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "gutters are included".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: " and ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "avoid Fridays".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ".”".to_string(),
+                            marked: false,
+                        },
+                    ],
+                    facts: vec![
+                        Fact {
+                            label: "Starts".to_string(),
+                            value: "Jan 1".to_string(),
+                        },
+                        Fact {
+                            label: "Owner".to_string(),
+                            value: "Sarah".to_string(),
+                        },
+                        Fact {
+                            label: "Promised".to_string(),
+                            value: "Gutters included".to_string(),
+                        },
+                        Fact {
+                            label: "Promised".to_string(),
+                            value: "No Friday visits".to_string(),
+                        },
+                        Fact {
+                            label: "Invoice".to_string(),
+                            value: "1052 for $6,500".to_string(),
+                        },
+                    ],
+                    lines: Vec::new(),
+                    more: None,
+                }),
             },
             TodayItem {
                 id: 2,
@@ -78,7 +136,47 @@ mod macos {
                 amount: Some("$2,000".to_string()),
                 count: None,
                 approved: None,
-                proof: None,
+                proof: Some(Proof {
+                    source: "Note you typed, today at 8:44 am".to_string(),
+                    quote: vec![
+                        QuotePiece {
+                            text: "“Harbor ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "wired half today, $2,000".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ". Get them on ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "Dev’s schedule".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ".”".to_string(),
+                            marked: false,
+                        },
+                    ],
+                    facts: vec![
+                        Fact {
+                            label: "Paid".to_string(),
+                            value: "$2,000 of $4,000".to_string(),
+                        },
+                        Fact {
+                            label: "Job".to_string(),
+                            value: "Q1 pipe inspection".to_string(),
+                        },
+                        Fact {
+                            label: "Owner".to_string(),
+                            value: "Dev".to_string(),
+                        },
+                    ],
+                    lines: Vec::new(),
+                    more: None,
+                }),
             },
             TodayItem {
                 id: 3,
@@ -90,7 +188,26 @@ mod macos {
                 amount: Some("$8,400".to_string()),
                 count: None,
                 approved: None,
-                proof: None,
+                proof: Some(Proof {
+                    source: "Call note, Dec 12".to_string(),
+                    quote: vec![
+                        QuotePiece {
+                            text: "“Our AP run clears Dec 19. Please ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "don’t resend the invoice before then".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ".”".to_string(),
+                            marked: false,
+                        },
+                    ],
+                    facts: Vec::new(),
+                    lines: Vec::new(),
+                    more: None,
+                }),
             },
             TodayItem {
                 id: 4,
@@ -102,7 +219,46 @@ mod macos {
                 amount: Some("$28,400".to_string()),
                 count: Some(14),
                 approved: None,
-                proof: None,
+                proof: Some(Proof {
+                    source: String::new(),
+                    quote: Vec::new(),
+                    facts: Vec::new(),
+                    lines: vec![
+                        ProofLine {
+                            name: "Alder & Finch Dental".to_string(),
+                            detail: "Gutter repair, finished Dec 16".to_string(),
+                            amount: "$1,450".to_string(),
+                        },
+                        ProofLine {
+                            name: "Marlow Bakery".to_string(),
+                            detail: "Roof inspection, finished Dec 16".to_string(),
+                            amount: "$380".to_string(),
+                        },
+                        ProofLine {
+                            name: "Ironwood Storage".to_string(),
+                            detail: "Flashing replacement, finished Dec 15".to_string(),
+                            amount: "$3,900".to_string(),
+                        },
+                        ProofLine {
+                            name: "Kestrel Foods".to_string(),
+                            detail: "Leak repair, finished Dec 15".to_string(),
+                            amount: "$1,120".to_string(),
+                        },
+                        ProofLine {
+                            name: "Redwood Solar".to_string(),
+                            detail: "Panel mount survey, finished Dec 12".to_string(),
+                            amount: "$2,600".to_string(),
+                        },
+                        ProofLine {
+                            name: "Summit HVAC".to_string(),
+                            detail: "Curb flashing, finished Dec 12".to_string(),
+                            amount: "$2,250".to_string(),
+                        },
+                    ],
+                    more: Some(
+                        "8 more, each billed at the agreed rate for a finished job.".to_string(),
+                    ),
+                }),
             },
             TodayItem {
                 id: 5,
@@ -114,7 +270,47 @@ mod macos {
                 amount: None,
                 count: None,
                 approved: None,
-                proof: None,
+                proof: Some(Proof {
+                    source: "You typed, today at 8:30 am".to_string(),
+                    quote: vec![
+                        QuotePiece {
+                            text: "“For ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "commercial jobs over 15k".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ", take a ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "40% deposit".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: " before we start.”".to_string(),
+                            marked: false,
+                        },
+                    ],
+                    facts: vec![
+                        Fact {
+                            label: "Applies to".to_string(),
+                            value: "Commercial jobs".to_string(),
+                        },
+                        Fact {
+                            label: "Over".to_string(),
+                            value: "$15,000".to_string(),
+                        },
+                        Fact {
+                            label: "Deposit".to_string(),
+                            value: "40%".to_string(),
+                        },
+                    ],
+                    lines: Vec::new(),
+                    more: None,
+                }),
             },
             TodayItem {
                 id: 6,
@@ -155,6 +351,16 @@ mod macos {
             view.today().clone().update(cx, |today, cx| {
                 today.approve(1, cx);
                 today.approve(4, cx);
+            });
+        });
+        view.into()
+    }
+
+    fn blank_window_open(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.today().clone().update(cx, |today, cx| {
+                today.toggle(1, cx);
             });
         });
         view.into()
@@ -447,6 +653,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_approved,
                 hover: None,
+            },
+            Scene {
+                name: "today-open",
+                size: (1440.0, 900.0),
+                build: blank_window_open,
+                hover: Some((400.0, 440.0)),
             },
             Scene {
                 name: "today-states",

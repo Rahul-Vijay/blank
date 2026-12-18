@@ -1,16 +1,20 @@
 use blank_core::{ItemState, TodayItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
-use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{
+    Context, HighlightStyle, IntoElement, Render, StyledText, UnderlineStyle, Window, div,
+    prelude::*, px,
+};
 
 /// The rows of Today.
 pub struct Today {
     items: Vec<TodayItem>,
+    open: Option<i64>,
 }
 
 impl Today {
     pub fn new(items: Vec<TodayItem>) -> Self {
-        Self { items }
+        Self { items, open: None }
     }
 
     /// Whether there is no row at all.
@@ -21,6 +25,22 @@ impl Today {
     /// How many rows still ask a person to decide.
     pub fn waiting(&self) -> usize {
         self.items.iter().filter(|item| item.asks()).count()
+    }
+
+    /// Opens a row's proof, or closes it when it is already open. A row without proof stays closed.
+    pub fn toggle(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(item) = self.items.iter().find(|item| item.id == id) else {
+            return;
+        };
+        if item.proof.is_none() {
+            return;
+        }
+        self.open = if self.open == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+        cx.notify();
     }
 
     /// Changes only what is on screen, standing in until the database is connected.
@@ -91,85 +111,161 @@ impl Render for Today {
                             _ => "Approve".to_string(),
                         };
                         Button::new(("today-approve", index), label)
-                            .on_click(cx.listener(move |this, _, _, cx| this.approve(id, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.approve(id, cx);
+                            }))
                             .into_any_element()
                     }
                     ItemState::Approved => {
                         let id = item.id;
                         Button::new(("today-undo", index), "Undo")
                             .text()
-                            .on_click(cx.listener(move |this, _, _, cx| this.undo(id, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.undo(id, cx);
+                            }))
                             .into_any_element()
                     }
                     ItemState::Held | ItemState::Failed => div().into_any_element(),
                 };
+                let id = item.id;
+                let is_open = self.open == Some(id) && item.proof.is_some();
+                let drawer = if is_open {
+                    item.proof.as_ref().map(|proof| {
+                        let mut quote_text = String::new();
+                        let mut highlights = Vec::new();
+                        for piece in &proof.quote {
+                            let start = quote_text.len();
+                            quote_text.push_str(&piece.text);
+                            if piece.marked {
+                                highlights.push((
+                                    start..quote_text.len(),
+                                    HighlightStyle {
+                                        color: Some(colors.ink),
+                                        underline: Some(UnderlineStyle {
+                                            thickness: px(1.0),
+                                            color: Some(colors.pencil),
+                                            wavy: false,
+                                        }),
+                                        ..Default::default()
+                                    },
+                                ));
+                            }
+                        }
 
-                div().border_t_1().border_color(colors.hairline).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .min_h(px(68.0))
-                        .py(px(14.0))
-                        .px(px(24.0))
-                        .child(
-                            div()
-                                .flex_none()
-                                .self_start()
-                                .mt(px(4.0))
-                                .child(Mark::new(kind)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
+                        div()
+                            .pt(px(2.0))
+                            .pr(px(140.0))
+                            .pb(px(18.0))
+                            .pl(px(48.0))
+                            .when(!proof.source.is_empty(), |this| {
+                                this.child(
                                     div()
-                                        .flex()
-                                        .items_baseline()
-                                        .gap(px(8.0))
-                                        .overflow_hidden()
+                                        .mb(px(4.0))
+                                        .text_meta()
+                                        .text_color(colors.ink_3)
+                                        .child(proof.source.clone()),
+                                )
+                            })
+                            .when(!proof.quote.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .max_w(px(480.0))
+                                        .pl(px(12.0))
+                                        .border_l_2()
+                                        .border_color(colors.hairline_strong)
+                                        .text_body()
+                                        .text_color(colors.ink_2)
                                         .child(
-                                            div()
-                                                .flex_none()
-                                                .whitespace_nowrap()
-                                                .text_strong()
-                                                .text_color(colors.ink)
-                                                .child(item.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_meta()
-                                                .text_color(colors.ink_3)
-                                                .child(meta),
+                                            StyledText::new(quote_text).with_highlights(highlights),
                                         ),
                                 )
-                                .child(div().text_body().text_color(plan_colour).child(plan)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(96.0))
-                                .text_right()
-                                .whitespace_nowrap()
-                                .text_strong()
-                                .text_color(colors.ink)
-                                .child(item.amount.clone().unwrap_or_default()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .w(px(104.0))
-                                .justify_end()
-                                .items_center()
-                                .child(slot),
-                        ),
-                )
+                            })
+                    })
+                } else {
+                    None
+                };
+
+                div()
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .when(is_open, |this| this.bg(colors.raised))
+                    .child(
+                        div()
+                            .id(("today-row", index))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .min_h(px(68.0))
+                            .py(px(14.0))
+                            .px(px(24.0))
+                            .when(item.proof.is_some(), |this| {
+                                this.cursor_pointer()
+                                    .hover(move |style| style.bg(colors.raised))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.toggle(id, cx)),
+                                    )
+                            })
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .self_start()
+                                    .mt(px(4.0))
+                                    .child(Mark::new(kind)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_baseline()
+                                            .gap(px(8.0))
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .whitespace_nowrap()
+                                                    .text_strong()
+                                                    .text_color(colors.ink)
+                                                    .child(item.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_meta()
+                                                    .text_color(colors.ink_3)
+                                                    .child(meta),
+                                            ),
+                                    )
+                                    .child(div().text_body().text_color(plan_colour).child(plan)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(96.0))
+                                    .text_right()
+                                    .whitespace_nowrap()
+                                    .text_strong()
+                                    .text_color(colors.ink)
+                                    .child(item.amount.clone().unwrap_or_default()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .w(px(104.0))
+                                    .justify_end()
+                                    .items_center()
+                                    .child(slot),
+                            ),
+                    )
+                    .when_some(drawer, |this, drawer| this.child(drawer))
             }))
     }
 }
