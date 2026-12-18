@@ -3,6 +3,10 @@
 //! Keep non-UI models, persistence, and business rules here so they stay decoupled
 //! from GPUI and compile quickly during iteration.
 
+mod today;
+
+pub use today::{Fact, ItemState, Proof, ProofLine, QuotePiece, TodayItem};
+
 /// Human-readable application name.
 pub const APP_NAME: &str = "blank";
 
