@@ -46,6 +46,9 @@ pub enum ColumnRoom {
 const BETWEEN: u32 = 3;
 /// Room at the two edges of a row, in characters.
 const EDGES: u32 = 4;
+/// How many of a list's rows its column rooms are worked out from. Rows that are added
+/// later must not move the columns.
+const ROOM_ROWS: usize = 500;
 
 impl ColumnRoom {
     /// The least room the column reads well in, in characters.
@@ -105,7 +108,8 @@ impl ListPage {
             .rposition(|column| column.kind == ColumnKind::Number)
     }
 
-    /// How much room each column asks for, in the order of `columns`.
+    /// How much room each column asks for, in the order of `columns`. Only the first rows
+    /// count, so the columns stay where they are when more rows are added.
     pub fn rooms(&self) -> Vec<ColumnRoom> {
         let name_column = self.name_column();
         self.columns
@@ -116,6 +120,7 @@ impl ListPage {
                 let longest = self
                     .rows
                     .iter()
+                    .take(ROOM_ROWS)
                     .filter_map(|row| row.get(i))
                     .filter_map(|cell| cell.as_ref())
                     .map(|text| text.chars().count())
