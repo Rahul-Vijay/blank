@@ -12,6 +12,7 @@ use tokio::runtime::Runtime;
 
 mod audit;
 mod dry_run;
+mod lists;
 mod migrations;
 mod org_schema;
 mod own_sql;
@@ -19,6 +20,7 @@ mod proposals;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
+pub use lists::List;
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use proposals::{NewProposal, Proposal, ProposalStatus};
