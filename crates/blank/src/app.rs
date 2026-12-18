@@ -1,6 +1,6 @@
-use blank_core::{APP_ID, APP_NAME, APP_VERSION, Workspace, WorkspaceSession};
+use blank_core::{APP_ID, APP_NAME, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, TopBar, TopBarMark, UI_FONT, ui_font_features};
+use blank_ui::{TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
 use gpui::{
     App, Bounds, Context, FocusHandle, Focusable, Global, Menu, MenuItem, SystemMenuType,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
@@ -103,58 +103,8 @@ impl Render for BlankWindow {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .p_8()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap_4()
-                            .max_w(px(440.0))
-                            .p_8()
-                            .rounded_xl()
-                            .bg(colors.window)
-                            .border_1()
-                            .border_color(colors.hairline)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div().text_title().text_color(colors.ink).child(APP_NAME),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py(px(2.0))
-                                            .rounded_md()
-                                            .bg(colors.raised)
-                                            .border_1()
-                                            .border_color(colors.hairline_strong)
-                                            .text_meta()
-                                            .text_color(colors.ink_3)
-                                            .child(format!("v{APP_VERSION}")),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_body()
-                                    .text_color(colors.ink_3)
-                                    .text_center()
-                                    .child(
-                                        "A blank GPUI canvas ready for what you're building next.",
-                                    ),
-                            )
-                            .child(
-                                div().flex().items_center().gap_2().pt_2().child(
-                                    Button::new("new-window-btn", "New Window")
-                                        .on_click(|_, _, cx| open_blank_window(cx)),
-                                ),
-                            ),
-                    ),
+                    .min_h_0()
+                    .child(ViewHeader::new("Today")),
             )
     }
 }
