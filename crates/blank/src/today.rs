@@ -3,7 +3,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
     Context, HighlightStyle, IntoElement, Render, StyledText, UnderlineStyle, Window, div,
-    prelude::*, px,
+    prelude::*, px, transparent_black,
 };
 
 /// The rows of Today.
@@ -130,6 +130,7 @@ impl Render for Today {
                     ItemState::Held | ItemState::Failed => div().into_any_element(),
                 };
                 let id = item.id;
+                let approved = item.state == ItemState::Approved;
                 let is_open = self.open == Some(id) && item.proof.is_some();
                 let drawer = if is_open {
                     item.proof.as_ref().map(|proof| {
@@ -180,6 +181,45 @@ impl Render for Today {
                                         .child(
                                             StyledText::new(quote_text).with_highlights(highlights),
                                         ),
+                                )
+                            })
+                            .when(!proof.facts.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .mt(px(14.0))
+                                        .gap_x(px(28.0))
+                                        .gap_y(px(6.0))
+                                        .children(proof.facts.iter().map(|fact| {
+                                            div()
+                                                .flex()
+                                                .items_baseline()
+                                                .gap(px(8.0))
+                                                .child(
+                                                    div()
+                                                        .text_body()
+                                                        .text_color(colors.ink_3)
+                                                        .child(fact.label.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_body()
+                                                        .border_b_1()
+                                                        .border_dashed()
+                                                        .border_color(if approved {
+                                                            transparent_black()
+                                                        } else {
+                                                            colors.pencil_line
+                                                        })
+                                                        .text_color(if approved {
+                                                            colors.ink
+                                                        } else {
+                                                            colors.pencil
+                                                        })
+                                                        .child(fact.value.clone()),
+                                                )
+                                        })),
                                 )
                             })
                     })
