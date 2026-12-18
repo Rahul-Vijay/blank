@@ -6,11 +6,13 @@ mod macos {
     use anyhow::Result;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
+    use blank::sheet::SheetView;
     use blank::store::{Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        ColumnKind, Fact, ItemState, ListColumn, ListPage, ListSummary, Place, Proof, ProofLine,
-        QuotePiece, TodayItem, Workspace,
+        ColumnKind, Fact, ItemState, ListColumn, ListPage, ListSummary, Memory, Place, Proof,
+        ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
+        Workspace,
     };
     use blank_db::DbConfig;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
@@ -468,6 +470,91 @@ mod macos {
         }
     }
 
+    fn sample_sheet() -> Sheet {
+        let field = |label: &str, value: &str| SheetField {
+            label: label.to_string(),
+            value: value.to_string(),
+            opens: None,
+        };
+        let row = |name: &str, detail: &str, amount: &str, kind: &str, key: &str| SheetRow {
+            name: name.to_string(),
+            detail: detail.to_string(),
+            amount: amount.to_string(),
+            opens: Some(SheetRef {
+                kind: kind.to_string(),
+                key: key.to_string(),
+            }),
+        };
+        Sheet {
+            title: "Northstar Co.".to_string(),
+            sub: "Customer, on a monthly retainer since January".to_string(),
+            fields: vec![
+                field("Contact", "Mike Alvarez"),
+                field("Owner", "Sarah"),
+                field("Phone", "(512) 555-0142"),
+                field("Payment terms", "Net 15"),
+                field("Pays on", "The 19th of each month"),
+                field("Open balance", "$8,400"),
+            ],
+            groups: vec![
+                SheetGroup {
+                    name: "Jobs".to_string(),
+                    rows: vec![
+                        row(
+                            "December retainer",
+                            "3 of 4 milestones done",
+                            "Due Dec 22",
+                            "job",
+                            "17",
+                        ),
+                        row("Warehouse routing", "Starts Jan 6", "", "job", "21"),
+                    ],
+                },
+                SheetGroup {
+                    name: "Invoices".to_string(),
+                    rows: vec![
+                        row(
+                            "1041",
+                            "14 days overdue, reminder held until Dec 20",
+                            "$8,400",
+                            "invoice",
+                            "41",
+                        ),
+                        row("1036", "Paid Nov 19", "$8,400", "invoice", "36"),
+                    ],
+                },
+            ],
+            memory: vec![
+                Memory {
+                    day: "Dec 12".to_string(),
+                    source: "Call note".to_string(),
+                    quote: vec![
+                        QuotePiece {
+                            text: "“Our AP run clears Dec 19. Please ".to_string(),
+                            marked: false,
+                        },
+                        QuotePiece {
+                            text: "don’t resend the invoice before then".to_string(),
+                            marked: true,
+                        },
+                        QuotePiece {
+                            text: ".”".to_string(),
+                            marked: false,
+                        },
+                    ],
+                },
+                Memory {
+                    day: "Dec 8".to_string(),
+                    source: "Update from Sarah".to_string(),
+                    quote: vec![QuotePiece {
+                        text: "“Milestone 3 delivered and approved by their ops team.”".to_string(),
+                        marked: false,
+                    }],
+                },
+            ],
+        }
+    }
+
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
@@ -754,6 +841,34 @@ mod macos {
         cx.new(|_| TodayStates { today }).into()
     }
 
+    struct SheetScene {
+        sheet: Entity<SheetView>,
+    }
+
+    impl Render for SheetScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.sheet.clone())
+        }
+    }
+
+    fn sheet_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
     struct ButtonsGallery;
 
     impl Render for ButtonsGallery {
@@ -1035,6 +1150,12 @@ mod macos {
                 size: (240.0, 72.0),
                 build: back_link_gallery,
                 hover: Some((60.0, 36.0)),
+            },
+            Scene {
+                name: "sheet",
+                size: (1440.0, 680.0),
+                build: sheet_scene,
+                hover: Some((300.0, 291.0)),
             },
             Scene {
                 name: "field",

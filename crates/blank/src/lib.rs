@@ -5,6 +5,7 @@ pub mod app;
 pub mod bar;
 pub mod list;
 pub mod quote;
+pub mod sheet;
 pub mod store;
 pub mod today;
 
