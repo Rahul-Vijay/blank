@@ -151,6 +151,37 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }
     }
 
+    {
+        let second = Database::start(DbConfig {
+            install_dir: install_dir.clone(),
+            state_dir: state_dir.clone(),
+        });
+        let mut ok = false;
+        match second {
+            Ok(second_db) => {
+                let _ = second_db.stop();
+                drop(second_db);
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                if !message.contains("already open") {
+                    println!("  error: {message}");
+                } else {
+                    match db.block_on(async {
+                        sqlx::query_scalar::<_, i32>("SELECT 1")
+                            .fetch_one(db.core())
+                            .await
+                    }) {
+                        Ok(1) => ok = true,
+                        Ok(other) => println!("  unexpected answer: {other}"),
+                        Err(error) => println!("  error: {error}"),
+                    }
+                }
+            }
+        }
+        checks.record("a folder that is already open cannot be opened again", ok);
+    }
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
