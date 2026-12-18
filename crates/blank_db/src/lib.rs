@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
 
+mod org_schema;
 mod own_sql;
+
+pub use org_schema::SchemaItem;
 
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";
@@ -158,6 +161,19 @@ impl Database {
     {
         let handle = self.inner.runtime().handle().clone();
         async move { Ok(handle.spawn(future).await?) }
+    }
+
+    /// Runs fallible work on the database runtime. The returned future can be awaited from any executor.
+    pub(crate) fn run<F, T>(
+        &self,
+        work: F,
+    ) -> impl Future<Output = anyhow::Result<T>> + Send + 'static
+    where
+        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let spawned = self.spawn(work);
+        async move { spawned.await? }
     }
 
     /// Runs a future on the database's runtime and waits for it. Not for the UI thread.

@@ -2,11 +2,18 @@ use anyhow::Context;
 use sqlx::PgPool;
 
 /// Blank's own SQL files, in application order.
-const FILES: &[(i32, &str, &str)] = &[(
-    1,
-    "0001_doorway.sql",
-    include_str!("../sql/0001_doorway.sql"),
-)];
+const FILES: &[(i32, &str, &str)] = &[
+    (
+        1,
+        "0001_doorway.sql",
+        include_str!("../sql/0001_doorway.sql"),
+    ),
+    (
+        2,
+        "0002_org_schema.sql",
+        include_str!("../sql/0002_org_schema.sql"),
+    ),
+];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
 pub(crate) async fn apply(core: &PgPool) -> anyhow::Result<()> {
