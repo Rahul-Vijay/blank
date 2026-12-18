@@ -1,4 +1,4 @@
-use blank_core::{ColumnKind, ColumnRoom, ListPage, SheetRef};
+use blank_core::{ColumnKind, ColumnRoom, ListPage, SheetRef, columns_that_fit};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
@@ -21,6 +21,9 @@ pub struct ListView {
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
+    figure_column: Option<usize>,
+    /// Which columns there is room for, worked out each time the list is drawn.
+    shown: Vec<bool>,
     problem: Option<String>,
     /// How many rows the whole list holds, when that is known.
     total: Option<u64>,
@@ -44,6 +47,7 @@ impl ListView {
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
         self.rooms = page.rooms();
         self.name_column = page.name_column();
+        self.figure_column = page.figure_column();
         self.page = Some(page);
         self.problem = None;
         cx.notify();
@@ -54,6 +58,7 @@ impl ListView {
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
+        self.figure_column = None;
         self.problem = None;
         self.total = None;
         // Another list starts at its top.
@@ -67,6 +72,7 @@ impl ListView {
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
+        self.figure_column = None;
         self.total = None;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
@@ -83,6 +89,10 @@ impl ListView {
         if let Some(at) = opens {
             cx.emit(ListEvent::Opened(at));
         }
+    }
+
+    fn is_shown(&self, column: usize) -> bool {
+        self.shown.get(column).copied().unwrap_or(true)
     }
 }
 
@@ -114,7 +124,7 @@ fn cell(room: ColumnRoom, is_name: bool) -> Div {
 }
 
 impl Render for ListView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let root = div().flex().flex_col().flex_1().min_h_0();
 
@@ -156,6 +166,10 @@ impl Render for ListView {
             );
         }
 
+        // A list is as wide as its window, and a character is about 8 wide.
+        let chars = (window.viewport_size().width / px(8.0)) as u32;
+        self.shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
+
         let Some(page) = self.page.as_ref() else {
             return root;
         };
@@ -170,6 +184,9 @@ impl Render for ListView {
             .text_meta()
             .text_color(colors.ink_3);
         for (index, column) in page.columns.iter().enumerate() {
+            if !self.is_shown(index) {
+                continue;
+            }
             let room = self.rooms[index];
             let mut header_cell = cell(room, self.name_column == Some(index));
             if column.kind == ColumnKind::Number {
@@ -227,6 +244,9 @@ impl Render for ListView {
                             );
                         }
                         for (index, column) in page.columns.iter().enumerate() {
+                            if !this.is_shown(index) {
+                                continue;
+                            }
                             let room = this.rooms[index];
                             let is_name = this.name_column == Some(index);
                             let value = row.get(index).and_then(|cell| cell.as_deref());
