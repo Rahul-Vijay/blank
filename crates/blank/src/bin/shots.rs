@@ -5,6 +5,7 @@ mod macos {
     use anyhow::Result;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
+    use blank::store::Store;
     use blank::today::Today;
     use blank_core::{
         ColumnKind, Fact, ItemState, ListColumn, ListPage, ListSummary, Place, Proof, ProofLine,
@@ -535,6 +536,12 @@ mod macos {
             .into()
     }
 
+    fn blank_window_could_not_open(window: &mut Window, cx: &mut App) -> AnyView {
+        let store = cx.new(|_| Store::failed("the folder cannot be written to"));
+        cx.new(|cx| BlankWindow::with_store(store, window, cx))
+            .into()
+    }
+
     fn blank_window_approved(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -881,6 +888,12 @@ mod macos {
                 name: "window-empty",
                 size: (1440.0, 900.0),
                 build: blank_window_empty,
+                hover: None,
+            },
+            Scene {
+                name: "window-could-not-open",
+                size: (1440.0, 900.0),
+                build: blank_window_could_not_open,
                 hover: None,
             },
             Scene {

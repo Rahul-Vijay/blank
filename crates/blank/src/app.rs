@@ -1,6 +1,8 @@
 use blank_core::{APP_ID, APP_NAME, Place, TodayItem, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features};
+use blank_ui::{
+    Mark, MarkKind, TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features,
+};
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, Menu, MenuItem, Subscription,
     SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*,
@@ -11,6 +13,7 @@ use crate::{
     actions::{CloseWindow, Dismiss, NewWindow, Quit},
     bar::{Bar, BarEvent},
     list::ListView,
+    store::{Phase, Store},
     today::Today,
 };
 
@@ -48,6 +51,8 @@ pub struct BlankWindow {
     today: Entity<Today>,
     _today_subscription: Subscription,
     list: Entity<ListView>,
+    store: Option<Entity<Store>>,
+    _store_subscription: Option<Subscription>,
 }
 
 impl BlankWindow {
@@ -75,7 +80,17 @@ impl BlankWindow {
             today,
             _today_subscription: today_subscription,
             list,
+            store: None,
+            _store_subscription: None,
         }
+    }
+
+    /// A window on the app's workspace.
+    pub fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
+        this._store_subscription = Some(cx.observe(&store, |_, _, cx| cx.notify()));
+        this.store = Some(store);
+        this
     }
 
     pub fn today(&self) -> &Entity<Today> {
@@ -134,6 +149,10 @@ impl Render for BlankWindow {
 
         let waiting = self.today.read(cx).waiting();
         let today_empty = self.today.read(cx).is_empty();
+        let phase = self
+            .store
+            .as_ref()
+            .map(|store| store.read(cx).phase().clone());
         let today = TopBarMark::new("top-bar-today", "Today")
             .active(active_list.is_none())
             .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
@@ -181,8 +200,55 @@ impl Render for BlankWindow {
                     .flex_1()
                     .min_h_0()
                     .child(ViewHeader::new(title))
-                    .when(active_list.is_none() && today_empty, |this| {
-                        this.child(
+                    .when(active_list.is_none(), |this| match &phase {
+                        Some(Phase::Opening) => this.child(
+                            div()
+                                .pt(px(14.0))
+                                .pr(px(140.0))
+                                .pb(px(18.0))
+                                .pl(px(48.0))
+                                .border_t_1()
+                                .border_color(colors.hairline)
+                                .text_body()
+                                .text_color(colors.ink_3)
+                                .child("Opening your workspace."),
+                        ),
+                        Some(Phase::Failed(reason)) => this.child(
+                            div()
+                                .flex()
+                                .gap(px(12.0))
+                                .pt(px(14.0))
+                                .px(px(24.0))
+                                .pb(px(18.0))
+                                .border_t_1()
+                                .border_color(colors.hairline)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .mt(px(4.0))
+                                        .child(Mark::new(MarkKind::Fail)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_body()
+                                                .text_color(colors.red)
+                                                .child("Blank could not open your workspace."),
+                                        )
+                                        .child(
+                                            div()
+                                                .mt(px(2.0))
+                                                .text_meta()
+                                                .text_color(colors.ink_3)
+                                                .child(reason.clone()),
+                                        ),
+                                ),
+                        ),
+                        _ if today_empty => this.child(
                             div()
                                 .pt(px(14.0))
                                 .pr(px(140.0))
@@ -195,10 +261,8 @@ impl Render for BlankWindow {
                                 .child(
                                     "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
                                 ),
-                        )
-                    })
-                    .when(active_list.is_none() && !today_empty, |this| {
-                        this.child(self.today.clone())
+                        ),
+                        _ => this.child(self.today.clone()),
                     })
                     .when(active_list.is_some(), |this| this.child(self.list.clone())),
             )
@@ -248,8 +312,12 @@ pub fn open_blank_window(cx: &mut App) {
         ..Default::default()
     };
 
+    let store = Store::shared(cx);
     cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
+        let view = match store {
+            Some(store) => cx.new(|cx| BlankWindow::with_store(store, window, cx)),
+            None => cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx)),
+        };
         view.focus_handle(cx).focus(window, cx);
         view
     })
