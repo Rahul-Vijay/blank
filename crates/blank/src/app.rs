@@ -98,11 +98,11 @@ impl Render for BlankWindow {
             today
         };
         let mut top_bar = TopBar::new().mark(today);
-        for list in &self.workspace.lists {
+        for (index, list) in self.workspace.lists.iter().enumerate() {
             let list_id = list.id.clone();
             let active = matches!(&place, Place::List(open) if open == &list.id);
             top_bar = top_bar.mark(
-                TopBarMark::new(list.id.clone(), list.name.clone())
+                TopBarMark::new(("top-bar-list", index), list.name.clone())
                     .count(list.count.to_string())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
