@@ -89,10 +89,12 @@ impl Database {
         })
     }
 
-    /// Reads `limit` rows of a list, skipping the first `offset`.
+    /// Reads `limit` rows of a list, skipping the first `offset`. With a `scope`, only the
+    /// rows of that process.
     pub fn list_page(
         &self,
         id: impl Into<String>,
+        scope: Option<String>,
         limit: u32,
         offset: u32,
     ) -> impl Future<Output = anyhow::Result<ListPage>> + Send + 'static {
@@ -119,10 +121,11 @@ impl Database {
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
                 let read: Vec<PageRow> =
-                    sqlx::query_as("SELECT cells, keys FROM blank.list_rows($1, $2, $3)")
+                    sqlx::query_as("SELECT cells, keys FROM blank.list_rows($1, $2, $3, $4)")
                         .bind(&id)
                         .bind(limit)
                         .bind(offset)
+                        .bind(scope.as_deref())
                         .fetch_all(&mut *conn)
                         .await?;
                 let (rows, keys) = read.into_iter().unzip();

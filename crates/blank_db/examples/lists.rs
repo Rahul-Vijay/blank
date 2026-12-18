@@ -132,7 +132,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
     );
 
     let check3 = db.block_on(async {
-        let page = db.list_page("open_leads", 50, 0).await?;
+        let page = db.list_page("open_leads", None, 50, 0).await?;
         let expected = vec![
             column("Customer", ColumnKind::Text),
             column("Stage", ColumnKind::Text),
@@ -150,7 +150,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
     checks.result("a list's columns come in order with what they hold", check3);
 
     let check4 = db.block_on(async {
-        let page = db.list_page("open_leads", 50, 0).await?;
+        let page = db.list_page("open_leads", None, 50, 0).await?;
         let next_year = format!("Jan 4, {}", year + 1);
         let last_year = format!("Nov 2, {}", year - 1);
         let expected = vec![
@@ -196,8 +196,8 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
     checks.result("rows come as text ready to read", check4);
 
     let check5 = db.block_on(async {
-        let one = db.list_page("open_leads", 1, 1).await?;
-        let empty = db.list_page("open_leads", 10, 99).await?;
+        let one = db.list_page("open_leads", None, 1, 1).await?;
+        let empty = db.list_page("open_leads", None, 10, 99).await?;
         Ok::<_, anyhow::Error>(
             one.rows.len() == 1
                 && one.rows[0].first().and_then(|cell| cell.as_deref()) == Some("Second customer")
@@ -208,7 +208,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
     checks.result("a page can start anywhere and may be empty", check5);
 
     let check6 = db.block_on(async {
-        let page = db.list_page("customers", 2, 0).await?;
+        let page = db.list_page("customers", None, 2, 0).await?;
         let expected_columns = vec![
             column("id", ColumnKind::Number),
             column("name", ColumnKind::Text),
@@ -222,9 +222,9 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
     checks.result("a table can be a list too", check6);
 
     let check7 = db.block_on(async {
-        let leads = db.list_page("leads", 10, 0).await;
-        let note = db.list_page("not_a_list", 10, 0).await;
-        let missing = db.list_page("no such thing", 10, 0).await;
+        let leads = db.list_page("leads", None, 10, 0).await;
+        let note = db.list_page("not_a_list", None, 10, 0).await;
+        let missing = db.list_page("no such thing", None, 10, 0).await;
         Ok::<_, anyhow::Error>(leads.is_err() && note.is_err() && missing.is_err())
     });
     checks.result("what is not a list cannot be read as one", check7);
@@ -238,7 +238,7 @@ COMMENT ON VIEW org.broken IS '{"list": {"name": "Broken"}}';"#,
         .await?;
         let lists = db.lists().await?;
         let third = lists.get(2);
-        let broken = db.list_page("broken", 5, 0).await;
+        let broken = db.list_page("broken", None, 5, 0).await;
         let message = match broken {
             Ok(_) => String::new(),
             Err(error) => format!("{error:#}"),
@@ -264,7 +264,7 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
         )
         .execute(db.org())
         .await?;
-        let page = db.list_page("sneaky_list", 5, 0).await;
+        let page = db.list_page("sneaky_list", None, 5, 0).await;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM org.leads")
             .fetch_one(db.org())
             .await?;
@@ -276,8 +276,8 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
         sqlx::raw_sql(include_str!("lists/links.sql"))
             .execute(db.org())
             .await?;
-        let page = db.list_page("linked_leads", 50, 0).await?;
-        let plain = db.list_page("customers", 2, 0).await?;
+        let page = db.list_page("linked_leads", None, 50, 0).await?;
+        let plain = db.list_page("customers", None, 2, 0).await?;
         let expected_columns = vec![
             ListColumn {
                 name: "Customer".to_string(),
@@ -330,7 +330,7 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
             .iter()
             .filter(|list| list.id != "split_leads")
             .all(|list| list.scopes.is_empty());
-        let page = db.list_page("split_leads", 50, 0).await?;
+        let page = db.list_page("split_leads", None, 50, 0).await?;
         let expected_scopes = vec![
             ListScope {
                 name: "Repairs".to_string(),
@@ -357,6 +357,39 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
         "a list split by process says its processes and does not show that column",
         check11,
     );
+
+    let check12 = db.block_on(async {
+        let repairs = db
+            .list_page("split_leads", Some("Repairs".to_string()), 50, 0)
+            .await?;
+        let commercial = db
+            .list_page("split_leads", Some("Commercial".to_string()), 50, 0)
+            .await?;
+        let second = db
+            .list_page("split_leads", Some("Repairs".to_string()), 1, 1)
+            .await?;
+        let none = db
+            .list_page("split_leads", Some("No such process".to_string()), 50, 0)
+            .await?;
+        let whole = db.list_page("split_leads", None, 50, 0).await?;
+        let not_split = db
+            .list_page("open_leads", Some("Repairs".to_string()), 50, 0)
+            .await?;
+        Ok::<_, anyhow::Error>(
+            repairs.rows
+                == vec![
+                    cells(&[Some("First customer"), Some("Quote sent")]),
+                    cells(&[Some("Third & last"), Some("Lost")]),
+                ]
+                && commercial.rows == vec![cells(&[Some("Second customer"), Some("New")])]
+                && second.rows == vec![cells(&[Some("Third & last"), Some("Lost")])]
+                && none.rows.is_empty()
+                && none.columns.len() == 2
+                && whole.rows.len() == 4
+                && not_split.rows.len() == 4,
+        )
+    });
+    checks.result("choosing a process gives only its rows", check12);
 
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
