@@ -2,14 +2,17 @@ use blank_core::{ItemState, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, EventEmitter, HighlightStyle, IntoElement, Render, StyledText, UnderlineStyle, Window,
-    div, prelude::*, px, relative, transparent_black,
+    Context, EventEmitter, HighlightStyle, IntoElement, Render, ScrollHandle, StyledText,
+    UnderlineStyle, Window, div, prelude::*, px, relative, transparent_black,
 };
 
 /// The rows of Today.
 pub struct Today {
     items: Vec<TodayItem>,
     open: Option<i64>,
+    /// Where the rows are scrolled to. Held here so the place is kept while another view
+    /// is on screen.
+    scroll: ScrollHandle,
 }
 
 /// What a person decided on a row.
@@ -23,7 +26,11 @@ impl EventEmitter<TodayEvent> for Today {}
 
 impl Today {
     pub fn new(items: Vec<TodayItem>) -> Self {
-        Self { items, open: None }
+        Self {
+            items,
+            open: None,
+            scroll: ScrollHandle::new(),
+        }
     }
 
     /// Shows freshly read rows. A row already on screen keeps its place.
@@ -107,6 +114,7 @@ impl Render for Today {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .children(self.items.iter().enumerate().map(|(index, item)| {
                 let kind = match item.state {
                     ItemState::Waiting => MarkKind::Ring,

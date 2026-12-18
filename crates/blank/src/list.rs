@@ -2,7 +2,8 @@ use blank_core::{ColumnKind, ColumnRoom, ListPage};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, Div, IntoElement, Render, Window, div, prelude::*, px, relative, uniform_list,
+    Context, Div, IntoElement, Render, UniformListScrollHandle, Window, div, prelude::*, px,
+    relative, uniform_list,
 };
 
 /// One list's rows under its column names.
@@ -14,6 +15,9 @@ pub struct ListView {
     problem: Option<String>,
     /// How many rows the whole list holds, when that is known.
     total: Option<u64>,
+    /// Where the rows are scrolled to. Held here so the place is kept while another view
+    /// is on screen.
+    scroll: UniformListScrollHandle,
 }
 
 impl ListView {
@@ -43,6 +47,8 @@ impl ListView {
         self.name_column = None;
         self.problem = None;
         self.total = None;
+        // Another list starts at its top.
+        self.scroll = UniformListScrollHandle::new();
         cx.notify();
     }
 
@@ -53,6 +59,8 @@ impl ListView {
         self.rooms.clear();
         self.name_column = None;
         self.total = None;
+        // Another list starts at its top.
+        self.scroll = UniformListScrollHandle::new();
         cx.notify();
     }
 }
@@ -215,6 +223,7 @@ impl Render for ListView {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&self.scroll)
         .flex_1()
         .min_h_0();
 
