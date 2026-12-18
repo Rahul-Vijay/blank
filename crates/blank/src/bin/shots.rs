@@ -16,7 +16,9 @@ mod macos {
     };
     use blank_db::DbConfig;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
-    use blank_ui::{BackLink, Button, TextInput, UI_FONT, field_box, ui_font_features};
+    use blank_ui::{
+        BackLink, Button, HeaderScope, TextInput, UI_FONT, ViewHeader, field_box, ui_font_features,
+    };
     use gpui::{
         AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, Modifiers, Render,
         VisualTestAppContext, Window, div, point, prelude::*, px, size,
@@ -1191,6 +1193,47 @@ mod macos {
         cx.new(|_| BackLinkGallery).into()
     }
 
+    struct ViewHeaderGallery;
+
+    impl Render for ViewHeaderGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(
+                    ViewHeader::new("Leads")
+                        .scope(HeaderScope::new("a-all", "All").count("84").chosen(true))
+                        .scope(HeaderScope::new("a-commercial", "Commercial").count("31"))
+                        .scope(HeaderScope::new("a-repairs", "Repairs").count("29"))
+                        .scope(HeaderScope::new("a-renewals", "Renewals").count("24")),
+                )
+                .child(
+                    ViewHeader::new("Leads")
+                        .scope(HeaderScope::new("b-all", "All").count("84"))
+                        .scope(HeaderScope::new("b-commercial", "Commercial").count("31"))
+                        .scope(
+                            HeaderScope::new("b-repairs", "Repairs")
+                                .count("29")
+                                .chosen(true),
+                        )
+                        .scope(HeaderScope::new("b-renewals", "Renewals").count("24")),
+                )
+        }
+    }
+
+    fn view_header_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ViewHeaderGallery).into()
+    }
+
     struct FieldGallery {
         placeholder: Entity<TextInput>,
         focused: Entity<TextInput>,
@@ -1457,6 +1500,12 @@ mod macos {
                 size: (240.0, 72.0),
                 build: back_link_gallery,
                 hover: Some((60.0, 36.0)),
+            },
+            Scene {
+                name: "view-header",
+                size: (480.0, 120.0),
+                build: view_header_gallery,
+                hover: Some((190.0, 38.0)),
             },
             Scene {
                 name: "sheet",
