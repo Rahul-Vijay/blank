@@ -89,6 +89,7 @@ impl Today {
             }
             item.state = ItemState::Waiting;
             item.approved = None;
+            item.refused = None;
             cx.notify();
             cx.emit(TodayEvent::Undone(id));
         }
@@ -359,7 +360,18 @@ impl Render for Today {
                                                     .child(meta),
                                             ),
                                     )
-                                    .child(div().text_body().text_color(plan_colour).child(plan)),
+                                    .child(div().text_body().text_color(plan_colour).child(plan))
+                                    .when_some(item.refused.clone(), |this, refused| {
+                                        this.child(
+                                            div()
+                                                .mt(px(2.0))
+                                                .text_meta()
+                                                .text_color(colors.red)
+                                                .child(format!(
+                                                    "This could not be undone, so it stays as it is. The reason: {refused}"
+                                                )),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()

@@ -696,7 +696,7 @@ mod macos {
                     amount: Some("$6,100".to_string()),
                     count: None,
                     approved: Some("9:20 am".to_string()),
-                    refused: None,
+                    refused: Some("invoice 1038 was changed after this was approved".to_string()),
                     proof: None,
                 },
                 TodayItem {
