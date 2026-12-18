@@ -159,11 +159,20 @@ impl BlankWindow {
             let result = read.await;
             this.update(cx, |this: &mut BlankWindow, cx| {
                 this.list_load = None;
-                if this.place != Place::List(id) {
+                if this.place != Place::List(id.clone()) {
                     return;
                 }
                 this.list.update(cx, |list, cx| match result {
-                    Ok(page) => list.show(page, cx),
+                    Ok(page) => {
+                        let count = this
+                            .workspace
+                            .lists
+                            .iter()
+                            .find(|list| list.id == id)
+                            .and_then(|list| list.count);
+                        list.set_total(count, cx);
+                        list.show(page, cx);
+                    }
                     Err(error) => list.fail(format!("{error:#}"), cx),
                 });
             })

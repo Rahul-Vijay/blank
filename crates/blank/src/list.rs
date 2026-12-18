@@ -12,11 +12,19 @@ pub struct ListView {
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
     problem: Option<String>,
+    /// How many rows the whole list holds, when that is known.
+    total: Option<u64>,
 }
 
 impl ListView {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Says how many rows the whole list holds, so the view can tell when it shows only the first ones.
+    pub fn set_total(&mut self, total: Option<u64>, cx: &mut Context<Self>) {
+        self.total = total;
+        cx.notify();
     }
 
     /// Shows these columns and rows.
@@ -34,6 +42,7 @@ impl ListView {
         self.rooms.clear();
         self.name_column = None;
         self.problem = None;
+        self.total = None;
         cx.notify();
     }
 
@@ -43,8 +52,21 @@ impl ListView {
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
+        self.total = None;
         cx.notify();
     }
+}
+
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 fn cell(room: ColumnRoom, is_name: bool) -> Div {
@@ -196,6 +218,29 @@ impl Render for ListView {
         .flex_1()
         .min_h_0();
 
-        root.child(header).child(rows)
+        let first_rows = self
+            .total
+            .filter(|&total| total > row_count as u64)
+            .map(|total| {
+                div()
+                    .flex_none()
+                    .h(px(32.0))
+                    .flex()
+                    .items_center()
+                    .px(px(24.0))
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .text_meta()
+                    .text_color(colors.ink_3)
+                    .child(format!(
+                        "Showing the first {} of {} rows.",
+                        grouped(row_count as u64),
+                        grouped(total)
+                    ))
+            });
+
+        root.child(header)
+            .child(rows)
+            .when_some(first_rows, |this, line| this.child(line))
     }
 }
