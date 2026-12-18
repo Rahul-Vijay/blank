@@ -1,8 +1,8 @@
 //! The workspace as the windows see it.
 
-use blank_core::APP_ID;
+use blank_core::{APP_ID, ListSummary};
 use blank_db::{Database, DbConfig};
-use gpui::{App, AppContext, Context, Entity, Global};
+use gpui::{App, AppContext, Context, Entity, Global, Task};
 
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +17,9 @@ pub enum Phase {
 pub struct Store {
     db: Option<Database>,
     phase: Phase,
+    lists: Vec<ListSummary>,
+    /// The read that is under way. Dropping it stops waiting for its answer.
+    reading: Option<Task<()>>,
 }
 
 /// The one store every window of the app shares.
@@ -38,6 +41,8 @@ impl Store {
             Store {
                 db: None,
                 phase: Phase::Opening,
+                lists: Vec::new(),
+                reading: None,
             }
         })
     }
@@ -47,6 +52,8 @@ impl Store {
         Store {
             db: None,
             phase: Phase::Failed(reason.into()),
+            lists: Vec::new(),
+            reading: None,
         }
     }
 
@@ -55,15 +62,48 @@ impl Store {
             Ok(db) => {
                 tracing::info!("the workspace is open");
                 self.db = Some(db);
-                self.phase = Phase::Open;
+                self.read(cx);
             }
             Err(error) => {
                 let reason = format!("{error:#}");
                 tracing::error!(%reason, "the workspace could not be opened");
                 self.phase = Phase::Failed(reason);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Reads again what the windows show. Does nothing while the workspace is not open.
+    pub fn read(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else {
+            return;
+        };
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let lists = db.lists().await;
+            this.update(cx, |store: &mut Store, cx| store.read_done(lists, cx))
+                .ok();
+        }));
+    }
+
+    fn read_done(&mut self, lists: anyhow::Result<Vec<ListSummary>>, cx: &mut Context<Self>) {
+        self.reading = None;
+        match lists {
+            Ok(lists) => {
+                self.lists = lists;
+                self.phase = Phase::Open;
+            }
+            Err(error) => {
+                let reason = format!("{error:#}");
+                tracing::error!(%reason, "the workspace could not be read");
+                self.phase = Phase::Failed(reason);
             }
         }
         cx.notify();
+    }
+
+    /// The workspace's lists, in the order the top bar shows them.
+    pub fn lists(&self) -> &[ListSummary] {
+        &self.lists
     }
 
     pub fn phase(&self) -> &Phase {
@@ -72,6 +112,7 @@ impl Store {
 
     /// Stops the database. Blocks for about a second.
     pub fn close(&mut self) {
+        self.reading = None;
         if let Some(db) = self.db.take() {
             match db.stop() {
                 Ok(()) => tracing::info!("the workspace is closed"),

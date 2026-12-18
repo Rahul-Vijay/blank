@@ -85,10 +85,19 @@ impl BlankWindow {
         }
     }
 
+    /// Takes what the store last read.
+    fn copy_from(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
+        self.workspace.lists = store.read(cx).lists().to_vec();
+    }
+
     /// A window on the app's workspace.
     pub fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
-        this._store_subscription = Some(cx.observe(&store, |_, _, cx| cx.notify()));
+        this.copy_from(&store, cx);
+        this._store_subscription = Some(cx.observe(&store, |this, store, cx| {
+            this.copy_from(&store, cx);
+            cx.notify();
+        }));
         this.store = Some(store);
         this
     }

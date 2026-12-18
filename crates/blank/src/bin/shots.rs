@@ -1007,6 +1007,24 @@ mod macos {
         cx.run_until_parked();
     }
 
+    fn wait_until(
+        cx: &VisualTestAppContext,
+        what: &str,
+        ready: impl Fn(&App) -> bool,
+    ) -> Result<()> {
+        let started = Instant::now();
+        loop {
+            cx.run_until_parked();
+            if cx.read(|cx| ready(cx)) {
+                return Ok(());
+            }
+            if started.elapsed() >= Duration::from_secs(120) {
+                anyhow::bail!("{what} took more than two minutes");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn live_session(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
@@ -1027,17 +1045,12 @@ mod macos {
         image.save(&path)?;
         saved.push((path, image.width(), image.height()));
 
-        let started = Instant::now();
-        loop {
-            cx.run_until_parked();
-            let phase = cx.read(|cx| store.read(cx).phase().clone());
-            if !matches!(phase, Phase::Opening) {
-                break;
-            }
-            if started.elapsed() >= Duration::from_secs(120) {
-                anyhow::bail!("the workspace did not open in two minutes");
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        wait_until(cx, "opening the workspace", |cx| {
+            !matches!(store.read(cx).phase(), Phase::Opening)
+        })?;
+        let phase = cx.read(|cx| store.read(cx).phase().clone());
+        if let Phase::Failed(reason) = phase {
+            anyhow::bail!("{reason}");
         }
 
         settle(cx);
@@ -1054,6 +1067,9 @@ mod macos {
         std::fs::create_dir_all(&output_dir)?;
 
         let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
+        // The database answers from its own threads, and the test scheduler would
+        // otherwise record each answer as an error.
+        cx.background_executor.allow_parking();
         cx.update(|cx| {
             blank_ui::load_fonts(cx)?;
             Ok::<(), anyhow::Error>(())
