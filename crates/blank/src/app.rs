@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::{
-    actions::{CloseWindow, NewWindow, Quit},
+    actions::{CloseWindow, Dismiss, NewWindow, Quit},
     bar::{Bar, BarEvent},
 };
 
@@ -80,6 +80,10 @@ impl BlankWindow {
     fn close_window(&mut self, _: &CloseWindow, window: &mut Window, _cx: &mut Context<Self>) {
         window.remove_window();
     }
+
+    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+    }
 }
 
 impl Focusable for BlankWindow {
@@ -130,6 +134,7 @@ impl Render for BlankWindow {
             .key_context("BlankWindow")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_window))
+            .on_action(cx.listener(Self::dismiss))
             .flex()
             .flex_col()
             .size_full()

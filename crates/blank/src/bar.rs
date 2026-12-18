@@ -1,8 +1,8 @@
 use blank_theme::ActiveTheme;
-use blank_ui::{KeyHint, TextInput, TextInputEvent, field_box};
+use blank_ui::{KeyHint, TextInput, TextInputEvent, TextStyles, field_box};
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Window, div, prelude::*, px,
+    Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px, relative,
 };
 
 const BAR_HEIGHT: f32 = 56.0;
@@ -16,10 +16,23 @@ pub enum BarEvent {
     Sent(String),
 }
 
+enum BarState {
+    /// The field is shown.
+    Ready,
+    Working {
+        sent: SharedString,
+        status: SharedString,
+    },
+    Done {
+        summary: SharedString,
+    },
+}
+
 /// The one text line at the bottom of every window.
 pub struct Bar {
     field: Entity<TextInput>,
     focus_handle: FocusHandle,
+    state: BarState,
     _subscription: Subscription,
 }
 
@@ -34,6 +47,7 @@ impl Bar {
         Self {
             field,
             focus_handle: cx.focus_handle(),
+            state: BarState::Ready,
             _subscription: subscription,
         }
     }
@@ -47,6 +61,48 @@ impl Bar {
     pub fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.field.focus_handle(cx).focus(window, cx);
     }
+
+    /// Shows that work has started on the text now in the field. `status` is a few words, shown
+    /// at the right.
+    pub fn set_working(
+        &mut self,
+        status: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = self.field.read(cx).text().to_owned().into();
+        self.state = BarState::Working {
+            sent,
+            status: status.into(),
+        };
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Shows one sentence that says what was done.
+    pub fn set_done(
+        &mut self,
+        summary: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state = BarState::Done {
+            summary: summary.into(),
+        };
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Brings the empty field back and puts the caret in it. Does nothing unless the bar is done.
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.state, BarState::Done { .. }) {
+            return;
+        }
+        self.field.update(cx, |field, cx| field.clear(cx));
+        self.state = BarState::Ready;
+        self.focus_field(window, cx);
+        cx.notify();
+    }
 }
 
 impl EventEmitter<BarEvent> for Bar {}
@@ -54,17 +110,75 @@ impl EventEmitter<BarEvent> for Bar {}
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let typing =
-            self.field.focus_handle(cx).is_focused(window) && !self.field.read(cx).is_empty();
 
-        let mut box_element = field_box(cx).flex_1().min_w_0();
-        if typing {
-            box_element = box_element.border_color(colors.ink_3);
-        }
-        box_element = box_element.child(self.field.clone());
-        if typing {
-            box_element = box_element.child(KeyHint::new("Enter"));
-        }
+        let content = match &self.state {
+            BarState::Ready => {
+                let typing = self.field.focus_handle(cx).is_focused(window)
+                    && !self.field.read(cx).is_empty();
+
+                let mut box_element = field_box(cx).flex_1().min_w_0();
+                if typing {
+                    box_element = box_element.border_color(colors.ink_3);
+                }
+                box_element = box_element.child(self.field.clone());
+                if typing {
+                    box_element = box_element.child(KeyHint::new("Enter"));
+                }
+                box_element.into_any_element()
+            }
+            BarState::Working { sent, status } => {
+                let sent = sent.clone();
+                let status = status.clone();
+                field_box(cx)
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.ink_2)
+                            .child(sent),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_meta()
+                            .text_color(colors.pencil)
+                            .child(status),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(6.0))
+                            .w(relative(0.38))
+                            .h(px(2.0))
+                            .bg(colors.pencil),
+                    )
+                    .into_any_element()
+            }
+            BarState::Done { summary } => {
+                let summary = summary.clone();
+                field_box(cx)
+                    .flex_1()
+                    .min_w_0()
+                    .id(("bar-done", cx.entity_id()))
+                    .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.ink_2)
+                            .child(summary),
+                    )
+                    .child(KeyHint::new("Esc"))
+                    .into_any_element()
+            }
+        };
 
         div()
             .flex()
@@ -78,6 +192,6 @@ impl Render for Bar {
             .border_t_1()
             .border_color(colors.hairline)
             .px(px(24.0))
-            .child(box_element)
+            .child(content)
     }
 }
