@@ -4,6 +4,7 @@ mod macos {
 
     use anyhow::Result;
     use blank::app::BlankWindow;
+    use blank::bar::Bar;
     use blank_core::{ListSummary, Place, Workspace};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
@@ -168,6 +169,58 @@ mod macos {
         .into()
     }
 
+    struct BarGallery {
+        resting: Entity<Bar>,
+        typing: Entity<Bar>,
+        working: Entity<Bar>,
+        done: Entity<Bar>,
+    }
+
+    impl Render for BarGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.resting.clone())
+                .child(self.typing.clone())
+                .child(self.working.clone())
+                .child(self.done.clone())
+        }
+    }
+
+    fn bar_gallery(window: &mut Window, cx: &mut App) -> AnyView {
+        let resting = cx.new(Bar::new);
+        let typing = cx.new(Bar::new);
+        typing.update(cx, |bar, cx| bar.set_text("signed over $5,000", cx));
+        let working = cx.new(Bar::new);
+        working.update(cx, |bar, cx| {
+            bar.set_text("signed over $5,000", cx);
+            bar.set_working("Reading 84 leads", window, cx);
+        });
+        let done = cx.new(Bar::new);
+        done.update(cx, |bar, cx| {
+            bar.set_done("Showing 3 of 84 leads: signed, over $5,000", window, cx);
+        });
+        typing.update(cx, |bar, cx| bar.focus_field(window, cx));
+
+        cx.new(|_| BarGallery {
+            resting,
+            typing,
+            working,
+            done,
+        })
+        .into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -204,6 +257,12 @@ mod macos {
                 name: "field",
                 size: (560.0, 300.0),
                 build: field_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "bar",
+                size: (720.0, 224.0),
+                build: bar_gallery,
                 hover: None,
             },
         ]
