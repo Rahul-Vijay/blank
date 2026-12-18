@@ -30,6 +30,7 @@ BEGIN
     END IF;
     RETURN NEXT jsonb_build_object(
         'card', jsonb_build_object(
+            'about', org.about_customer(c.id),
             'name', c.name, 'meta', 'Quote signed', 'amount', org.money(amount),
             'plan', format('Start the job on %s with %s. Send an invoice for %s.',
                            day, fact->>'owner', org.money(amount)),

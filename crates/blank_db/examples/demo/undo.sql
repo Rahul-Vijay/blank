@@ -1,8 +1,14 @@
+DROP FUNCTION org.sheet_invoice(text);
+DROP FUNCTION org.sheet_job(text);
+DROP FUNCTION org.sheet_customer(text);
+DROP FUNCTION org.day(date);
+DROP FUNCTION org.sheet_row(text, text, text, text, text);
 DROP FUNCTION org.on_invoices_due(jsonb);
 DROP FUNCTION org.on_payment_promised(jsonb);
 DROP FUNCTION org.on_payment_received(jsonb);
 DROP FUNCTION org.on_deposit_received(jsonb);
 DROP FUNCTION org.on_quote_signed(jsonb);
+DROP FUNCTION org.about_customer(bigint);
 DROP FUNCTION org.held(text, text, text);
 DROP FUNCTION org.money(numeric);
 DROP VIEW org.invoice_list;

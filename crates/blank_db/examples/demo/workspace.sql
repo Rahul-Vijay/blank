@@ -37,30 +37,36 @@ CREATE TABLE org.invoices (
     paid_on     date
 );
 
--- The lists the top bar shows.
+-- The lists the top bar shows. A column named in "links" as a key is not shown: it tells
+-- which sheet a name in that row opens.
 CREATE VIEW org.lead_list AS
 SELECT c.name AS "Customer", l.stage AS "Stage", l.next_step AS "Next step",
-       l.last_contact AS "Last contact", l.value AS "Value"
+       l.last_contact AS "Last contact", l.value AS "Value", l.customer_id AS customer_id
   FROM org.leads l JOIN org.customers c ON c.id = l.customer_id
  ORDER BY l.last_contact DESC NULLS LAST, l.id;
 COMMENT ON VIEW org.lead_list IS
-    '{"list": {"name": "Leads", "order": 1, "formats": {"Value": "FM$999,999,990"}}}';
+    '{"list": {"name": "Leads", "order": 1, "formats": {"Value": "FM$999,999,990"},
+               "links": {"Customer": {"sheet": "customer", "key": "customer_id"}}}}';
 
 CREATE VIEW org.job_list AS
 SELECT j.title AS "Job", c.name AS "Customer", j.owner AS "Owner", j.starts_on AS "Starts",
-       j.finished_on AS "Finished", j.price AS "Price"
+       j.finished_on AS "Finished", j.price AS "Price", j.id AS job_id, j.customer_id AS customer_id
   FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
  ORDER BY coalesce(j.finished_on, j.starts_on) DESC NULLS LAST, j.id DESC;
 COMMENT ON VIEW org.job_list IS
-    '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"}}}';
+    '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"},
+               "links": {"Job": {"sheet": "job", "key": "job_id"},
+                         "Customer": {"sheet": "customer", "key": "customer_id"}}}}';
 
 CREATE VIEW org.invoice_list AS
 SELECT i.number::text AS "Invoice", c.name AS "Customer", i.status AS "Status", i.due AS "Due",
-       i.paid_on AS "Paid", i.amount AS "Amount"
+       i.paid_on AS "Paid", i.amount AS "Amount", i.id AS invoice_id, i.customer_id AS customer_id
   FROM org.invoices i JOIN org.customers c ON c.id = i.customer_id
  ORDER BY i.number DESC;
 COMMENT ON VIEW org.invoice_list IS
-    '{"list": {"name": "Invoices", "order": 3, "formats": {"Amount": "FM$999,999,990"}}}';
+    '{"list": {"name": "Invoices", "order": 3, "formats": {"Amount": "FM$999,999,990"},
+               "links": {"Invoice": {"sheet": "invoice", "key": "invoice_id"},
+                         "Customer": {"sheet": "customer", "key": "customer_id"}}}}';
 
 -- Money the way this firm writes it.
 CREATE FUNCTION org.money(amount numeric) RETURNS text LANGUAGE sql IMMUTABLE AS $f$
@@ -71,6 +77,11 @@ $f$;
 CREATE FUNCTION org.held(name text, meta text, why text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $f$
     SELECT jsonb_build_object('held', true,
                               'card', jsonb_build_object('name', name, 'meta', meta, 'plan', why))
+$f$;
+
+-- Which sheet a row on Today is about.
+CREATE FUNCTION org.about_customer(id bigint) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $f$
+    SELECT jsonb_build_object('sheet', 'customer', 'key', id::text)
 $f$;
 
 -- A customer signed a quote: open the job, send the invoice, move the lead on.
@@ -105,6 +116,7 @@ BEGIN
     END IF;
     RETURN NEXT jsonb_build_object(
         'card', jsonb_build_object(
+            'about', org.about_customer(c.id),
             'name', c.name, 'meta', 'Quote signed', 'amount', org.money(amount),
             'plan', format('Start the job on %s with %s. Send an invoice for %s.',
                            day, fact->>'owner', org.money(amount)),
@@ -158,6 +170,7 @@ BEGIN
     END IF;
     RETURN NEXT jsonb_build_object(
         'card', jsonb_build_object(
+            'about', org.about_customer(c.id),
             'name', c.name, 'meta', 'Deposit received', 'amount', org.money(paid),
             'plan', format('Mark the %s deposit as paid. Open the %s for %s.',
                            org.money(paid), fact->>'job', fact->>'owner'),
@@ -192,6 +205,7 @@ BEGIN
     END IF;
     RETURN NEXT jsonb_build_object(
         'card', jsonb_build_object(
+            'about', org.about_customer(c.id),
             'name', c.name, 'meta', 'Payment received', 'amount', org.money(paid),
             'look', paid <> inv.amount,
             'plan', CASE WHEN paid = inv.amount
@@ -221,6 +235,7 @@ BEGIN
     END IF;
     SELECT * INTO c FROM org.customers WHERE id = inv.customer_id;
     RETURN NEXT jsonb_build_object('held', true, 'card', jsonb_build_object(
+        'about', org.about_customer(c.id),
         'name', c.name,
         'meta', 'Reminder held until ' || to_char((fact->>'until')::date, 'Mon FMDD'),
         'plan', fact->>'note',
@@ -266,4 +281,144 @@ BEGIN
             'more', CASE WHEN n > 6
                          THEN format('%s more, each billed at the agreed rate for a finished job.', n - 6) END)),
         'changes', changes);
+END $f$;
+
+-- The sheets: everything about one customer, one job or one invoice. Each gets the key a
+-- list or a row on Today gave, and returns NULL when there is no such thing.
+
+-- One linked line in a sheet.
+CREATE FUNCTION org.sheet_row(name text, detail text, amount text, sheet text, key text) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $f$
+    SELECT jsonb_build_object('name', name, 'detail', detail, 'amount', coalesce(amount, ''),
+                              'sheet', sheet, 'key', key)
+$f$;
+
+-- A day the way this firm writes it.
+CREATE FUNCTION org.day(day date) RETURNS text LANGUAGE sql STABLE AS $f$
+    SELECT to_char(day, CASE WHEN date_part('year', day) = date_part('year', current_date)
+                             THEN 'Mon FMDD' ELSE 'Mon FMDD, YYYY' END)
+$f$;
+
+CREATE FUNCTION org.sheet_customer(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    c       org.customers;
+    lead    org.leads;
+    balance numeric;
+    jobs    jsonb;
+    bills   jsonb;
+BEGIN
+    SELECT * INTO c FROM org.customers WHERE id::text = key;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    SELECT l.* INTO lead FROM org.leads l WHERE l.customer_id = c.id ORDER BY l.id DESC LIMIT 1;
+    SELECT sum(i.amount) INTO balance FROM org.invoices i WHERE i.customer_id = c.id AND i.status = 'Sent';
+    SELECT jsonb_agg(org.sheet_row(
+                         j.title,
+                         CASE WHEN j.finished_on IS NOT NULL THEN 'Finished ' || org.day(j.finished_on)
+                              WHEN j.starts_on IS NOT NULL THEN 'Starts ' || org.day(j.starts_on)
+                              ELSE 'Not scheduled' END || coalesce(', ' || j.owner, ''),
+                         org.money(j.price), 'job', j.id::text)
+                     ORDER BY coalesce(j.finished_on, j.starts_on) DESC NULLS LAST, j.id DESC)
+      INTO jobs FROM org.jobs j WHERE j.customer_id = c.id;
+    SELECT jsonb_agg(org.sheet_row(
+                         i.number::text,
+                         CASE WHEN i.status = 'Paid' THEN 'Paid ' || org.day(i.paid_on)
+                              WHEN i.due = current_date - 1 THEN '1 day overdue'
+                              WHEN i.due < current_date THEN (current_date - i.due) || ' days overdue'
+                              ELSE 'Due ' || org.day(i.due) END,
+                         org.money(i.amount), 'invoice', i.id::text)
+                     ORDER BY i.number DESC)
+      INTO bills FROM org.invoices i WHERE i.customer_id = c.id;
+    RETURN jsonb_build_object(
+        'title', c.name,
+        'sub', CASE coalesce(jsonb_array_length(jobs), 0)
+                    WHEN 0 THEN 'Customer, no jobs yet'
+                    WHEN 1 THEN 'Customer, 1 job'
+                    ELSE 'Customer, ' || jsonb_array_length(jobs) || ' jobs' END,
+        'fields', (SELECT coalesce(jsonb_agg(jsonb_build_object('label', f.label, 'value', f.value)
+                                             ORDER BY f.place), '[]'::jsonb)
+                     FROM (VALUES (1, 'Stage', lead.stage),
+                                  (2, 'Next step', lead.next_step),
+                                  (3, 'Last contact', org.day(lead.last_contact)),
+                                  (4, 'Quoted', org.money(lead.value)),
+                                  (5, 'Open balance', org.money(coalesce(balance, 0)))
+                          ) AS f(place, label, value)
+                    WHERE f.value IS NOT NULL),
+        'groups', jsonb_build_array(
+            jsonb_build_object('name', 'Jobs', 'rows', coalesce(jobs, '[]'::jsonb)),
+            jsonb_build_object('name', 'Invoices', 'rows', coalesce(bills, '[]'::jsonb))));
+END $f$;
+
+CREATE FUNCTION org.sheet_job(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    j     org.jobs;
+    c     org.customers;
+    bills jsonb;
+BEGIN
+    SELECT * INTO j FROM org.jobs WHERE id::text = key;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    SELECT * INTO c FROM org.customers WHERE id = j.customer_id;
+    SELECT jsonb_agg(org.sheet_row(
+                         i.number::text,
+                         CASE WHEN i.status = 'Paid' THEN 'Paid ' || org.day(i.paid_on)
+                              WHEN i.due = current_date - 1 THEN '1 day overdue'
+                              WHEN i.due < current_date THEN (current_date - i.due) || ' days overdue'
+                              ELSE 'Due ' || org.day(i.due) END,
+                         org.money(i.amount), 'invoice', i.id::text)
+                     ORDER BY i.number DESC)
+      INTO bills FROM org.invoices i WHERE i.job_id = j.id;
+    RETURN jsonb_build_object(
+        'title', j.title,
+        'sub', CASE WHEN j.finished_on IS NOT NULL THEN 'Job, finished ' || org.day(j.finished_on)
+                    WHEN j.starts_on IS NOT NULL THEN 'Job, starts ' || org.day(j.starts_on)
+                    ELSE 'Job, not scheduled' END,
+        'fields', jsonb_build_array(jsonb_build_object(
+                      'label', 'Customer', 'value', c.name, 'sheet', 'customer', 'key', c.id::text))
+                  || (SELECT coalesce(jsonb_agg(jsonb_build_object('label', f.label, 'value', f.value)
+                                                ORDER BY f.place), '[]'::jsonb)
+                        FROM (VALUES (1, 'Owner', j.owner),
+                                     (2, 'Starts', org.day(j.starts_on)),
+                                     (3, 'Finished', org.day(j.finished_on)),
+                                     (4, 'Price', org.money(j.price)),
+                                     (5, 'Promised', nullif(array_to_string(j.promised, ', '), ''))
+                             ) AS f(place, label, value)
+                       WHERE f.value IS NOT NULL),
+        'groups', jsonb_build_array(
+            jsonb_build_object('name', 'Invoices', 'rows', coalesce(bills, '[]'::jsonb))));
+END $f$;
+
+CREATE FUNCTION org.sheet_invoice(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    i org.invoices;
+    c org.customers;
+    j org.jobs;
+BEGIN
+    SELECT * INTO i FROM org.invoices WHERE id::text = key;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    SELECT * INTO c FROM org.customers WHERE id = i.customer_id;
+    SELECT * INTO j FROM org.jobs WHERE id = i.job_id;
+    RETURN jsonb_build_object(
+        'title', 'Invoice ' || i.number,
+        'sub', CASE WHEN i.status = 'Paid' THEN 'Paid ' || org.day(i.paid_on)
+                    WHEN i.due = current_date - 1 THEN 'Sent, 1 day overdue'
+                    WHEN i.due < current_date THEN 'Sent, ' || (current_date - i.due) || ' days overdue'
+                    ELSE 'Sent, due ' || org.day(i.due) END,
+        'fields', jsonb_build_array(jsonb_build_object(
+                      'label', 'Customer', 'value', c.name, 'sheet', 'customer', 'key', c.id::text))
+                  || CASE WHEN j.id IS NULL THEN '[]'::jsonb
+                          ELSE jsonb_build_array(jsonb_build_object(
+                                   'label', 'Job', 'value', j.title, 'sheet', 'job', 'key', j.id::text)) END
+                  || (SELECT coalesce(jsonb_agg(jsonb_build_object('label', f.label, 'value', f.value)
+                                                ORDER BY f.place), '[]'::jsonb)
+                        FROM (VALUES (1, 'Amount', org.money(i.amount)),
+                                     (2, 'Due', org.day(i.due)),
+                                     (3, 'Paid', org.day(i.paid_on))
+                             ) AS f(place, label, value)
+                       WHERE f.value IS NOT NULL),
+        'groups', '[]'::jsonb);
 END $f$;

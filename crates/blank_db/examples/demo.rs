@@ -127,7 +127,7 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
             "payment_promised",
             "Northstar Co.",
             format!(r#"{{"customer": "Northstar Co.", "invoice": 1041, "until": "{tomorrow}", "note": "Mike said their accounts payable run clears on {today_words}."}}"#),
-            "Call note, last week",
+            "Call note",
             format!(r#"[{{"text": "“Our AP run clears {today_words}. Please ", "marked": false}}, {{"text": "don’t resend the invoice before then", "marked": true}}, {{"text": ".”", "marked": false}}]"#),
         )
         .await?;
@@ -178,6 +178,22 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         for (status, name, amount) in rows {
             println!("  {status:<9} {name:<20} {amount}");
         }
+        let today = db.today().await?;
+        let Some(about) = today.iter().find_map(|item| item.about.clone()) else {
+            anyhow::bail!("no row on Today says what it is about");
+        };
+        let Some(sheet) = db.sheet(about.kind.clone(), about.key.clone()).await? else {
+            anyhow::bail!("no sheet for {} {}", about.kind, about.key);
+        };
+        let linked: usize = sheet.groups.iter().map(|group| group.rows.len()).sum();
+        println!(
+            "Sheet: {} ({}), {} fields, {} linked, {} remembered",
+            sheet.title,
+            sheet.sub,
+            sheet.fields.len(),
+            linked,
+            sheet.memory.len()
+        );
         Ok::<_, anyhow::Error>(())
     });
 
