@@ -1336,6 +1336,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "window-list-narrow",
+                size: (760.0, 520.0),
+                build: blank_window_list,
+                hover: None,
+            },
+            Scene {
                 name: "window-list-empty",
                 size: (1440.0, 900.0),
                 build: blank_window_list_empty,
