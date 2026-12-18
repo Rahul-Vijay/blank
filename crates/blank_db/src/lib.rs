@@ -44,6 +44,8 @@ pub struct Database {
 struct Inner {
     runtime: Runtime,
     postgresql: Mutex<Option<PostgreSQL>>,
+    core: PgPool,
+    org: PgPool,
 }
 
 impl Database {
@@ -89,7 +91,7 @@ impl Database {
             .build();
 
         let superuser_password = password;
-        let postgresql = runtime.block_on(async move {
+        let started = runtime.block_on(async move {
             let mut postgresql = PostgreSQL::new(settings);
             tracing::info!("Preparing local Postgres server");
             postgresql
@@ -112,16 +114,50 @@ impl Database {
                 "Local Postgres server is running"
             );
 
-            prepare_database(&postgresql, &superuser_password).await?;
-            Ok::<_, anyhow::Error>(postgresql)
+            let (core_password, org_password) =
+                prepare_database(&postgresql, &superuser_password).await?;
+            let port = postgresql.settings().port;
+            let core = connect_role(port, "blank_core", &core_password).await?;
+            let org = connect_role(port, "org", &org_password).await?;
+            tracing::info!("Connected the blank_core and org pools");
+            Ok::<_, anyhow::Error>((postgresql, core, org))
         })?;
+        let (postgresql, core, org) = started;
 
         Ok(Database {
             inner: Arc::new(Inner {
                 runtime,
                 postgresql: Mutex::new(Some(postgresql)),
+                core,
+                org,
             }),
         })
+    }
+
+    /// Pool connected as role `blank_core`: Blank's own records.
+    pub fn core(&self) -> &PgPool {
+        &self.inner.core
+    }
+
+    /// Pool connected as role `org`: the only way SQL written by an AI is ever run.
+    pub fn org(&self) -> &PgPool {
+        &self.inner.org
+    }
+
+    /// Runs a future on the database's own Tokio runtime. The returned future can be
+    /// awaited from any executor (the UI does not run on Tokio).
+    pub fn spawn<F, T>(&self, future: F) -> impl Future<Output = anyhow::Result<T>> + Send + 'static
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let handle = self.inner.runtime.handle().clone();
+        async move { Ok(handle.spawn(future).await?) }
+    }
+
+    /// Runs a future on the database's runtime and waits for it. Not for the UI thread.
+    pub fn block_on<F: Future>(&self, future: F) -> F::Output {
+        self.inner.runtime.block_on(future)
     }
 
     /// Closes the pools and stops the server. Also attempted when the last clone is dropped.
@@ -141,6 +177,8 @@ impl Inner {
             return Ok(());
         }
         self.runtime.block_on(async move {
+            self.core.close().await;
+            self.org.close().await;
             if postgresql.status() == Status::Started {
                 postgresql
                     .stop()
@@ -191,14 +229,19 @@ fn random_password() -> String {
         .collect()
 }
 
-async fn prepare_database(postgresql: &PostgreSQL, superuser_password: &str) -> anyhow::Result<()> {
+async fn prepare_database(
+    postgresql: &PostgreSQL,
+    superuser_password: &str,
+) -> anyhow::Result<(String, String)> {
     let port = postgresql.settings().port;
     tracing::info!("Preparing the blank database and its roles");
 
+    let core_password = random_password();
+    let org_password = random_password();
     let admin = connect_superuser(port, "postgres", superuser_password)
         .await
         .context("connect to local Postgres server as superuser")?;
-    let result = prepare_roles_and_database(&admin).await;
+    let result = prepare_roles_and_database(&admin, &core_password, &org_password).await;
     admin.close().await;
     result?;
 
@@ -210,7 +253,7 @@ async fn prepare_database(postgresql: &PostgreSQL, superuser_password: &str) -> 
     result?;
 
     tracing::info!("Prepared the blank database and its roles");
-    Ok(())
+    Ok((core_password, org_password))
 }
 
 async fn connect_superuser(
@@ -231,7 +274,26 @@ async fn connect_superuser(
         .await
 }
 
-async fn prepare_roles_and_database(admin: &PgPool) -> anyhow::Result<()> {
+async fn connect_role(port: u16, role: &str, password: &str) -> anyhow::Result<PgPool> {
+    let options = PgConnectOptions::new_without_pgpass()
+        .host("127.0.0.1")
+        .port(port)
+        .username(role)
+        .password(password)
+        .database("blank")
+        .ssl_mode(PgSslMode::Disable);
+    PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .with_context(|| format!("connect to the blank database as {role}"))
+}
+
+async fn prepare_roles_and_database(
+    admin: &PgPool,
+    core_password: &str,
+    org_password: &str,
+) -> anyhow::Result<()> {
     sqlx::query(
         "DO $$ BEGIN \
            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'blank_core') THEN \
@@ -246,8 +308,6 @@ async fn prepare_roles_and_database(admin: &PgPool) -> anyhow::Result<()> {
     .await
     .context("create the blank_core and org roles")?;
 
-    let core_password = random_password();
-    let org_password = random_password();
     sqlx::query(AssertSqlSafe(format!(
         "ALTER ROLE blank_core WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{core_password}'"
     )))
