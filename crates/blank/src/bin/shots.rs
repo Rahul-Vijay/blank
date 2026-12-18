@@ -4,7 +4,7 @@ mod macos {
 
     use anyhow::Result;
     use blank::app::BlankWindow;
-    use blank_core::WorkspaceSession;
+    use blank_core::{Workspace, WorkspaceSession};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
@@ -29,7 +29,8 @@ mod macos {
 
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         let session = WorkspaceSession::new(1);
-        cx.new(|cx| BlankWindow::new(session, window, cx)).into()
+        cx.new(|cx| BlankWindow::new(session, Workspace::default(), window, cx))
+            .into()
     }
 
     struct ButtonsGallery;

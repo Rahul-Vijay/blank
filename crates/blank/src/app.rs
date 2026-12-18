@@ -1,6 +1,6 @@
-use blank_core::{APP_ID, APP_NAME, APP_VERSION, WorkspaceSession};
+use blank_core::{APP_ID, APP_NAME, APP_VERSION, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, TitleBar, UI_FONT, ui_font_features};
+use blank_ui::{Button, TextStyles, TopBar, TopBarMark, UI_FONT, ui_font_features};
 use gpui::{
     App, Bounds, Context, FocusHandle, Focusable, Global, Menu, MenuItem, SystemMenuType,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
@@ -34,14 +34,21 @@ impl WindowCounter {
 
 /// Root view for each `blank` application window.
 pub struct BlankWindow {
-    session: WorkspaceSession,
+    _session: WorkspaceSession,
+    workspace: Workspace,
     focus_handle: FocusHandle,
 }
 
 impl BlankWindow {
-    pub fn new(session: WorkspaceSession, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: WorkspaceSession,
+        workspace: Workspace,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
-            session,
+            _session: session,
+            workspace,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -61,6 +68,21 @@ impl Render for BlankWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
 
+        let today = TopBarMark::new("top-bar-today", "Today").active(true);
+        let today = if self.workspace.waiting > 0 {
+            today
+                .count(self.workspace.waiting.to_string())
+                .pencil_count()
+        } else {
+            today
+        };
+        let mut top_bar = TopBar::new().mark(today);
+        for list in &self.workspace.lists {
+            top_bar = top_bar.mark(
+                TopBarMark::new(list.id.clone(), list.name.clone()).count(list.count.to_string()),
+            );
+        }
+
         div()
             .id("blank-window")
             .key_context("BlankWindow")
@@ -75,7 +97,7 @@ impl Render for BlankWindow {
             .text_size(px(14.0))
             .line_height(px(20.0))
             .font_features(ui_font_features())
-            .child(TitleBar::new(self.session.window_title()))
+            .child(top_bar)
             .child(
                 div()
                     .flex()
@@ -172,7 +194,7 @@ pub fn open_blank_window(cx: &mut App) {
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(12.0), px(12.0))),
+            traffic_light_position: Some(point(px(16.0), px(14.0))),
         }),
         window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
         app_id: Some(APP_ID.to_string()),
@@ -180,7 +202,7 @@ pub fn open_blank_window(cx: &mut App) {
     };
 
     cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| BlankWindow::new(session, window, cx));
+        let view = cx.new(|cx| BlankWindow::new(session, Workspace::default(), window, cx));
         view.focus_handle(cx).focus(window, cx);
         view
     })

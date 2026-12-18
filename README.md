@@ -10,7 +10,7 @@ crates/
 ├── blank_core/   # Pure Rust domain logic, app metadata, and state (no GPUI dependency)
 ├── blank_db/     # Private local PostgreSQL server and its connection pools
 ├── blank_theme/  # Semantic Light/Dark color tokens and GPUI Global theme state
-└── blank_ui/     # Reusable GPUI UI primitives and components (Button, TitleBar, etc.)
+└── blank_ui/     # Reusable GPUI UI primitives and components (Button, TopBar, etc.)
 ```
 
 ## Quick Start
