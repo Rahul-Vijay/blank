@@ -516,6 +516,19 @@ impl BlankWindow {
     }
 }
 
+/// A count the way people write it: 1,284.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 impl Focusable for BlankWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -556,7 +569,7 @@ impl Render for BlankWindow {
                     cx.listener(move |this, _, _, cx| this.go_to(Place::List(list_id.clone()), cx)),
                 );
             let mark = match list.count {
-                Some(count) => mark.count(count.to_string()),
+                Some(count) => mark.count(grouped(count)),
                 None => mark,
             };
             top_bar = top_bar.mark(mark);
@@ -570,14 +583,14 @@ impl Render for BlankWindow {
                 .chosen(chosen_scope.is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.choose_scope(None, cx)));
             header = header.scope(match list.count {
-                Some(count) => all.count(count.to_string()),
+                Some(count) => all.count(grouped(count)),
                 None => all,
             });
             for (index, scope) in list.scopes.iter().enumerate() {
                 let name = scope.name.clone();
                 header = header.scope(
                     HeaderScope::new(("scope", index), scope.name.clone())
-                        .count(scope.count.to_string())
+                        .count(grouped(scope.count))
                         .chosen(chosen_scope.as_deref() == Some(scope.name.as_str()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.choose_scope(Some(name.clone()), cx)
