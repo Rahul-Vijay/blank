@@ -1,0 +1,136 @@
+use blank_core::{ColumnKind, ColumnRoom, ListPage};
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{
+    Context, Div, IntoElement, Render, Window, div, prelude::*, px, relative, uniform_list,
+};
+
+/// One list's rows under its column names.
+#[derive(Default)]
+pub struct ListView {
+    page: Option<ListPage>,
+    rooms: Vec<ColumnRoom>,
+    name_column: Option<usize>,
+}
+
+impl ListView {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Shows these columns and rows.
+    pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
+        self.rooms = page.rooms();
+        self.name_column = page.name_column();
+        self.page = Some(page);
+        cx.notify();
+    }
+
+    /// Shows nothing, while another list is being read.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.page = None;
+        self.rooms.clear();
+        self.name_column = None;
+        cx.notify();
+    }
+}
+
+fn cell(room: ColumnRoom, is_name: bool) -> Div {
+    let cell = div().min_w_0().truncate();
+    let cell = match room {
+        ColumnRoom::Fixed(chars) => cell
+            .flex_grow(0.0)
+            .flex_shrink(1.0)
+            .flex_basis(px(chars as f32 * 8.0 + 8.0)),
+        ColumnRoom::Share(share) => cell
+            .flex_grow(share)
+            .flex_shrink(1.0)
+            .flex_basis(relative(0.0)),
+    };
+    if is_name { cell.min_w(px(120.0)) } else { cell }
+}
+
+impl Render for ListView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let root = div().flex().flex_col().flex_1().min_h_0();
+
+        let Some(page) = self.page.as_ref() else {
+            return root;
+        };
+
+        let mut header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(16.0))
+            .h(px(32.0))
+            .px(px(24.0))
+            .text_meta()
+            .text_color(colors.ink_3);
+        for (index, column) in page.columns.iter().enumerate() {
+            let room = self.rooms[index];
+            let mut header_cell = cell(room, self.name_column == Some(index));
+            if column.kind == ColumnKind::Number {
+                header_cell = header_cell.text_right();
+            }
+            header = header.child(header_cell.child(column.name.clone()));
+        }
+
+        let row_count = page.rows.len();
+        let rows = uniform_list(
+            "list-rows",
+            row_count,
+            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                let colors = cx.theme().colors;
+                let Some(page) = this.page.as_ref() else {
+                    return Vec::new();
+                };
+                range
+                    .map(|row_index| {
+                        let row = &page.rows[row_index];
+                        let mut element = div()
+                            .id(("list-row", row_index))
+                            .flex()
+                            .items_center()
+                            .gap(px(16.0))
+                            .h(px(40.0))
+                            .px(px(24.0))
+                            .border_t_1()
+                            .border_color(colors.hairline)
+                            .text_body()
+                            .text_color(colors.ink_2)
+                            .hover(move |style| style.bg(colors.raised));
+                        for (index, column) in page.columns.iter().enumerate() {
+                            let room = this.rooms[index];
+                            let is_name = this.name_column == Some(index);
+                            let value = row.get(index).and_then(|cell| cell.as_deref());
+                            let text = match column.kind {
+                                ColumnKind::Flag => match value {
+                                    Some("true") => "Yes".to_string(),
+                                    Some("false") => "No".to_string(),
+                                    Some(other) => other.to_string(),
+                                    None => String::new(),
+                                },
+                                _ => value.unwrap_or_default().to_string(),
+                            };
+                            let mut row_cell = cell(room, is_name);
+                            if column.kind == ColumnKind::Number {
+                                row_cell = row_cell.text_right().text_color(colors.ink);
+                            }
+                            if is_name {
+                                row_cell = row_cell.text_strong().text_color(colors.ink);
+                            }
+                            element = element.child(row_cell.child(text));
+                        }
+                        element
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .flex_1()
+        .min_h_0();
+
+        root.child(header).child(rows)
+    }
+}

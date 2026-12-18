@@ -10,6 +10,7 @@ use gpui::{
 use crate::{
     actions::{CloseWindow, Dismiss, NewWindow, Quit},
     bar::{Bar, BarEvent},
+    list::ListView,
     today::Today,
 };
 
@@ -46,6 +47,7 @@ pub struct BlankWindow {
     _bar_subscription: Subscription,
     today: Entity<Today>,
     _today_subscription: Subscription,
+    list: Entity<ListView>,
 }
 
 impl BlankWindow {
@@ -63,6 +65,7 @@ impl BlankWindow {
         });
         let today = cx.new(|_| Today::new(items));
         let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
+        let list = cx.new(|_| ListView::new());
         Self {
             workspace,
             place: Place::Today,
@@ -71,6 +74,7 @@ impl BlankWindow {
             _bar_subscription: bar_subscription,
             today,
             _today_subscription: today_subscription,
+            list,
         }
     }
 
@@ -78,8 +82,15 @@ impl BlankWindow {
         &self.today
     }
 
+    pub fn list(&self) -> &Entity<ListView> {
+        &self.list
+    }
+
     /// Opens Today or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.place != place {
+            self.list.update(cx, |list, cx| list.clear(cx));
+        }
         self.place = place;
         cx.notify();
     }
@@ -186,7 +197,8 @@ impl Render for BlankWindow {
                     })
                     .when(active_list.is_none() && !today_empty, |this| {
                         this.child(self.today.clone())
-                    }),
+                    })
+                    .when(active_list.is_some(), |this| this.child(self.list.clone())),
             )
             .child(self.bar.clone())
     }
