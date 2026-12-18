@@ -230,6 +230,37 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         rights_ok,
     );
 
+    let fuller = db.block_on(db.dry_run(
+        "ALTER TABLE org.customers SET (fillfactor = 70); \
+         ALTER TABLE org.customers ALTER COLUMN email SET STATISTICS 500; \
+         COMMENT ON SCHEMA org IS 'The workspace';",
+        "COMMENT ON SCHEMA org IS NULL; \
+         ALTER TABLE org.customers ALTER COLUMN email SET STATISTICS DEFAULT; \
+         ALTER TABLE org.customers RESET (fillfactor);",
+    ));
+    let fuller_ok = match &fuller {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && has_change(&dry_run.changes, ChangeKind::Altered, "table", "customers")
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Altered,
+                    "column",
+                    "customers.email",
+                )
+                && has_change(&dry_run.changes, ChangeKind::Added, "comment", "schema org")
+                && dry_run.undo_restores()
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &fuller {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a table option, a column setting and a comment on the schema are seen and undone",
+        fuller_ok,
+    );
+
     let schema_kept = db.block_on(db.org_schema());
     checks.result(
         "the org schema is the same after the dry run",
