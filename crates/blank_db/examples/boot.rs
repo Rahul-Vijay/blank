@@ -85,6 +85,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     }
 
     check_current_users(&db, "", checks);
+    check_time_zone(&db, checks);
 
     let org_workspace = db.block_on(async {
         sqlx::query("CREATE TABLE org.boot_check (id int primary key, note text)")
@@ -205,6 +206,59 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     }
     drop(db);
     Ok(())
+}
+
+fn check_time_zone(db: &Database, checks: &mut Checks) {
+    let zone = db.time_zone();
+    println!("time zone: {zone}");
+    let (core, org) = db.block_on(async {
+        let core: Result<String, sqlx::Error> =
+            sqlx::query_scalar("SELECT current_setting('TimeZone')")
+                .fetch_one(db.core())
+                .await;
+        let org: Result<String, sqlx::Error> =
+            sqlx::query_scalar("SELECT current_setting('TimeZone')")
+                .fetch_one(db.org())
+                .await;
+        (core, org)
+    });
+    let mut ok = true;
+    match core {
+        Ok(name) if name == zone => {}
+        Ok(name) => {
+            println!("core TimeZone: {name}");
+            ok = false;
+        }
+        Err(error) => {
+            println!("  error: {error}");
+            ok = false;
+        }
+    }
+    match org {
+        Ok(name) if name == zone => {}
+        Ok(name) => {
+            println!("org TimeZone: {name}");
+            ok = false;
+        }
+        Err(error) => {
+            println!("  error: {error}");
+            ok = false;
+        }
+    }
+    if std::env::var_os("TZ").is_none() {
+        #[cfg(unix)]
+        if let Ok(target) = std::fs::read_link("/etc/localtime")
+            && let Some(path) = target.to_str()
+            && path.contains("zoneinfo/")
+        {
+            let expected = path.split("zoneinfo/").nth(1).unwrap_or_default();
+            if expected != zone {
+                println!("computer zone: {expected}");
+                ok = false;
+            }
+        }
+    }
+    checks.record("both pools use the computer's time zone", ok);
 }
 
 fn check_current_users(db: &Database, prefix: &str, checks: &mut Checks) {
