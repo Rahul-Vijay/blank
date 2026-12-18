@@ -1,0 +1,67 @@
+//! Pure Rust domain logic and metadata for the `blank` application.
+//!
+//! Keep non-UI models, persistence, and business rules here so they stay decoupled
+//! from GPUI and compile quickly during iteration.
+
+/// Human-readable application name.
+pub const APP_NAME: &str = "blank";
+
+/// Reverse-DNS application identifier used by desktop environments.
+pub const APP_ID: &str = "dev.blank.app";
+
+/// Workspace crate version.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Metadata describing a single application window/workspace session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSession {
+    window_number: usize,
+}
+
+impl WorkspaceSession {
+    /// Creates a session for the given 1-based window number.
+    pub fn new(window_number: usize) -> Self {
+        Self {
+            window_number: window_number.max(1),
+        }
+    }
+
+    /// Returns the 1-based window number.
+    pub fn window_number(&self) -> usize {
+        self.window_number
+    }
+
+    /// Returns the display title for the window's title bar.
+    pub fn window_title(&self) -> String {
+        if self.window_number == 1 {
+            APP_NAME.to_string()
+        } else {
+            format!("{APP_NAME} — Window {}", self.window_number)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_window_uses_app_name() {
+        let session = WorkspaceSession::new(1);
+        assert_eq!(session.window_number(), 1);
+        assert_eq!(session.window_title(), "blank");
+    }
+
+    #[test]
+    fn zero_window_number_clamps_to_one() {
+        let session = WorkspaceSession::new(0);
+        assert_eq!(session.window_number(), 1);
+        assert_eq!(session.window_title(), "blank");
+    }
+
+    #[test]
+    fn subsequent_windows_include_index() {
+        let session = WorkspaceSession::new(2);
+        assert_eq!(session.window_title(), "blank — Window 2");
+    }
+}

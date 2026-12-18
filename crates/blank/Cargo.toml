@@ -1,0 +1,23 @@
+[package]
+name = "blank"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+blank_core = { workspace = true }
+blank_theme = { workspace = true }
+blank_ui = { workspace = true }
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

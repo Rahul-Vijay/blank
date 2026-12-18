@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/blank"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/Rahul-Vijay/blank"
+publish = false
+
+[workspace.dependencies]
+# Internal workspace crates
+blank_core = { path = "crates/blank_core" }
+blank_theme = { path = "crates/blank_theme" }
+blank_ui = { path = "crates/blank_ui" }
+
+# GPUI
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+
+# Utilities & logging
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+# Keep workspace crates fast to rebuild while giving GPUI smooth frame times
+# and smaller/faster debug links.
+[profile.dev.package."*"]
+opt-level = 1
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

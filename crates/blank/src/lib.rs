@@ -1,0 +1,35 @@
+//! Application shell and entrypoint for the `blank` desktop app.
+
+pub mod actions;
+pub mod app;
+
+use blank_theme::Theme;
+use gpui::App;
+
+use crate::{
+    actions::{NewWindow, Quit, ToggleTheme, bind_default_keys},
+    app::{install_menus, open_blank_window},
+};
+
+/// Launches the `blank` GPUI desktop application.
+pub fn run() {
+    gpui_platform::application().run(|cx: &mut App| {
+        Theme::init(cx);
+        bind_default_keys(cx);
+
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &NewWindow, cx| open_blank_window(cx));
+        cx.on_action(|_: &ToggleTheme, cx| Theme::toggle(cx));
+
+        cx.on_window_closed(|cx, _window_id| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        install_menus(cx);
+        open_blank_window(cx);
+        cx.activate(true);
+    });
+}
