@@ -69,6 +69,7 @@ mod macos {
                 amount: Some("$6,500".to_string()),
                 count: None,
                 approved: None,
+                refused: None,
                 proof: Some(Proof {
                     source: "Email from Tom at Crestline Roof, today at 9:12 am".to_string(),
                     quote: vec![
@@ -140,6 +141,7 @@ mod macos {
                 amount: Some("$2,000".to_string()),
                 count: None,
                 approved: None,
+                refused: None,
                 proof: Some(Proof {
                     source: "Note you typed, today at 8:44 am".to_string(),
                     quote: vec![
@@ -192,6 +194,7 @@ mod macos {
                 amount: Some("$8,400".to_string()),
                 count: None,
                 approved: None,
+                refused: None,
                 proof: Some(Proof {
                     source: "Call note, Dec 12".to_string(),
                     quote: vec![
@@ -223,6 +226,7 @@ mod macos {
                 amount: Some("$28,400".to_string()),
                 count: Some(14),
                 approved: None,
+                refused: None,
                 proof: Some(Proof {
                     source: String::new(),
                     quote: Vec::new(),
@@ -274,6 +278,7 @@ mod macos {
                 amount: None,
                 count: None,
                 approved: None,
+                refused: None,
                 proof: Some(Proof {
                     source: "You typed, today at 8:30 am".to_string(),
                     quote: vec![
@@ -326,6 +331,7 @@ mod macos {
                 amount: Some("$6,100".to_string()),
                 count: None,
                 approved: Some("8:05 am".to_string()),
+                refused: None,
                 proof: None,
             },
         ]
@@ -651,6 +657,7 @@ mod macos {
                     amount: Some("$6,500".to_string()),
                     count: None,
                     approved: None,
+                    refused: None,
                     proof: None,
                 },
                 TodayItem {
@@ -663,6 +670,7 @@ mod macos {
                     amount: Some("$1,540".to_string()),
                     count: None,
                     approved: None,
+                    refused: None,
                     proof: None,
                 },
                 TodayItem {
@@ -675,6 +683,7 @@ mod macos {
                     amount: Some("$8,400".to_string()),
                     count: None,
                     approved: None,
+                    refused: None,
                     proof: None,
                 },
                 TodayItem {
@@ -687,6 +696,7 @@ mod macos {
                     amount: Some("$6,100".to_string()),
                     count: None,
                     approved: Some("9:20 am".to_string()),
+                    refused: None,
                     proof: None,
                 },
                 TodayItem {
@@ -700,6 +710,7 @@ mod macos {
                     amount: None,
                     count: None,
                     approved: None,
+                    refused: None,
                     proof: None,
                 },
                 TodayItem {
@@ -712,6 +723,7 @@ mod macos {
                     amount: Some("$28,400".to_string()),
                     count: Some(14),
                     approved: None,
+                    refused: None,
                     proof: None,
                 },
             ])

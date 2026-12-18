@@ -34,6 +34,8 @@ pub struct TodayItem {
     pub count: Option<u32>,
     /// When it was approved, in words that follow "Approved", such as "just now".
     pub approved: Option<String>,
+    /// Why taking the approval back was refused, when it was.
+    pub refused: Option<String>,
     /// What the row is based on.
     pub proof: Option<Proof>,
 }
@@ -83,14 +85,14 @@ impl TodayItem {
                 None => when.clone(),
             }
         };
+        let reason_line = reason
+            .into_iter()
+            .flat_map(str::lines)
+            .map(str::trim)
+            .find(|line| !line.is_empty());
         let plan = if state == ItemState::Failed {
             let mut plan = "This could not be applied, so nothing was changed.".to_string();
-            if let Some(line) = reason
-                .into_iter()
-                .flat_map(str::lines)
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-            {
+            if let Some(line) = reason_line {
                 plan.push_str(" The reason: ");
                 plan.push_str(line);
             }
@@ -113,6 +115,11 @@ impl TodayItem {
                 decided.day.clone()
             }),
             _ => None,
+        };
+        let refused = if state == ItemState::Approved {
+            reason_line.map(str::to_string)
+        } else {
+            None
         };
         let source = text(card.get("source")).unwrap_or_default();
         let quote = match card.get("quote") {
@@ -186,6 +193,7 @@ impl TodayItem {
             amount,
             count,
             approved,
+            refused,
             proof,
         }
     }
@@ -277,6 +285,7 @@ mod tests {
                 amount: Some("$6,500".to_string()),
                 count: Some(14),
                 approved: None,
+                refused: None,
                 proof: Some(Proof {
                     source: "Email from Tom".to_string(),
                     quote: vec![
@@ -339,6 +348,7 @@ mod tests {
                 amount: None,
                 count: None,
                 approved: None,
+                refused: None,
                 proof: None,
             }
         );
@@ -389,6 +399,25 @@ mod tests {
         );
         assert_eq!(approved_row.approved.as_deref(), Some("Dec 17"));
 
+        let refused_row = TodayItem::from_card(
+            6,
+            ItemState::Approved,
+            "{}",
+            &prepared,
+            Some(&just_now),
+            Some("\n  rows changed since \nsecond line"),
+        );
+        assert_eq!(refused_row.refused, Some("rows changed since".to_string()));
+        let waiting_with_reason = TodayItem::from_card(
+            6,
+            ItemState::Waiting,
+            "{}",
+            &prepared,
+            None,
+            Some("\n  rows changed since \nsecond line"),
+        );
+        assert_eq!(waiting_with_reason.refused, None);
+
         let failed_row = TodayItem::from_card(
             4,
             ItemState::Failed,
@@ -436,6 +465,7 @@ mod tests {
             amount: None,
             count: None,
             approved: None,
+            refused: None,
             proof: None,
         };
         let shown = vec![
