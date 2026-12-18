@@ -71,6 +71,7 @@ mod macos {
                     scopes: Vec::new(),
                 },
             ],
+            day: None,
         }
     }
 
@@ -719,6 +720,13 @@ mod macos {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.focus_handle(cx).focus(window, cx);
         view.into()
+    }
+
+    fn blank_window_day(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut workspace = sample_workspace();
+        workspace.day = Some("Friday, December 18".to_string());
+        cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx))
+            .into()
     }
 
     fn blank_window_name(window: &mut Window, cx: &mut App) -> AnyView {
@@ -1458,6 +1466,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "window-day",
+                size: (1440.0, 900.0),
+                build: blank_window_day,
+                hover: None,
+            },
+            Scene {
                 name: "window-list",
                 size: (1440.0, 900.0),
                 build: blank_window_list,
@@ -1768,6 +1782,7 @@ mod macos {
         Option<String>,
         Option<String>,
         Option<String>,
+        Vec<String>,
     );
 
     fn live_session(
@@ -1805,6 +1820,12 @@ mod macos {
         let path = output_dir.join("live-today-light.png");
         image.save(&path)?;
         saved.push((path, image.width(), image.height()));
+
+        // What each view says beside its title.
+        let mut asides = Vec::new();
+        if let Some(day) = cx.read(|cx| view.read(cx).aside()) {
+            asides.push(format!("Today \"{day}\""));
+        }
 
         let first_with_proof = cx.read(|cx| {
             store
@@ -2155,7 +2176,7 @@ mod macos {
         });
         settle(cx);
 
-        Ok((saved, decided, sheets, process, keys, more))
+        Ok((saved, decided, sheets, process, keys, more, asides))
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -2181,7 +2202,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets, process, keys, more) = result?;
+        let (saved, decided, sheets, process, keys, more, asides) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -2203,6 +2224,9 @@ mod macos {
         }
         if let Some(more) = more {
             println!("more rows: {more}");
+        }
+        if !asides.is_empty() {
+            println!("beside the titles: {}", asides.join(", "));
         }
 
         Ok(())

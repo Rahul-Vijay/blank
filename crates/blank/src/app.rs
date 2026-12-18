@@ -129,11 +129,16 @@ impl BlankWindow {
 
     /// Takes what the store last read.
     fn copy_from(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
-        let (lists, items) = {
+        let (lists, items, day) = {
             let store = store.read(cx);
-            (store.lists().to_vec(), store.today().to_vec())
+            (
+                store.lists().to_vec(),
+                store.today().to_vec(),
+                store.day().map(str::to_string),
+            )
         };
         self.workspace.lists = lists;
+        self.workspace.day = day;
         self.today
             .update(cx, |today, cx| today.set_items(items, cx));
     }
@@ -178,6 +183,14 @@ impl BlankWindow {
                 .map(|list| list.name.clone())
                 .unwrap_or_else(|| "Today".to_string()),
             Place::Today => "Today".to_string(),
+        }
+    }
+
+    /// The one line of context beside the open view's title: on Today, the day.
+    pub fn aside(&self) -> Option<String> {
+        match self.current_place() {
+            Place::Today => self.workspace.day.clone(),
+            Place::List(_) => None,
         }
     }
 
@@ -597,6 +610,9 @@ impl Render for BlankWindow {
                         })),
                 );
             }
+        }
+        if let Some(aside) = self.aside() {
+            header = header.aside(aside);
         }
 
         div()

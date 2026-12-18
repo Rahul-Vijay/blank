@@ -25,6 +25,8 @@ pub struct Store {
     phase: Phase,
     lists: Vec<ListSummary>,
     today: Vec<TodayItem>,
+    /// The day as Today's title says it. `None` until it has been read.
+    day: Option<String>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// How many decisions are being carried out.
@@ -52,6 +54,7 @@ impl Store {
                 phase: Phase::Opening,
                 lists: Vec::new(),
                 today: Vec::new(),
+                day: None,
                 reading: None,
                 writes: 0,
             }
@@ -65,6 +68,7 @@ impl Store {
             phase: Phase::Failed(reason.into()),
             lists: Vec::new(),
             today: Vec::new(),
+            day: None,
             reading: None,
             writes: 0,
         }
@@ -97,8 +101,16 @@ impl Store {
         self.reading = Some(cx.spawn(async move |this, cx| {
             let lists = db.lists().await;
             let today = db.today().await;
+            // The day is one line of context: the workspace opens without it.
+            let day = match db.day().await {
+                Ok(day) => Some(day),
+                Err(error) => {
+                    tracing::warn!("Could not read the day: {error:#}");
+                    None
+                }
+            };
             this.update(cx, |store: &mut Store, cx| {
-                store.read_done(lists, today, cx)
+                store.read_done(lists, today, day, cx)
             })
             .ok();
         }));
@@ -108,6 +120,7 @@ impl Store {
         &mut self,
         lists: anyhow::Result<Vec<ListSummary>>,
         today: anyhow::Result<Vec<TodayItem>>,
+        day: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.reading = None;
@@ -115,6 +128,7 @@ impl Store {
             (Ok(lists), Ok(today)) => {
                 self.lists = lists;
                 self.today = today;
+                self.day = day;
                 self.phase = Phase::Open;
             }
             (Err(error), _) | (_, Err(error)) => {
@@ -134,6 +148,11 @@ impl Store {
     /// Today's rows, as last read.
     pub fn today(&self) -> &[TodayItem] {
         &self.today
+    }
+
+    /// The day as Today's title says it: `Friday, December 18`. `None` until it has been read.
+    pub fn day(&self) -> Option<&str> {
+        self.day.as_deref()
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
