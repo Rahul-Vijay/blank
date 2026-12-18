@@ -1756,6 +1756,30 @@ mod macos {
                 build: blank_window_keys,
                 keys: "pagedown",
             },
+            KeyScene {
+                name: "window-list-end",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long_keys,
+                keys: "end",
+            },
+            KeyScene {
+                name: "window-list-home",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long_keys,
+                keys: "end home",
+            },
+            KeyScene {
+                name: "window-list-end-empty-bar",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long_keys,
+                keys: "x backspace end",
+            },
+            KeyScene {
+                name: "window-list-end-typing",
+                size: (1440.0, 900.0),
+                build: blank_window_list_long_keys,
+                keys: "x end",
+            },
         ]
     }
 

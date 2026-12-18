@@ -14,8 +14,8 @@ use gpui::{
 
 use crate::{
     actions::{
-        CloseWindow, Dismiss, MoveDown, MovePageDown, MovePageUp, MoveUp, NewWindow, OpenRow,
-        PasteInBar, Quit,
+        CloseWindow, Dismiss, MoveDown, MovePageDown, MovePageUp, MoveToFirst, MoveToLast, MoveUp,
+        NewWindow, OpenRow, PasteInBar, Quit,
     },
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
@@ -527,6 +527,14 @@ impl BlankWindow {
         self.move_cursor_page(false, cx);
     }
 
+    fn move_to_first(&mut self, _: &MoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_to_end(false, cx);
+    }
+
+    fn move_to_last(&mut self, _: &MoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_to_end(true, cx);
+    }
+
     /// Moves the keyboard's row in the view that is showing. A sheet has none.
     fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
         if !self.sheets.is_empty() {
@@ -550,6 +558,18 @@ impl BlankWindow {
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_page(down, cx)),
+        }
+    }
+
+    /// Puts the keyboard on the first or the last row of the list that is showing. A sheet
+    /// has none.
+    fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        if !self.sheets.is_empty() {
+            return;
+        }
+        if let Place::List(_) = self.current_place() {
+            self.list
+                .update(cx, |list, cx| list.move_cursor_to_end(last, cx));
         }
     }
 
@@ -661,6 +681,8 @@ impl Render for BlankWindow {
             .on_action(cx.listener(Self::move_up))
             .on_action(cx.listener(Self::move_page_down))
             .on_action(cx.listener(Self::move_page_up))
+            .on_action(cx.listener(Self::move_to_first))
+            .on_action(cx.listener(Self::move_to_last))
             .on_action(cx.listener(Self::open_row))
             .on_key_down(cx.listener(Self::key_down))
             .flex()

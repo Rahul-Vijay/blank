@@ -12,6 +12,8 @@ actions!(
         MoveUp,
         MovePageDown,
         MovePageUp,
+        MoveToFirst,
+        MoveToLast,
         OpenRow
     ]
 );
@@ -29,6 +31,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("up", MoveUp, Some("BlankWindow")),
         KeyBinding::new("pagedown", MovePageDown, Some("BlankWindow")),
         KeyBinding::new("pageup", MovePageUp, Some("BlankWindow")),
+        KeyBinding::new("home", MoveToFirst, Some("BlankWindow")),
+        KeyBinding::new("end", MoveToLast, Some("BlankWindow")),
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
     ]);
 
@@ -43,6 +47,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("up", MoveUp, Some("BlankWindow")),
         KeyBinding::new("pagedown", MovePageDown, Some("BlankWindow")),
         KeyBinding::new("pageup", MovePageUp, Some("BlankWindow")),
+        KeyBinding::new("home", MoveToFirst, Some("BlankWindow")),
+        KeyBinding::new("end", MoveToLast, Some("BlankWindow")),
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
     ]);
 }

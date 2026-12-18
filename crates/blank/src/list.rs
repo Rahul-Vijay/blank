@@ -155,6 +155,12 @@ impl ListView {
         self.set_cursor(row, cx);
     }
 
+    /// Puts the keyboard on the first row, or with `last` on the last row that has been
+    /// read. A long list reads on from there.
+    pub fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        self.set_cursor(if last { usize::MAX } else { 0 }, cx);
+    }
+
     /// The first row that is wholly in view.
     fn first_row_in_view(&self) -> usize {
         let scrolled = -f32::from(self.scroll.0.borrow().base_handle.offset().y);

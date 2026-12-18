@@ -150,10 +150,20 @@ impl TextInput {
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+        if self.content.is_empty() {
+            // Nowhere to move to: whoever holds this field may want the key.
+            cx.propagate();
+            return;
+        }
         self.move_to(0, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
+        if self.content.is_empty() {
+            // Nowhere to move to: whoever holds this field may want the key.
+            cx.propagate();
+            return;
+        }
         self.move_to(self.content.len(), window, cx);
     }
 
