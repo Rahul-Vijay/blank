@@ -24,6 +24,7 @@ actions!(
         SelectAll,
         Home,
         End,
+        Enter,
         ShowCharacterPalette,
         Paste,
         Cut,
@@ -36,6 +37,8 @@ actions!(
 pub enum TextInputEvent {
     /// The text changed.
     Changed,
+    /// Enter was pressed. Carries the text. The field does not clear itself.
+    Submitted(String),
 }
 
 /// A single-line text field. A GPUI entity: create it with `cx.new(|cx| TextInput::new(cx))`.
@@ -138,6 +141,13 @@ impl TextInput {
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(self.content.len(), window, cx);
+    }
+
+    fn enter(&mut self, _: &Enter, _window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.content.as_str();
+        if !text.trim().is_empty() {
+            cx.emit(TextInputEvent::Submitted(text.to_string()));
+        }
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -753,6 +763,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
@@ -789,6 +800,7 @@ pub fn bind_text_input_keys(cx: &mut App) {
         KeyBinding::new("cmd-x", Cut, Some("TextInput")),
         KeyBinding::new("home", Home, Some("TextInput")),
         KeyBinding::new("end", End, Some("TextInput")),
+        KeyBinding::new("enter", Enter, Some("TextInput")),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
     ]);
 
@@ -806,5 +818,6 @@ pub fn bind_text_input_keys(cx: &mut App) {
         KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
         KeyBinding::new("home", Home, Some("TextInput")),
         KeyBinding::new("end", End, Some("TextInput")),
+        KeyBinding::new("enter", Enter, Some("TextInput")),
     ]);
 }
