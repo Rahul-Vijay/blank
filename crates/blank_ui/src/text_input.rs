@@ -159,9 +159,12 @@ impl TextInput {
 
     fn enter(&mut self, _: &Enter, _window: &mut Window, cx: &mut Context<Self>) {
         let text = self.content.as_str();
-        if !text.trim().is_empty() {
-            cx.emit(TextInputEvent::Submitted(text.to_string()));
+        if text.trim().is_empty() {
+            // Nothing to send: whoever holds this field may want the key.
+            cx.propagate();
+            return;
         }
+        cx.emit(TextInputEvent::Submitted(text.to_string()));
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {

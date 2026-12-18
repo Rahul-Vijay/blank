@@ -1624,12 +1624,20 @@ mod macos {
     }
 
     fn key_scenes() -> Vec<KeyScene> {
-        vec![KeyScene {
-            name: "window-typed-anywhere",
-            size: (1440.0, 900.0),
-            build: blank_window_list_keys,
-            keys: "n e t space 3 0",
-        }]
+        vec![
+            KeyScene {
+                name: "window-typed-anywhere",
+                size: (1440.0, 900.0),
+                build: blank_window_list_keys,
+                keys: "n e t space 3 0",
+            },
+            KeyScene {
+                name: "window-list-cursor",
+                size: (1440.0, 900.0),
+                build: blank_window_list_keys,
+                keys: "down down down",
+            },
+        ]
     }
 
     pub fn run(output_dir: PathBuf) -> Result<()> {
@@ -1730,7 +1738,13 @@ mod macos {
     }
 
     type Saved = Vec<(PathBuf, u32, u32)>;
-    type LiveOutcome = (Saved, Option<String>, Vec<String>, Option<String>);
+    type LiveOutcome = (
+        Saved,
+        Option<String>,
+        Vec<String>,
+        Option<String>,
+        Option<String>,
+    );
 
     fn live_session(
         cx: &mut VisualTestAppContext,
@@ -1741,6 +1755,7 @@ mod macos {
         let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
             let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
             blank_window = Some(view.clone());
+            view.focus_handle(cx).focus(window, cx);
             cx.new(|_| SceneView(view.into()))
         })?;
         let view: Entity<BlankWindow> = blank_window.expect("the window view is built");
@@ -1844,6 +1859,46 @@ mod macos {
                 !view.read(cx).is_reading_list()
             })?;
             process = Some(format!("{}, {} rows", scope.name, scope.count));
+        }
+        // The arrow keys and Enter open a row's sheet, and Esc comes back.
+        let mut keys = None;
+        if let Some(list) = lists.first() {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+            });
+            wait_until(cx, "reading the list", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            cx.simulate_keystrokes(window.into(), "down down");
+            settle(cx);
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join("live-list-cursor-light.png");
+            image.save(&path)?;
+            saved.push((path, image.width(), image.height()));
+            cx.simulate_keystrokes(window.into(), "enter");
+            settle(cx);
+            if cx.read(|cx| view.read(cx).sheet().is_some()) {
+                wait_until(cx, "reading the row's sheet", |cx| {
+                    !view.read(cx).is_reading_sheet()
+                })?;
+                let title = cx.read(|cx| {
+                    view.read(cx)
+                        .sheet()
+                        .and_then(|sheet| sheet.read(cx).shown().map(|sheet| sheet.title.clone()))
+                });
+                cx.simulate_keystrokes(window.into(), "escape");
+                settle(cx);
+                if cx.read(|cx| view.read(cx).sheet().is_some()) {
+                    anyhow::bail!("Esc did not close the sheet the keys opened");
+                }
+                keys = Some(format!(
+                    "the arrow keys and Enter opened {}",
+                    title.unwrap_or_else(|| "a sheet that could not be read".to_string())
+                ));
+            } else {
+                keys = Some("the row under the keyboard opens nothing".to_string());
+            }
         }
         cx.update(|cx| {
             view.update(cx, |view, cx| view.go_to(Place::Today, cx));
@@ -2028,7 +2083,7 @@ mod macos {
         });
         settle(cx);
 
-        Ok((saved, decided, sheets, process))
+        Ok((saved, decided, sheets, process, keys))
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -2054,7 +2109,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets, process) = result?;
+        let (saved, decided, sheets, process, keys) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -2070,6 +2125,9 @@ mod macos {
         println!("sheets opened: {}", sheets.join(", "));
         if let Some(process) = process {
             println!("process chosen: {process}");
+        }
+        if let Some(keys) = keys {
+            println!("keys: {keys}");
         }
 
         Ok(())

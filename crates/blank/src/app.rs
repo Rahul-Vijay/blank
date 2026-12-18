@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::{
-    actions::{CloseWindow, Dismiss, NewWindow, PasteInBar, Quit},
+    actions::{CloseWindow, Dismiss, MoveDown, MoveUp, NewWindow, OpenRow, PasteInBar, Quit},
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
     sheet::{SheetEvent, SheetView},
@@ -385,8 +385,10 @@ impl BlankWindow {
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
-        } else {
+        } else if !self.sheets.is_empty() {
             self.back(cx);
+        } else {
+            self.list.update(cx, |list, cx| list.clear_cursor(cx));
         }
     }
 
@@ -419,6 +421,33 @@ impl BlankWindow {
 
     fn paste_in_bar(&mut self, _: &PasteInBar, window: &mut Window, cx: &mut Context<Self>) {
         self.bar.update(cx, |bar, cx| bar.paste(window, cx));
+    }
+
+    fn move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(1, cx);
+    }
+
+    fn move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(-1, cx);
+    }
+
+    /// Moves the keyboard's row in the view that is showing. A sheet has none.
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        if !self.sheets.is_empty() {
+            return;
+        }
+        if let Place::List(_) = self.current_place() {
+            self.list.update(cx, |list, cx| list.move_cursor(by, cx));
+        }
+    }
+
+    fn open_row(&mut self, _: &OpenRow, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sheets.is_empty() {
+            return;
+        }
+        if let Place::List(_) = self.current_place() {
+            self.list.update(cx, |list, cx| list.open_cursor(cx));
+        }
     }
 }
 
@@ -499,6 +528,9 @@ impl Render for BlankWindow {
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::paste_in_bar))
+            .on_action(cx.listener(Self::move_down))
+            .on_action(cx.listener(Self::move_up))
+            .on_action(cx.listener(Self::open_row))
             .on_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()

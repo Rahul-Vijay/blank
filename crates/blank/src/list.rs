@@ -2,9 +2,11 @@ use blank_core::{ColumnKind, ColumnRoom, ListPage, SheetRef, columns_that_fit};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, Div, EventEmitter, IntoElement, Render, UniformListScrollHandle, Window, div,
-    prelude::*, px, relative, uniform_list,
+    Context, Div, EventEmitter, IntoElement, Render, ScrollStrategy, UniformListScrollHandle,
+    Window, div, prelude::*, px, relative, uniform_list,
 };
+
+const ROW_HEIGHT: f32 = 40.0;
 
 /// What a person did in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +32,8 @@ pub struct ListView {
     /// Where the rows are scrolled to. Held here so the place is kept while another view
     /// is on screen.
     scroll: UniformListScrollHandle,
+    /// The row the keyboard is on.
+    cursor: Option<usize>,
 }
 
 impl ListView {
@@ -48,6 +52,8 @@ impl ListView {
         self.rooms = page.rooms();
         self.name_column = page.name_column();
         self.figure_column = page.figure_column();
+        // The keyboard's row stays where it is while that row still exists.
+        self.cursor = self.cursor.filter(|&row| row < page.rows.len());
         self.page = Some(page);
         self.problem = None;
         cx.notify();
@@ -61,6 +67,7 @@ impl ListView {
         self.figure_column = None;
         self.problem = None;
         self.total = None;
+        self.cursor = None;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         cx.notify();
@@ -68,6 +75,7 @@ impl ListView {
 
     /// Goes back to the first row.
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
+        self.cursor = None;
         self.scroll = UniformListScrollHandle::new();
         cx.notify();
     }
@@ -75,6 +83,43 @@ impl ListView {
     /// How many rows are shown, once the list has been read.
     pub fn row_count(&self) -> Option<usize> {
         self.page.as_ref().map(|page| page.rows.len())
+    }
+
+    /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
+    /// in view. The first press puts it on the first row in view.
+    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let count = self.page.as_ref().map_or(0, |page| page.rows.len());
+        if count == 0 {
+            return;
+        }
+        let row = match self.cursor {
+            Some(row) => row.saturating_add_signed(by),
+            None => self.first_row_in_view(),
+        }
+        .min(count - 1);
+        self.cursor = Some(row);
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// The first row that is wholly in view.
+    fn first_row_in_view(&self) -> usize {
+        let scrolled = -f32::from(self.scroll.0.borrow().base_handle.offset().y);
+        (scrolled.max(0.0) / ROW_HEIGHT).ceil() as usize
+    }
+
+    /// Opens the sheet of the row the keyboard is on.
+    pub fn open_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.cursor {
+            self.open_row(row, cx);
+        }
+    }
+
+    /// Takes the keyboard off the rows.
+    pub fn clear_cursor(&mut self, cx: &mut Context<Self>) {
+        if self.cursor.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Says why this list could not be read and drops the page.
@@ -85,6 +130,7 @@ impl ListView {
         self.name_column = None;
         self.figure_column = None;
         self.total = None;
+        self.cursor = None;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         cx.notify();
@@ -238,13 +284,26 @@ impl Render for ListView {
                             .flex()
                             .items_center()
                             .gap(px(16.0))
-                            .h(px(40.0))
+                            .h(px(ROW_HEIGHT))
                             .px(px(24.0))
                             .border_t_1()
                             .border_color(colors.hairline)
                             .text_body()
-                            .text_color(colors.ink_2)
-                            .hover(move |style| style.bg(colors.raised));
+                            .text_color(colors.ink_2);
+                        element = if this.cursor == Some(row_index) {
+                            // The row the keyboard is on: pressed, with a line down its left edge.
+                            element.bg(colors.pressed).child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w(px(2.0))
+                                    .bg(colors.ink),
+                            )
+                        } else {
+                            element.hover(move |style| style.bg(colors.raised))
+                        };
                         if this
                             .name_column
                             .and_then(|column| page.opens(row_index, column))
