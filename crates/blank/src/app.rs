@@ -186,11 +186,20 @@ impl BlankWindow {
         }
     }
 
-    /// The one line of context beside the open view's title: on Today, the day.
+    /// The one line of context beside the open view's title: the day on Today, and in a
+    /// list what the workspace says about it, or about the process that is shown.
     pub fn aside(&self) -> Option<String> {
-        match self.current_place() {
-            Place::Today => self.workspace.day.clone(),
-            Place::List(_) => None,
+        let Place::List(id) = self.current_place() else {
+            return self.workspace.day.clone();
+        };
+        let list = self.workspace.lists.iter().find(|list| list.id == id)?;
+        match self.current_scope() {
+            Some(chosen) => list
+                .scopes
+                .iter()
+                .find(|scope| scope.name == chosen)
+                .and_then(|scope| scope.aside.clone()),
+            None => list.aside.clone(),
         }
     }
 

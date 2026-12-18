@@ -799,6 +799,25 @@ mod macos {
         workspace
     }
 
+    /// The split sample workspace, with what its leads say beside their title.
+    fn aside_workspace() -> Workspace {
+        let mut workspace = split_workspace();
+        workspace.lists[0].aside = Some("$312,400 open".to_string());
+        workspace.lists[0].scopes[0].aside = Some("$118,900 open".to_string());
+        workspace
+    }
+
+    fn blank_window_list_aside(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(aside_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+        });
+        view.into()
+    }
+
     fn blank_window_list_scopes(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(split_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -810,8 +829,8 @@ mod macos {
         view.into()
     }
 
-    fn blank_window_list_scope(window: &mut Window, cx: &mut App) -> AnyView {
-        let view = cx.new(|cx| BlankWindow::new(split_workspace(), sample_today(), window, cx));
+    fn list_scope_window(workspace: Workspace, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx));
         view.update(cx, |view, cx| {
             view.go_to(Place::List("leads".to_string()), cx);
             view.choose_scope(Some("Commercial".to_string()), cx);
@@ -832,6 +851,14 @@ mod macos {
                 .update(cx, |list, cx| list.show(page, cx));
         });
         view.into()
+    }
+
+    fn blank_window_list_scope(window: &mut Window, cx: &mut App) -> AnyView {
+        list_scope_window(split_workspace(), window, cx)
+    }
+
+    fn blank_window_list_aside_scope(window: &mut Window, cx: &mut App) -> AnyView {
+        list_scope_window(aside_workspace(), window, cx)
     }
 
     fn blank_window_list_empty(window: &mut Window, cx: &mut App) -> AnyView {
@@ -1514,6 +1541,24 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "window-list-aside",
+                size: (1440.0, 900.0),
+                build: blank_window_list_aside,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-aside-scope",
+                size: (1440.0, 900.0),
+                build: blank_window_list_aside_scope,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-aside-small",
+                size: (640.0, 420.0),
+                build: blank_window_list_aside,
+                hover: None,
+            },
+            Scene {
                 name: "window-list-empty",
                 size: (1440.0, 900.0),
                 build: blank_window_list_empty,
@@ -1868,6 +1913,9 @@ mod macos {
                 !view.read(cx).is_reading_list()
             })?;
             settle(cx);
+            if let Some(aside) = cx.read(|cx| view.read(cx).aside()) {
+                asides.push(format!("{} \"{aside}\"", list.name));
+            }
             let image = cx.capture_screenshot(window.into())?;
             let path = output_dir.join(format!("live-list-{}-light.png", index + 1));
             image.save(&path)?;
@@ -1899,6 +1947,9 @@ mod macos {
                 );
             }
             settle(cx);
+            if let Some(aside) = cx.read(|cx| view.read(cx).aside()) {
+                asides.push(format!("{} \"{aside}\"", scope.name));
+            }
             let image = cx.capture_screenshot(window.into())?;
             let path = output_dir.join("live-list-scope-light.png");
             image.save(&path)?;
