@@ -1,7 +1,7 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{KeyHint, TextInput, TextInputEvent, TextStyles, field_box};
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
     Subscription, Window, div, prelude::*, px, relative,
 };
 
@@ -60,6 +60,23 @@ impl Bar {
     /// Puts the caret in the field.
     pub fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.field.focus_handle(cx).focus(window, cx);
+    }
+
+    /// Whether the keyboard is in the field, so that what is typed already goes there.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.field.focus_handle(cx).is_focused(window)
+    }
+
+    /// Puts the caret in the field and types `text` there. Returns false, and does nothing,
+    /// while the bar shows work under way or what was done.
+    pub fn type_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.state, BarState::Ready) {
+            return false;
+        }
+        self.focus_field(window, cx);
+        self.field
+            .update(cx, |field, cx| field.insert(text, window, cx));
+        true
     }
 
     /// Shows that work has started on the text now in the field. `status` is a few words, shown

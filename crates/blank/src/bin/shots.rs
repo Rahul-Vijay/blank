@@ -4,6 +4,7 @@ mod macos {
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
+    use blank::actions::bind_default_keys;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
     use blank::sheet::SheetView;
@@ -29,6 +30,15 @@ mod macos {
         size: (f32, f32),
         build: fn(&mut Window, &mut App) -> AnyView,
         hover: Option<(f32, f32)>,
+    }
+
+    /// A scene that is pictured after keys are pressed in it.
+    struct KeyScene {
+        name: &'static str,
+        size: (f32, f32),
+        build: fn(&mut Window, &mut App) -> AnyView,
+        /// The keys, one after another, as `simulate_keystrokes` reads them.
+        keys: &'static str,
     }
 
     struct SceneView(AnyView);
@@ -723,6 +733,18 @@ mod macos {
                 .clone()
                 .update(cx, |list, cx| list.show(sample_leads(), cx));
         });
+        view.into()
+    }
+
+    fn blank_window_list_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+        });
+        view.focus_handle(cx).focus(window, cx);
         view.into()
     }
 
@@ -1601,12 +1623,23 @@ mod macos {
         ]
     }
 
+    fn key_scenes() -> Vec<KeyScene> {
+        vec![KeyScene {
+            name: "window-typed-anywhere",
+            size: (1440.0, 900.0),
+            build: blank_window_list_keys,
+            keys: "n e t space 3 0",
+        }]
+    }
+
     pub fn run(output_dir: PathBuf) -> Result<()> {
         std::fs::create_dir_all(&output_dir)?;
 
         let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
         cx.update(|cx| {
             blank_ui::load_fonts(cx)?;
+            bind_default_keys(cx);
+            blank_ui::bind_text_input_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 
@@ -1643,6 +1676,25 @@ mod macos {
                     image.save(&path)?;
                     println!("{} {}x{}", path.display(), image.width(), image.height());
                 }
+
+                cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+            }
+
+            for scene in key_scenes() {
+                let (width, height) = scene.size;
+                let window =
+                    cx.open_offscreen_window(size(px(width), px(height)), |window, cx| {
+                        let root = (scene.build)(window, cx);
+                        cx.new(|_| SceneView(root))
+                    })?;
+                cx.run_until_parked();
+                cx.simulate_keystrokes(window.into(), scene.keys);
+                cx.run_until_parked();
+
+                let image = cx.capture_screenshot(window.into())?;
+                let path = output_dir.join(format!("{}-{}.png", scene.name, palette_name));
+                image.save(&path)?;
+                println!("{} {}x{}", path.display(), image.width(), image.height());
 
                 cx.update_window(window.into(), |_, window, _| window.remove_window())?;
             }
@@ -1988,6 +2040,8 @@ mod macos {
         cx.background_executor.allow_parking();
         cx.update(|cx| {
             blank_ui::load_fonts(cx)?;
+            bind_default_keys(cx);
+            blank_ui::bind_text_input_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
         cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));

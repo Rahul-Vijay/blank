@@ -7,9 +7,9 @@ use blank_ui::{
     ui_font_features,
 };
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, Global, Menu, MenuItem, Subscription,
-    SystemMenuType, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
-    prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
+    Subscription, SystemMenuType, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    point, prelude::*, px, size,
 };
 
 use crate::{
@@ -389,6 +389,33 @@ impl BlankWindow {
             self.back(cx);
         }
     }
+
+    /// Typing goes to the bar wherever the keyboard is. When the keyboard is already in the
+    /// bar's field, what is typed goes there by itself and this leaves the key alone.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.platform
+            || keystroke.modifiers.control
+            || keystroke.modifiers.function
+        {
+            return;
+        }
+        let Some(text) = keystroke.key_char.as_deref() else {
+            return;
+        };
+        if text.trim().is_empty() || text.chars().any(char::is_control) {
+            return;
+        }
+        if self.bar.read(cx).has_keyboard(window, cx) {
+            return;
+        }
+        if self
+            .bar
+            .update(cx, |bar, cx| bar.type_text(text, window, cx))
+        {
+            cx.stop_propagation();
+        }
+    }
 }
 
 impl Focusable for BlankWindow {
@@ -467,6 +494,7 @@ impl Render for BlankWindow {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::dismiss))
+            .on_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()
             .size_full()
