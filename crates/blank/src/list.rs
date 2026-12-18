@@ -392,6 +392,25 @@ impl Render for ListView {
         .flex_1()
         .min_h_0();
 
-        root.child(header).child(rows)
+        // The line under the column names is the first row's own top edge, and scrolls away
+        // with it. A line that stays is drawn over the same place.
+        root.child(header).child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(rows)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(1.0))
+                        .bg(colors.hairline),
+                ),
+        )
     }
 }
