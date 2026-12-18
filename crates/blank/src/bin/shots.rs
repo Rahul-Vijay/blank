@@ -4,7 +4,7 @@ mod macos {
 
     use anyhow::Result;
     use blank::app::BlankWindow;
-    use blank_core::{Workspace, WorkspaceSession};
+    use blank_core::{ListSummary, Place, Workspace, WorkspaceSession};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
@@ -27,7 +27,45 @@ mod macos {
         }
     }
 
+    fn sample_workspace() -> Workspace {
+        Workspace {
+            waiting: 4,
+            lists: vec![
+                ListSummary {
+                    id: "leads".to_string(),
+                    name: "Leads".to_string(),
+                    count: 84,
+                },
+                ListSummary {
+                    id: "jobs".to_string(),
+                    name: "Jobs".to_string(),
+                    count: 41,
+                },
+                ListSummary {
+                    id: "invoices".to_string(),
+                    name: "Invoices".to_string(),
+                    count: 63,
+                },
+            ],
+        }
+    }
+
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
+        let session = WorkspaceSession::new(1);
+        cx.new(|cx| BlankWindow::new(session, sample_workspace(), window, cx))
+            .into()
+    }
+
+    fn blank_window_list(window: &mut Window, cx: &mut App) -> AnyView {
+        let session = WorkspaceSession::new(1);
+        let view = cx.new(|cx| BlankWindow::new(session, sample_workspace(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+        });
+        view.into()
+    }
+
+    fn blank_window_empty(window: &mut Window, cx: &mut App) -> AnyView {
         let session = WorkspaceSession::new(1);
         cx.new(|cx| BlankWindow::new(session, Workspace::default(), window, cx))
             .into()
@@ -139,12 +177,24 @@ mod macos {
                 name: "window",
                 size: (1440.0, 900.0),
                 build: blank_window,
-                hover: None,
+                hover: Some((200.0, 22.0)),
             },
             Scene {
                 name: "window-small",
                 size: (640.0, 420.0),
                 build: blank_window,
+                hover: None,
+            },
+            Scene {
+                name: "window-list",
+                size: (1440.0, 900.0),
+                build: blank_window_list,
+                hover: None,
+            },
+            Scene {
+                name: "window-empty",
+                size: (1440.0, 900.0),
+                build: blank_window_empty,
                 hover: None,
             },
             Scene {
