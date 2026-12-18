@@ -10,6 +10,7 @@ DROP FUNCTION org.on_deposit_received(jsonb);
 DROP FUNCTION org.on_quote_signed(jsonb);
 DROP FUNCTION org.about_customer(bigint);
 DROP FUNCTION org.held(text, text, text);
+DROP FUNCTION org.lead_aside(text);
 DROP FUNCTION org.money(numeric);
 DROP VIEW org.material_list;
 DROP VIEW org.invoice_list;

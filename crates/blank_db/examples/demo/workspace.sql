@@ -54,7 +54,8 @@ CREATE TABLE org.materials (
 
 -- The lists the top bar shows. A column named in "links" as a key is not shown: it tells
 -- which sheet a name in that row opens. Nor is the column named as "scope": it splits the
--- list by process, and the processes are offered beside the list's title.
+-- list by process, and the processes are offered beside the list's title. "aside" names
+-- the function that says one line beside the list's title.
 CREATE VIEW org.lead_list AS
 SELECT c.name AS "Customer", l.stage AS "Stage", l.next_step AS "Next step",
        l.last_contact AS "Last contact", l.value AS "Value", l.process AS "Process",
@@ -62,7 +63,7 @@ SELECT c.name AS "Customer", l.stage AS "Stage", l.next_step AS "Next step",
   FROM org.leads l JOIN org.customers c ON c.id = l.customer_id
  ORDER BY l.last_contact DESC NULLS LAST, l.id;
 COMMENT ON VIEW org.lead_list IS
-    '{"list": {"name": "Leads", "order": 1, "scope": "Process",
+    '{"list": {"name": "Leads", "order": 1, "scope": "Process", "aside": "lead_aside",
                "formats": {"Value": "FM$999,999,990"},
                "links": {"Customer": {"sheet": "customer", "key": "customer_id"}}}}';
 
@@ -97,6 +98,15 @@ COMMENT ON VIEW org.material_list IS
 -- Money the way this firm writes it.
 CREATE FUNCTION org.money(amount numeric) RETURNS text LANGUAGE sql IMMUTABLE AS $f$
     SELECT to_char(amount, 'FM$999,999,990')
+$f$;
+
+-- What the leads that are still open are worth: all of them, or those of one process.
+-- The Leads list says it beside its title.
+CREATE FUNCTION org.lead_aside(scope text) RETURNS text LANGUAGE sql STABLE AS $f$
+    SELECT org.money(coalesce(sum(l.value), 0)) || ' open'
+      FROM org.leads l
+     WHERE l.stage NOT IN ('Signed', 'Deposit paid')
+       AND (scope IS NULL OR l.process::text = scope)
 $f$;
 
 -- A row that says nothing was prepared, and why.
