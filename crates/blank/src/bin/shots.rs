@@ -6,10 +6,10 @@ mod macos {
     use blank::app::BlankWindow;
     use blank_core::WorkspaceSession;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
-    use blank_ui::{Button, UI_FONT, ui_font_features};
+    use blank_ui::{Button, TextInput, UI_FONT, field_box, ui_font_features};
     use gpui::{
-        AnyView, App, AppContext, Context, IntoElement, Modifiers, Render, VisualTestAppContext,
-        Window, div, point, prelude::*, px, size,
+        AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, Modifiers, Render,
+        VisualTestAppContext, Window, div, point, prelude::*, px, size,
     };
 
     struct Scene {
@@ -69,6 +69,69 @@ mod macos {
         cx.new(|_| ButtonsGallery).into()
     }
 
+    struct FieldGallery {
+        placeholder: Entity<TextInput>,
+        focused: Entity<TextInput>,
+        long: Entity<TextInput>,
+        selected: Entity<TextInput>,
+    }
+
+    impl Render for FieldGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(field_box(cx).child(self.placeholder.clone()))
+                .child(
+                    field_box(cx)
+                        .border_color(colors.ink_3)
+                        .child(self.focused.clone()),
+                )
+                .child(field_box(cx).child(self.long.clone()))
+                .child(field_box(cx).child(self.selected.clone()))
+        }
+    }
+
+    const LONG_SENTENCE: &str = "The invoices from last month were sent on the first working day, and every one of them was paid within thirty days except two that were paid a week late after we sent a reminder with the updated bank details and a copy of the statement.";
+
+    fn field_gallery(window: &mut Window, cx: &mut App) -> AnyView {
+        let placeholder = cx.new(|cx| {
+            TextInput::new(cx)
+                .with_placeholder("Type what you want changed, or paste an email, a note or a CSV")
+        });
+        let focused = cx.new(TextInput::new);
+        focused.update(cx, |field, cx| {
+            field.set_text("Change payment terms to net 30", cx)
+        });
+        focused.focus_handle(cx).focus(window, cx);
+        let long = cx.new(TextInput::new);
+        long.update(cx, |field, cx| field.set_text(LONG_SENTENCE, cx));
+        let selected = cx.new(TextInput::new);
+        selected.update(cx, |field, cx| {
+            field.set_text("Change payment terms to net 30", cx)
+        });
+        selected.update(cx, |field, cx| field.select_all(cx));
+
+        cx.new(|_| FieldGallery {
+            placeholder,
+            focused,
+            long,
+            selected,
+        })
+        .into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -88,6 +151,12 @@ mod macos {
                 size: (480.0, 240.0),
                 build: buttons_gallery,
                 hover: Some((34.0, 130.0)),
+            },
+            Scene {
+                name: "field",
+                size: (560.0, 300.0),
+                build: field_gallery,
+                hover: None,
             },
         ]
     }
