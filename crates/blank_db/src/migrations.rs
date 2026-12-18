@@ -1,8 +1,75 @@
 use crate::Database;
 use crate::audit;
-use crate::dry_run::{self, DryRun};
+use crate::dry_run::{self, DryRun, ScriptOutcome};
 use anyhow::Context;
+use sqlx::PgConnection;
 use sqlx::types::Json;
+
+async fn apply_in_tx(
+    conn: &mut PgConnection,
+    id: i64,
+    token: &str,
+    up: &str,
+    down: &str,
+) -> anyhow::Result<Outcome> {
+    let report = dry_run::attempt(conn, up, down)
+        .await
+        .context("check the change before applying it")?;
+    if let Some(reason) = report.problem() {
+        return Ok(Outcome::Failed(reason));
+    }
+    match dry_run::run_script(conn, up)
+        .await
+        .context("apply the up script")?
+    {
+        ScriptOutcome::Ran => {}
+        ScriptOutcome::Refused(message) => {
+            return Ok(Outcome::Failed(format!(
+                "The change could not run: {message}"
+            )));
+        }
+    }
+    sqlx::query("SELECT blank.migration_applied($1, $2::uuid)")
+        .bind(id)
+        .bind(token)
+        .execute(&mut *conn)
+        .await
+        .context("record the applied migration")?;
+    Ok(Outcome::Done)
+}
+
+async fn record_apply_failure(
+    db: &Database,
+    id: i64,
+    actor: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the failure transaction")?;
+    sqlx::query(
+        "UPDATE blank_core.migrations SET status = 'failed', error = $2, decided_at = now(), token = NULL, token_actor = NULL WHERE id = $1 AND status = 'proposed'",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await
+    .context("record the failed migration")?;
+    audit::record(
+        &mut tx,
+        actor,
+        "migration.failed",
+        &format!("migration:{id}"),
+        Some(reason),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .context("commit the failure transaction")?;
+    Ok(())
+}
 
 type MigrationRow = (
     i64,
@@ -60,7 +127,72 @@ pub enum Proposal {
     Refused(DryRun),
 }
 
+/// How applying or undoing went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// The database refused. Nothing was changed, and the reason is stored on the migration.
+    Failed(String),
+}
+
 impl Database {
+    pub fn apply_migration(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.schema_changes.lock().await;
+            let key: Option<(String, String, String)> = sqlx::query_as(
+                "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'proposed' RETURNING token::text, up_sql, down_sql",
+            )
+            .bind(id)
+            .bind(&actor)
+            .fetch_optional(db.core())
+            .await
+            .context("issue the apply key")?;
+            let Some((token, up, down)) = key else {
+                anyhow::bail!("migration {id} is not waiting for approval");
+            };
+
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<Outcome> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the apply transaction")?;
+                match apply_in_tx(&mut tx, id, &token, &up, &down).await {
+                    Ok(Outcome::Done) => {
+                        tx.commit().await.context("commit the apply transaction")?;
+                        Ok(Outcome::Done)
+                    }
+                    Ok(Outcome::Failed(reason)) => {
+                        tx.rollback()
+                            .await
+                            .context("roll back the apply transaction")?;
+                        Ok(Outcome::Failed(reason))
+                    }
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        Err(error)
+                    }
+                }
+            }
+            .await;
+            let close_result = conn.close().await.context("close the apply connection");
+            let outcome = match (result, close_result) {
+                (Ok(outcome), Ok(())) => outcome,
+                (Err(error), _) => return Err(error),
+                (Ok(_), Err(error)) => return Err(error),
+            };
+            if let Outcome::Failed(reason) = &outcome {
+                record_apply_failure(&db, id, &actor, reason).await?;
+            }
+            Ok(outcome)
+        })
+    }
+
     pub fn propose_migration(
         &self,
         actor: impl Into<String>,

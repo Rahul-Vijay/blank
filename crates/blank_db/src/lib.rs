@@ -18,7 +18,7 @@ mod own_sql;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
-pub use migrations::{Migration, MigrationStatus, Proposal};
+pub use migrations::{Migration, MigrationStatus, Outcome, Proposal};
 pub use org_schema::SchemaItem;
 
 /// The newest PostgreSQL 17 release available from the server archive.
@@ -57,6 +57,7 @@ struct Inner {
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
     org: PgPool,
+    schema_changes: tokio::sync::Mutex<()>,
 }
 
 impl Database {
@@ -144,6 +145,7 @@ impl Database {
                 postgresql: Mutex::new(Some(postgresql)),
                 core,
                 org,
+                schema_changes: tokio::sync::Mutex::new(()),
             }),
         })
     }

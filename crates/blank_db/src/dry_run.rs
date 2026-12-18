@@ -145,12 +145,15 @@ pub(crate) fn compare(before: &[SchemaItem], after: &[SchemaItem]) -> Vec<Schema
     changes
 }
 
-enum ScriptOutcome {
+pub(crate) enum ScriptOutcome {
     Ran,
     Refused(String),
 }
 
-async fn run_script(conn: &mut PgConnection, script: &str) -> Result<ScriptOutcome, sqlx::Error> {
+pub(crate) async fn run_script(
+    conn: &mut PgConnection,
+    script: &str,
+) -> Result<ScriptOutcome, sqlx::Error> {
     match sqlx::query("SELECT blank.run($1)")
         .bind(script)
         .execute(&mut *conn)
@@ -208,7 +211,11 @@ fn tables_with_changed_rows(
     changed
 }
 
-async fn attempt(conn: &mut PgConnection, up: &str, down: &str) -> anyhow::Result<DryRun> {
+pub(crate) async fn attempt(
+    conn: &mut PgConnection,
+    up: &str,
+    down: &str,
+) -> anyhow::Result<DryRun> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
         .await
