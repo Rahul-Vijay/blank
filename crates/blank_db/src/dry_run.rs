@@ -150,6 +150,20 @@ pub(crate) enum ScriptOutcome {
     Refused(String),
 }
 
+/// Builds the message for a database error, adding its detail and hint when present.
+pub(crate) fn refusal_message(database: &(dyn sqlx::error::DatabaseError + 'static)) -> String {
+    let mut message = database.message().to_string();
+    if let Some(pg) = database.try_downcast_ref::<PgDatabaseError>() {
+        if let Some(detail) = pg.detail() {
+            message.push_str(&format!("\nDetail: {detail}"));
+        }
+        if let Some(hint) = pg.hint() {
+            message.push_str(&format!("\nHint: {hint}"));
+        }
+    }
+    message
+}
+
 pub(crate) async fn run_script(
     conn: &mut PgConnection,
     script: &str,
@@ -161,16 +175,7 @@ pub(crate) async fn run_script(
     {
         Ok(_) => Ok(ScriptOutcome::Ran),
         Err(sqlx::Error::Database(database)) => {
-            let mut message = database.message().to_string();
-            if let Some(pg) = database.try_downcast_ref::<PgDatabaseError>() {
-                if let Some(detail) = pg.detail() {
-                    message.push_str(&format!("\nDetail: {detail}"));
-                }
-                if let Some(hint) = pg.hint() {
-                    message.push_str(&format!("\nHint: {hint}"));
-                }
-            }
-            Ok(ScriptOutcome::Refused(message))
+            Ok(ScriptOutcome::Refused(refusal_message(database.as_ref())))
         }
         Err(error) => Err(error),
     }

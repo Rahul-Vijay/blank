@@ -190,7 +190,7 @@ pub enum MigrationProposal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Done,
-    /// The database refused. Nothing was changed, and the reason is stored on the migration.
+    /// The database refused. Nothing was changed, and the reason is stored on the record.
     Failed(String),
 }
 
@@ -203,7 +203,7 @@ impl Database {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
-            let _guard = db.inner.schema_changes.lock().await;
+            let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, String)> = sqlx::query_as(
                 "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'proposed' RETURNING token::text, up_sql, down_sql",
             )
@@ -256,7 +256,7 @@ impl Database {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
-            let _guard = db.inner.schema_changes.lock().await;
+            let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String)> = sqlx::query_as(
                 "UPDATE blank_core.migrations m SET token = gen_random_uuid(), token_actor = $2 WHERE m.id = $1 AND m.status = 'applied' AND m.apply_order = (SELECT max(apply_order) FROM blank_core.migrations WHERE status = 'applied') RETURNING token::text, down_sql",
             )

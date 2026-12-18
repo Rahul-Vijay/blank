@@ -59,7 +59,8 @@ struct Inner {
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
     org: PgPool,
-    schema_changes: tokio::sync::Mutex<()>,
+    /// Held while anything is written to the org side, so one change is applied at a time.
+    org_writes: tokio::sync::Mutex<()>,
 }
 
 impl Database {
@@ -147,7 +148,7 @@ impl Database {
                 postgresql: Mutex::new(Some(postgresql)),
                 core,
                 org,
-                schema_changes: tokio::sync::Mutex::new(()),
+                org_writes: tokio::sync::Mutex::new(()),
             }),
         })
     }

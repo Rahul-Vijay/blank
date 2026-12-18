@@ -1,6 +1,9 @@
 use crate::Database;
 use crate::audit;
+use crate::dry_run;
+use crate::migrations::Outcome;
 use anyhow::Context;
+use sqlx::PgConnection;
 
 /// Where a proposal stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +46,70 @@ pub struct NewProposal {
     pub changes: String,
     /// A held proposal is shown but cannot be approved.
     pub held: bool,
+}
+
+async fn approve_in_tx(
+    conn: &mut PgConnection,
+    id: i64,
+    token: &str,
+    changes: &str,
+) -> anyhow::Result<Outcome> {
+    sqlx::query("SET LOCAL statement_timeout = '30s'")
+        .execute(&mut *conn)
+        .await
+        .context("set the approve statement timeout")?;
+    let undo_list: String = match sqlx::query_scalar("SELECT blank.apply_changes($1::jsonb)::text")
+        .bind(changes)
+        .fetch_one(&mut *conn)
+        .await
+    {
+        Ok(undo_list) => undo_list,
+        Err(sqlx::Error::Database(database)) => {
+            return Ok(Outcome::Failed(dry_run::refusal_message(database.as_ref())));
+        }
+        Err(error) => return Err(error).context("apply the proposal's changes"),
+    };
+    sqlx::query("SELECT blank.proposal_approved($1, $2::uuid, $3::jsonb)")
+        .bind(id)
+        .bind(token)
+        .bind(&undo_list)
+        .execute(&mut *conn)
+        .await
+        .context("record the approved proposal")?;
+    Ok(Outcome::Done)
+}
+
+async fn record_approve_failure(
+    db: &Database,
+    id: i64,
+    actor: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the failure transaction")?;
+    sqlx::query(
+        "UPDATE blank_core.proposals SET status = 'failed', error = $2, decided_at = now(), token = NULL, token_actor = NULL WHERE id = $1 AND status = 'waiting'",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await
+    .context("record the failed proposal")?;
+    audit::record(
+        &mut tx,
+        actor,
+        "proposal.failed",
+        &format!("proposal:{id}"),
+        Some(reason),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .context("commit the failure transaction")?;
+    Ok(())
 }
 
 impl Database {
@@ -120,6 +187,62 @@ impl Database {
                     })
                 })
                 .collect()
+        })
+    }
+
+    /// Applies a waiting proposal's row changes and marks it approved, in one transaction.
+    pub fn approve_proposal(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let key: Option<(String, String)> = sqlx::query_as(
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' RETURNING token::text, changes::text",
+            )
+            .bind(id)
+            .bind(&actor)
+            .fetch_optional(db.core())
+            .await
+            .context("issue the approve key")?;
+            let Some((token, changes)) = key else {
+                anyhow::bail!("proposal {id} is not waiting for approval");
+            };
+
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<Outcome> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the approve transaction")?;
+                match approve_in_tx(&mut tx, id, &token, &changes).await {
+                    Ok(Outcome::Done) => {
+                        tx.commit()
+                            .await
+                            .context("commit the approve transaction")?;
+                        Ok(Outcome::Done)
+                    }
+                    Ok(Outcome::Failed(reason)) => {
+                        tx.rollback()
+                            .await
+                            .context("roll back the approve transaction")?;
+                        Ok(Outcome::Failed(reason))
+                    }
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        Err(error)
+                    }
+                }
+            }
+            .await;
+            crate::close_quietly(conn).await;
+            let outcome = result?;
+            if let Outcome::Failed(reason) = &outcome {
+                record_approve_failure(&db, id, &actor, reason).await?;
+            }
+            Ok(outcome)
         })
     }
 }
