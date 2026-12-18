@@ -29,6 +29,8 @@ pub use proposals::{NewProposal, Proposal, ProposalStatus};
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";
 const SUPERUSER: &str = "postgres";
+/// The file that is locked while a workspace folder is open.
+const LOCK_FILE: &str = "blank.lock";
 
 /// Where the database lives on disk.
 pub struct DbConfig {
@@ -64,12 +66,16 @@ struct Inner {
     org: PgPool,
     /// Held while anything is written to the org side, so one change is applied at a time.
     org_writes: tokio::sync::Mutex<()>,
+    /// Held while the server runs, so no other program opens the same folder.
+    folder_lock: Mutex<Option<std::fs::File>>,
 }
 
 impl Database {
     /// Starts the server (downloading and initialising it on first run), prepares the
     /// database and roles, and connects. Blocks the calling thread until ready.
-    /// Must not be called from inside a Tokio runtime.
+    /// Must not be called from inside a Tokio runtime. Only one program can have a
+    /// workspace folder open; a second start on the same folder fails and leaves the
+    /// first one alone.
     pub fn start(config: DbConfig) -> anyhow::Result<Database> {
         if tokio::runtime::Handle::try_current().is_ok() {
             anyhow::bail!("Database::start must not be called from inside a Tokio runtime");
@@ -88,6 +94,7 @@ impl Database {
         } = config;
         std::fs::create_dir_all(&state_dir)
             .with_context(|| format!("create {}", state_dir.display()))?;
+        let folder_lock = lock_folder(&state_dir)?;
         std::fs::create_dir_all(&install_dir)
             .with_context(|| format!("create {}", install_dir.display()))?;
 
@@ -152,6 +159,7 @@ impl Database {
                 core,
                 org,
                 org_writes: tokio::sync::Mutex::new(()),
+                folder_lock: Mutex::new(Some(folder_lock)),
             }),
         })
     }
@@ -223,6 +231,7 @@ impl Inner {
         };
         if tokio::runtime::Handle::try_current().is_ok() {
             drop(postgresql);
+            drop(self.folder_lock.lock().unwrap().take());
             return Ok(());
         }
         self.runtime().block_on(async move {
@@ -236,6 +245,7 @@ impl Inner {
             }
             Ok::<_, anyhow::Error>(())
         })?;
+        drop(self.folder_lock.lock().unwrap().take());
         tracing::info!("Stopped local Postgres server");
         Ok(())
     }
@@ -246,6 +256,27 @@ impl Drop for Inner {
         let _ = self.stop();
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
+        }
+    }
+}
+
+/// Locks the workspace folder for this program. The lock is let go when the file is
+/// dropped, and by the operating system if the program dies.
+fn lock_folder(state_dir: &Path) -> anyhow::Result<std::fs::File> {
+    let path = state_dir.join(LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            anyhow::bail!("This workspace is already open in another copy of Blank.")
+        }
+        Err(std::fs::TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("lock {}", path.display()))
         }
     }
 }
