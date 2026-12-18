@@ -16,6 +16,8 @@ const NOTE_UP: &str = "ALTER TABLE org.notes DROP COLUMN body;";
 const NOTE_DOWN: &str = "ALTER TABLE org.notes ADD COLUMN body text;";
 const TASKS_UP: &str = "CREATE TABLE org.tasks (id bigint PRIMARY KEY);";
 const TASKS_DOWN: &str = "DROP TABLE org.tasks;";
+const VISITS_UP: &str = "CREATE TABLE org.visits (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), day date NOT NULL);";
+const VISITS_DOWN: &str = "DROP TABLE org.visits;";
 
 #[derive(Default)]
 struct Checks {
@@ -317,7 +319,108 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     });
     checks.result("a rejected proposal cannot be applied", check12);
 
+    let mut visits_id = 0i64;
     let check13 = db.block_on(async {
+        let migration = match db
+            .propose_migration("ai", "Add a list of visits", VISITS_UP, VISITS_DOWN)
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        visits_id = migration.id;
+        let applied = db.apply_migration(visits_id, "owner").await?;
+        sqlx::query("INSERT INTO org.visits (customer_id, day) VALUES (1, current_date)")
+            .execute(db.org())
+            .await?;
+        let undo = db.undo_migration(visits_id, "owner").await?;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM org.visits")
+            .fetch_one(db.org())
+            .await?;
+        let migrations = db.migrations().await?;
+        let mine = migrations.iter().find(|m| m.id == visits_id);
+        let refused = match undo {
+            Outcome::Failed(reason) => reason.contains("visits"),
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            applied == Outcome::Done
+                && refused
+                && count == 1
+                && mine.is_some_and(|m| m.status == MigrationStatus::Applied && m.error.is_some()),
+        )
+    });
+    checks.result(
+        "undoing is refused once rows were put into what the change added",
+        check13,
+    );
+
+    let check14 = db.block_on(async {
+        sqlx::query("DELETE FROM org.visits")
+            .execute(db.org())
+            .await?;
+        let undo = db.undo_migration(visits_id, "owner").await?;
+        Ok::<_, anyhow::Error>(
+            undo == Outcome::Done
+                && status_of(&db, visits_id).await? == Some(MigrationStatus::Undone)
+                && !table_exists(&db, "org.visits").await?,
+        )
+    });
+    checks.result(
+        "the same change can be undone once those rows are gone",
+        check14,
+    );
+
+    let check15 = db.block_on(async {
+        let migration = match db
+            .propose_migration(
+                "ai",
+                "Add a phone number to customers",
+                PHONE_UP,
+                PHONE_DOWN,
+            )
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        let applied = db.apply_migration(id, "owner").await?;
+        sqlx::query("UPDATE org.customers SET phone = '555 0100' WHERE id = 1")
+            .execute(db.org())
+            .await?;
+        let undo = db.undo_migration(id, "owner").await?;
+        let phone: Option<String> =
+            sqlx::query_scalar("SELECT phone FROM org.customers WHERE id = 1")
+                .fetch_one(db.org())
+                .await?;
+        let refused = match undo {
+            Outcome::Failed(reason) => reason.contains("customers"),
+            Outcome::Done => false,
+        };
+        let kept = phone.as_deref() == Some("555 0100");
+        sqlx::query("UPDATE org.customers SET phone = NULL WHERE id = 1")
+            .execute(db.org())
+            .await?;
+        let undo2 = db.undo_migration(id, "owner").await?;
+        let schema = db.org_schema().await?;
+        let phone_column_gone = !schema
+            .iter()
+            .any(|item| item.kind == "column" && item.name == "customers.phone");
+        Ok::<_, anyhow::Error>(
+            applied == Outcome::Done
+                && refused
+                && kept
+                && undo2 == Outcome::Done
+                && phone_column_gone,
+        )
+    });
+    checks.result(
+        "an added column can be undone only while nothing was put in it",
+        check15,
+    );
+
+    let check16 = db.block_on(async {
         let entries = db.audit_log().await?;
         let has = |actor: &str, action: &str| {
             entries
@@ -328,7 +431,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             && has("owner", "migration.applied")
             && has("owner", "migration.undone")
             && has("owner", "migration.failed")
-            && has("owner", "migration.rejected");
+            && has("owner", "migration.rejected")
+            && has("owner", "migration.undo_failed");
         let before = entries.len();
         let update = sqlx::query("UPDATE blank_core.audit_log SET actor = 'x'")
             .execute(db.core())
@@ -341,7 +445,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     });
     checks.result(
         "the audit log has the expected lines and cannot be changed",
-        check13,
+        check16,
     );
 
     let before_restart = db.block_on(async {
