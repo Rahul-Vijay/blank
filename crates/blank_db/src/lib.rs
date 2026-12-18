@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
 
+mod own_sql;
+
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";
 const SUPERUSER: &str = "postgres";
@@ -120,6 +122,9 @@ impl Database {
             let core = connect_role(port, "blank_core", &core_password).await?;
             let org = connect_role(port, "org", &org_password).await?;
             tracing::info!("Connected the blank_core and org pools");
+            own_sql::apply(&core)
+                .await
+                .context("apply Blank's own SQL files")?;
             Ok::<_, anyhow::Error>((postgresql, core, org))
         })?;
         let (postgresql, core, org) = started;

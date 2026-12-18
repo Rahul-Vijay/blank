@@ -1,0 +1,55 @@
+use anyhow::Context;
+use sqlx::PgPool;
+
+/// Blank's own SQL files, in application order.
+const FILES: &[(i32, &str, &str)] = &[(
+    1,
+    "0001_doorway.sql",
+    include_str!("../sql/0001_doorway.sql"),
+)];
+
+/// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
+pub(crate) async fn apply(core: &PgPool) -> anyhow::Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS blank_core.own_sql_files (\
+           number integer PRIMARY KEY, \
+           name text NOT NULL, \
+           applied_at timestamptz NOT NULL DEFAULT now()\
+         )",
+    )
+    .execute(core)
+    .await
+    .context("create blank_core.own_sql_files")?;
+
+    let applied: Vec<i32> = sqlx::query_scalar("SELECT number FROM blank_core.own_sql_files")
+        .fetch_all(core)
+        .await
+        .context("read the applied own SQL files")?;
+
+    let mut files = FILES.to_vec();
+    files.sort_by_key(|&(number, _, _)| number);
+    for (number, name, sql) in files {
+        if applied.contains(&number) {
+            continue;
+        }
+        let mut tx = core
+            .begin()
+            .await
+            .with_context(|| format!("begin the transaction for {name}"))?;
+        sqlx::raw_sql(sql)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("apply {name}"))?;
+        sqlx::query("INSERT INTO blank_core.own_sql_files (number, name) VALUES ($1, $2)")
+            .bind(number)
+            .bind(name)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("record {name}"))?;
+        tx.commit()
+            .await
+            .with_context(|| format!("commit {name}"))?;
+        tracing::info!(number, name, "Applied own SQL file");
+    }
+    Ok(())
+}
