@@ -191,6 +191,18 @@ impl TodayItem {
     }
 }
 
+/// Puts freshly read rows in the order the screen already shows.
+///
+/// A row that is on screen keeps its place and takes its fresh contents. Rows that are new
+/// come first, in the order they were read. Rows that were not read again drop out.
+pub fn keep_places(shown: &[TodayItem], fresh: Vec<TodayItem>) -> Vec<TodayItem> {
+    let place = |id: i64| shown.iter().position(|item| item.id == id);
+    let (mut kept, new): (Vec<TodayItem>, Vec<TodayItem>) =
+        fresh.into_iter().partition(|item| place(item.id).is_some());
+    kept.sort_by_key(|item| place(item.id));
+    new.into_iter().chain(kept).collect()
+}
+
 /// A moment, written the way a person reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moment {
@@ -410,6 +422,47 @@ mod tests {
             TodayItem::from_card(5, ItemState::Waiting, "[1, 2]", &prepared, None, None);
         assert_eq!(not_object.name, "");
         assert_eq!(not_object.proof, None);
+    }
+
+    #[test]
+    fn rows_keep_their_place_when_read_again() {
+        let row = |id: i64, name: &str| TodayItem {
+            id,
+            state: ItemState::Waiting,
+            name: name.to_string(),
+            meta: String::new(),
+            plan: String::new(),
+            done: None,
+            amount: None,
+            count: None,
+            approved: None,
+            proof: None,
+        };
+        let shown = vec![
+            row(5, "five"),
+            row(3, "three"),
+            row(2, "two"),
+            row(1, "one"),
+        ];
+        let fresh = vec![
+            row(4, "four"),
+            row(2, "two"),
+            row(1, "one"),
+            TodayItem {
+                state: ItemState::Approved,
+                ..row(3, "three")
+            },
+        ];
+        let result = keep_places(&shown, fresh);
+        let ids: Vec<i64> = result.iter().map(|item| item.id).collect();
+        assert_eq!(ids, vec![4, 3, 2, 1]);
+        assert_eq!(
+            result
+                .iter()
+                .find(|item| item.id == 3)
+                .map(|item| item.state),
+            Some(ItemState::Approved)
+        );
     }
 }
 
