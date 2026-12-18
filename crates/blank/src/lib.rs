@@ -4,6 +4,7 @@ pub mod actions;
 pub mod app;
 pub mod bar;
 pub mod list;
+pub mod store;
 pub mod today;
 
 use blank_theme::Theme;
@@ -34,6 +35,7 @@ pub fn run() {
         })
         .detach();
 
+        store::open_shared(cx);
         install_menus(cx);
         open_blank_window(cx);
         cx.activate(true);

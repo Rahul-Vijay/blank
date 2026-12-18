@@ -613,6 +613,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blank_core",
+ "blank_db",
  "blank_theme",
  "blank_ui",
  "gpui",
