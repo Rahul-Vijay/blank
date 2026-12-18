@@ -1,0 +1,15 @@
+DROP FUNCTION org.on_invoices_due(jsonb);
+DROP FUNCTION org.on_payment_promised(jsonb);
+DROP FUNCTION org.on_payment_received(jsonb);
+DROP FUNCTION org.on_deposit_received(jsonb);
+DROP FUNCTION org.on_quote_signed(jsonb);
+DROP FUNCTION org.held(text, text, text);
+DROP FUNCTION org.money(numeric);
+DROP VIEW org.invoice_list;
+DROP VIEW org.job_list;
+DROP VIEW org.lead_list;
+DROP TABLE org.invoices;
+DROP SEQUENCE org.invoice_numbers;
+DROP TABLE org.jobs;
+DROP TABLE org.leads;
+DROP TABLE org.customers;

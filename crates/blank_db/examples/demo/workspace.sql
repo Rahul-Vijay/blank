@@ -1,0 +1,269 @@
+-- A sample workspace for trying Blank: a small roofing and repairs firm.
+CREATE TABLE org.customers (
+    id   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name text NOT NULL UNIQUE
+);
+
+CREATE TABLE org.leads (
+    id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_id  bigint NOT NULL REFERENCES org.customers (id),
+    stage        text NOT NULL DEFAULT 'New',
+    next_step    text,
+    last_contact date,
+    value        numeric(12,2)
+);
+
+CREATE TABLE org.jobs (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_id bigint NOT NULL REFERENCES org.customers (id),
+    title       text NOT NULL,
+    owner       text,
+    price       numeric(12,2),
+    starts_on   date,
+    finished_on date,
+    promised    text[] NOT NULL DEFAULT '{}'
+);
+
+CREATE SEQUENCE org.invoice_numbers START 1036;
+
+CREATE TABLE org.invoices (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    number      integer NOT NULL UNIQUE DEFAULT nextval('org.invoice_numbers'),
+    customer_id bigint NOT NULL REFERENCES org.customers (id),
+    job_id      bigint REFERENCES org.jobs (id),
+    amount      numeric(12,2) NOT NULL,
+    status      text NOT NULL DEFAULT 'Sent' CHECK (status IN ('Sent', 'Paid')),
+    due         date,
+    paid_on     date
+);
+
+-- The lists the top bar shows.
+CREATE VIEW org.lead_list AS
+SELECT c.name AS "Customer", l.stage AS "Stage", l.next_step AS "Next step",
+       l.last_contact AS "Last contact", l.value AS "Value"
+  FROM org.leads l JOIN org.customers c ON c.id = l.customer_id
+ ORDER BY l.last_contact DESC NULLS LAST, l.id;
+COMMENT ON VIEW org.lead_list IS
+    '{"list": {"name": "Leads", "order": 1, "formats": {"Value": "FM$999,999,990"}}}';
+
+CREATE VIEW org.job_list AS
+SELECT j.title AS "Job", c.name AS "Customer", j.owner AS "Owner", j.starts_on AS "Starts",
+       j.finished_on AS "Finished", j.price AS "Price"
+  FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
+ ORDER BY coalesce(j.finished_on, j.starts_on) DESC NULLS LAST, j.id DESC;
+COMMENT ON VIEW org.job_list IS
+    '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"}}}';
+
+CREATE VIEW org.invoice_list AS
+SELECT i.number::text AS "Invoice", c.name AS "Customer", i.status AS "Status", i.due AS "Due",
+       i.paid_on AS "Paid", i.amount AS "Amount"
+  FROM org.invoices i JOIN org.customers c ON c.id = i.customer_id
+ ORDER BY i.number DESC;
+COMMENT ON VIEW org.invoice_list IS
+    '{"list": {"name": "Invoices", "order": 3, "formats": {"Amount": "FM$999,999,990"}}}';
+
+-- Money the way this firm writes it.
+CREATE FUNCTION org.money(amount numeric) RETURNS text LANGUAGE sql IMMUTABLE AS $f$
+    SELECT to_char(amount, 'FM$999,999,990')
+$f$;
+
+-- A row that says nothing was prepared, and why.
+CREATE FUNCTION org.held(name text, meta text, why text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $f$
+    SELECT jsonb_build_object('held', true,
+                              'card', jsonb_build_object('name', name, 'meta', meta, 'plan', why))
+$f$;
+
+-- A customer signed a quote: open the job, send the invoice, move the lead on.
+CREATE FUNCTION org.on_quote_signed(fact jsonb) RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    c       org.customers;
+    lead    org.leads;
+    amount  numeric := (fact->>'amount')::numeric;
+    starts  date := (fact->>'starts_on')::date;
+    day     text := to_char((fact->>'starts_on')::date, 'Mon FMDD');
+    changes jsonb;
+BEGIN
+    SELECT * INTO c FROM org.customers WHERE name = fact->>'customer';
+    IF NOT FOUND THEN
+        RETURN NEXT org.held(fact->>'customer', 'Quote signed',
+                             'There is no customer with this name yet, so nothing was prepared.');
+        RETURN;
+    END IF;
+    changes := jsonb_build_array(
+        jsonb_build_object('op', 'insert', 'table', 'jobs', 'as', 'job', 'row', jsonb_build_object(
+            'customer_id', c.id, 'title', fact->>'title', 'owner', fact->>'owner', 'price', amount,
+            'starts_on', starts, 'promised', coalesce(fact->'promised', '[]'::jsonb))),
+        jsonb_build_object('op', 'insert', 'table', 'invoices', 'row', jsonb_build_object(
+            'customer_id', c.id, 'job_id', jsonb_build_object('$ref', 'job.id'),
+            'amount', amount, 'due', starts)));
+    SELECT l.* INTO lead FROM org.leads l WHERE l.customer_id = c.id ORDER BY l.id DESC LIMIT 1;
+    IF FOUND THEN
+        changes := changes || jsonb_build_array(jsonb_build_object(
+            'op', 'update', 'table', 'leads', 'key', jsonb_build_object('id', lead.id),
+            'set', jsonb_build_object('stage', 'Signed', 'next_step', 'Start job on ' || day,
+                                      'last_contact', current_date)));
+    END IF;
+    RETURN NEXT jsonb_build_object(
+        'card', jsonb_build_object(
+            'name', c.name, 'meta', 'Quote signed', 'amount', org.money(amount),
+            'plan', format('Start the job on %s with %s. Send an invoice for %s.',
+                           day, fact->>'owner', org.money(amount)),
+            'done', format('Job starts %s with %s. Invoice sent.', day, fact->>'owner'),
+            'facts', jsonb_build_array(
+                         jsonb_build_object('label', 'Starts', 'value', day),
+                         jsonb_build_object('label', 'Owner', 'value', fact->>'owner'))
+                     || coalesce((SELECT jsonb_agg(jsonb_build_object('label', 'Promised', 'value', p.value))
+                                    FROM jsonb_array_elements_text(coalesce(fact->'promised', '[]'::jsonb)) AS p),
+                                 '[]'::jsonb)
+                     || jsonb_build_array(jsonb_build_object(
+                            'label', 'Invoice', 'value', org.money(amount) || ', due ' || day))),
+        'changes', changes);
+END $f$;
+
+-- A deposit arrived: mark its invoice paid and open the job it was for.
+CREATE FUNCTION org.on_deposit_received(fact jsonb) RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    c       org.customers;
+    inv     org.invoices;
+    lead    org.leads;
+    paid    numeric := (fact->>'amount')::numeric;
+    changes jsonb;
+BEGIN
+    SELECT * INTO c FROM org.customers WHERE name = fact->>'customer';
+    IF NOT FOUND THEN
+        RETURN NEXT org.held(fact->>'customer', 'Deposit received',
+                             'There is no customer with this name yet, so nothing was prepared.');
+        RETURN;
+    END IF;
+    SELECT i.* INTO inv FROM org.invoices i
+     WHERE i.customer_id = c.id AND i.status = 'Sent' AND i.amount = paid
+     ORDER BY i.id LIMIT 1;
+    IF NOT FOUND THEN
+        RETURN NEXT org.held(c.name, 'Deposit received', format(
+            'There is no open invoice of %s for this customer, so nothing was prepared.', org.money(paid)));
+        RETURN;
+    END IF;
+    SELECT l.* INTO lead FROM org.leads l WHERE l.customer_id = c.id ORDER BY l.id DESC LIMIT 1;
+    changes := jsonb_build_array(
+        jsonb_build_object('op', 'update', 'table', 'invoices', 'key', jsonb_build_object('id', inv.id),
+            'set', jsonb_build_object('status', 'Paid', 'paid_on', current_date),
+            'expect', jsonb_build_object('status', 'Sent')),
+        jsonb_build_object('op', 'insert', 'table', 'jobs', 'row', jsonb_build_object(
+            'customer_id', c.id, 'title', fact->>'job', 'owner', fact->>'owner', 'price', lead.value)));
+    IF lead.id IS NOT NULL THEN
+        changes := changes || jsonb_build_array(jsonb_build_object(
+            'op', 'update', 'table', 'leads', 'key', jsonb_build_object('id', lead.id),
+            'set', jsonb_build_object('stage', 'Deposit paid', 'next_step', 'Job opened for ' || (fact->>'owner'),
+                                      'last_contact', current_date)));
+    END IF;
+    RETURN NEXT jsonb_build_object(
+        'card', jsonb_build_object(
+            'name', c.name, 'meta', 'Deposit received', 'amount', org.money(paid),
+            'plan', format('Mark the %s deposit as paid. Open the %s for %s.',
+                           org.money(paid), fact->>'job', fact->>'owner'),
+            'done', format('%s deposit marked paid. %s opened for %s.',
+                           org.money(paid), fact->>'job', fact->>'owner'),
+            'facts', jsonb_build_array(
+                jsonb_build_object('label', 'Paid',
+                                   'value', org.money(paid) || coalesce(' of ' || org.money(lead.value), '')),
+                jsonb_build_object('label', 'Job', 'value', fact->>'job'),
+                jsonb_build_object('label', 'Owner', 'value', fact->>'owner'))),
+        'changes', changes);
+END $f$;
+
+-- A payment arrived for an invoice: mark it paid, or ask for a look when the amounts differ.
+CREATE FUNCTION org.on_payment_received(fact jsonb) RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    inv  org.invoices;
+    c    org.customers;
+    paid numeric := (fact->>'amount')::numeric;
+BEGIN
+    SELECT i.* INTO inv FROM org.invoices i WHERE i.number = (fact->>'invoice')::integer;
+    IF NOT FOUND THEN
+        RETURN NEXT org.held(coalesce(fact->>'customer', 'A payment'), 'Payment received',
+                             format('There is no invoice %s, so nothing was prepared.', fact->>'invoice'));
+        RETURN;
+    END IF;
+    SELECT * INTO c FROM org.customers WHERE id = inv.customer_id;
+    IF inv.status = 'Paid' THEN
+        RETURN NEXT org.held(c.name, 'Payment received',
+                             format('Invoice %s is already marked paid, so nothing was prepared.', inv.number));
+        RETURN;
+    END IF;
+    RETURN NEXT jsonb_build_object(
+        'card', jsonb_build_object(
+            'name', c.name, 'meta', 'Payment received', 'amount', org.money(paid),
+            'look', paid <> inv.amount,
+            'plan', CASE WHEN paid = inv.amount
+                         THEN format('Mark invoice %s as paid.', inv.number)
+                         ELSE format('The payment is %s but invoice %s is for %s. Approving marks it paid as it is.',
+                                     org.money(paid), inv.number, org.money(inv.amount)) END,
+            'done', format('Invoice %s marked paid.', inv.number),
+            'facts', jsonb_build_array(
+                jsonb_build_object('label', 'Invoice', 'value', inv.number::text),
+                jsonb_build_object('label', 'Billed', 'value', org.money(inv.amount)),
+                jsonb_build_object('label', 'Paid', 'value', org.money(paid)))),
+        'changes', jsonb_build_array(jsonb_build_object(
+            'op', 'update', 'table', 'invoices', 'key', jsonb_build_object('id', inv.id),
+            'set', jsonb_build_object('status', 'Paid', 'paid_on', current_date),
+            'expect', jsonb_build_object('status', 'Sent'))));
+END $f$;
+
+-- A customer said when they will pay: hold the reminder and say why.
+CREATE FUNCTION org.on_payment_promised(fact jsonb) RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    inv org.invoices;
+    c   org.customers;
+BEGIN
+    SELECT i.* INTO inv FROM org.invoices i WHERE i.number = (fact->>'invoice')::integer;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    SELECT * INTO c FROM org.customers WHERE id = inv.customer_id;
+    RETURN NEXT jsonb_build_object('held', true, 'card', jsonb_build_object(
+        'name', c.name,
+        'meta', 'Reminder held until ' || to_char((fact->>'until')::date, 'Mon FMDD'),
+        'plan', fact->>'note',
+        'amount', org.money(inv.amount)));
+END $f$;
+
+-- Finished jobs that have no invoice yet: one row that sends them all.
+CREATE FUNCTION org.on_invoices_due(fact jsonb) RETURNS SETOF jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    n       integer;
+    total   numeric;
+    lines   jsonb;
+    changes jsonb;
+BEGIN
+    WITH due AS (
+        SELECT j.id, j.customer_id, j.title, j.price, j.finished_on, c.name,
+               row_number() OVER (ORDER BY j.finished_on DESC, j.id) AS place
+          FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
+         WHERE j.finished_on IS NOT NULL AND j.price IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM org.invoices i WHERE i.job_id = j.id))
+    SELECT count(*), sum(d.price),
+           jsonb_agg(jsonb_build_object(
+                         'name', d.name,
+                         'detail', d.title || ', finished ' || to_char(d.finished_on, 'Mon FMDD'),
+                         'amount', org.money(d.price)) ORDER BY d.place) FILTER (WHERE d.place <= 6),
+           jsonb_agg(jsonb_build_object('op', 'insert', 'table', 'invoices', 'row', jsonb_build_object(
+                         'customer_id', d.customer_id, 'job_id', d.id, 'amount', d.price,
+                         'due', current_date + 30)) ORDER BY d.place)
+      INTO n, total, lines, changes
+      FROM due d;
+    IF n = 0 THEN
+        RETURN;
+    END IF;
+    RETURN NEXT jsonb_build_object(
+        'card', jsonb_strip_nulls(jsonb_build_object(
+            'name', CASE WHEN n = 1 THEN '1 routine invoice' ELSE n || ' routine invoices' END,
+            'meta', '0 anomalies',
+            'plan', 'Each one matches a finished job. Open to check any of them.',
+            'done', CASE WHEN n = 1 THEN 'Sent.' ELSE format('All %s sent.', n) END,
+            'amount', org.money(total),
+            'count', n,
+            'lines', lines,
+            'more', CASE WHEN n > 6
+                         THEN format('%s more, each billed at the agreed rate for a finished job.', n - 6) END)),
+        'changes', changes);
+END $f$;
