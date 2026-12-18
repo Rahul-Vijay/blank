@@ -15,11 +15,13 @@ mod dry_run;
 mod migrations;
 mod org_schema;
 mod own_sql;
+mod proposals;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
+pub use proposals::{NewProposal, Proposal, ProposalStatus};
 
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";
