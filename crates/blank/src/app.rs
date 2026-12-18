@@ -1,4 +1,4 @@
-use blank_core::{APP_ID, APP_NAME, Place, TodayItem, Workspace, WorkspaceSession};
+use blank_core::{APP_ID, APP_NAME, Place, SheetRef, TodayItem, Workspace, WorkspaceSession};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Mark, MarkKind, TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, ui_font_features,
@@ -13,6 +13,7 @@ use crate::{
     actions::{CloseWindow, Dismiss, NewWindow, Quit},
     bar::{Bar, BarEvent},
     list::ListView,
+    sheet::{SheetEvent, SheetView},
     store::{Phase, Store},
     today::{Today, TodayEvent},
 };
@@ -41,6 +42,15 @@ impl WindowCounter {
     }
 }
 
+/// A sheet the window has open.
+struct OpenSheet {
+    at: SheetRef,
+    view: Entity<SheetView>,
+    /// The read that is under way. Dropping it stops waiting for its answer.
+    load: Option<Task<()>>,
+    _events: Subscription,
+}
+
 /// Root view for each `blank` application window.
 pub struct BlankWindow {
     workspace: Workspace,
@@ -53,6 +63,8 @@ pub struct BlankWindow {
     _today_decisions: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
+    /// The open sheets. The last one is on top.
+    sheets: Vec<OpenSheet>,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
     _activation: Option<Subscription>,
@@ -88,6 +100,7 @@ impl BlankWindow {
             _today_decisions: today_decisions,
             list,
             list_load: None,
+            sheets: Vec::new(),
             store: None,
             _store_subscription: None,
             _activation: None,
@@ -112,6 +125,7 @@ impl BlankWindow {
         this._store_subscription = Some(cx.observe(&store, |this, store, cx| {
             this.copy_from(&store, cx);
             this.load_list(cx);
+            this.load_sheet(cx);
             cx.notify();
         }));
         this.store = Some(store);
@@ -133,8 +147,23 @@ impl BlankWindow {
         &self.list
     }
 
+    /// The name of the open place, as its title shows it.
+    fn place_title(&self) -> String {
+        match self.current_place() {
+            Place::List(id) => self
+                .workspace
+                .lists
+                .iter()
+                .find(|list| list.id == id)
+                .map(|list| list.name.clone())
+                .unwrap_or_else(|| "Today".to_string()),
+            Place::Today => "Today".to_string(),
+        }
+    }
+
     /// Opens Today or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.sheets.clear();
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
         }
@@ -185,6 +214,90 @@ impl BlankWindow {
         self.list_load.is_some()
     }
 
+    /// Opens a thing's sheet on top of what the window shows.
+    pub fn open_sheet(&mut self, at: SheetRef, cx: &mut Context<Self>) {
+        if self.sheets.last().is_some_and(|open| open.at == at) {
+            return;
+        }
+        let back = match self.sheets.last() {
+            Some(open) => open
+                .view
+                .read(cx)
+                .shown()
+                .map(|sheet| sheet.title.clone())
+                .unwrap_or_else(|| "Back".to_string()),
+            None => self.place_title(),
+        };
+        let view = cx.new(|_| SheetView::new(back));
+        let events = cx.subscribe(&view, |this, _, event: &SheetEvent, cx| match event {
+            SheetEvent::Back => this.back(cx),
+            SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),
+        });
+        self.sheets.push(OpenSheet {
+            at,
+            view,
+            load: None,
+            _events: events,
+        });
+        self.load_sheet(cx);
+        cx.notify();
+    }
+
+    /// Reads the sheet on top again. Does nothing without one, or without a workspace.
+    fn load_sheet(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.sheets.last_mut() else {
+            return;
+        };
+        open.load = None;
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Some(read) = store.read(cx).sheet(&open.at, cx) else {
+            return;
+        };
+        let view = open.view.entity_id();
+        open.load = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this: &mut BlankWindow, cx| {
+                // The sheet may have been closed while this was read.
+                let Some(open) = this
+                    .sheets
+                    .iter_mut()
+                    .find(|open| open.view.entity_id() == view)
+                else {
+                    return;
+                };
+                open.load = None;
+                open.view.update(cx, |sheet, cx| match result {
+                    Ok(Some(found)) => sheet.show(found, cx),
+                    Ok(None) => sheet.miss(cx),
+                    Err(error) => sheet.fail(format!("{error:#}"), cx),
+                });
+            })
+            .ok();
+        }));
+    }
+
+    /// Closes the sheet on top and shows what was under it. Does nothing without one.
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.sheets.pop().is_none() {
+            return;
+        }
+        // What is now on top may have changed while it was covered.
+        self.load_sheet(cx);
+        cx.notify();
+    }
+
+    /// The sheet on top, when one is open.
+    pub fn sheet(&self) -> Option<&Entity<SheetView>> {
+        self.sheets.last().map(|open| &open.view)
+    }
+
+    /// Whether the sheet on top is still being read.
+    pub fn is_reading_sheet(&self) -> bool {
+        self.sheets.last().is_some_and(|open| open.load.is_some())
+    }
+
     fn decided(&mut self, event: TodayEvent, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
@@ -209,7 +322,11 @@ impl BlankWindow {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+        if self.bar.read(cx).is_done() {
+            self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+        } else {
+            self.back(cx);
+        }
     }
 }
 
@@ -227,10 +344,7 @@ impl Render for BlankWindow {
             Place::Today => None,
             Place::List(id) => self.workspace.lists.iter().find(|list| &list.id == id),
         };
-        let title = match active_list {
-            Some(list) => list.name.clone(),
-            None => "Today".to_string(),
-        };
+        let title = self.place_title();
 
         let waiting = self.today.read(cx).waiting();
         let today_empty = self.today.read(cx).is_empty();
@@ -284,72 +398,79 @@ impl Render for BlankWindow {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(ViewHeader::new(title))
-                    .when(active_list.is_none(), |this| match &phase {
-                        Some(Phase::Opening) => this.child(
-                            div()
-                                .pt(px(14.0))
-                                .pr(px(140.0))
-                                .pb(px(18.0))
-                                .pl(px(48.0))
-                                .border_t_1()
-                                .border_color(colors.hairline)
-                                .text_body()
-                                .text_color(colors.ink_3)
-                                .child("Opening your workspace."),
-                        ),
-                        Some(Phase::Failed(reason)) => this.child(
-                            div()
-                                .flex()
-                                .gap(px(12.0))
-                                .pt(px(14.0))
-                                .px(px(24.0))
-                                .pb(px(18.0))
-                                .border_t_1()
-                                .border_color(colors.hairline)
-                                .child(
+                    .when_some(self.sheets.last(), |this, open| {
+                        this.child(open.view.clone())
+                    })
+                    .when(self.sheets.is_empty(), |this| {
+                        this.child(ViewHeader::new(title))
+                            .when(active_list.is_none(), |this| match &phase {
+                                Some(Phase::Opening) => this.child(
                                     div()
-                                        .flex_none()
-                                        .mt(px(4.0))
-                                        .child(Mark::new(MarkKind::Fail)),
-                                )
-                                .child(
+                                        .pt(px(14.0))
+                                        .pr(px(140.0))
+                                        .pb(px(18.0))
+                                        .pl(px(48.0))
+                                        .border_t_1()
+                                        .border_color(colors.hairline)
+                                        .text_body()
+                                        .text_color(colors.ink_3)
+                                        .child("Opening your workspace."),
+                                ),
+                                Some(Phase::Failed(reason)) => this.child(
                                     div()
                                         .flex()
-                                        .flex_col()
-                                        .min_w_0()
+                                        .gap(px(12.0))
+                                        .pt(px(14.0))
+                                        .px(px(24.0))
+                                        .pb(px(18.0))
+                                        .border_t_1()
+                                        .border_color(colors.hairline)
                                         .child(
                                             div()
-                                                .text_body()
-                                                .text_color(colors.red)
-                                                .child("Blank could not open your workspace."),
+                                                .flex_none()
+                                                .mt(px(4.0))
+                                                .child(Mark::new(MarkKind::Fail)),
                                         )
                                         .child(
                                             div()
-                                                .mt(px(2.0))
-                                                .text_meta()
-                                                .text_color(colors.ink_3)
-                                                .child(reason.clone()),
+                                                .flex()
+                                                .flex_col()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_body()
+                                                        .text_color(colors.red)
+                                                        .child(
+                                                            "Blank could not open your workspace.",
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .mt(px(2.0))
+                                                        .text_meta()
+                                                        .text_color(colors.ink_3)
+                                                        .child(reason.clone()),
+                                                ),
                                         ),
                                 ),
-                        ),
-                        _ if today_empty => this.child(
-                            div()
-                                .pt(px(14.0))
-                                .pr(px(140.0))
-                                .pb(px(18.0))
-                                .pl(px(48.0))
-                                .border_t_1()
-                                .border_color(colors.hairline)
-                                .text_body()
-                                .text_color(colors.ink_3)
-                                .child(
-                                    "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                _ if today_empty => this.child(
+                                    div()
+                                        .pt(px(14.0))
+                                        .pr(px(140.0))
+                                        .pb(px(18.0))
+                                        .pl(px(48.0))
+                                        .border_t_1()
+                                        .border_color(colors.hairline)
+                                        .text_body()
+                                        .text_color(colors.ink_3)
+                                        .child(
+                                            "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                        ),
                                 ),
-                        ),
-                        _ => this.child(self.today.clone()),
-                    })
-                    .when(active_list.is_some(), |this| this.child(self.list.clone())),
+                                _ => this.child(self.today.clone()),
+                            })
+                            .when(active_list.is_some(), |this| this.child(self.list.clone()))
+                    }),
             )
             .child(self.bar.clone())
     }

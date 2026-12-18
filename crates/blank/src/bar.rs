@@ -93,6 +93,11 @@ impl Bar {
         cx.notify();
     }
 
+    /// Whether the bar shows what was done and waits to be dismissed.
+    pub fn is_done(&self) -> bool {
+        matches!(self.state, BarState::Done { .. })
+    }
+
     /// Brings the empty field back and puts the caret in it. Does nothing unless the bar is done.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.state, BarState::Done { .. }) {

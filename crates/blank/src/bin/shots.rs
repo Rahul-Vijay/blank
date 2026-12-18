@@ -555,6 +555,52 @@ mod macos {
         }
     }
 
+    fn sample_job_sheet() -> Sheet {
+        let field = |label: &str, value: &str, opens: Option<SheetRef>| SheetField {
+            label: label.to_string(),
+            value: value.to_string(),
+            opens,
+        };
+        Sheet {
+            title: "December retainer".to_string(),
+            sub: "Job, due Dec 22".to_string(),
+            fields: vec![
+                field(
+                    "Customer",
+                    "Northstar Co.",
+                    Some(SheetRef {
+                        kind: "customer".to_string(),
+                        key: "3".to_string(),
+                    }),
+                ),
+                field("Owner", "Sarah", None),
+                field("Starts", "Dec 1", None),
+                field("Price", "$8,400", None),
+                field("Promised", "Monthly report, two site visits", None),
+            ],
+            groups: vec![SheetGroup {
+                name: "Invoices".to_string(),
+                rows: vec![SheetRow {
+                    name: "1041".to_string(),
+                    detail: "14 days overdue".to_string(),
+                    amount: "$8,400".to_string(),
+                    opens: Some(SheetRef {
+                        kind: "invoice".to_string(),
+                        key: "41".to_string(),
+                    }),
+                }],
+            }],
+            memory: vec![Memory {
+                day: "Dec 8".to_string(),
+                source: "Update from Sarah".to_string(),
+                quote: vec![QuotePiece {
+                    text: "“Milestone 3 delivered and approved by their ops team.”".to_string(),
+                    marked: false,
+                }],
+            }],
+        }
+    }
+
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
@@ -668,6 +714,101 @@ mod macos {
                     cx,
                 )
             });
+        });
+        view.into()
+    }
+
+    fn blank_window_sheet(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
+            }
+        });
+        view.into()
+    }
+
+    fn blank_window_sheet_linked(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
+            }
+            view.open_sheet(
+                SheetRef {
+                    kind: "job".to_string(),
+                    key: "17".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.show(sample_job_sheet(), cx));
+            }
+        });
+        view.into()
+    }
+
+    fn blank_window_sheet_small(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
+            }
+        });
+        view.into()
+    }
+
+    fn blank_window_sheet_missing(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.miss(cx));
+            }
+        });
+        view.into()
+    }
+
+    fn blank_window_sheet_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.fail("division by zero", cx));
+            }
         });
         view.into()
     }
@@ -1095,6 +1236,36 @@ mod macos {
                 name: "window-list-first-rows",
                 size: (1440.0, 900.0),
                 build: blank_window_list_first_rows,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet",
+                size: (1440.0, 900.0),
+                build: blank_window_sheet,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet-linked",
+                size: (1440.0, 900.0),
+                build: blank_window_sheet_linked,
+                hover: Some((160.0, 177.0)),
+            },
+            Scene {
+                name: "window-sheet-small",
+                size: (640.0, 420.0),
+                build: blank_window_sheet_small,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet-missing",
+                size: (1440.0, 900.0),
+                build: blank_window_sheet_missing,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet-failed",
+                size: (1440.0, 900.0),
+                build: blank_window_sheet_failed,
                 hover: None,
             },
             Scene {

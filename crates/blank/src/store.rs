@@ -1,6 +1,6 @@
 //! The workspace as the windows see it.
 
-use blank_core::{APP_ID, ListPage, ListSummary, TodayItem};
+use blank_core::{APP_ID, ListPage, ListSummary, Sheet, SheetRef, TodayItem};
 use blank_db::{Database, DbConfig, Outcome};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
 
@@ -141,6 +141,13 @@ impl Store {
         let db = self.db.clone()?;
         let id = id.to_string();
         Some(cx.background_spawn(async move { db.list_page(id, LIST_ROWS, 0).await }))
+    }
+
+    /// Reads one thing's sheet. `None` while the workspace is not open.
+    pub fn sheet(&self, at: &SheetRef, cx: &App) -> Option<Task<anyhow::Result<Option<Sheet>>>> {
+        let db = self.db.clone()?;
+        let at = at.clone();
+        Some(cx.background_spawn(async move { db.sheet(at.kind, at.key).await }))
     }
 
     /// Approves a prepared row, then reads the workspace again.

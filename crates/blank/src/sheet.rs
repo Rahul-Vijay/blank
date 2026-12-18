@@ -64,6 +64,14 @@ impl SheetView {
         self.state = State::Failed(reason.into());
         cx.notify();
     }
+
+    /// What it shows, once something was read.
+    pub fn shown(&self) -> Option<&Sheet> {
+        match &self.state {
+            State::Shown(sheet) => Some(sheet),
+            _ => None,
+        }
+    }
 }
 
 impl Render for SheetView {
