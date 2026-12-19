@@ -1946,6 +1946,8 @@ mod macos {
         answered: String,
         /// The sentence the bar showed when the turn failed.
         failed: String,
+        /// The first list whose first row was marked and told, when there was one.
+        told: Option<String>,
     }
 
     type LiveOutcome = (
@@ -2459,6 +2461,64 @@ mod macos {
             |cx| !view.read(cx).bar().read(cx).is_done(),
         )?;
 
+        // Step 4: the first row of the first list, marked with the keyboard, is told to
+        // the stand-in.
+        let mut told = None;
+        if let Some(list) = lists.first() {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+            });
+            wait_for_bar(cx, "step 4 (marked row): reading the first list", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            if cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0) > 0 {
+                cx.simulate_keystrokes(window.into(), "down");
+                settle(cx);
+                type_in_bar(cx, window.into(), "stand-in: told", true);
+                wait_for_bar(
+                    cx,
+                    "step 4 (marked row): the turn to complete and the bar to say what the stand-in was told",
+                    |cx| view.read(cx).bar().read(cx).is_done(),
+                )?;
+                let words = cx
+                    .read(|cx| {
+                        view.read(cx)
+                            .bar()
+                            .read(cx)
+                            .summary()
+                            .map(str::to_string)
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "step 4 (marked row): expected the bar to show what the stand-in was told, but it showed nothing"
+                        )
+                    })?;
+                if !words.contains("They had marked this row of the list") {
+                    anyhow::bail!(
+                        "step 4 (marked row): expected the turn's last words to contain \"They had marked this row of the list\", but the bar showed \"{words}\""
+                    );
+                }
+                settle(cx);
+                let image = cx.capture_screenshot(window.into())?;
+                let path = output_dir.join("live-bar-told-light.png");
+                image.save(&path)?;
+                saved.push((path, image.width(), image.height()));
+                cx.simulate_keystrokes(window.into(), "escape");
+                wait_for_bar(
+                    cx,
+                    "step 4 (marked row): Escape to put the answer away",
+                    |cx| !view.read(cx).bar().read(cx).is_done(),
+                )?;
+                told = Some(list.name.clone());
+            }
+        }
+        cx.update(|cx| {
+            view.update(cx, |view, cx| view.go_to(Place::Today, cx));
+        });
+        settle(cx);
+
         Ok((
             saved,
             decided,
@@ -2467,7 +2527,11 @@ mod macos {
             keys,
             more,
             asides,
-            BarOutcome { answered, failed },
+            BarOutcome {
+                answered,
+                failed,
+                told,
+            },
         ))
     }
 
@@ -2520,6 +2584,10 @@ mod macos {
         println!("bar: stopped with Escape");
         println!("bar: answered: {}", bar.answered);
         println!("bar: failed: {}", bar.failed);
+        match bar.told {
+            Some(name) => println!("bar: told the AI the marked row of {name}"),
+            None => println!("bar: no row to mark"),
+        }
 
         Ok(())
     }
