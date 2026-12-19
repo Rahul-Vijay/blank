@@ -253,6 +253,12 @@ impl BlankWindow {
                     None
                 },
                 checking: connected && store.is_looking(),
+                can_install: false,
+                can_sign_in: false,
+                setup: None,
+                failure: None,
+                starting: false,
+                cancelling: false,
             }
         } else {
             let ai = self.standing.as_ref().map(ai_details);
@@ -260,6 +266,12 @@ impl BlankWindow {
                 connected: ai.is_some(),
                 ai,
                 checking: false,
+                can_install: false,
+                can_sign_in: false,
+                setup: None,
+                failure: None,
+                starting: false,
+                cancelling: false,
             }
         }
     }
@@ -332,6 +344,8 @@ impl BlankWindow {
                     cx.open_url(address);
                 }
             }
+            SettingsEvent::SetUp => {}
+            SettingsEvent::Cancel => {}
         }
     }
 

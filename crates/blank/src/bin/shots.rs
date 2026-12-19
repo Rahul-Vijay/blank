@@ -1431,7 +1431,27 @@ mod macos {
                 setup_url: setup_url.map(str::to_string),
             }),
             checking,
+            can_install: false,
+            can_sign_in: false,
+            setup: None,
+            failure: None,
+            starting: false,
+            cancelling: false,
         }
+    }
+
+    /// Values for a view connected to its server, with the AI in `state` and Blank able to set
+    /// the AI up by itself.
+    fn setup_ai(
+        state: AiState,
+        name: &str,
+        version: Option<&str>,
+        sign_in: Option<&str>,
+    ) -> SettingsValues {
+        let mut values = connected_ai(state, name, version, sign_in, None, false);
+        values.can_install = true;
+        values.can_sign_in = true;
+        values
     }
 
     /// A Settings view holding `values`, with `Today` as the place its back link returns to.
@@ -1511,6 +1531,25 @@ mod macos {
         )
     }
 
+    fn settings_set_up(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_scene(
+            cx,
+            setup_ai(AiState::NotInstalled, "Claude Code", None, None),
+        )
+    }
+
+    fn settings_sign_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_scene(
+            cx,
+            setup_ai(
+                AiState::NotSignedIn,
+                "Claude Code",
+                Some("2.1.348"),
+                Some("claude auth login"),
+            ),
+        )
+    }
+
     struct SettingsStates {
         rows: Vec<Entity<SettingsView>>,
     }
@@ -1545,6 +1584,12 @@ mod macos {
                     connected: false,
                     ai: None,
                     checking: false,
+                    can_install: false,
+                    can_sign_in: false,
+                    setup: None,
+                    failure: None,
+                    starting: false,
+                    cancelling: false,
                 },
             ),
             settings_view(
@@ -1553,6 +1598,12 @@ mod macos {
                     connected: true,
                     ai: None,
                     checking: false,
+                    can_install: false,
+                    can_sign_in: false,
+                    setup: None,
+                    failure: None,
+                    starting: false,
+                    cancelling: false,
                 },
             ),
             settings_view(
@@ -1670,6 +1721,30 @@ mod macos {
                 ),
             ),
         ];
+        cx.new(|_| SettingsStates { rows }).into()
+    }
+
+    fn settings_setup_states(_window: &mut Window, cx: &mut App) -> AnyView {
+        let name = "Claude Code";
+        let installed = Some("2.1.348");
+        let line = Some("claude auth login");
+        let mut values = Vec::new();
+        // 1. Not installed, Blank can install it.
+        values.push(setup_ai(AiState::NotInstalled, name, None, None));
+        // 2. The same while an ask to start is under way.
+        let mut row = setup_ai(AiState::NotInstalled, name, None, None);
+        row.starting = true;
+        values.push(row);
+        // 8. Not signed in, Blank can start the sign-in.
+        values.push(setup_ai(AiState::NotSignedIn, name, installed, line));
+        // 9. The same while an ask to start is under way.
+        let mut row = setup_ai(AiState::NotSignedIn, name, installed, line);
+        row.starting = true;
+        values.push(row);
+        let rows = values
+            .into_iter()
+            .map(|values| settings_view(cx, values))
+            .collect();
         cx.new(|_| SettingsStates { rows }).into()
     }
 
@@ -2331,6 +2406,24 @@ mod macos {
                 name: "settings-small",
                 size: (640.0, 420.0),
                 build: settings_not_signed_in,
+                hover: None,
+            },
+            Scene {
+                name: "settings-set-up",
+                size: (1440.0, 400.0),
+                build: settings_set_up,
+                hover: Some((1380.0, 160.0)),
+            },
+            Scene {
+                name: "settings-sign-in",
+                size: (1440.0, 400.0),
+                build: settings_sign_in,
+                hover: None,
+            },
+            Scene {
+                name: "settings-setup-states",
+                size: (960.0, 436.0),
+                build: settings_setup_states,
                 hover: None,
             },
             Scene {

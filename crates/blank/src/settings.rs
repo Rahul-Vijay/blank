@@ -6,6 +6,35 @@ use gpui::{
     prelude::*, px,
 };
 
+/// A part of setting the AI up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    /// Installing the AI's program.
+    Installing,
+    /// Signing in to the AI.
+    SigningIn,
+}
+
+/// Why a part of setting the AI up did not get through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupFailureReason {
+    /// It could not be started.
+    CouldNotStart,
+    /// It failed.
+    Failed,
+    /// It took too long and was stopped.
+    TookTooLong,
+}
+
+/// A part of setting the AI up that did not get through, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetupFailure {
+    /// The part that did not get through.
+    pub step: SetupStep,
+    /// Why it did not get through.
+    pub reason: SetupFailureReason,
+}
+
 /// What the Settings view tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
@@ -15,6 +44,10 @@ pub enum SettingsEvent {
     CheckAgain,
     /// `Open the setup page` was clicked. Carries the address.
     OpenSetupPage(String),
+    /// `Set up` or `Sign in` was clicked.
+    SetUp,
+    /// `Cancel` was clicked.
+    Cancel,
 }
 
 /// The values the Settings view shows, given again whenever the store changes.
@@ -26,6 +59,18 @@ pub struct SettingsValues {
     pub ai: Option<AiDetails>,
     /// Whether an ask to look again is under way.
     pub checking: bool,
+    /// Whether Blank can install this AI by itself.
+    pub can_install: bool,
+    /// Whether Blank can start this AI's sign-in by itself.
+    pub can_sign_in: bool,
+    /// The part of a set-up under way now, when one is.
+    pub setup: Option<SetupStep>,
+    /// The part of the last set-up that did not get through, when one did not.
+    pub failure: Option<SetupFailure>,
+    /// Whether an ask to start a set-up is under way.
+    pub starting: bool,
+    /// Whether an ask to stop a set-up is under way.
+    pub cancelling: bool,
 }
 
 /// What the Settings view is told about the AI.
@@ -68,6 +113,12 @@ impl SettingsView {
                 connected: false,
                 ai: None,
                 checking: false,
+                can_install: false,
+                can_sign_in: false,
+                setup: None,
+                failure: None,
+                starting: false,
+                cancelling: false,
             },
             scroll: ScrollHandle::new(),
         }
@@ -111,9 +162,30 @@ impl SettingsView {
         )
     }
 
+    /// The `Set up` or `Sign in` button, whichever `label` names. It is the filled style. While
+    /// an ask to start is under way it reads `Starting` and is disabled.
+    fn set_up(&self, label: &'static str, cx: &mut Context<Self>) -> Button {
+        Button::new(
+            "settings-set-up",
+            if self.values.starting {
+                "Starting"
+            } else {
+                label
+            },
+        )
+        .disabled(self.values.starting)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SetUp)))
+    }
+
     /// Help under the second line: a sentence, then a line to type in its own box when there is
-    /// one, then the note about coming back.
-    fn help(&self, sentence: &str, line: Option<&str>, cx: &mut Context<Self>) -> Div {
+    /// one, then a note when there is one.
+    fn help(
+        &self,
+        sentence: &str,
+        line: Option<&str>,
+        note: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = cx.theme().colors;
         let mut help = div()
             .flex()
@@ -140,13 +212,16 @@ impl SettingsView {
                     .child(line.to_string()),
             );
         }
-        help.child(
-            div()
-                .mt(px(8.0))
-                .text_meta()
-                .text_color(colors.ink_3)
-                .child("Blank checks again when you come back to this window."),
-        )
+        if let Some(note) = note {
+            help = help.child(
+                div()
+                    .mt(px(8.0))
+                    .text_meta()
+                    .text_color(colors.ink_3)
+                    .child(note.to_string()),
+            );
+        }
+        help
     }
 
     /// The AI's row. The view shows it under the group head; the picture tool stacks rows of
@@ -206,53 +281,99 @@ impl SettingsView {
             ),
             AiState::NotSignedIn => {
                 let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
-                let help = match sign_in {
-                    Some(line) => self.help(
-                        "Open the Terminal app, type the line below and press Return. Then follow what it says.",
-                        Some(line),
-                        cx,
-                    ),
-                    None => self.help(
-                        &format!("Sign in to {name} on this computer."),
+                if self.values.can_sign_in {
+                    let help = self.help(
+                        &format!(
+                            "Blank opens the sign-in page for {name} in your browser. Sign in there to connect it."
+                        ),
                         None,
+                        Some("Blank never sees your password."),
                         cx,
-                    ),
-                };
-                (
-                    MarkKind::Look,
-                    known_version,
-                    "Not signed in.".to_string(),
-                    colors.amber,
-                    Some(help),
-                    Some(self.check_again(false, cx)),
-                )
-            }
-            AiState::NotInstalled => {
-                let address = setup_address(ai.setup_url.as_deref());
-                let (help, button) = match address {
-                    Some(address) => (
-                        self.help(
-                            &format!(
-                                "{name} is a program that runs in the terminal. Its setup page shows how to install it."
-                            ),
-                            None,
+                    );
+                    (
+                        MarkKind::Look,
+                        known_version,
+                        "Not signed in.".to_string(),
+                        colors.amber,
+                        Some(help),
+                        Some(self.set_up("Sign in", cx)),
+                    )
+                } else {
+                    let help = match sign_in {
+                        Some(line) => self.help(
+                            "Open the Terminal app, type the line below and press Return. Then follow what it says.",
+                            Some(line),
+                            Some("Blank checks again when you come back to this window."),
                             cx,
                         ),
-                        self.open_setup_page(address, cx),
-                    ),
-                    None => (
-                        self.help(&format!("Install {name} on this computer."), None, cx),
-                        self.check_again(false, cx),
-                    ),
-                };
-                (
-                    MarkKind::Look,
-                    None,
-                    "Not installed on this computer.".to_string(),
-                    colors.amber,
-                    Some(help),
-                    Some(button),
-                )
+                        None => self.help(
+                            &format!("Sign in to {name} on this computer."),
+                            None,
+                            Some("Blank checks again when you come back to this window."),
+                            cx,
+                        ),
+                    };
+                    (
+                        MarkKind::Look,
+                        known_version,
+                        "Not signed in.".to_string(),
+                        colors.amber,
+                        Some(help),
+                        Some(self.check_again(false, cx)),
+                    )
+                }
+            }
+            AiState::NotInstalled => {
+                if self.values.can_install {
+                    let help = self.help(
+                        &format!(
+                            "Blank can install {name} for you. Then your browser opens so you can sign in."
+                        ),
+                        None,
+                        None,
+                        cx,
+                    );
+                    (
+                        MarkKind::Look,
+                        None,
+                        "Not installed on this computer.".to_string(),
+                        colors.amber,
+                        Some(help),
+                        Some(self.set_up("Set up", cx)),
+                    )
+                } else {
+                    let address = setup_address(ai.setup_url.as_deref());
+                    let (help, button) = match address {
+                        Some(address) => (
+                            self.help(
+                                &format!(
+                                    "{name} is a program that runs in the terminal. Its setup page shows how to install it."
+                                ),
+                                None,
+                                Some("Blank checks again when you come back to this window."),
+                                cx,
+                            ),
+                            self.open_setup_page(address, cx),
+                        ),
+                        None => (
+                            self.help(
+                                &format!("Install {name} on this computer."),
+                                None,
+                                Some("Blank checks again when you come back to this window."),
+                                cx,
+                            ),
+                            self.check_again(false, cx),
+                        ),
+                    };
+                    (
+                        MarkKind::Look,
+                        None,
+                        "Not installed on this computer.".to_string(),
+                        colors.amber,
+                        Some(help),
+                        Some(button),
+                    )
+                }
             }
             AiState::Unknown => (
                 MarkKind::Look,
