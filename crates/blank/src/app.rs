@@ -23,7 +23,7 @@ use crate::{
         NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
     },
     bar::{Bar, BarEvent},
-    first_run::{ConnectState, FirstRunScreen, FirstRunView},
+    first_run::{ConnectState, FirstRunEvent, FirstRunScreen, FirstRunView},
     list::{ListEvent, ListView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -88,6 +88,7 @@ pub struct BlankWindow {
     first_run: Entity<FirstRunView>,
     /// The first-run step the picture tool put a window without a store on.
     first_run_preview: Option<FirstRunStep>,
+    _first_run_events: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
     /// The read of the rows after the ones the open list shows. Dropping it stops waiting
@@ -140,6 +141,13 @@ impl BlankWindow {
             ListEvent::NearEnd => this.load_more(cx),
         });
         let first_run = cx.new(|_| FirstRunView::new());
+        let first_run_events = cx.subscribe_in(
+            &first_run,
+            window,
+            |this, _, event: &FirstRunEvent, window, cx| {
+                this.first_run_event(event, window, cx);
+            },
+        );
         Self {
             workspace,
             place: Place::Today,
@@ -151,6 +159,7 @@ impl BlankWindow {
             _today_decisions: today_decisions,
             first_run,
             first_run_preview: None,
+            _first_run_events: first_run_events,
             list,
             list_load: None,
             list_more: None,
@@ -284,6 +293,32 @@ impl BlankWindow {
                 self.first_run.update(cx, |view, cx| view.show(screen, cx));
             }
         }
+    }
+
+    /// Takes what the first-run screen says was clicked.
+    fn first_run_event(
+        &mut self,
+        event: &FirstRunEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FirstRunEvent::Connect => {
+                tracing::info!("asking to set the AI up from the first run");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.set_up(cx));
+                }
+            }
+            FirstRunEvent::Cancel => {
+                tracing::info!("asking to stop setting the AI up from the first run");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.stop_set_up(cx));
+                }
+            }
+            FirstRunEvent::OpenSettings => self.open_settings(cx),
+            FirstRunEvent::Approve => {}
+        }
+        self.refresh_first_run(window, cx);
     }
 
     /// The screen the first run shows for `step`, or `None` when the window has no store.
