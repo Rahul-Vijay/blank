@@ -270,7 +270,7 @@ fn reply_limit(window_height: f32) -> f32 {
     if share >= REPLY_MAX_HEIGHT {
         REPLY_MAX_HEIGHT
     } else {
-        let whole_lines = ((share - REPLY_LINE_HEIGHT) / REPLY_LINE_HEIGHT)
+        let whole_lines = ((share - REPLY_LINE_HEIGHT * 0.5) / REPLY_LINE_HEIGHT)
             .floor()
             .max(2.0);
         (whole_lines + 0.5) * REPLY_LINE_HEIGHT
@@ -421,6 +421,8 @@ mod tests {
     #[test]
     fn reply_limit_follows_the_window() {
         assert_eq!(reply_limit(900.0), 250.0);
+        assert_eq!(reply_limit(590.0), 230.0);
+        assert_eq!(reply_limit(430.0), 170.0);
         assert_eq!(reply_limit(420.0), 150.0);
         assert_eq!(reply_limit(100.0), 50.0);
     }
