@@ -3,7 +3,7 @@ use postgresql_embedded::{PostgreSQL, SettingsBuilder, Status, VersionReq};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -404,13 +404,15 @@ async fn connect_superuser(
     database: &str,
     superuser_password: &str,
 ) -> Result<PgPool, sqlx::Error> {
+    // No statement's text goes to the log: one of them carries a role's password.
     let options = PgConnectOptions::new_without_pgpass()
         .host("127.0.0.1")
         .port(port)
         .username(SUPERUSER)
         .password(superuser_password)
         .database(database)
-        .ssl_mode(PgSslMode::Disable);
+        .ssl_mode(PgSslMode::Disable)
+        .disable_statement_logging();
     PgPoolOptions::new()
         .max_connections(1)
         .connect_with(options)
@@ -423,13 +425,15 @@ async fn connect_role(
     password: &str,
     time_zone: &str,
 ) -> anyhow::Result<PgPool> {
+    // No statement's text goes to the log: a query may hold what a person typed.
     let options = PgConnectOptions::new_without_pgpass()
         .host("127.0.0.1")
         .port(port)
         .username(role)
         .password(password)
         .database("blank")
-        .ssl_mode(PgSslMode::Disable);
+        .ssl_mode(PgSslMode::Disable)
+        .disable_statement_logging();
     let time_zone = time_zone.to_string();
     PgPoolOptions::new()
         .max_connections(4)
