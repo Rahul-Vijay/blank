@@ -7,9 +7,11 @@ use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem};
 use blank_protocol::{
-    Decided, Decision, Lists, Nothing, Notice, RowsOf, Status, TodayRows, WorkspacePhase, call,
+    Ask, ContextItem, Decided, Decision, Failure, Lists, Nothing, Notice, RowsOf, Status,
+    TodayRows, WorkspacePhase, call,
 };
-use gpui::{App, AppContext, Context, Entity, Global, Task};
+use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
+use rand::{RngExt, distr::Alphanumeric};
 
 /// How many rows of a list a window reads at once.
 pub const LIST_ROWS: u32 = 500;
@@ -19,6 +21,20 @@ const STARTING_WAIT: Duration = Duration::from_secs(5);
 
 /// What the window says when the server went away while the app was running.
 const SERVER_GONE: &str = "Blank stopped working in the background. Quit Blank and open it again.";
+
+/// What the bar says when there is no server to send a request to.
+pub(crate) const NOT_CONNECTED: &str = "Blank is not connected to its workspace.";
+
+/// What the store tells a window about a request it sent for the AI.
+pub enum StoreEvent {
+    /// The request could not be sent, or the server refused it. The words say why.
+    Refused {
+        /// The id the window knows the request by.
+        request: String,
+        /// The sentence to show the person.
+        reason: String,
+    },
+}
 
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +79,8 @@ pub struct Store {
 struct SharedStore(Entity<Store>);
 
 impl Global for SharedStore {}
+
+impl EventEmitter<StoreEvent> for Store {}
 
 impl Store {
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one, and
@@ -286,6 +304,50 @@ impl Store {
         Some(cx.background_spawn(async move { Ok(found.await?.sheet) }))
     }
 
+    /// Sends a request for the AI with what the person typed and what they were looking at.
+    /// Gives back the request's id, which the window learns how its work goes by, or the
+    /// sentence to show when there is no server to send it to.
+    pub fn say(
+        &mut self,
+        text: String,
+        context: Vec<ContextItem>,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let Some(link) = self.link.clone() else {
+            return Err(NOT_CONNECTED.to_string());
+        };
+        let request = new_request();
+        let ask = Ask {
+            request: request.clone(),
+            text,
+            context,
+            thread: None,
+        };
+        let asked = link.call::<call::Say>(ask);
+        let named = request.clone();
+        cx.spawn(async move |this, cx| match asked.await {
+            Ok(asked) => {
+                tracing::info!(turn = asked.turn, "a request became a turn");
+            }
+            Err(error) => {
+                let reason = error
+                    .downcast_ref::<Failure>()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| format!("{error:#}"));
+                tracing::warn!("a request could not be sent");
+                this.update(cx, |_store: &mut Store, cx| {
+                    cx.emit(StoreEvent::Refused {
+                        request: named,
+                        reason,
+                    });
+                })
+                .ok();
+            }
+        })
+        .detach();
+        Ok(request)
+    }
+
     /// Approves a prepared row, then reads the workspace again.
     pub fn approve(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(link) = self.open_link().cloned() else {
@@ -369,6 +431,15 @@ impl Store {
         cx.try_global::<SharedStore>()
             .map(|shared| shared.0.clone())
     }
+}
+
+/// Makes an id for a request: random letters and digits, so it will not repeat.
+fn new_request() -> String {
+    rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect()
 }
 
 /// Starts the app's own server and connects to it. Blocks for a moment.

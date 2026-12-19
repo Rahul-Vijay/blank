@@ -1,4 +1,5 @@
 use blank_core::{ColumnKind, ColumnRoom, ListPage, SheetRef, columns_that_fit};
+use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
@@ -22,6 +23,19 @@ pub enum ListEvent {
 }
 
 impl EventEmitter<ListEvent> for ListView {}
+
+/// The text a cell shows: flags as Yes or No, and everything else as it is.
+fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
+    match kind {
+        ColumnKind::Flag => match value {
+            Some("true") => "Yes".to_string(),
+            Some("false") => "No".to_string(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        },
+        _ => value.unwrap_or_default().to_string(),
+    }
+}
 
 /// One list's rows under its column names.
 #[derive(Default)]
@@ -178,6 +192,34 @@ impl ListView {
         if let Some(row) = self.cursor {
             self.open_row(row, cx);
         }
+    }
+
+    /// The row the keyboard is on, as the list shows it: its cells and the sheet it opens.
+    pub fn marked_row(&self, list: &str) -> Option<ContextItem> {
+        let row = self.cursor?;
+        let page = self.page.as_ref()?;
+        let cells = page
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                let value = page
+                    .rows
+                    .get(row)
+                    .and_then(|line| line.get(index))
+                    .and_then(|cell| cell.as_deref());
+                Cell {
+                    column: column.name.clone(),
+                    text: shown_text(column.kind, value),
+                }
+            })
+            .collect();
+        let opens = self.name_column.and_then(|column| page.opens(row, column));
+        Some(ContextItem::ListRow {
+            list: list.to_string(),
+            cells,
+            opens,
+        })
     }
 
     /// Takes the keyboard off the rows.
@@ -375,15 +417,7 @@ impl Render for ListView {
                             let room = this.rooms[index];
                             let is_name = this.name_column == Some(index);
                             let value = row.get(index).and_then(|cell| cell.as_deref());
-                            let text = match column.kind {
-                                ColumnKind::Flag => match value {
-                                    Some("true") => "Yes".to_string(),
-                                    Some("false") => "No".to_string(),
-                                    Some(other) => other.to_string(),
-                                    None => String::new(),
-                                },
-                                _ => value.unwrap_or_default().to_string(),
-                            };
+                            let text = shown_text(column.kind, value);
                             let mut row_cell = cell(room, is_name);
                             if column.kind == ColumnKind::Number {
                                 row_cell = row_cell.text_right().text_color(colors.ink);

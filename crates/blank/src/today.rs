@@ -145,6 +145,11 @@ impl Today {
         }
     }
 
+    /// The row the keyboard is on, by its id.
+    pub fn marked(&self) -> Option<i64> {
+        self.cursor
+    }
+
     /// Takes the keyboard off the rows.
     pub fn clear_cursor(&mut self, cx: &mut Context<Self>) {
         if self.cursor.take().is_some() {

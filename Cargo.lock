@@ -673,6 +673,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "rand 0.10.5",
  "tracing",
  "tracing-subscriber",
 ]

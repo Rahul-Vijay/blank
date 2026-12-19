@@ -18,6 +18,7 @@ blank_ui = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
 image = { workspace = true, optional = true }
+rand = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use blank_core::{APP_ID, APP_NAME, Place, SheetRef, TodayItem, Workspace, WorkspaceSession};
+use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     HeaderScope, Mark, MarkKind, TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader,
@@ -20,7 +21,7 @@ use crate::{
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
     sheet::{SheetEvent, SheetView},
-    store::{LIST_ROWS, Phase, Store},
+    store::{LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
 };
 
@@ -82,6 +83,10 @@ pub struct BlankWindow {
     sheets: Vec<OpenSheet>,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
+    /// Tells how the request this window sent for the AI goes.
+    _store_events: Option<Subscription>,
+    /// The request the bar follows, by the id the store gave back.
+    request: Option<String>,
     _activation: Option<Subscription>,
 }
 
@@ -93,10 +98,8 @@ impl BlankWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let bar = cx.new(|cx| Bar::new(window, cx));
-        let bar_subscription = cx.subscribe(&bar, |_this, _, event, _cx| match event {
-            BarEvent::Sent(text) => {
-                tracing::info!(characters = text.chars().count(), "bar sent text");
-            }
+        let bar_subscription = cx.subscribe_in(&bar, window, |this, _, event, window, cx| {
+            this.bar_event(event, window, cx);
         });
         let today = cx.new(|_| Today::new(items));
         let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
@@ -126,6 +129,8 @@ impl BlankWindow {
             sheets: Vec::new(),
             store: None,
             _store_subscription: None,
+            _store_events: None,
+            request: None,
             _activation: None,
         }
     }
@@ -156,7 +161,13 @@ impl BlankWindow {
             this.load_sheet(cx);
             cx.notify();
         }));
-        this.store = Some(store);
+        this.store = Some(store.clone());
+        this._store_events =
+            Some(
+                cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| {
+                    this.store_event(event, window, cx);
+                }),
+            );
         this._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active()
                 && let Some(store) = this.store.clone()
@@ -173,6 +184,75 @@ impl BlankWindow {
 
     pub fn list(&self) -> &Entity<ListView> {
         &self.list
+    }
+
+    /// Enter was pressed in the bar: sends what was typed with what the person is looking at.
+    fn bar_event(&mut self, event: &BarEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let BarEvent::Sent(text) = event;
+        if text.trim().is_empty() {
+            return;
+        }
+        tracing::info!(characters = text.chars().count(), "bar sent text");
+        let context = self.context_items(cx);
+        self.bar
+            .update(cx, |bar, cx| bar.set_working("Working", window, cx));
+        let Some(store) = self.store.clone() else {
+            self.bar.update(cx, |bar, cx| {
+                bar.set_done(NOT_CONNECTED, window, cx);
+            });
+            return;
+        };
+        let sent = store.update(cx, |store, cx| store.say(text.clone(), context, cx));
+        match sent {
+            Ok(request) => self.request = Some(request),
+            Err(reason) => {
+                self.request = None;
+                self.bar
+                    .update(cx, |bar, cx| bar.set_done(reason, window, cx));
+            }
+        }
+    }
+
+    /// What the person is looking at, as the request tells it to the AI.
+    fn context_items(&self, cx: &App) -> Vec<ContextItem> {
+        let mut context = Vec::new();
+        if let Some(open) = self.sheets.last() {
+            context.push(ContextItem::Sheet {
+                at: open.at.clone(),
+            });
+            return context;
+        }
+        match self.current_place() {
+            Place::Today => {
+                context.push(ContextItem::Today);
+                if let Some(proposal) = self.today.read(cx).marked() {
+                    context.push(ContextItem::TodayRow { proposal });
+                }
+            }
+            Place::List(id) => {
+                let row = self.list.read(cx).marked_row(&id);
+                let scope = self.current_scope();
+                context.push(ContextItem::List { list: id, scope });
+                if let Some(row) = row {
+                    context.push(row);
+                }
+            }
+        }
+        context
+    }
+
+    /// Takes what the store says about the request this window sent for the AI.
+    fn store_event(&mut self, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            StoreEvent::Refused { request, reason } => {
+                if self.request.as_deref() != Some(request.as_str()) {
+                    return;
+                }
+                self.request = None;
+                self.bar
+                    .update(cx, |bar, cx| bar.set_done(reason.clone(), window, cx));
+            }
+        }
     }
 
     /// The name of the open place, as its title shows it.
