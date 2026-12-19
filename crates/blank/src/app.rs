@@ -650,26 +650,56 @@ impl BlankWindow {
     }
 
     fn move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).reply_scrolls() {
+            self.bar
+                .update(cx, |bar, cx| bar.scroll_reply_line(true, cx));
+            return;
+        }
         self.move_cursor(1, cx);
     }
 
     fn move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).reply_scrolls() {
+            self.bar
+                .update(cx, |bar, cx| bar.scroll_reply_line(false, cx));
+            return;
+        }
         self.move_cursor(-1, cx);
     }
 
     fn move_page_down(&mut self, _: &MovePageDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).reply_scrolls() {
+            self.bar
+                .update(cx, |bar, cx| bar.scroll_reply_page(true, cx));
+            return;
+        }
         self.move_cursor_page(true, cx);
     }
 
     fn move_page_up(&mut self, _: &MovePageUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).reply_scrolls() {
+            self.bar
+                .update(cx, |bar, cx| bar.scroll_reply_page(false, cx));
+            return;
+        }
         self.move_cursor_page(false, cx);
     }
 
     fn move_to_first(&mut self, _: &MoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).reply_scrolls() {
+            self.bar
+                .update(cx, |bar, cx| bar.scroll_reply_to_end(false, cx));
+            return;
+        }
         self.move_cursor_to_end(false, cx);
     }
 
     fn move_to_last(&mut self, _: &MoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).reply_scrolls() {
+            self.bar
+                .update(cx, |bar, cx| bar.scroll_reply_to_end(true, cx));
+            return;
+        }
         self.move_cursor_to_end(true, cx);
     }
 

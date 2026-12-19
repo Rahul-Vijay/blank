@@ -1,8 +1,8 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{KeyHint, TextInput, TextInputEvent, TextStyles, field_box};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle,
-    SharedString, Subscription, Window, div, prelude::*, px, relative,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render,
+    ScrollHandle, SharedString, Subscription, Window, div, point, prelude::*, px, relative,
 };
 
 const BAR_HEIGHT: f32 = 56.0;
@@ -202,6 +202,42 @@ impl Bar {
             BarState::Done { summary, .. } => Some(summary.as_ref()),
             _ => None,
         }
+    }
+
+    /// Whether the reply shown does not fit its area, so that the keys that move the mark
+    /// scroll it instead.
+    pub fn reply_scrolls(&self) -> bool {
+        matches!(self.state, BarState::Done { .. }) && self.reply_scroll.max_offset().y > px(0.0)
+    }
+
+    /// Scrolls the reply by one line, down when `down` is true.
+    pub fn scroll_reply_line(&mut self, down: bool, cx: &mut Context<Self>) {
+        let by = px(REPLY_LINE_HEIGHT);
+        self.scroll_reply_by(if down { -by } else { by }, cx);
+    }
+
+    /// Scrolls the reply by its area's height less one line, down when `down` is true.
+    pub fn scroll_reply_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let height = self.reply_scroll.bounds().size.height;
+        let by = (height - px(REPLY_LINE_HEIGHT)).max(px(0.0));
+        self.scroll_reply_by(if down { -by } else { by }, cx);
+    }
+
+    /// Puts the reply at its start, or with `last` at its end.
+    pub fn scroll_reply_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        let max = self.reply_scroll.max_offset();
+        let y = if last { -max.y } else { px(0.0) };
+        self.reply_scroll.set_offset(point(px(0.0), y));
+        cx.notify();
+    }
+
+    /// Scrolls the reply by `delta` px: negative moves down, positive moves up.
+    fn scroll_reply_by(&mut self, delta: Pixels, cx: &mut Context<Self>) {
+        let offset = self.reply_scroll.offset();
+        let max = self.reply_scroll.max_offset();
+        let y = (offset.y + delta).clamp(-max.y, px(0.0));
+        self.reply_scroll.set_offset(point(px(0.0), y));
+        cx.notify();
     }
 
     /// Brings the field back, empty after work that was done or with the text that was sent
