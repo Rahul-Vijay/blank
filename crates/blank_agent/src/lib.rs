@@ -15,8 +15,10 @@ mod claude;
 mod http;
 mod scripted;
 mod session;
+mod setup;
 
 pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
+pub use setup::{Offers, offers};
 
 /// The name of the stand-in for an AI. It follows a script and reaches no real AI.
 pub const SCRIPTED: &str = "scripted";
