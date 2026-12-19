@@ -14,9 +14,10 @@ mod macos {
     use blank::store::{LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        AiStanding, AiState, ColumnKind, Fact, ItemState, ListColumn, ListPage, ListScope,
-        ListSummary, Memory, Place, Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup,
-        SheetRef, SheetRow, TodayItem, Workspace,
+        AiSetup, AiStanding, AiState, ColumnKind, Fact, FailedSetup, ItemState, ListColumn,
+        ListPage, ListScope, ListSummary, Memory, Place, Proof, ProofLine, QuotePiece,
+        SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet, SheetField,
+        SheetGroup, SheetRef, SheetRow, TodayItem, Workspace,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
@@ -830,6 +831,65 @@ mod macos {
 
     fn blank_window_settings_not_installed_keys(window: &mut Window, cx: &mut App) -> AnyView {
         blank_window_standing_keys(claude_not_installed(), window, cx)
+    }
+
+    /// A window without a store, holding `standing` and `setup` with the keyboard on it.
+    fn blank_window_setup_keys(
+        standing: AiStanding,
+        setup: AiSetup,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = blank_window_standing(standing, window, cx);
+        view.update(cx, |view, cx| view.set_setup(setup, cx));
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
+    /// A set-up where Blank can install the AI and start its sign-in, with nothing under way
+    /// and nothing failed.
+    fn setup_available() -> AiSetup {
+        AiSetup {
+            can_install: true,
+            can_sign_in: true,
+            step: None,
+            failed: None,
+        }
+    }
+
+    fn blank_window_settings_set_up_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_setup_keys(claude_not_installed(), setup_available(), window, cx)
+    }
+
+    fn blank_window_settings_installing_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let setup = AiSetup {
+            step: Some(CoreSetupStep::Installing),
+            ..setup_available()
+        };
+        blank_window_setup_keys(claude_not_installed(), setup, window, cx)
+    }
+
+    fn blank_window_settings_sign_in_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_setup_keys(claude_not_signed_in(), setup_available(), window, cx)
+    }
+
+    fn blank_window_settings_signing_in_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let setup = AiSetup {
+            step: Some(CoreSetupStep::SigningIn),
+            ..setup_available()
+        };
+        blank_window_setup_keys(claude_not_signed_in(), setup, window, cx)
+    }
+
+    fn blank_window_settings_sign_in_failed_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let setup = AiSetup {
+            failed: Some(FailedSetup {
+                step: CoreSetupStep::SigningIn,
+                why: CoreSetupFailure::TookTooLong,
+            }),
+            ..setup_available()
+        };
+        blank_window_setup_keys(claude_not_signed_in(), setup, window, cx)
     }
 
     fn blank_window_settings_over_sheet_keys(window: &mut Window, cx: &mut App) -> AnyView {
@@ -2790,6 +2850,36 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_keys,
                 keys: "cmd-, escape",
+            },
+            KeyScene {
+                name: "window-settings-set-up",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_set_up_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-installing",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_installing_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-sign-in",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_sign_in_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-signing-in",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_signing_in_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-sign-in-failed",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_sign_in_failed_keys,
+                keys: "cmd-,",
             },
         ]
     }

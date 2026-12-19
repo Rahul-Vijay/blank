@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    APP_ID, APP_NAME, AiStanding, AiState, Place, SheetRef, TodayItem, Turn, TurnFailure,
-    TurnState, Workspace, WorkspaceSession,
+    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, Place,
+    SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
+    TurnFailure, TurnState, Workspace, WorkspaceSession,
 };
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
@@ -23,7 +24,10 @@ use crate::{
     },
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
-    settings::{AiDetails, SettingsEvent, SettingsValues, SettingsView},
+    settings::{
+        AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
+        SetupStep,
+    },
     sheet::{SheetEvent, SheetView},
     store::{LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
@@ -96,6 +100,9 @@ pub struct BlankWindow {
     /// How the AI stands when the window has no store. The picture tool gives a window
     /// this standing so that its pictures can show the AI's states.
     standing: Option<AiStanding>,
+    /// How setting the AI up stands when the window has no store. The picture tool gives a
+    /// window this set-up so that its pictures can show it.
+    setup: AiSetup,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
     /// Tells how the request this window sent for the AI goes.
@@ -144,6 +151,7 @@ impl BlankWindow {
             sheets: Vec::new(),
             settings: None,
             standing: None,
+            setup: AiSetup::default(),
             store: None,
             _store_subscription: None,
             _store_events: None,
@@ -224,6 +232,13 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Gives a window without a store the set-up a store would hold.
+    pub fn set_setup(&mut self, setup: AiSetup, cx: &mut Context<Self>) {
+        self.setup = setup;
+        self.refresh_settings(cx);
+        cx.notify();
+    }
+
     /// Whether the top bar should say that the AI is not connected.
     fn notice_needed(&self, cx: &App) -> bool {
         let state = if let Some(store) = &self.store {
@@ -245,6 +260,17 @@ impl BlankWindow {
         if let Some(store) = &self.store {
             let store = store.read(cx);
             let connected = !matches!(store.phase(), Phase::Failed(_));
+            let setup = store.setup();
+            let (can_install, can_sign_in, step, failure) = if connected {
+                (
+                    setup.can_install,
+                    setup.can_sign_in,
+                    setup.step.map(setup_step),
+                    setup.failed.map(setup_failure),
+                )
+            } else {
+                (false, false, None, None)
+            };
             SettingsValues {
                 connected,
                 ai: if connected {
@@ -253,23 +279,35 @@ impl BlankWindow {
                     None
                 },
                 checking: connected && store.is_looking(),
-                can_install: false,
-                can_sign_in: false,
-                setup: None,
-                failure: None,
+                can_install,
+                can_sign_in,
+                setup: step,
+                failure,
                 starting: false,
                 cancelling: false,
             }
         } else {
             let ai = self.standing.as_ref().map(ai_details);
+            let connected = ai.is_some();
+            let setup = &self.setup;
+            let (can_install, can_sign_in, step, failure) = if connected {
+                (
+                    setup.can_install,
+                    setup.can_sign_in,
+                    setup.step.map(setup_step),
+                    setup.failed.map(setup_failure),
+                )
+            } else {
+                (false, false, None, None)
+            };
             SettingsValues {
-                connected: ai.is_some(),
+                connected,
                 ai,
                 checking: false,
-                can_install: false,
-                can_sign_in: false,
-                setup: None,
-                failure: None,
+                can_install,
+                can_sign_in,
+                setup: step,
+                failure,
                 starting: false,
                 cancelling: false,
             }
@@ -929,6 +967,26 @@ fn ai_details(standing: &AiStanding) -> AiDetails {
         state: standing.state,
         sign_in: standing.sign_in.clone(),
         setup_url: standing.setup_page.clone(),
+    }
+}
+
+/// The part of a set-up under way, as Settings names it.
+fn setup_step(step: CoreSetupStep) -> SetupStep {
+    match step {
+        CoreSetupStep::Installing => SetupStep::Installing,
+        CoreSetupStep::SigningIn => SetupStep::SigningIn,
+    }
+}
+
+/// The part of a set-up that did not get through, as Settings names it.
+fn setup_failure(failed: FailedSetup) -> SetupFailure {
+    SetupFailure {
+        step: setup_step(failed.step),
+        reason: match failed.why {
+            CoreSetupFailure::NotStarted => SetupFailureReason::CouldNotStart,
+            CoreSetupFailure::Failed => SetupFailureReason::Failed,
+            CoreSetupFailure::TookTooLong => SetupFailureReason::TookTooLong,
+        },
     }
 }
 
