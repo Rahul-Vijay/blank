@@ -12,7 +12,7 @@ use std::{future::IntoFuture, net::Ipv4Addr, process::ExitCode, sync::Arc, time:
 use anyhow::Context;
 use axum::{Router, routing::any};
 use blank_db::Database;
-use blank_protocol::{SERVER_FLAG, WS_PATH};
+use blank_protocol::{Notice, SERVER_FLAG, WS_PATH};
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
 
@@ -20,6 +20,9 @@ use crate::shared::Shared;
 
 /// How long work that is still under way gets to finish once the server stops.
 const WIND_DOWN: Duration = Duration::from_secs(1);
+
+/// How often the server looks whether a new day has begun.
+const DAY_CHECK: Duration = Duration::from_secs(60);
 
 /// Runs the server when the program was started with `--server`, and says how it ended.
 /// `None` when it was not: the program goes on as itself.
@@ -87,10 +90,11 @@ async fn serve(shared: Arc<Shared>, app_gone: oneshot::Receiver<()>) -> anyhow::
         .port();
     let routes = Router::new()
         .route(WS_PATH, any(ws::upgrade))
-        .with_state(shared);
+        .with_state(shared.clone());
     boot::say_ready(port)?;
     tracing::info!(port, "the Blank server is listening");
 
+    tokio::spawn(watch_the_day(shared.clone()));
     tokio::select! {
         served = axum::serve(listener, routes).into_future() => served.context("serve the app"),
         // The app closed the server's standard input, or it died. Either way it is gone.
@@ -98,5 +102,27 @@ async fn serve(shared: Arc<Shared>, app_gone: oneshot::Receiver<()>) -> anyhow::
             tracing::info!("the app is gone, stopping");
             Ok(())
         }
+    }
+}
+
+/// Tells the app when a new day has begun: at midnight, or when the computer wakes on a
+/// later day.
+async fn watch_the_day(shared: Arc<Shared>) {
+    // The day as it was last read. Only a day that was read can be out of date.
+    let mut shown: Option<String> = None;
+    loop {
+        tokio::time::sleep(DAY_CHECK).await;
+        let Some(db) = shared.database() else {
+            continue;
+        };
+        // A day that cannot be read now is asked for again in a minute.
+        let Ok(day) = db.day().await else {
+            continue;
+        };
+        if shown.as_deref().is_some_and(|shown| shown != day) {
+            tracing::info!("a new day has begun");
+            shared.tell(Notice::Changed);
+        }
+        shown = Some(day);
     }
 }
