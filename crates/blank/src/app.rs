@@ -303,7 +303,12 @@ impl BlankWindow {
                     store.update(cx, |store, cx| store.look_again(cx));
                 }
             }
-            SettingsEvent::OpenSetupPage(_) => {}
+            SettingsEvent::OpenSetupPage(address) => {
+                if address.starts_with("https://") {
+                    tracing::info!("opening the AI setup page");
+                    cx.open_url(address);
+                }
+            }
         }
     }
 
