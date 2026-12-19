@@ -43,16 +43,13 @@ enum Found {
         /// What the row says about itself. `None` when the row is no longer there.
         row: Option<Marked>,
     },
-    /// The person had marked a row of a list. The name and columns are `None` when the
-    /// list is gone or cannot be read.
+    /// The person had marked a row of a list. The name is `None` when the list is gone.
     ListRow {
         /// The list's id, as the map names it.
         list: String,
         /// The name people see. `None` when the list is no longer there.
         name: Option<String>,
-        /// The list's column names, in order. `None` when they could not be read.
-        columns: Option<Vec<String>>,
-        /// The cells as the list showed them.
+        /// The cells as the list showed them, each with its column's name.
         cells: Vec<Cell>,
         /// The sheet the row opens, if it opens one.
         opens: Option<SheetRef>,
@@ -163,25 +160,13 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> String {
                 }
             }
             ContextItem::ListRow { list, cells, opens } => {
-                let known = lists
+                let name = lists
                     .as_ref()
-                    .and_then(|lists| lists.iter().find(|known| known.id == list));
-                let mut name = None;
-                let mut columns = None;
-                if let Some(summary) = known {
-                    name = Some(summary.name.clone());
-                    match db.list_page(list.clone(), None, 1, 0).await {
-                        Ok(page) => {
-                            columns =
-                                Some(page.columns.into_iter().map(|column| column.name).collect());
-                        }
-                        Err(_) => incomplete = true,
-                    }
-                }
+                    .and_then(|lists| lists.iter().find(|known| known.id == list))
+                    .map(|summary| summary.name.clone());
                 Found::ListRow {
                     list,
                     name,
-                    columns,
                     cells,
                     opens,
                 }
@@ -295,23 +280,22 @@ fn line(found: &Found) -> String {
         Found::ListRow {
             list,
             name,
-            columns,
             cells,
             opens,
         } => {
-            let details = match columns {
-                Some(columns) if columns.len() == cells.len() => cells
-                    .iter()
-                    .enumerate()
-                    .map(|(at, cell)| format!("{}: {}", flat(&columns[at]), cell_word(&cell.text)))
-                    .collect::<Vec<_>>()
-                    .join("; "),
-                _ => cells
-                    .iter()
-                    .map(|cell| cell_word(&cell.text))
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            };
+            let details = cells
+                .iter()
+                .map(|cell| {
+                    let column = flat(&cell.column);
+                    let text = cell_word(&cell.text);
+                    if column.is_empty() {
+                        text
+                    } else {
+                        format!("{column}: {text}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
             let mut line = match name {
                 Some(name) => format!(
                     "- They had marked this row of the list \"{}\": {details}",
@@ -501,7 +485,6 @@ mod tests {
             Found::ListRow {
                 list: "leads".to_string(),
                 name: Some("Leads".to_string()),
-                columns: Some(vec!["Customer".to_string(), "Stage".to_string()]),
                 cells: vec![
                     cell("Customer", "Crestline Roof"),
                     cell("Stage", "Quote sent"),
@@ -511,23 +494,20 @@ mod tests {
             Found::ListRow {
                 list: "leads".to_string(),
                 name: Some("Leads".to_string()),
-                columns: Some(vec!["Customer".to_string(), "Stage".to_string()]),
                 cells: vec![cell("Customer", "Harbor Plumbing"), cell("Stage", "New")],
                 opens: None,
             },
-            // The cells do not match the list's columns: given alone.
+            // A cell with no column name is given alone.
             Found::ListRow {
                 list: "leads".to_string(),
                 name: Some("Leads".to_string()),
-                columns: Some(vec!["Customer".to_string(), "Stage".to_string()]),
-                cells: vec![cell("Customer", "Only one")],
+                cells: vec![cell("", "Only one")],
                 opens: None,
             },
-            // The list is gone: the cells are given alone.
+            // The list is gone: the cells still carry their own column names.
             Found::ListRow {
                 list: "gone".to_string(),
                 name: None,
-                columns: None,
                 cells: vec![cell("A", "one"), cell("B", "two")],
                 opens: Some(sheet("job", "7")),
             },
@@ -549,7 +529,7 @@ mod tests {
             "- They had marked this row of the list \"Leads\": Customer: Crestline Roof; Stage: Quote sent. It opens a customer sheet, key 12.",
             "- They had marked this row of the list \"Leads\": Customer: Harbor Plumbing; Stage: New.",
             "- They had marked this row of the list \"Leads\": Only one.",
-            "- They had marked this row of the list that is no longer there (gone): one; two. It opens a job sheet, key 7.",
+            "- They had marked this row of the list that is no longer there (gone): A: one; B: two. It opens a job sheet, key 7.",
         ]
         .join("\n");
         assert_eq!(render(&found), expected);
@@ -561,13 +541,12 @@ mod tests {
         let broken = Found::ListRow {
             list: "leads".to_string(),
             name: Some("Leads\nlist".to_string()),
-            columns: None,
-            cells: vec![cell("A", "one\r\ntwo")],
+            cells: vec![cell("A\nB", "one\r\ntwo")],
             opens: None,
         };
         assert_eq!(
             line(&broken),
-            "- They had marked this row of the list \"Leads list\": one two."
+            "- They had marked this row of the list \"Leads list\": A B: one two."
         );
 
         // A cell longer than 200 characters is cut after 200 and ends in `...`.
@@ -575,14 +554,13 @@ mod tests {
         let cut = Found::ListRow {
             list: "leads".to_string(),
             name: Some("Leads".to_string()),
-            columns: None,
             cells: vec![cell("A", &long)],
             opens: None,
         };
         assert_eq!(
             line(&cut),
             format!(
-                "- They had marked this row of the list \"Leads\": {}...",
+                "- They had marked this row of the list \"Leads\": A: {}...",
                 "a".repeat(MOST_CELL)
             )
         );
@@ -633,7 +611,6 @@ mod tests {
         let full = render(&[Found::ListRow {
             list: "leads".to_string(),
             name: Some("Leads".to_string()),
-            columns: None,
             cells: many,
             opens: None,
         }]);
