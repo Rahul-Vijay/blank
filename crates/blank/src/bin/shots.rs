@@ -37,11 +37,11 @@ mod macos {
 
     /// The stand-in AI for the set-up session that goes through: not installed at first, then
     /// installed, signed in and ready.
-    const LIVE_FRESH_AI: &str = "scripted-fresh";
+    const LIVE_FRESH_AI: &str = "scripted_fresh";
 
     /// The stand-in AI for the set-up session that is stopped: not installed at first, then
     /// its sign-in waits until it is told to stop.
-    const LIVE_SIGN_IN_WAITS_AI: &str = "scripted-fresh:sign-in-waits";
+    const LIVE_SIGN_IN_WAITS_AI: &str = "scripted_fresh:sign-in-waits";
 
     /// Where the button `Set up` sits in the 1440 × 900 Settings window.
     const SET_UP_CLICK: (f32, f32) = (1383.0, 210.0);

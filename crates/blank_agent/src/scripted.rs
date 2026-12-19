@@ -442,10 +442,10 @@ mod tests {
 
         let names = [
             SCRIPTED_FRESH,
-            "scripted-fresh:install-fails",
-            "scripted-fresh:install-waits",
-            "scripted-fresh:sign-in-fails",
-            "scripted-fresh:sign-in-waits",
+            "scripted_fresh:install-fails",
+            "scripted_fresh:install-waits",
+            "scripted_fresh:sign-in-fails",
+            "scripted_fresh:sign-in-waits",
         ];
         for name in names {
             let offered = offers(name);
@@ -476,13 +476,13 @@ mod tests {
         assert_eq!(install_until(SCRIPTED_FRESH, None, &stop), SetupEnd::Done);
 
         // An install that fails leaves the stand-in not installed.
-        let failing = "scripted-fresh:install-fails";
+        let failing = "scripted_fresh:install-fails";
         assert_eq!(install_until(failing, None, &stop), SetupEnd::Failed);
         assert_eq!(standing_of(failing), AiState::NotInstalled);
         assert_eq!(sign_in_until(failing, None, &stop), SetupEnd::NotStarted);
 
         // An install that waits ends when told to give up, and changes nothing.
-        let waiting = "scripted-fresh:install-waits";
+        let waiting = "scripted_fresh:install-waits";
         let told = LookStop::new();
         let giving_up = told.clone();
         let install = std::thread::spawn(move || install_until(waiting, None, &giving_up));
@@ -495,13 +495,13 @@ mod tests {
         assert_eq!(sign_in_until(waiting, None, &stop), SetupEnd::NotStarted);
 
         // A sign-in that fails leaves the stand-in installed and not signed in.
-        let failing = "scripted-fresh:sign-in-fails";
+        let failing = "scripted_fresh:sign-in-fails";
         assert_eq!(install_until(failing, None, &stop), SetupEnd::Done);
         assert_eq!(sign_in_until(failing, None, &stop), SetupEnd::Failed);
         assert_eq!(standing_of(failing), AiState::NotSignedIn);
 
         // A sign-in that waits ends when told to give up, and changes nothing.
-        let waiting = "scripted-fresh:sign-in-waits";
+        let waiting = "scripted_fresh:sign-in-waits";
         assert_eq!(install_until(waiting, None, &stop), SetupEnd::Done);
         let told = LookStop::new();
         let giving_up = told.clone();

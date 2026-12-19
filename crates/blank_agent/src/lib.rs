@@ -27,7 +27,7 @@ pub const SCRIPTED: &str = "scripted";
 
 /// The name of the stand-in for an AI that is not set up yet. It begins as not installed and
 /// both parts of its set-up work.
-pub const SCRIPTED_FRESH: &str = "scripted-fresh";
+pub const SCRIPTED_FRESH: &str = "scripted_fresh";
 
 /// The name of Claude Code, run as an AI on this computer.
 pub const CLAUDE: &str = "claude";

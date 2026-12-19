@@ -39,10 +39,10 @@ pub enum SetupEnd {
 /// The names of the stand-ins that begin as not installed.
 const FRESH_NAMES: [&str; 5] = [
     SCRIPTED_FRESH,
-    "scripted-fresh:install-fails",
-    "scripted-fresh:install-waits",
-    "scripted-fresh:sign-in-fails",
-    "scripted-fresh:sign-in-waits",
+    "scripted_fresh:install-fails",
+    "scripted_fresh:install-waits",
+    "scripted_fresh:sign-in-fails",
+    "scripted_fresh:sign-in-waits",
 ];
 
 /// The bit of a fresh stand-in's standing that says its program is installed.

@@ -208,7 +208,7 @@ fn install_fails(
 ) -> anyhow::Result<()> {
     let state_dir = root.join("install-fails");
     let mut server =
-        LocalServer::start(program, setup(&state_dir, "scripted-fresh:install-fails"))?;
+        LocalServer::start(program, setup(&state_dir, "scripted_fresh:install-fails"))?;
     let (link, mut notices) = server.connect()?;
     let checked = runtime.block_on(install_fails_checks(&link, &mut notices, checks));
     drop(link);
@@ -281,7 +281,7 @@ fn sign_in_fails(
 ) -> anyhow::Result<()> {
     let state_dir = root.join("sign-in-fails");
     let mut server =
-        LocalServer::start(program, setup(&state_dir, "scripted-fresh:sign-in-fails"))?;
+        LocalServer::start(program, setup(&state_dir, "scripted_fresh:sign-in-fails"))?;
     let (link, mut notices) = server.connect()?;
     let checked = runtime.block_on(sign_in_fails_checks(&link, &mut notices, checks));
     drop(link);
@@ -360,7 +360,7 @@ fn install_waits(
 ) -> anyhow::Result<()> {
     let state_dir = root.join("install-waits");
     let mut server =
-        LocalServer::start(program, setup(&state_dir, "scripted-fresh:install-waits"))?;
+        LocalServer::start(program, setup(&state_dir, "scripted_fresh:install-waits"))?;
     let (link, mut notices) = server.connect()?;
     let checked = runtime.block_on(install_waits_checks(&link, &mut notices, checks));
     drop(link);
@@ -426,7 +426,7 @@ fn sign_in_waits(
 ) -> anyhow::Result<()> {
     let state_dir = root.join("sign-in-waits");
     let mut server =
-        LocalServer::start(program, setup(&state_dir, "scripted-fresh:sign-in-waits"))?;
+        LocalServer::start(program, setup(&state_dir, "scripted_fresh:sign-in-waits"))?;
     let (link, mut notices) = server.connect()?;
     let checked = runtime.block_on(sign_in_waits_checks(&link, &mut notices, checks));
     drop(link);
