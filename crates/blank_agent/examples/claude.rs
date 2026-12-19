@@ -202,6 +202,12 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
     .await;
     attempt(
         checks,
+        "8: a request that is interrupted ends as stopped, and the session takes another request",
+        check_8(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
         "9: a result for another request, or without a uuid, is passed over",
         check_9(stand_in, folder),
     )
@@ -519,6 +525,41 @@ async fn check_7(stand_in: &Path, folder: &Path) -> Checked<bool> {
         && ending.reusable
         && told == ["think", "think"]
         && matches!(events.first(), Some(Event::Activity(activity)) if activity == "think"))
+}
+
+async fn check_8(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut session = opened(launch(stand_in, folder, ""))?;
+    if !session.turn(TurnInput {
+        said: "stand-in: wait".to_string(),
+        context: "[]".to_string(),
+        view: String::new(),
+    }) {
+        return Ok(false);
+    }
+    let started = tokio::time::timeout(REQUEST_WAIT, async {
+        while let Some(event) = session.next().await {
+            if matches!(&event, Event::Activity(activity) if activity == "think") {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .map_err(|_| Problem("the waiting request never started".to_string()))?;
+    if !started || !session.interrupt() {
+        return Ok(false);
+    }
+    let mut events = vec![Event::Activity("think".to_string())];
+    events.extend(collect_until_ended(&mut session).await?);
+    let ending = only_ending(&events)?;
+    if ending.how != How::Stopped || ending.words.is_some() || !ending.reusable {
+        return Ok(false);
+    }
+    let next = turn_events(&mut session, "After the stop", "").await?;
+    let next_ending = only_ending(&next)?;
+    Ok(next_ending.how == How::Completed
+        && next_ending.words.as_deref() == Some("After the stop")
+        && next_ending.reusable)
 }
 
 async fn check_9(stand_in: &Path, folder: &Path) -> Checked<bool> {

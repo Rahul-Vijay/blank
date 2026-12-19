@@ -308,6 +308,8 @@ impl Adapter {
         }
         let deadline = tokio::time::Instant::now() + ANSWER_WAIT;
         let mut answered = false;
+        let mut stop_asked = false;
+        let mut interrupt_written = false;
         loop {
             if program.gone {
                 return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
@@ -315,7 +317,18 @@ impl Adapter {
             tokio::select! {
                 command = commands.recv() => match command {
                     None => return Underway::Gone,
-                    Some(Job::Interrupt) | Some(Job::Turn(_)) => {}
+                    Some(Job::Interrupt) => {
+                        stop_asked = true;
+                        if !interrupt_written {
+                            interrupt_written = true;
+                            program.send(json!({
+                                "type": "control_request",
+                                "request_id": new_id(),
+                                "request": {"subtype": "interrupt"},
+                            }));
+                        }
+                    }
+                    Some(Job::Turn(_)) => {}
                 },
                 _ = program.exited.recv(), if !program.gone => {
                     program.gone = true;
@@ -325,7 +338,7 @@ impl Adapter {
                     None => return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED)),
                     Some(line) => {
                         answered = true;
-                        if let Some(ending) = self.hear(&line, &uuid) {
+                        if let Some(ending) = self.hear(&line, &uuid, stop_asked) {
                             return Underway::Ended(ending);
                         }
                     }
@@ -338,7 +351,7 @@ impl Adapter {
     }
 
     /// Reads one line from the program, keeping what the session must be told.
-    fn hear(&mut self, line: &str, request_uuid: &str) -> Option<Ending> {
+    fn hear(&mut self, line: &str, request_uuid: &str, stop_asked: bool) -> Option<Ending> {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return None;
         };
@@ -357,7 +370,7 @@ impl Adapter {
                 if let Some(name) = value.get("session_id").and_then(Value::as_str) {
                     self.name(name);
                 }
-                return Some(result_ending(&value));
+                return Some(result_ending(&value, stop_asked));
             }
             _ => {}
         }
@@ -484,7 +497,7 @@ fn read_control(line: &str, id: &str) -> Option<Reply> {
 }
 
 /// How a request ended from the `result` line about it.
-fn result_ending(value: &Value) -> Ending {
+fn result_ending(value: &Value, stop_asked: bool) -> Ending {
     let is_error = value
         .get("is_error")
         .and_then(Value::as_bool)
@@ -498,6 +511,13 @@ fn result_ending(value: &Value) -> Ending {
         return Ending {
             how: How::Completed,
             words: Some(text),
+            reusable: true,
+        };
+    }
+    if stop_asked {
+        return Ending {
+            how: How::Stopped,
+            words: None,
             reusable: true,
         };
     }
