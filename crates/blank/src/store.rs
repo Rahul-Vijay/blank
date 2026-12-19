@@ -1,22 +1,24 @@
-//! The workspace as the windows see it.
+//! The workspace as the windows see it. The app's own Blank server holds it, and the store
+//! asks the server.
 
-use std::{sync::mpsc, time::Duration};
+use std::{path::PathBuf, sync::mpsc, time::Duration};
 
-use blank_core::{APP_ID, ListPage, ListSummary, Sheet, SheetRef, TodayItem};
-use blank_db::{Database, DbConfig, Outcome};
+use anyhow::Context as _;
+use blank_client::{Connection, LocalServer, Notices};
+use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem};
+use blank_protocol::{
+    Decided, Decision, Lists, Nothing, Notice, RowsOf, Status, TodayRows, WorkspacePhase, call,
+};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
 
 /// How many rows of a list a window reads at once.
 pub const LIST_ROWS: u32 = 500;
 
-/// The name the audit log gives to the person using this app.
-const OWNER: &str = "owner";
+/// How long quitting waits for a server that is still starting.
+const STARTING_WAIT: Duration = Duration::from_secs(5);
 
-/// How often the store looks whether a new day has begun.
-const DAY_CHECK: Duration = Duration::from_secs(60);
-
-/// How long quitting waits for a workspace that is still opening.
-const OPENING_WAIT: Duration = Duration::from_secs(5);
+/// What the window says when the server went away while the app was running.
+const SERVER_GONE: &str = "Blank stopped working in the background. Quit Blank and open it again.";
 
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,11 +29,23 @@ pub enum Phase {
     Failed(String),
 }
 
-/// The workspace's database and what the windows show from it.
+/// The app's own server once it runs, and the connection to it.
+struct Started {
+    server: LocalServer,
+    link: Connection,
+    notices: Notices,
+}
+
+/// What the windows show of the workspace, and the server it is read from.
 pub struct Store {
-    db: Option<Database>,
-    /// Where the database arrives while the workspace is still opening.
-    starting: Option<mpsc::Receiver<anyhow::Result<Database>>>,
+    /// The app's own server. It runs until the store closes.
+    server: Option<LocalServer>,
+    /// The connection to the server, once there is one.
+    link: Option<Connection>,
+    /// Where the server arrives while it is still starting.
+    starting: Option<mpsc::Receiver<anyhow::Result<Started>>>,
+    /// Whether the server has the workspace open, so that it can be asked about it.
+    ready: bool,
     phase: Phase,
     lists: Vec<ListSummary>,
     today: Vec<TodayItem>,
@@ -41,8 +55,8 @@ pub struct Store {
     reading: Option<Task<()>>,
     /// How many decisions are being carried out.
     writes: usize,
-    /// Looks now and then whether a new day has begun. Stops when the workspace closes.
-    _day_watch: Option<Task<()>>,
+    /// Takes what the server says unasked. Stops when the store closes.
+    _hearing: Option<Task<()>>,
 }
 
 /// The one store every window of the app shares.
@@ -51,53 +65,54 @@ struct SharedStore(Entity<Store>);
 impl Global for SharedStore {}
 
 impl Store {
-    /// Starts opening the workspace that `config` describes and returns at once.
-    pub fn open(config: DbConfig, cx: &mut App) -> Entity<Store> {
+    /// Starts the app's own server on the workspace in `state_dir`, or on the normal one, and
+    /// returns at once.
+    pub fn open(state_dir: Option<PathBuf>, cx: &mut App) -> Entity<Store> {
         cx.new(|cx| {
-            // The database is handed over through `starting`, so that quitting can wait for
+            // The server is handed over through `starting`, so that quitting can wait for
             // one that is still on its way and stop it.
             let (started, starting) = mpsc::channel();
             let start = cx.background_spawn(async move {
-                // With nobody left to take it, the database is dropped here and stops itself.
-                started.send(Database::start(config)).ok();
+                // With nobody left to take it, the server is dropped here and stops itself.
+                started.send(start_server(state_dir)).ok();
             });
             cx.spawn(async move |this, cx| {
                 start.await;
-                this.update(cx, |store: &mut Store, cx| store.opened(cx))
+                this.update(cx, |store: &mut Store, cx| store.started(cx))
                     .ok();
             })
             .detach();
             Store {
-                db: None,
                 starting: Some(starting),
-                phase: Phase::Opening,
-                lists: Vec::new(),
-                today: Vec::new(),
-                day: None,
-                reading: None,
-                writes: 0,
-                _day_watch: None,
+                ..Store::empty(Phase::Opening)
             }
         })
     }
 
     /// A store for a workspace that could not be opened.
     pub fn failed(reason: impl Into<String>) -> Store {
+        Store::empty(Phase::Failed(reason.into()))
+    }
+
+    /// A store that holds nothing yet.
+    fn empty(phase: Phase) -> Store {
         Store {
-            db: None,
+            server: None,
+            link: None,
             starting: None,
-            phase: Phase::Failed(reason.into()),
+            ready: false,
+            phase,
             lists: Vec::new(),
             today: Vec::new(),
             day: None,
             reading: None,
             writes: 0,
-            _day_watch: None,
+            _hearing: None,
         }
     }
 
-    fn opened(&mut self, cx: &mut Context<Self>) {
-        // Quitting may have taken the database already.
+    fn started(&mut self, cx: &mut Context<Self>) {
+        // Quitting may have taken the server already.
         let Some(result) = self
             .starting
             .take()
@@ -106,19 +121,81 @@ impl Store {
             return;
         };
         match result {
-            Ok(db) => {
-                tracing::info!("the workspace is open");
-                self.db = Some(db);
-                self.read(cx);
-                self.watch_the_day(cx);
+            Ok(Started {
+                server,
+                link,
+                mut notices,
+            }) => {
+                self.server = Some(server);
+                self.link = Some(link.clone());
+                self._hearing = Some(cx.spawn(async move |this, cx| {
+                    // Where the server stands now. What changes later, it says unasked.
+                    if let Ok(status) = link.call::<call::Status>(Nothing {}).await {
+                        let here =
+                            this.update(cx, |store: &mut Store, cx| store.status(status, cx));
+                        if here.is_err() {
+                            return;
+                        }
+                    }
+                    while let Some(notice) = notices.recv().await {
+                        let here = this.update(cx, |store: &mut Store, cx| store.heard(notice, cx));
+                        if here.is_err() {
+                            return;
+                        }
+                    }
+                    // The connection closed, and the store did not close it.
+                    this.update(cx, |store: &mut Store, cx| store.lost(cx)).ok();
+                }));
             }
             Err(error) => {
                 let reason = format!("{error:#}");
-                tracing::error!(%reason, "the workspace could not be opened");
+                tracing::error!(%reason, "the Blank server could not be started");
                 self.phase = Phase::Failed(reason);
                 cx.notify();
             }
         }
+    }
+
+    /// Takes where the server stands.
+    fn status(&mut self, status: Status, cx: &mut Context<Self>) {
+        match status.workspace {
+            WorkspacePhase::Opening => {}
+            WorkspacePhase::Open => {
+                tracing::info!("the workspace is open");
+                self.ready = true;
+                self.read(cx);
+            }
+            WorkspacePhase::Failed { reason } => {
+                tracing::error!(%reason, "the workspace could not be opened");
+                self.ready = false;
+                self.phase = Phase::Failed(reason);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Takes what the server says unasked.
+    fn heard(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        match notice {
+            Notice::Status(status) => self.status(status, cx),
+            // While a decision of this store's own is carried out, `read` waits for it.
+            Notice::Changed => self.read(cx),
+        }
+    }
+
+    /// The server went away while the app was running.
+    fn lost(&mut self, cx: &mut Context<Self>) {
+        tracing::error!("the connection to the Blank server closed");
+        self.link = None;
+        self.ready = false;
+        self.reading = None;
+        self.phase = Phase::Failed(SERVER_GONE.to_string());
+        cx.notify();
+    }
+
+    /// The connection, while the server has the workspace open.
+    fn open_link(&self) -> Option<&Connection> {
+        self.link.as_ref().filter(|_| self.ready)
     }
 
     /// Reads again what the windows show. Does nothing while the workspace is not open.
@@ -126,22 +203,17 @@ impl Store {
         if self.writes > 0 {
             return;
         }
-        let Some(db) = self.db.clone() else {
+        let Some(link) = self.open_link().cloned() else {
             return;
         };
+        // Both are asked at once, and the server works on them side by side.
+        let lists = link.call::<call::Lists>(Nothing {});
+        let today = link.call::<call::Today>(Nothing {});
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let lists = db.lists().await;
-            let today = db.today().await;
-            // The day is one line of context: the workspace opens without it.
-            let day = match db.day().await {
-                Ok(day) => Some(day),
-                Err(error) => {
-                    tracing::warn!("Could not read the day: {error:#}");
-                    None
-                }
-            };
+            let lists = lists.await;
+            let today = today.await;
             this.update(cx, |store: &mut Store, cx| {
-                store.read_done(lists, today, day, cx)
+                store.read_done(lists, today, cx)
             })
             .ok();
         }));
@@ -149,17 +221,16 @@ impl Store {
 
     fn read_done(
         &mut self,
-        lists: anyhow::Result<Vec<ListSummary>>,
-        today: anyhow::Result<Vec<TodayItem>>,
-        day: Option<String>,
+        lists: anyhow::Result<Lists>,
+        today: anyhow::Result<TodayRows>,
         cx: &mut Context<Self>,
     ) {
         self.reading = None;
         match (lists, today) {
             (Ok(lists), Ok(today)) => {
-                self.lists = lists;
-                self.today = today;
-                self.day = day;
+                self.lists = lists.lists;
+                self.today = today.items;
+                self.day = today.day;
                 self.phase = Phase::Open;
             }
             (Err(error), _) | (_, Err(error)) => {
@@ -169,34 +240,6 @@ impl Store {
             }
         }
         cx.notify();
-    }
-
-    /// Reads the workspace again once a new day has begun: at midnight, or when the
-    /// computer wakes on a later day with the window still in front.
-    fn watch_the_day(&mut self, cx: &mut Context<Self>) {
-        self._day_watch = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(DAY_CHECK).await;
-                let Ok(Some(db)) = this.read_with(cx, |store: &Store, _| store.db.clone()) else {
-                    break;
-                };
-                // A day that cannot be read now is asked for again in a minute.
-                let Ok(day) = db.day().await else {
-                    continue;
-                };
-                let still_here = this.update(cx, |store: &mut Store, cx| {
-                    // Only a day that is shown can be out of date.
-                    let changed = store.day.as_deref().is_some_and(|shown| shown != day);
-                    if changed && !store.is_busy() {
-                        tracing::info!("a new day has begun, reading the workspace again");
-                        store.read(cx);
-                    }
-                });
-                if still_here.is_err() {
-                    break;
-                }
-            }
-        }));
     }
 
     /// The workspace's lists, in the order the top bar shows them.
@@ -224,40 +267,45 @@ impl Store {
         offset: u32,
         cx: &App,
     ) -> Option<Task<anyhow::Result<ListPage>>> {
-        let db = self.db.clone()?;
-        let id = id.to_string();
-        let scope = scope.map(str::to_string);
-        Some(cx.background_spawn(async move { db.list_page(id, scope, limit, offset).await }))
+        let asked = RowsOf {
+            list: id.to_string(),
+            scope: scope.map(str::to_string),
+            limit,
+            offset,
+        };
+        let page = self.open_link()?.call::<call::Rows>(asked);
+        Some(cx.background_spawn(page))
     }
 
     /// Reads one thing's sheet. `None` while the workspace is not open.
     pub fn sheet(&self, at: &SheetRef, cx: &App) -> Option<Task<anyhow::Result<Option<Sheet>>>> {
-        let db = self.db.clone()?;
-        let at = at.clone();
-        Some(cx.background_spawn(async move { db.sheet(at.kind, at.key).await }))
+        let found = self.open_link()?.call::<call::Sheet>(at.clone());
+        Some(cx.background_spawn(async move { Ok(found.await?.sheet) }))
     }
 
     /// Approves a prepared row, then reads the workspace again.
     pub fn approve(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(db) = self.db.clone() else {
+        let Some(link) = self.open_link().cloned() else {
             return;
         };
-        self.write("approve", id, db.approve_proposal(id, OWNER), cx);
+        let asked = link.call::<call::Approve>(Decision { proposal: id });
+        self.write("approve", id, asked, cx);
     }
 
     /// Takes an approval back, then reads the workspace again.
     pub fn undo(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(db) = self.db.clone() else {
+        let Some(link) = self.open_link().cloned() else {
             return;
         };
-        self.write("undo", id, db.undo_proposal(id, OWNER), cx);
+        let asked = link.call::<call::Undo>(Decision { proposal: id });
+        self.write("undo", id, asked, cx);
     }
 
     fn write(
         &mut self,
         what: &'static str,
         id: i64,
-        work: impl Future<Output = anyhow::Result<Outcome>> + 'static,
+        work: impl Future<Output = anyhow::Result<Decided>> + 'static,
         cx: &mut Context<Self>,
     ) {
         self.writes += 1;
@@ -265,10 +313,8 @@ impl Store {
         self.reading = None;
         cx.spawn(async move |this, cx| {
             match work.await {
-                Ok(Outcome::Done) => {}
-                Ok(Outcome::Failed(_)) => {
-                    tracing::warn!(what, id, "the workspace refused a decision")
-                }
+                Ok(decided) if decided.done => {}
+                Ok(_) => tracing::warn!(what, id, "the workspace refused a decision"),
                 Err(error) => {
                     tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out")
                 }
@@ -293,22 +339,24 @@ impl Store {
         &self.phase
     }
 
-    /// Stops the database. Blocks for about a second, and for a few more when the workspace
-    /// is still opening: its database is waited for, so that it is not left running.
+    /// Stops the app's own server, which stops the database. Blocks for about a second, and
+    /// for a few more when the server is still starting: it is waited for, so that it is not
+    /// left running.
     pub fn close(&mut self) {
         self.reading = None;
-        self._day_watch = None;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
         if let Some(starting) = self.starting.take()
-            && let Ok(Ok(db)) = starting.recv_timeout(OPENING_WAIT)
+            && let Ok(Ok(started)) = starting.recv_timeout(STARTING_WAIT)
         {
-            self.db = Some(db);
+            self.server = Some(started.server);
         }
-        if let Some(db) = self.db.take() {
-            match db.stop() {
-                Ok(()) => tracing::info!("the workspace is closed"),
-                Err(error) => {
-                    tracing::error!(reason = %format!("{error:#}"), "the workspace did not close cleanly")
-                }
+        if let Some(mut server) = self.server.take() {
+            if server.stop() {
+                tracing::info!("the workspace is closed");
+            } else {
+                tracing::error!("the Blank server did not stop by itself");
             }
         }
     }
@@ -320,19 +368,26 @@ impl Store {
     }
 }
 
+/// Starts the app's own server and connects to it. Blocks for a moment.
+fn start_server(state_dir: Option<PathBuf>) -> anyhow::Result<Started> {
+    // The server is this same program, started with another argument.
+    let program = std::env::current_exe().context("find the Blank program")?;
+    let server = LocalServer::start(&program, state_dir, None)?;
+    let (link, notices) = server.connect()?;
+    Ok(Started {
+        server,
+        link,
+        notices,
+    })
+}
+
 /// Opens the app's own workspace, shares it with every window and closes it when the app quits.
 pub fn open_shared(cx: &mut App) {
-    let store = match DbConfig::for_app(APP_ID) {
-        Ok(mut config) => {
-            if let Some(state_dir) = std::env::var_os("BLANK_STATE_DIR")
-                && !state_dir.is_empty()
-            {
-                config.state_dir = std::path::PathBuf::from(state_dir);
-            }
-            Store::open(config, cx)
-        }
-        Err(error) => cx.new(|_| Store::failed(format!("{error:#}"))),
-    };
+    // `BLANK_STATE_DIR` names another folder than the normal one.
+    let state_dir = std::env::var_os("BLANK_STATE_DIR")
+        .filter(|state_dir| !state_dir.is_empty())
+        .map(PathBuf::from);
+    let store = Store::open(state_dir, cx);
     cx.set_global(SharedStore(store.clone()));
     cx.on_app_quit(move |cx| {
         store.update(cx, |store, _| store.close());

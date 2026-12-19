@@ -15,7 +15,6 @@ mod macos {
         Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
         Workspace,
     };
-    use blank_db::DbConfig;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
         BackLink, Button, HeaderScope, TextInput, UI_FONT, ViewHeader, field_box, ui_font_features,
@@ -2307,8 +2306,8 @@ mod macos {
         std::fs::create_dir_all(&output_dir)?;
 
         let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
-        // The database answers from its own threads, and the test scheduler would
-        // otherwise record each answer as an error.
+        // The server's answers arrive from a thread of their own, and the test scheduler
+        // would otherwise record each one as an error.
         cx.background_executor.allow_parking();
         cx.update(|cx| {
             blank_ui::load_fonts(cx)?;
@@ -2318,11 +2317,7 @@ mod macos {
         })?;
         cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));
 
-        let config = DbConfig {
-            install_dir: DbConfig::for_app(blank_core::APP_ID)?.install_dir,
-            state_dir: folder,
-        };
-        let store = cx.update(|cx| Store::open(config, cx));
+        let store = cx.update(|cx| Store::open(Some(folder), cx));
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));

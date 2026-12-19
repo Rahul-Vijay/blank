@@ -9,8 +9,9 @@ default-run = "blank"
 
 [dependencies]
 anyhow = { workspace = true }
+blank_client = { workspace = true }
 blank_core = { workspace = true }
-blank_db = { workspace = true }
+blank_protocol = { workspace = true }
 blank_server = { workspace = true }
 blank_theme = { workspace = true }
 blank_ui = { workspace = true }
