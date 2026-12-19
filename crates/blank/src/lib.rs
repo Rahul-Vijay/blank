@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod app;
 pub mod bar;
+pub mod first_run;
 pub mod list;
 pub mod quote;
 pub mod settings;
