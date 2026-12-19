@@ -2357,7 +2357,17 @@ mod macos {
     }
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    // The live run starts this same program again as the Blank server.
+    if let Some(ended) = blank_server::run_if_asked() {
+        return ended;
+    }
+    pictures();
+    std::process::ExitCode::SUCCESS
+}
+
+/// Saves the pictures, as the arguments say.
+fn pictures() {
     #[cfg(target_os = "macos")]
     {
         use std::path::PathBuf;

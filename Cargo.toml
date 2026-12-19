@@ -16,6 +16,7 @@ blank_client = { path = "crates/blank_client" }
 blank_core = { path = "crates/blank_core" }
 blank_db = { path = "crates/blank_db" }
 blank_protocol = { path = "crates/blank_protocol" }
+blank_server = { path = "crates/blank_server" }
 blank_theme = { path = "crates/blank_theme" }
 blank_ui = { path = "crates/blank_ui" }
 

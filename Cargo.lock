@@ -666,6 +666,7 @@ dependencies = [
  "anyhow",
  "blank_core",
  "blank_db",
+ "blank_server",
  "blank_theme",
  "blank_ui",
  "gpui",
