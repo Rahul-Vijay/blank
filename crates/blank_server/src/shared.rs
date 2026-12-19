@@ -2,6 +2,7 @@
 
 use std::{
     sync::{Arc, Condvar, Mutex, RwLock},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -24,6 +25,9 @@ const LOOK_FRESH_WAIT: Duration = Duration::from_secs(60);
 /// How often a look that waits for another look to end checks whether it was told to give
 /// up.
 const LOOK_WAIT_STEP: Duration = Duration::from_millis(10);
+
+/// How long stopping a set-up waits for its thread to end.
+const SETUP_STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// How many turns that are over the app is told of. Turns that are not over are all told.
 pub(crate) const KEPT_TURNS: u32 = 8;
@@ -62,6 +66,12 @@ struct Setup {
     step: Option<SetupStep>,
     /// What the last set-up did not get through.
     failed: Option<FailedSetup>,
+    /// Tells the set-up that is under way to give up.
+    stop: LookStop,
+    /// Tells when the thread of the set-up that is under way has ended.
+    done: Option<Arc<(Mutex<bool>, Condvar)>>,
+    /// The thread of the set-up that is under way.
+    handle: Option<JoinHandle<()>>,
 }
 
 /// How a set-up ended.
@@ -224,28 +234,83 @@ impl Shared {
             Some(AiState::NotSignedIn) => Some(SetupStep::SigningIn),
             _ => None,
         };
+        let stop = LookStop::new();
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
         setup.underway = true;
         setup.step = step;
         setup.failed = None;
+        setup.stop = stop.clone();
+        setup.done = Some(Arc::clone(&done));
         drop(setup);
         self.tell_status();
         let answer = self.status();
 
         let shared = Arc::clone(self);
-        let stop = LookStop::new();
-        let spawned = std::thread::Builder::new()
-            .name("blank-ai-setup".to_string())
-            .spawn(move || shared.run_setup(stop));
-        if spawned.is_err() {
+        let thread_done = done;
+        let spawned = {
             let mut setup = self.setup.lock().unwrap();
-            setup.underway = false;
-            setup.step = None;
-            drop(setup);
+            match std::thread::Builder::new()
+                .name("blank-ai-setup".to_string())
+                .spawn(move || {
+                    shared.run_setup(stop);
+                    let (lock, cond) = &*thread_done;
+                    *lock.lock().unwrap() = true;
+                    cond.notify_all();
+                }) {
+                Ok(handle) => {
+                    setup.handle = Some(handle);
+                    Ok(())
+                }
+                Err(_) => {
+                    setup.underway = false;
+                    setup.step = None;
+                    setup.done = None;
+                    setup.handle = None;
+                    Err(())
+                }
+            }
+        };
+        if spawned.is_err() {
             tracing::error!("the thread of the set-up could not be started");
             self.tell_status();
             return self.status();
         }
         answer
+    }
+
+    /// Stops a set-up that is under way, waits until its thread has ended, and answers with
+    /// where the server stands. With none under way it changes nothing. Blocks, so it is
+    /// not for a runtime's own threads.
+    pub(crate) fn stop_set_up(&self) -> Status {
+        let (stop, done, handle) = {
+            let mut setup = self.setup.lock().unwrap();
+            if !setup.underway {
+                drop(setup);
+                return self.status();
+            }
+            (setup.stop.clone(), setup.done.clone(), setup.handle.take())
+        };
+        stop.stop();
+        let mut finished = true;
+        if let Some(done) = done {
+            let (lock, cond) = &*done;
+            let guard = lock.lock().unwrap();
+            let (guard, _) = cond
+                .wait_timeout_while(guard, SETUP_STOP_WAIT, |finished| !*finished)
+                .unwrap();
+            finished = *guard;
+            drop(guard);
+        }
+        if finished {
+            if let Some(handle) = handle
+                && handle.join().is_err()
+            {
+                tracing::error!("the thread of the set-up broke down");
+            }
+        } else {
+            tracing::error!("the thread of the set-up did not end in time");
+        }
+        self.status()
     }
 
     /// Runs one set-up on a thread of its own: looks how the AI stands now, installs its

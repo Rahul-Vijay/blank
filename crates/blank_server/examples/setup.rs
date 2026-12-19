@@ -4,7 +4,7 @@
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Context;
@@ -99,6 +99,7 @@ fn run(root: &Path, checks: &mut Checks) -> anyhow::Result<()> {
     fresh(&program, root, &runtime, checks)?;
     install_fails(&program, root, &runtime, checks)?;
     sign_in_fails(&program, root, &runtime, checks)?;
+    install_waits(&program, root, &runtime, checks)?;
     scripted(&program, root, &runtime, checks)?;
     Ok(())
 }
@@ -184,6 +185,15 @@ async fn fresh_checks(
                 .as_ref()
                 .is_some_and(|standing| standing.state == AiState::Ready)
             && quiet,
+    );
+
+    drain(notices);
+    let before = link.call::<call::Status>(Nothing {}).await?;
+    let unchanged = link.call::<call::StopSetUp>(Nothing {}).await?;
+    let quiet = no_setup_notice(notices).await;
+    checks.record(
+        "stop_set_up with nothing under way answers and changes nothing",
+        unchanged == before && quiet,
     );
     Ok(())
 }
@@ -336,6 +346,72 @@ async fn sign_in_fails_checks(
                 .ai
                 .as_ref()
                 .is_some_and(|standing| standing.state == AiState::NotSignedIn),
+    );
+    Ok(())
+}
+
+/// One server with the stand-in whose installer waits until it is told to give up.
+fn install_waits(
+    program: &Path,
+    root: &Path,
+    runtime: &Runtime,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let state_dir = root.join("install-waits");
+    let mut server =
+        LocalServer::start(program, setup(&state_dir, "scripted-fresh:install-waits"))?;
+    let (link, mut notices) = server.connect()?;
+    let checked = runtime.block_on(install_waits_checks(&link, &mut notices, checks));
+    drop(link);
+    let stopped = server.stop();
+    checks.stopped("install-waits", stopped, &state_dir);
+    checked
+}
+
+async fn install_waits_checks(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    open_and_wait(link, notices).await?;
+    drain(notices);
+    let started = link.call::<call::SetUp>(Nothing {}).await?;
+    checks.record(
+        "set_up with the install-waits stand-in is answered with installing under way",
+        started.setup.step == Some(SetupStep::Installing) && started.setup.failed.is_none(),
+    );
+    let again = link.call::<call::SetUp>(Nothing {}).await?;
+    let still = link.call::<call::Status>(Nothing {}).await?;
+    checks.record(
+        "while installing waits a second set_up starts nothing and the step stays",
+        again.setup.step == Some(SetupStep::Installing)
+            && again.setup.failed.is_none()
+            && still.setup.step == Some(SetupStep::Installing)
+            && still.setup.failed.is_none(),
+    );
+    drain(notices);
+    let began = Instant::now();
+    let stopped = tokio::time::timeout(
+        Duration::from_secs(5),
+        link.call::<call::StopSetUp>(Nothing {}),
+    )
+    .await
+    .context("stop_set_up did not answer in time")??;
+    let took = began.elapsed();
+    let quiet = no_setup_notice(notices).await;
+    checks.record(
+        "stop_set_up answers within two seconds with nothing under way and nothing failed",
+        took < Duration::from_secs(2)
+            && stopped.setup.step.is_none()
+            && stopped.setup.failed.is_none()
+            && quiet,
+    );
+    checks.record(
+        "after stop_set_up the install-waits AI still stands as not installed",
+        stopped
+            .ai
+            .as_ref()
+            .is_some_and(|standing| standing.state == AiState::NotInstalled),
     );
     Ok(())
 }

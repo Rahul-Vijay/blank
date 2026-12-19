@@ -107,6 +107,17 @@ pub(crate) async fn answer(
             reply::<call::SetUp, _, _>(params, |_: Nothing| async move { Ok(shared.set_up()) })
                 .await
         }
+        name if name == call::StopSetUp::NAME => {
+            let shared = Arc::clone(shared);
+            reply::<call::StopSetUp, _, _>(params, |_: Nothing| async move {
+                tokio::task::spawn_blocking(move || shared.stop_set_up())
+                    .await
+                    .map_err(|_| {
+                        Failure::new(code::FAILED, "The set-up could not be stopped.".to_string())
+                    })
+            })
+            .await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
