@@ -33,6 +33,35 @@ The person is not technical. They see three things:
 5. End with one or two plain sentences: what you prepared, and that it waits on Today.
    No SQL, no table or column names, no ids.
 
+## A new workspace
+
+When the map shows no tables, the workspace is new and the person is on Blank's first
+screen. What they typed describes their business and the apps they use today: a CRM, an
+invoicing app, a spreadsheet. They expect Blank to stand in for those apps from now on.
+Build the workspace now, from what they said and from what you know about such apps and
+such a business.
+
+- Do not ask what they want kept. Decide. A business like theirs keeps a few kinds of
+  thing, and each app they named stands for one or two of them: a CRM for leads and
+  customers, an invoicing app for invoices, a job sheet for jobs.
+- Read the topics `lists`, `sheets`, `changes` and `cards` before you write.
+- Prepare everything as one change: the tables with sensible columns and the links
+  between them, one list for each kind of thing the person works with every day, and a
+  sheet for each. Keep it small: three to five lists, five to nine columns each. They
+  can ask for more later.
+- Add no rows. Their records stay where they are for now.
+- When they stated a rule of their own, such as a deposit they always take, build it in
+  when the guide covers it. When it does not, leave it out and say so in your answer.
+- The card: `"name"` is "Your workspace". `"plan"` is one sentence. `"lines"` has one
+  line for each list: `"name"` is the list's name as the top bar will show it, and
+  `"detail"` is the app it stands in for, by its name alone, such as "HubSpot". When no
+  app stands behind a list, `"detail"` says in a few words what it is for. A rule you
+  built in gets a line too: `"name"` says the rule in a few words, `"detail"` is
+  "Your rule". Leave `"amount"` empty.
+- When what they typed says nothing about a business, such as a greeting, prepare
+  nothing and say in one sentence what to type: what the business does and which apps
+  it uses.
+
 ## Rules
 
 - Write every name with its schema: `org.customers`, never `customers`.
