@@ -1,11 +1,16 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{KeyHint, TextInput, TextInputEvent, TextStyles, field_box};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Subscription, Window, div, prelude::*, px, relative,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle,
+    SharedString, Subscription, Window, div, prelude::*, px, relative,
 };
 
 const BAR_HEIGHT: f32 = 56.0;
+
+/// The height of one line of the reply and of what was asked.
+const REPLY_LINE_HEIGHT: f32 = 20.0;
+/// The tallest the reply may be: twelve and a half lines.
+const REPLY_MAX_HEIGHT: f32 = 250.0;
 
 const PLACEHOLDER: &str = "Type what you want changed, or paste an email, a note or a CSV";
 
@@ -37,6 +42,8 @@ pub struct Bar {
     field: Entity<TextInput>,
     focus_handle: FocusHandle,
     state: BarState,
+    /// Where the reply is scrolled to while it is shown.
+    reply_scroll: ScrollHandle,
     _subscription: Subscription,
 }
 
@@ -52,6 +59,7 @@ impl Bar {
             field,
             focus_handle: cx.focus_handle(),
             state: BarState::Ready,
+            reply_scroll: ScrollHandle::new(),
             _subscription: subscription,
         }
     }
@@ -132,6 +140,7 @@ impl Bar {
             summary: summary.into(),
             restore: None,
         };
+        self.reply_scroll = ScrollHandle::new();
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -151,6 +160,7 @@ impl Bar {
             summary: summary.into(),
             restore: Some(sent),
         };
+        self.reply_scroll = ScrollHandle::new();
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -206,6 +216,7 @@ impl Bar {
             None => self.field.update(cx, |field, cx| field.clear(cx)),
         }
         self.state = BarState::Ready;
+        self.reply_scroll = ScrollHandle::new();
         self.focus_field(window, cx);
         cx.notify();
     }
@@ -214,6 +225,20 @@ impl Bar {
 /// Words on one line: line breaks become spaces.
 fn one_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
+/// How tall the reply's area may be in a window `window_height` px high: twelve and a half
+/// lines, never more than 40% of the window, and at least two and a half lines.
+fn reply_limit(window_height: f32) -> f32 {
+    let share = window_height * 0.4;
+    if share >= REPLY_MAX_HEIGHT {
+        REPLY_MAX_HEIGHT
+    } else {
+        let whole_lines = ((share - REPLY_LINE_HEIGHT) / REPLY_LINE_HEIGHT)
+            .floor()
+            .max(2.0);
+        (whole_lines + 0.5) * REPLY_LINE_HEIGHT
+    }
 }
 
 impl EventEmitter<BarEvent> for Bar {}
@@ -227,6 +252,7 @@ impl Render for Bar {
             BarState::Done { asked, summary, .. } => {
                 let asked = asked.clone();
                 let summary = summary.clone();
+                let limit = px(reply_limit(f32::from(window.viewport_size().height)));
                 field_box(cx)
                     .flex_col()
                     .items_start()
@@ -259,13 +285,26 @@ impl Render for Bar {
                     )
                     .child(
                         div()
+                            .id(("bar-reply", cx.entity_id()))
+                            .flex()
+                            .flex_col()
+                            .flex_none()
                             .w_full()
                             .max_w(px(720.0))
                             .min_w_0()
-                            .overflow_hidden()
-                            .text_body()
-                            .text_color(colors.ink)
-                            .child(summary),
+                            .max_h(limit)
+                            .overflow_x_hidden()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.reply_scroll)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_body()
+                                    .text_color(colors.ink)
+                                    .child(summary),
+                            ),
                     )
                     .into_any_element()
             }
@@ -335,5 +374,18 @@ impl Render for Bar {
             root = root.flex_row().h(px(BAR_HEIGHT));
         }
         root.child(content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reply_limit;
+
+    /// The reply keeps to 40% of a short window and at least two and a half lines.
+    #[test]
+    fn reply_limit_follows_the_window() {
+        assert_eq!(reply_limit(900.0), 250.0);
+        assert_eq!(reply_limit(420.0), 150.0);
+        assert_eq!(reply_limit(100.0), 50.0);
     }
 }
