@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    APP_ID, APP_NAME, AiStanding, Place, SheetRef, TodayItem, Turn, TurnFailure, TurnState,
-    Workspace, WorkspaceSession,
+    APP_ID, APP_NAME, AiStanding, AiState, Place, SheetRef, TodayItem, Turn, TurnFailure,
+    TurnState, Workspace, WorkspaceSession,
 };
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
@@ -190,7 +190,15 @@ impl BlankWindow {
             if window.is_window_active()
                 && let Some(store) = this.store.clone()
             {
-                store.update(cx, |store, cx| store.read(cx));
+                store.update(cx, |store, cx| {
+                    let look_again = store
+                        .ai()
+                        .is_some_and(|standing| standing.state != AiState::Ready);
+                    store.read(cx);
+                    if look_again {
+                        store.look_again(cx);
+                    }
+                });
             }
         }));
         this
