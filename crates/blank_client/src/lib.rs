@@ -4,5 +4,5 @@
 mod connection;
 mod local;
 
-pub use connection::Connection;
+pub use connection::{Connection, Notices};
 pub use local::LocalServer;

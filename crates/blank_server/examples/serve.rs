@@ -10,13 +10,13 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_client::{Connection, LocalServer};
+use blank_client::{Connection, LocalServer, Notices};
 use blank_core::{ItemState, SheetRef};
 use blank_protocol::{
     Decision, Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call,
     code, ws_path_and_query,
 };
-use tokio::{runtime::Runtime, sync::mpsc::UnboundedReceiver};
+use tokio::runtime::Runtime;
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
 const OPEN_WAIT: Duration = Duration::from_secs(180);
@@ -161,7 +161,7 @@ fn run(state_dir: &Path, sample: bool, checks: &mut Checks) -> anyhow::Result<()
 /// Everything that is asked over the connection.
 async fn ask(
     link: &Connection,
-    notices: &mut UnboundedReceiver<Notice>,
+    notices: &mut Notices,
     sample: bool,
     checks: &mut Checks,
 ) -> anyhow::Result<()> {
@@ -310,10 +310,7 @@ async fn ask(
 }
 
 /// Asks where the server stands, and waits while it says the workspace is still opening.
-async fn opened(
-    link: &Connection,
-    notices: &mut UnboundedReceiver<Notice>,
-) -> anyhow::Result<Status> {
+async fn opened(link: &Connection, notices: &mut Notices) -> anyhow::Result<Status> {
     let mut status = link.call::<call::Status>(Nothing {}).await?;
     while status.workspace == WorkspacePhase::Opening {
         match notices.recv().await {
@@ -346,7 +343,7 @@ fn refused_with<T>(answer: anyhow::Result<T>, code: i64) -> bool {
 
 /// Waits for the server to say that the workspace changed. False when the connection closes
 /// first.
-async fn changed(notices: &mut UnboundedReceiver<Notice>) -> bool {
+async fn changed(notices: &mut Notices) -> bool {
     loop {
         match notices.recv().await {
             Some(Notice::Changed) => return true,

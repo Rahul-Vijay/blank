@@ -35,6 +35,9 @@ const CLOSED: &str = "The connection to the Blank server is closed.";
 /// What a call is answered with.
 type Answer = Result<Value, Failure>;
 
+/// What the server says unasked, in the order it says it. It ends when the connection closes.
+pub type Notices = mpsc::UnboundedReceiver<Notice>;
+
 /// A call on its way to the server.
 struct Asked {
     id: u64,
@@ -54,10 +57,7 @@ impl Connection {
     /// Connects to the server on this computer that listens on `port`, and shows it
     /// `secret`. Blocks until the server lets the app in or turns it away. Also gives what
     /// the server says unasked, which ends when the connection closes.
-    pub fn open(
-        port: u16,
-        secret: &str,
-    ) -> anyhow::Result<(Connection, mpsc::UnboundedReceiver<Notice>)> {
+    pub fn open(port: u16, secret: &str) -> anyhow::Result<(Connection, Notices)> {
         let mut request = format!("ws://127.0.0.1:{port}{}", ws_path_and_query())
             .into_client_request()
             .context("address the Blank server")?;

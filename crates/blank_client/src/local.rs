@@ -9,12 +9,11 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_protocol::{Boot, Notice, PROTOCOL_VERSION, Ready, SERVER_FLAG};
+use blank_protocol::{Boot, PROTOCOL_VERSION, Ready, SERVER_FLAG};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
-use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::Connection;
+use crate::{Connection, Notices};
 
 /// How long the server may take to say that it listens.
 const READY_WAIT: Duration = Duration::from_secs(10);
@@ -122,7 +121,7 @@ impl LocalServer {
     }
 
     /// Connects to the server. Blocks for a moment.
-    pub fn connect(&self) -> anyhow::Result<(Connection, UnboundedReceiver<Notice>)> {
+    pub fn connect(&self) -> anyhow::Result<(Connection, Notices)> {
         Connection::open(self.port, &self.secret)
     }
 
