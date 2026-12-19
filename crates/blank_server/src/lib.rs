@@ -11,12 +11,13 @@ use std::{future::IntoFuture, net::Ipv4Addr, process::ExitCode, sync::Arc, time:
 
 use anyhow::Context;
 use axum::{Router, routing::any};
+use blank_core::Turn;
 use blank_db::Database;
-use blank_protocol::{Notice, SERVER_FLAG, WS_PATH};
+use blank_protocol::{Boot, Notice, SERVER_FLAG, WS_PATH};
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
 
-use crate::shared::Shared;
+use crate::shared::{KEPT_TURNS, Shared};
 
 /// How long work that is still under way gets to finish once the server stops.
 const WIND_DOWN: Duration = Duration::from_secs(1);
@@ -58,7 +59,7 @@ fn run() -> anyhow::Result<()> {
         let shared = shared.clone();
         std::thread::Builder::new()
             .name("blank-db-start".to_string())
-            .spawn(move || shared.opened(boot::db_config(&boot).and_then(Database::start)))
+            .spawn(move || shared.opened(open_workspace(&boot)))
             .context("start the thread that opens the workspace")?
     };
 
@@ -77,6 +78,23 @@ fn run() -> anyhow::Result<()> {
     }
     shared.close();
     served
+}
+
+/// Starts the workspace's database and reads the work asked of the AI. What an earlier run
+/// left waiting or running is ended first, and is never run again. Blocks, and is not for
+/// the runtime's threads.
+fn open_workspace(boot: &Boot) -> anyhow::Result<(Database, Vec<Turn>)> {
+    let db = Database::start(boot::db_config(boot)?)?;
+    let turns = db
+        .block_on(async {
+            let ended = db.end_unfinished_turns().await?;
+            if ended > 0 {
+                tracing::info!(ended, "ended the turns an earlier run left unfinished");
+            }
+            db.turns(KEPT_TURNS).await
+        })
+        .context("read the work asked of the AI")?;
+    Ok((db, turns))
 }
 
 /// Listens, tells the app where, and answers it until it is gone.

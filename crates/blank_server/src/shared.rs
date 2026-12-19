@@ -2,6 +2,7 @@
 
 use std::sync::{Mutex, RwLock};
 
+use blank_core::Turn;
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
 use tokio::sync::broadcast;
@@ -9,6 +10,9 @@ use tokio::sync::broadcast;
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
 const NOTICE_ROOM: usize = 64;
+
+/// How many turns that are over the app is told of. Turns that are not over are all told.
+pub(crate) const KEPT_TURNS: u32 = 8;
 
 /// Where the workspace stands.
 enum Workspace {
@@ -26,6 +30,9 @@ pub(crate) struct Shared {
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
+    /// The work asked of the AI, as the app is told it: what is not over and the last of
+    /// what is, oldest first.
+    turns: Mutex<Vec<Turn>>,
     notices: broadcast::Sender<Notice>,
 }
 
@@ -36,6 +43,7 @@ impl Shared {
             secret,
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
+            turns: Mutex::new(Vec::new()),
             notices,
         }
     }
@@ -45,12 +53,13 @@ impl Shared {
         same(shown.as_bytes(), self.secret.as_bytes())
     }
 
-    /// Takes the database that was started, or the reason it could not be, and tells the
-    /// app.
-    pub(crate) fn opened(&self, started: anyhow::Result<Database>) {
+    /// Takes the database that was started and the turns it holds, or the reason the
+    /// workspace could not be opened, and tells the app.
+    pub(crate) fn opened(&self, started: anyhow::Result<(Database, Vec<Turn>)>) {
         let workspace = match started {
-            Ok(db) => {
+            Ok((db, turns)) => {
                 tracing::info!("the workspace is open");
+                *self.turns.lock().unwrap() = turns;
                 Workspace::Open(db)
             }
             Err(error) => {
@@ -77,7 +86,7 @@ impl Shared {
         };
         Status {
             workspace,
-            turns: Vec::new(),
+            turns: self.turns.lock().unwrap().clone(),
         }
     }
 
