@@ -114,6 +114,9 @@ fn run() -> anyhow::Result<()> {
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     // The app is gone, so a look that is still under way ends the program it started.
     shared.stop_looking();
+    // A set-up that is still under way gives up too, and its thread is waited for before
+    // the workspace closes, so no installer and no sign-in is left running.
+    shared.stop_set_up();
     runtime.shutdown_timeout(WIND_DOWN);
 
     // The look at how the AI stands and a database that is still starting are waited for, so

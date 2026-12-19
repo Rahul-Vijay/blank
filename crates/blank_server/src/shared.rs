@@ -285,7 +285,15 @@ impl Shared {
         let (stop, done, handle) = {
             let mut setup = self.setup.lock().unwrap();
             if !setup.underway {
+                let handle = setup.handle.take();
                 drop(setup);
+                // A thread of a set-up that just ended is waited for too, so it is not
+                // left behind when the server closes.
+                if let Some(handle) = handle
+                    && handle.join().is_err()
+                {
+                    tracing::error!("the thread of the last set-up broke down");
+                }
                 return self.status();
             }
             (setup.stop.clone(), setup.done.clone(), setup.handle.take())

@@ -100,6 +100,7 @@ fn run(root: &Path, checks: &mut Checks) -> anyhow::Result<()> {
     install_fails(&program, root, &runtime, checks)?;
     sign_in_fails(&program, root, &runtime, checks)?;
     install_waits(&program, root, &runtime, checks)?;
+    sign_in_waits(&program, root, &runtime, checks)?;
     scripted(&program, root, &runtime, checks)?;
     Ok(())
 }
@@ -412,6 +413,59 @@ async fn install_waits_checks(
             .ai
             .as_ref()
             .is_some_and(|standing| standing.state == AiState::NotInstalled),
+    );
+    Ok(())
+}
+
+/// One server with the stand-in whose sign-in waits until the server stops.
+fn sign_in_waits(
+    program: &Path,
+    root: &Path,
+    runtime: &Runtime,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let state_dir = root.join("sign-in-waits");
+    let mut server =
+        LocalServer::start(program, setup(&state_dir, "scripted-fresh:sign-in-waits"))?;
+    let (link, mut notices) = server.connect()?;
+    let checked = runtime.block_on(sign_in_waits_checks(&link, &mut notices, checks));
+    drop(link);
+    let began = Instant::now();
+    let stopped = server.stop();
+    let took = began.elapsed();
+    checks.record(
+        "the server ends within ten seconds while signing in waits",
+        stopped && took < Duration::from_secs(10),
+    );
+    checks.stopped("sign-in-waits", stopped, &state_dir);
+    checked
+}
+
+async fn sign_in_waits_checks(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    open_and_wait(link, notices).await?;
+    drain(notices);
+    let started = link.call::<call::SetUp>(Nothing {}).await?;
+    checks.record(
+        "set_up with the sign-in-waits stand-in is answered with installing under way",
+        started.setup.step == Some(SetupStep::Installing) && started.setup.failed.is_none(),
+    );
+    follow_setup(notices, |status| {
+        status.setup.step == Some(SetupStep::SigningIn)
+    })
+    .await?;
+    let looked = tokio::time::timeout(Duration::from_secs(5), link.call::<call::Look>(Nothing {}))
+        .await
+        .context("look did not answer while signing in waits")??;
+    let afterwards = link.call::<call::Status>(Nothing {}).await?;
+    checks.record(
+        "while signing in waits the look call answers and signing in is still under way",
+        looked.setup.step == Some(SetupStep::SigningIn)
+            && afterwards.setup.step == Some(SetupStep::SigningIn)
+            && afterwards.setup.failed.is_none(),
     );
     Ok(())
 }
