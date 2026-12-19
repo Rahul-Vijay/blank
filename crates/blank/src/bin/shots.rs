@@ -14,7 +14,7 @@ mod macos {
         AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason, SetupStep,
     };
     use blank::sheet::SheetView;
-    use blank::store::{LIST_ROWS, Phase, Store};
+    use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
         AiSetup, AiStanding, AiState, ColumnKind, Fact, FailedSetup, ItemState, ListColumn,
@@ -1870,6 +1870,109 @@ mod macos {
         )
     }
 
+    /// A window without a store, put on `step` of a first run showing `screen`.
+    fn blank_window_first_run(
+        step: FirstRunStep,
+        screen: FirstRunScreen,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
+        view.update(cx, |view, cx| view.set_first_run(step, screen, cx));
+        view.into()
+    }
+
+    fn window_first_run_connect(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Connect,
+            FirstRunScreen::Connect(ConnectState::Offer {
+                name: FIRST_RUN_AI.to_string(),
+                sign_in_only: false,
+            }),
+            window,
+            cx,
+        )
+    }
+
+    fn window_first_run_installing(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Connect,
+            FirstRunScreen::Connect(ConnectState::Installing {
+                name: FIRST_RUN_AI.to_string(),
+            }),
+            window,
+            cx,
+        )
+    }
+
+    fn window_first_run_describe(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Describe,
+            FirstRunScreen::Describe { note: None },
+            window,
+            cx,
+        )
+    }
+
+    fn window_first_run_describe_note(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Describe,
+            FirstRunScreen::Describe {
+                note: Some(
+                    "We are Hillside Roofing, six people. We use HubSpot for leads, QuickBooks for invoices and a shared Google Sheet for jobs, and we quote most repairs within a day."
+                        .to_string(),
+                ),
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn window_first_run_build(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Build,
+            FirstRunScreen::Build {
+                rows: vec![
+                    first_run_row(
+                        FirstRunRowState::Working,
+                        "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
+                        "Thinking",
+                    ),
+                    first_run_row(
+                        FirstRunRowState::Later,
+                        "Take a 40% deposit on jobs over $15,000",
+                        "Next",
+                    ),
+                    first_run_row(
+                        FirstRunRowState::Later,
+                        "Remind me 3 days before an invoice is due",
+                        "Next",
+                    ),
+                ],
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn window_first_run_ready(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut rows = first_run_prepared_rows();
+        rows.push(first_run_row(
+            FirstRunRowState::Later,
+            "Remind me 3 days before an invoice is due",
+            "After you approve",
+        ));
+        blank_window_first_run(
+            FirstRunStep::Ready,
+            FirstRunScreen::Ready {
+                rows,
+                approving: false,
+            },
+            window,
+            cx,
+        )
+    }
+
     struct SettingsStates {
         rows: Vec<Entity<SettingsView>>,
     }
@@ -3111,6 +3214,48 @@ mod macos {
                 name: "first-run-ready-small",
                 size: (640.0, 320.0),
                 build: first_run_ready_small,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-connect",
+                size: (1440.0, 900.0),
+                build: window_first_run_connect,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-installing",
+                size: (1440.0, 900.0),
+                build: window_first_run_installing,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-describe",
+                size: (1440.0, 900.0),
+                build: window_first_run_describe,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-describe-note",
+                size: (1440.0, 900.0),
+                build: window_first_run_describe_note,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-build",
+                size: (1440.0, 900.0),
+                build: window_first_run_build,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-ready",
+                size: (1440.0, 900.0),
+                build: window_first_run_ready,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-ready-small",
+                size: (640.0, 420.0),
+                build: window_first_run_ready,
                 hover: None,
             },
         ]
