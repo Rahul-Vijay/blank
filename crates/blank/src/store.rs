@@ -114,13 +114,23 @@ impl Store {
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one, and
     /// returns at once.
     pub fn open(state_dir: Option<PathBuf>, cx: &mut App) -> Entity<Store> {
+        Store::open_with_agent(state_dir, None, cx)
+    }
+
+    /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
+    /// with the AI named `agent`, or the server's default when `None`, and returns at once.
+    pub fn open_with_agent(
+        state_dir: Option<PathBuf>,
+        agent: Option<String>,
+        cx: &mut App,
+    ) -> Entity<Store> {
         cx.new(|cx| {
             // The server is handed over through `starting`, so that quitting can wait for
             // one that is still on its way and stop it.
             let (started, starting) = mpsc::channel();
             let start = cx.background_spawn(async move {
                 // With nobody left to take it, the server is dropped here and stops itself.
-                started.send(start_server(state_dir)).ok();
+                started.send(start_server(state_dir, agent)).ok();
             });
             cx.spawn(async move |this, cx| {
                 start.await;
@@ -577,11 +587,12 @@ fn new_request() -> String {
 }
 
 /// Starts the app's own server and connects to it. Blocks for a moment.
-fn start_server(state_dir: Option<PathBuf>) -> anyhow::Result<Started> {
+fn start_server(state_dir: Option<PathBuf>, agent: Option<String>) -> anyhow::Result<Started> {
     // The server is this same program, started with another argument.
     let program = std::env::current_exe().context("find the Blank program")?;
     let setup = Setup {
         state_dir,
+        agent,
         ..Setup::default()
     };
     let server = LocalServer::start(&program, setup)?;

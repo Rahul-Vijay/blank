@@ -24,6 +24,9 @@ mod macos {
         VisualTestAppContext, Window, div, point, prelude::*, px, size,
     };
 
+    /// The AI the live run's server is told to use: the stand-in that needs no real AI.
+    const LIVE_AI: &str = "scripted";
+
     struct Scene {
         name: &'static str,
         size: (f32, f32),
@@ -2328,7 +2331,8 @@ mod macos {
         })?;
         cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));
 
-        let store = cx.update(|cx| Store::open(Some(folder), cx));
+        let store =
+            cx.update(|cx| Store::open_with_agent(Some(folder), Some(LIVE_AI.to_string()), cx));
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
