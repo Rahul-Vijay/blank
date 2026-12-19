@@ -7,13 +7,14 @@ mod macos {
     use blank::actions::bind_default_keys;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
+    use blank::settings::{AiDetails, SettingsValues, SettingsView};
     use blank::sheet::SheetView;
     use blank::store::{LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        ColumnKind, Fact, ItemState, ListColumn, ListPage, ListScope, ListSummary, Memory, Place,
-        Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
-        Workspace,
+        AiState, ColumnKind, Fact, ItemState, ListColumn, ListPage, ListScope, ListSummary, Memory,
+        Place, Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow,
+        TodayItem, Workspace,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
@@ -1303,6 +1304,131 @@ mod macos {
         cx.new(|_| SheetScene { sheet }).into()
     }
 
+    /// Values for a view connected to its server, with the AI in `state`.
+    fn connected_ai(
+        state: AiState,
+        name: &str,
+        version: Option<&str>,
+        checking: bool,
+    ) -> SettingsValues {
+        SettingsValues {
+            connected: true,
+            ai: Some(AiDetails {
+                name: name.to_string(),
+                version: version.map(str::to_string),
+                state,
+            }),
+            checking,
+        }
+    }
+
+    /// A Settings view holding `values`, with `Today` as the place its back link returns to.
+    fn settings_view(cx: &mut App, values: SettingsValues) -> Entity<SettingsView> {
+        let settings = cx.new(|_| SettingsView::new("Today"));
+        settings.update(cx, |settings, cx| settings.show(values, cx));
+        settings
+    }
+
+    struct SettingsScene {
+        settings: Entity<SettingsView>,
+    }
+
+    impl Render for SettingsScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.settings.clone())
+        }
+    }
+
+    /// A whole Settings view holding `values`.
+    fn settings_scene(cx: &mut App, values: SettingsValues) -> AnyView {
+        let settings = settings_view(cx, values);
+        cx.new(|_| SettingsScene { settings }).into()
+    }
+
+    fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_scene(
+            cx,
+            connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), false),
+        )
+    }
+
+    struct SettingsStates {
+        rows: Vec<Entity<SettingsView>>,
+    }
+
+    impl Render for SettingsStates {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .children(
+                    self.rows
+                        .iter()
+                        .map(|row| row.update(cx, |view, cx| view.row(cx))),
+                )
+        }
+    }
+
+    fn settings_states(_window: &mut Window, cx: &mut App) -> AnyView {
+        let rows = vec![
+            settings_view(
+                cx,
+                SettingsValues {
+                    connected: false,
+                    ai: None,
+                    checking: false,
+                },
+            ),
+            settings_view(
+                cx,
+                SettingsValues {
+                    connected: true,
+                    ai: None,
+                    checking: false,
+                },
+            ),
+            settings_view(
+                cx,
+                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), false),
+            ),
+            settings_view(cx, connected_ai(AiState::Ready, "Stand-in", None, false)),
+            settings_view(
+                cx,
+                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), true),
+            ),
+            settings_view(
+                cx,
+                connected_ai(AiState::Unknown, "Claude Code", Some("2.1.348"), false),
+            ),
+            settings_view(
+                cx,
+                connected_ai(AiState::Unknown, "Claude Code", Some("2.1.348"), true),
+            ),
+        ];
+        cx.new(|_| SettingsStates { rows }).into()
+    }
+
     struct ButtonsGallery;
 
     impl Render for ButtonsGallery {
@@ -1920,6 +2046,18 @@ mod macos {
                 size: (1440.0, 680.0),
                 build: sheet_scene,
                 hover: Some((300.0, 291.0)),
+            },
+            Scene {
+                name: "settings",
+                size: (1440.0, 400.0),
+                build: settings,
+                hover: Some((1380.0, 160.0)),
+            },
+            Scene {
+                name: "settings-states",
+                size: (960.0, 481.0),
+                build: settings_states,
+                hover: None,
             },
             Scene {
                 name: "field",
