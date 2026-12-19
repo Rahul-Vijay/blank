@@ -1,9 +1,11 @@
 use blank_theme::ActiveTheme;
-use blank_ui::{KeyHint, TextInput, TextInputEvent, TextStyles, field_box};
+use blank_ui::{
+    KeyHint, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize, field_box,
+};
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Pixels,
     Render, ScrollHandle, SharedString, Subscription, Window, canvas, div, fill, point, prelude::*,
-    px, relative, size,
+    px, size,
 };
 
 const BAR_HEIGHT: f32 = 56.0;
@@ -408,9 +410,9 @@ impl Render for Bar {
                 let sent = sent.clone();
                 let status = status.clone();
                 field_box(cx)
-                    .relative()
                     .flex_1()
                     .min_w_0()
+                    .child(WorkingRing::new(WorkingRingSize::Large))
                     .child(
                         div()
                             .flex_1()
@@ -424,18 +426,10 @@ impl Render for Bar {
                             .flex_none()
                             .whitespace_nowrap()
                             .text_meta()
-                            .text_color(colors.pencil)
+                            .text_color(colors.ink_3)
                             .child(status),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left(px(6.0))
-                            .w(relative(0.38))
-                            .h(px(2.0))
-                            .bg(colors.pencil),
-                    )
+                    .child(KeyHint::new("Esc"))
                     .into_any_element()
             }
         };
