@@ -104,3 +104,25 @@ impl Method for Stop {
     type Params = Halt;
     type Answer = Nothing;
 }
+
+/// Asks the server to set the AI up: to install it when it is not installed, and to start
+/// its sign-in when nobody is signed in. It is answered at once with where the server
+/// stands, not when the set-up is over: a set-up can take minutes, and the app hears how
+/// it goes through the status notices.
+pub struct SetUp;
+
+impl Method for SetUp {
+    const NAME: &'static str = "set_up";
+    type Params = Nothing;
+    type Answer = crate::Status;
+}
+
+/// Stops a set-up that is under way. It is answered once that has stopped. With none under
+/// way it changes nothing.
+pub struct StopSetUp;
+
+impl Method for StopSetUp {
+    const NAME: &'static str = "stop_set_up";
+    type Params = Nothing;
+    type Answer = crate::Status;
+}
