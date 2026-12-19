@@ -1,7 +1,8 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
 use blank_db::{
-    ChangeKind, Database, DryRun, MOST_READ_ROWS, MigrationProposal, NewProposal, ReadOutcome,
+    ChangeKind, Database, DryRun, FactOutcome, MOST_READ_ROWS, MigrationProposal, NewFact,
+    NewProposal, ReadOutcome,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -139,6 +140,15 @@ const TOOLS: &[Tool] = &[
                       fact for what happened, record the fact instead.",
         takes: propose_rows_takes,
     },
+    Tool {
+        name: "fact",
+        description: "Records something that happened, such as a payment that arrived, so \
+                      that the workspace's own rule for that kind of fact prepares what \
+                      follows on Today. Use it when the map lists the kind under the facts \
+                      the workspace handles, and read the rule first to see which values it \
+                      reads. A kind without a rule is refused.",
+        takes: fact_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -170,6 +180,7 @@ pub(crate) async fn call(db: &Database, actor: &str, name: &str, given: Value) -
         "try_change" => try_change(db, given).await,
         "propose_change" => propose_change(db, actor, given).await,
         "propose_rows" => propose_rows(db, actor, given).await,
+        "fact" => fact(db, actor, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -701,4 +712,153 @@ fn changes_text(changes: Vec<Value>) -> Result<String, Said> {
     let text = Value::Array(changes).to_string();
     written("The row changes", &text, MOST_WRITTEN)?;
     Ok(text)
+}
+
+/// What the `fact` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FactAsked {
+    kind: String,
+    data: Value,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    quote: Option<Value>,
+}
+
+fn fact_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "description": "The kind of fact, as the map names it: payment_received.",
+            },
+            "data": {
+                "type": "object",
+                "description": "The values the workspace's rule reads. Read the rule to see \
+                                which.",
+            },
+            "source": {
+                "type": "string",
+                "description": "Where this came from, in words a person reads: You typed.",
+            },
+            "quote": {
+                "description": "The exact words it was read from: one text, or a list of \
+                                pieces like {\"text\": \"paid 1041\", \"marked\": true}, where \
+                                marked says a value was read from those words.",
+            },
+        },
+        "required": ["kind", "data"],
+        "additionalProperties": false,
+    })
+}
+
+/// Records a fact, and has the workspace's rule for its kind prepare what follows.
+async fn fact(db: &Database, actor: &str, given: Value) -> Said {
+    let asked: FactAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let kind = asked.kind.trim();
+    if !is_kind(kind) {
+        return Said::no(
+            "A kind is lowercase letters, digits and underscores, starts with a letter and \
+             has at most 48 characters: payment_received.",
+        );
+    }
+    if !asked.data.is_object() {
+        return Said::no("The data must be a JSON object with the values the rule reads.");
+    }
+    let data = asked.data.to_string();
+    if let Err(said) = written("The data", &data, MOST_WRITTEN) {
+        return said;
+    }
+    let source = asked.source.unwrap_or_default().trim().to_string();
+    if source.len() > MOST_TITLE || source.contains('\0') {
+        return Said::no(format!(
+            "The source must be a few plain words, up to {MOST_TITLE} bytes."
+        ));
+    }
+    let quote = match quote_text(asked.quote) {
+        Ok(quote) => quote,
+        Err(said) => return said,
+    };
+    // A fact of a kind without a rule would be kept and never acted on.
+    match db.handles_fact(kind).await {
+        Ok(true) => {}
+        Ok(false) => return no_rule(kind),
+        Err(error) => return broke(error),
+    }
+    let new = NewFact {
+        kind: kind.to_string(),
+        data,
+        source,
+        quote,
+    };
+    let recorded = match db.record_fact(actor, new).await {
+        Ok(recorded) => recorded,
+        Err(error) => return broke(error),
+    };
+    match db.handle_fact(recorded.id, actor).await {
+        Ok(FactOutcome::Prepared(rows)) if rows.is_empty() => {
+            Said::yes("The fact is recorded. The workspace's rule prepared nothing for it.")
+        }
+        Ok(FactOutcome::Prepared(rows)) => Said::changed(format!(
+            "The fact is recorded, and the workspace's rule prepared {} on Today.",
+            counted(rows.len(), "row")
+        )),
+        Ok(FactOutcome::NoHandler) => no_rule(kind),
+        Ok(FactOutcome::Failed(why)) => Said::no(format!(
+            "The workspace's rule for {kind} failed, so nothing was prepared: {why}"
+        )),
+        Err(error) => broke(error),
+    }
+}
+
+/// Whether a text can be the kind of a fact: `payment_received`.
+fn is_kind(kind: &str) -> bool {
+    let mut letters = kind.chars();
+    kind.len() <= 48
+        && letters
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase())
+        && letters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// What the `fact` tool says about a kind the workspace has no rule for.
+fn no_rule(kind: &str) -> Said {
+    Said::no(format!(
+        "The workspace has no rule for facts of kind {kind}, so nothing was prepared. The map \
+         lists the kinds it handles. Without a rule, prepare the rows with propose_rows."
+    ))
+}
+
+/// The words a fact was read from, as the JSON text of a list of pieces. One text becomes
+/// one piece that marks nothing.
+fn quote_text(quote: Option<Value>) -> Result<String, Said> {
+    let pieces = match quote {
+        None | Some(Value::Null) => json!([]),
+        Some(Value::String(text)) if text.trim().is_empty() => json!([]),
+        Some(Value::String(text)) => json!([{ "text": text, "marked": false }]),
+        Some(Value::Array(pieces)) => Value::Array(pieces),
+        Some(_) => {
+            return Err(Said::no(
+                "The quote must be text, or a list of pieces like {\"text\": \"...\", \
+                 \"marked\": true}.",
+            ));
+        }
+    };
+    let text = pieces.to_string();
+    written("The quote", &text, MOST_CARD)?;
+    Ok(text)
+}
+
+/// A count with its noun: `1 row`, `3 rows`.
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }

@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{ItemState, TodayItem, Turn, TurnFailure, TurnState};
+use blank_core::{ItemState, QuotePiece, TodayItem, Turn, TurnFailure, TurnState};
 use blank_protocol::{Ask, Decision, Nothing, Notice, Status, WorkspacePhase, call};
 use serde_json::{Value, json};
 
@@ -37,6 +37,26 @@ COMMENT ON VIEW org.pet_list IS '{"list": {"name": "Pets", "order": 1}}';"#;
 
 /// What undoes it.
 const PETS_DOWN: &str = "DROP VIEW org.pet_list;\nDROP TABLE org.pets;";
+
+/// A rule for pets that arrive, as an AI would write it.
+const RULE_UP: &str = r#"CREATE FUNCTION org.on_pet_arrived(fact jsonb) RETURNS SETOF jsonb
+LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object(
+        'card', jsonb_build_object(
+            'name', fact->>'name',
+            'meta', 'Pet arrived',
+            'plan', 'Add ' || (fact->>'name') || ' to the pets.',
+            'done', (fact->>'name') || ' added.'),
+        'changes', jsonb_build_array(jsonb_build_object(
+            'op', 'insert',
+            'table', 'pets',
+            'row', jsonb_build_object('name', fact->>'name', 'owner', fact->>'owner'))))
+$f$;
+COMMENT ON FUNCTION org.on_pet_arrived(jsonb) IS
+    'Reads name: the pet. owner: who it belongs to.';"#;
+
+/// What undoes it.
+const RULE_DOWN: &str = "DROP FUNCTION org.on_pet_arrived(jsonb);";
 
 #[derive(Default)]
 struct Checks {
@@ -124,7 +144,8 @@ async fn use_tools(
     checks.record(
         "the AI is told which tools there are",
         listed.state == TurnState::Completed
-            && words(&listed) == "guide, workspace, read, try_change, propose_change, propose_rows",
+            && words(&listed)
+                == "guide, workspace, read, try_change, propose_change, propose_rows, fact",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:
@@ -197,7 +218,8 @@ async fn use_tools(
     use_read(link, notices, checks).await?;
     use_try_change(link, notices, checks).await?;
     use_propose_change(link, notices, checks).await?;
-    use_propose_rows(link, notices, checks).await
+    use_propose_rows(link, notices, checks).await?;
+    use_fact(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -439,6 +461,83 @@ async fn use_propose_rows(
         said == "The tool said no: Row change 1 has \"exact\", which a row change cannot \
                  have. It can have op, table, row, key, set, as, expect."
             && today(link).await?.len() == 2,
+    );
+    Ok(())
+}
+
+/// Has the stand-in record a fact: before the workspace has a rule for its kind, and
+/// after.
+async fn use_fact(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let arrived = json!({
+        "kind": "pet_arrived",
+        "data": {"name": "Miso", "owner": "Lee"},
+        "source": "You typed",
+        "quote": "Miso arrived, she is with Lee",
+    });
+    let said = tool(link, notices, "tools-fact-no-rule", "fact", arrived.clone()).await?;
+    checks.record(
+        "a fact of a kind without a rule is refused",
+        said == "The tool said no: The workspace has no rule for facts of kind pet_arrived, \
+                 so nothing was prepared. The map lists the kinds it handles. Without a rule, \
+                 prepare the rows with propose_rows."
+            && today(link).await?.len() == 2,
+    );
+
+    // The rule arrives the way everything does: as a change a person approves.
+    let asked = json!({
+        "title": "Add a rule for pets that arrive",
+        "up": RULE_UP,
+        "down": RULE_DOWN,
+        "card": {
+            "name": "Rule for pets that arrive",
+            "plan": "Prepare a new pet whenever one arrives.",
+        },
+    });
+    tool(link, notices, "tools-fact-rule", "propose_change", asked).await?;
+    let rows = today(link).await?;
+    let rule = rows
+        .iter()
+        .find(|row| row.name == "Rule for pets that arrive");
+    let ruled = match rule {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+
+    let said = tool(link, notices, "tools-fact-rule-acts", "fact", arrived).await?;
+    let rows = today(link).await?;
+    let waits = rows.iter().find(|row| row.name == "Miso");
+    checks.record(
+        "a fact has the workspace's rule prepare a row on Today",
+        ruled
+            && said == "The fact is recorded, and the workspace's rule prepared 1 row on Today."
+            && waits.is_some_and(|row| {
+                row.state == ItemState::Waiting && row.plan == "Add Miso to the pets."
+            }),
+    );
+    let quoted = QuotePiece {
+        text: "Miso arrived, she is with Lee".to_string(),
+        marked: false,
+    };
+    let proof = waits.and_then(|row| row.proof.as_ref());
+    checks.record(
+        "the row says where the fact came from",
+        proof.is_some_and(|proof| proof.source == "You typed" && proof.quote == [quoted]),
+    );
+    let approved = match waits {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+    let asked = json!({"sql": "SELECT name, owner FROM org.pets ORDER BY id"});
+    let read = tool(link, notices, "tools-fact-read", "read", asked).await?;
+    checks.record(
+        "approving it adds what the rule wrote",
+        approved
+            && read
+                == "{\"name\":\"Biscuit\",\"owner\":\"Dana\"}\n{\"name\":\"Miso\",\"owner\":\"Lee\"}",
     );
     Ok(())
 }

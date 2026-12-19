@@ -176,6 +176,26 @@ impl Database {
         })
     }
 
+    /// Whether the workspace has a function for facts of this kind.
+    pub fn handles_fact(
+        &self,
+        kind: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let kind = kind.into();
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| {
+                let has: bool = sqlx::query_scalar("SELECT blank.has_handler($1)")
+                    .bind(&kind)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .context("look for the workspace's function for a kind of fact")?;
+                Ok(has)
+            })
+            .await
+        })
+    }
+
     /// Runs the workspace's own function for a stored fact and stores what it prepares.
     pub fn handle_fact(
         &self,
