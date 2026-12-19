@@ -1,6 +1,6 @@
 //! What calls are asked with, what they answer, and what the server says unasked.
 
-use blank_core::{ListSummary, Sheet, SheetRef, TodayItem, Turn};
+use blank_core::{AiStanding, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,6 +16,9 @@ pub struct Status {
     /// first.
     #[serde(default)]
     pub turns: Vec<Turn>,
+    /// How the AI stands. `None` until Blank's first look is over: it is still looking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<AiStanding>,
 }
 
 /// Where opening the workspace stands.

@@ -217,7 +217,11 @@ impl Store {
     /// Takes where the server stands. The workspace is read once when it opens, and after
     /// that only when the server says that something changed.
     fn status(&mut self, status: Status, cx: &mut Context<Self>) {
-        let Status { workspace, turns } = status;
+        let Status {
+            workspace,
+            turns,
+            ai: _,
+        } = status;
         self.turns = turns;
         match workspace {
             WorkspacePhase::Opening => {}

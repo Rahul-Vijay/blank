@@ -239,6 +239,7 @@ mod tests {
                 reason: "no room".to_string(),
             },
             turns: Vec::new(),
+            ai: None,
         });
         let notice = Frame::notice(&failed);
         assert_eq!(
@@ -266,6 +267,19 @@ mod tests {
             })
         );
         assert_eq!(Notice::read("later", json!({})), None);
+
+        // A status that says nothing about the AI is still readable: Blank is still looking.
+        assert_eq!(
+            Notice::read(
+                "status",
+                json!({"workspace": {"phase": "open"}, "turns": []})
+            ),
+            Some(Notice::Status(Status {
+                workspace: WorkspacePhase::Open,
+                turns: Vec::new(),
+                ai: None,
+            }))
+        );
 
         // What a person asks, with what they were looking at.
         let ask = Ask {

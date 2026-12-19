@@ -84,6 +84,15 @@ fn run() -> anyhow::Result<()> {
     let shared = Arc::new(Shared::new(boot.secret.clone(), agent, nudges));
     let app_gone = boot::watch_for_the_end()?;
 
+    // Looking how the AI stands blocks, and must not happen on the runtime's own threads.
+    let looking = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("blank-ai-look".to_string())
+            .spawn(move || shared.look())
+            .context("start the thread that looks at how the AI stands")?
+    };
+
     // Starting the database blocks, and must not happen on the runtime's own threads.
     let starting = {
         let shared = shared.clone();
@@ -105,7 +114,11 @@ fn run() -> anyhow::Result<()> {
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     runtime.shutdown_timeout(WIND_DOWN);
 
-    // A database that is still starting is waited for, so that it is not left running.
+    // The look at how the AI stands and a database that is still starting are waited for, so
+    // that nothing either of them started is left running.
+    if looking.join().is_err() {
+        tracing::error!("the thread that looks at how the AI stands broke down");
+    }
     if starting.join().is_err() {
         tracing::error!("the thread that opens the workspace broke down");
     }

@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{SheetRef, Turn, TurnFailure, TurnState};
+use blank_core::{AiStanding, AiState, SheetRef, Turn, TurnFailure, TurnState};
 use blank_protocol::{
     Ask, Cell, ContextItem, Decision, Failure, Halt, Nothing, Notice, Status, WorkspacePhase, call,
     code,
@@ -131,6 +131,16 @@ async fn ask(
     checks.record(
         "the workspace opens with no work asked",
         status.workspace == WorkspacePhase::Open && status.turns.is_empty(),
+    );
+    let ai = standing(link, notices).await?;
+    checks.record(
+        "status says the AI stands ready and is named Stand-in",
+        ai == AiStanding {
+            adapter: "scripted".to_string(),
+            name: "Stand-in".to_string(),
+            state: AiState::Ready,
+            version: None,
+        },
     );
     // Whatever the server said so far is not about a turn.
     while notices.try_recv().is_ok() {}
@@ -669,6 +679,29 @@ async fn reach(
     let mut told = follow(notices, turn, there).await?;
     told.pop()
         .context("a turn that was followed was never told")
+}
+
+/// How the AI stands, once the server's look is over.
+async fn standing(link: &Connection, notices: &mut Notices) -> anyhow::Result<AiStanding> {
+    let status = link.call::<call::Status>(Nothing {}).await?;
+    if let Some(ai) = status.ai {
+        return Ok(ai);
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match notices.recv().await {
+                Some(Notice::Status(status)) => {
+                    if let Some(ai) = status.ai {
+                        return Ok(ai);
+                    }
+                }
+                Some(Notice::Changed) => {}
+                None => anyhow::bail!("the connection closed while the AI was looked at"),
+            }
+        }
+    })
+    .await
+    .context("the AI was not looked at in time")?
 }
 
 /// Asks where the server stands, and waits while it says the workspace is still opening.

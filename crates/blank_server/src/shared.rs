@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, RwLock};
 
-use blank_core::{Turn, TurnState};
+use blank_core::{AiStanding, AiState, Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
 use rand::{RngExt, distr::Alphanumeric};
@@ -52,6 +52,8 @@ pub(crate) struct Shared {
     /// The work asked of the AI, as the app is told it: what is not over and the last of
     /// what is, oldest first.
     turns: Mutex<Vec<Turn>>,
+    /// How the AI stands, as the last look found it. `None` until the first look is over.
+    ai: Mutex<Option<AiStanding>>,
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
@@ -72,6 +74,7 @@ impl Shared {
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
+            ai: Mutex::new(None),
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -122,6 +125,30 @@ impl Shared {
         Status {
             workspace,
             turns: self.turns.lock().unwrap().clone(),
+            ai: self.ai.lock().unwrap().clone(),
+        }
+    }
+
+    /// Looks how the AI stands and keeps what it finds. Blocks, so it is not for a runtime's
+    /// own threads.
+    pub(crate) fn look(&self) {
+        let found = probe(self.agent());
+        self.found(found);
+    }
+
+    /// Keeps how the AI stands, logs one line about it and tells the app when it changed.
+    pub(crate) fn found(&self, standing: AiStanding) {
+        tracing::info!(
+            agent = %standing.adapter,
+            state = standing.state.code(),
+            "how the AI stands"
+        );
+        let mut ai = self.ai.lock().unwrap();
+        let changed = ai.as_ref() != Some(&standing);
+        *ai = Some(standing);
+        drop(ai);
+        if changed {
+            self.tell_status();
         }
     }
 
@@ -256,6 +283,17 @@ impl Shared {
             }
         }
     }
+}
+
+/// Asks the adapter named `agent` how its AI stands. A name this copy of Blank cannot run
+/// stands as unknown, with the adapter's name as the AI's name.
+pub(crate) fn probe(agent: &str) -> AiStanding {
+    blank_agent::standing(agent, None).unwrap_or_else(|| AiStanding {
+        adapter: agent.to_string(),
+        name: agent.to_string(),
+        state: AiState::Unknown,
+        version: None,
+    })
 }
 
 /// How far along a turn is: it waits, it runs, it is over.
