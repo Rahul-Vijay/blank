@@ -322,22 +322,59 @@ impl SettingsView {
                 AiState::NotSignedIn => {
                     let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
                     if self.values.can_sign_in {
-                        let help = self.help(
-                            &format!(
-                                "Blank opens the sign-in page for {name} in your browser. Sign in there to connect it."
-                            ),
-                            None,
-                            Some("Blank never sees your password."),
-                            cx,
-                        );
-                        (
-                            MarkKind::Look,
-                            known_version,
-                            "Not signed in.".to_string(),
-                            colors.amber,
-                            Some(help),
-                            Some(self.set_up("Sign in", cx)),
-                        )
+                        let sign_in_failure = self
+                            .values
+                            .failure
+                            .filter(|failure| failure.step == SetupStep::SigningIn);
+                        if let Some(failure) = sign_in_failure {
+                            let line = match failure.reason {
+                                SetupFailureReason::CouldNotStart => {
+                                    "Blank could not start the sign-in.".to_string()
+                                }
+                                SetupFailureReason::Failed => {
+                                    "The sign-in did not finish.".to_string()
+                                }
+                                SetupFailureReason::TookTooLong => {
+                                    "The sign-in took too long and was stopped.".to_string()
+                                }
+                            };
+                            let help = match sign_in {
+                                Some(sign_in) => self.help(
+                                    "Try again. If it keeps happening, open the Terminal app, type the line below and press Return.",
+                                    Some(sign_in),
+                                    None,
+                                    cx,
+                                ),
+                                None => {
+                                    self.help("Try again in a moment.", None, None, cx)
+                                }
+                            };
+                            (
+                                MarkKind::Look,
+                                known_version,
+                                line,
+                                colors.amber,
+                                Some(help),
+                                Some(self.set_up("Sign in", cx)),
+                            )
+                        } else {
+                            let help = self.help(
+                                &format!(
+                                    "Blank opens the sign-in page for {name} in your browser. Sign in there to connect it."
+                                ),
+                                None,
+                                Some("Blank never sees your password."),
+                                cx,
+                            );
+                            (
+                                MarkKind::Look,
+                                known_version,
+                                "Not signed in.".to_string(),
+                                colors.amber,
+                                Some(help),
+                                Some(self.set_up("Sign in", cx)),
+                            )
+                        }
                     } else {
                         let help = match sign_in {
                             Some(line) => self.help(
@@ -365,22 +402,54 @@ impl SettingsView {
                 }
                 AiState::NotInstalled => {
                     if self.values.can_install {
-                        let help = self.help(
-                            &format!(
-                                "Blank can install {name} for you. Then your browser opens so you can sign in."
-                            ),
-                            None,
-                            None,
-                            cx,
-                        );
-                        (
-                            MarkKind::Look,
-                            None,
-                            "Not installed on this computer.".to_string(),
-                            colors.amber,
-                            Some(help),
-                            Some(self.set_up("Set up", cx)),
-                        )
+                        let install_failure = self
+                            .values
+                            .failure
+                            .filter(|failure| failure.step == SetupStep::Installing);
+                        if let Some(failure) = install_failure {
+                            let line = match failure.reason {
+                                SetupFailureReason::CouldNotStart => {
+                                    "Blank could not start the installer.".to_string()
+                                }
+                                SetupFailureReason::Failed => {
+                                    format!("Blank could not install {name}.")
+                                }
+                                SetupFailureReason::TookTooLong => {
+                                    format!("Installing {name} took too long and was stopped.")
+                                }
+                            };
+                            let help = self.help(
+                                "Check your internet connection and try again.",
+                                None,
+                                None,
+                                cx,
+                            );
+                            (
+                                MarkKind::Look,
+                                None,
+                                line,
+                                colors.amber,
+                                Some(help),
+                                Some(self.set_up("Set up", cx)),
+                            )
+                        } else {
+                            let help = self.help(
+                                &format!(
+                                    "Blank can install {name} for you. Then your browser opens so you can sign in."
+                                ),
+                                None,
+                                None,
+                                cx,
+                            );
+                            (
+                                MarkKind::Look,
+                                None,
+                                "Not installed on this computer.".to_string(),
+                                colors.amber,
+                                Some(help),
+                                Some(self.set_up("Set up", cx)),
+                            )
+                        }
                     } else {
                         let address = setup_address(ai.setup_url.as_deref());
                         let (help, button) = match address {
