@@ -1,6 +1,6 @@
 use blank_core::AiState;
 use blank_theme::ActiveTheme;
-use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles};
+use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     Context, Div, EventEmitter, Hsla, IntoElement, Render, ScrollHandle, SharedString, Window, div,
     prelude::*, px,
@@ -91,6 +91,14 @@ pub struct AiDetails {
 /// The setup address, only when it begins with `https://`. Anything else counts as none.
 fn setup_address(address: Option<&str>) -> Option<&str> {
     address.filter(|raw| raw.starts_with("https://"))
+}
+
+/// The mark at the left of the AI's row.
+enum RowMark {
+    /// One of the still shapes.
+    Still(MarkKind),
+    /// The turning ring that shows a set-up or a check under way.
+    Working,
 }
 
 /// Settings: how the AI on this computer stands and what to do about it.
@@ -268,19 +276,26 @@ impl SettingsView {
         }
 
         let Some(ai) = &self.values.ai else {
-            return base().child(
-                div()
-                    .pl(px(24.0))
-                    .text_body()
-                    .text_color(colors.ink_3)
-                    .child("Checking your AI."),
-            );
+            return base()
+                .child(
+                    div()
+                        .flex_none()
+                        .self_start()
+                        .mt(px(4.0))
+                        .child(WorkingRing::new(WorkingRingSize::Small)),
+                )
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink_3)
+                        .child("Checking your AI."),
+                );
         };
 
         let name = ai.name.as_str();
         let known_version = ai.version.as_deref().filter(|version| !version.is_empty());
         let (kind, version, line, line_colour, help, button): (
-            MarkKind,
+            RowMark,
             Option<&str>,
             String,
             Hsla,
@@ -288,7 +303,7 @@ impl SettingsView {
             Option<Button>,
         ) = match self.values.setup {
             Some(SetupStep::Installing) => (
-                MarkKind::Ring,
+                RowMark::Working,
                 known_version,
                 format!("Installing {name}."),
                 colors.ink,
@@ -296,7 +311,7 @@ impl SettingsView {
                 Some(self.cancel(cx)),
             ),
             Some(SetupStep::SigningIn) => (
-                MarkKind::Ring,
+                RowMark::Working,
                 known_version,
                 "Waiting for you to sign in.".to_string(),
                 colors.ink,
@@ -312,7 +327,7 @@ impl SettingsView {
             ),
             None => match ai.state {
                 AiState::Ready => (
-                    MarkKind::Check,
+                    RowMark::Still(MarkKind::Check),
                     known_version,
                     "Connected and ready.".to_string(),
                     colors.ink,
@@ -350,7 +365,7 @@ impl SettingsView {
                                 }
                             };
                             (
-                                MarkKind::Look,
+                                RowMark::Still(MarkKind::Look),
                                 known_version,
                                 line,
                                 colors.amber,
@@ -367,7 +382,7 @@ impl SettingsView {
                                 cx,
                             );
                             (
-                                MarkKind::Look,
+                                RowMark::Still(MarkKind::Look),
                                 known_version,
                                 "Not signed in.".to_string(),
                                 colors.amber,
@@ -391,7 +406,7 @@ impl SettingsView {
                             ),
                         };
                         (
-                            MarkKind::Look,
+                            RowMark::Still(MarkKind::Look),
                             known_version,
                             "Not signed in.".to_string(),
                             colors.amber,
@@ -425,7 +440,7 @@ impl SettingsView {
                                 cx,
                             );
                             (
-                                MarkKind::Look,
+                                RowMark::Still(MarkKind::Look),
                                 None,
                                 line,
                                 colors.amber,
@@ -442,7 +457,7 @@ impl SettingsView {
                                 cx,
                             );
                             (
-                                MarkKind::Look,
+                                RowMark::Still(MarkKind::Look),
                                 None,
                                 "Not installed on this computer.".to_string(),
                                 colors.amber,
@@ -475,7 +490,7 @@ impl SettingsView {
                             ),
                         };
                         (
-                            MarkKind::Look,
+                            RowMark::Still(MarkKind::Look),
                             None,
                             "Not installed on this computer.".to_string(),
                             colors.amber,
@@ -485,7 +500,7 @@ impl SettingsView {
                     }
                 }
                 AiState::Unknown => (
-                    MarkKind::Look,
+                    RowMark::Still(MarkKind::Look),
                     known_version,
                     format!("Blank could not tell whether {name} is ready."),
                     colors.amber,
@@ -530,14 +545,12 @@ impl SettingsView {
             text = text.child(help);
         }
 
+        let mark = match kind {
+            RowMark::Still(kind) => Mark::new(kind).into_any_element(),
+            RowMark::Working => WorkingRing::new(WorkingRingSize::Small).into_any_element(),
+        };
         let mut row = base()
-            .child(
-                div()
-                    .flex_none()
-                    .self_start()
-                    .mt(px(4.0))
-                    .child(Mark::new(kind)),
-            )
+            .child(div().flex_none().self_start().mt(px(4.0)).child(mark))
             .child(text);
         if let Some(button) = button {
             row = row.child(
