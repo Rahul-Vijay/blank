@@ -12,9 +12,9 @@ mod macos {
     use blank::store::{LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        AiState, ColumnKind, Fact, ItemState, ListColumn, ListPage, ListScope, ListSummary, Memory,
-        Place, Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup, SheetRef, SheetRow,
-        TodayItem, Workspace,
+        AiStanding, AiState, ColumnKind, Fact, ItemState, ListColumn, ListPage, ListScope,
+        ListSummary, Memory, Place, Proof, ProofLine, QuotePiece, Sheet, SheetField, SheetGroup,
+        SheetRef, SheetRow, TodayItem, Workspace,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
@@ -743,6 +743,110 @@ mod macos {
 
     fn blank_window_keys(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
+    /// A standing the picture tool gives to a window without a store.
+    fn standing(
+        name: &str,
+        state: AiState,
+        version: Option<&str>,
+        sign_in: Option<&str>,
+        setup_page: Option<&str>,
+    ) -> AiStanding {
+        AiStanding {
+            adapter: "claude".to_string(),
+            name: name.to_string(),
+            state,
+            version: version.map(str::to_string),
+            sign_in: sign_in.map(str::to_string),
+            setup_page: setup_page.map(str::to_string),
+        }
+    }
+
+    /// Claude Code, installed and signed in.
+    fn claude_ready() -> AiStanding {
+        standing("Claude Code", AiState::Ready, Some("2.1.348"), None, None)
+    }
+
+    /// Claude Code, installed but with nobody signed in.
+    fn claude_not_signed_in() -> AiStanding {
+        standing(
+            "Claude Code",
+            AiState::NotSignedIn,
+            Some("2.1.348"),
+            Some("claude auth login"),
+            None,
+        )
+    }
+
+    /// Claude Code, not installed, with its setup page.
+    fn claude_not_installed() -> AiStanding {
+        standing(
+            "Claude Code",
+            AiState::NotInstalled,
+            None,
+            None,
+            Some("https://code.claude.com/docs/en/setup"),
+        )
+    }
+
+    /// A window without a store, holding `standing`.
+    fn blank_window_standing(
+        standing: AiStanding,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| view.set_standing(standing, cx));
+        view
+    }
+
+    /// A window without a store, holding `standing` with the keyboard on it.
+    fn blank_window_standing_keys(
+        standing: AiStanding,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = blank_window_standing(standing, window, cx);
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
+    fn blank_window_settings_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_standing_keys(claude_ready(), window, cx)
+    }
+
+    fn blank_window_settings_not_signed_in_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_standing_keys(claude_not_signed_in(), window, cx)
+    }
+
+    fn blank_window_settings_not_installed_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_standing_keys(claude_not_installed(), window, cx)
+    }
+
+    fn blank_window_settings_over_sheet_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = blank_window_standing(claude_ready(), window, cx);
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
+            }
+        });
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
+    fn blank_window_settings_not_connected_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let store = cx.new(|_| Store::failed("the folder cannot be written to"));
+        let view = cx.new(|cx| BlankWindow::with_store(store, window, cx));
         view.focus_handle(cx).focus(window, cx);
         view.into()
     }
@@ -2319,6 +2423,48 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_reply_long_keys,
                 keys: "pagedown",
+            },
+            KeyScene {
+                name: "window-settings",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-not-signed-in",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_not_signed_in_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-not-installed",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_not_installed_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-over-sheet",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_over_sheet_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-not-connected",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_not_connected_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-small",
+                size: (640.0, 420.0),
+                build: blank_window_settings_not_signed_in_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-closed",
+                size: (1440.0, 900.0),
+                build: blank_window_keys,
+                keys: "cmd-, escape",
             },
         ]
     }

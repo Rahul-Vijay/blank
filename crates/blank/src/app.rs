@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    APP_ID, APP_NAME, Place, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
-    WorkspaceSession,
+    APP_ID, APP_NAME, AiStanding, Place, SheetRef, TodayItem, Turn, TurnFailure, TurnState,
+    Workspace, WorkspaceSession,
 };
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
@@ -19,10 +19,11 @@ use gpui::{
 use crate::{
     actions::{
         CloseWindow, Dismiss, MoveDown, MovePageDown, MovePageUp, MoveToFirst, MoveToLast, MoveUp,
-        NewWindow, OpenRow, PasteInBar, Quit,
+        NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
     },
     bar::{Bar, BarEvent},
     list::{ListEvent, ListView},
+    settings::{AiDetails, SettingsEvent, SettingsValues, SettingsView},
     sheet::{SheetEvent, SheetView},
     store::{LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
@@ -61,6 +62,12 @@ struct OpenSheet {
     _events: Subscription,
 }
 
+/// Settings the window has open.
+struct ShownSettings {
+    view: Entity<SettingsView>,
+    _events: Subscription,
+}
+
 /// Root view for each `blank` application window.
 pub struct BlankWindow {
     workspace: Workspace,
@@ -84,6 +91,11 @@ pub struct BlankWindow {
     chosen_scopes: HashMap<String, String>,
     /// The open sheets. The last one is on top.
     sheets: Vec<OpenSheet>,
+    /// Settings, when it is open over what the window shows.
+    settings: Option<ShownSettings>,
+    /// How the AI stands when the window has no store. The picture tool gives a window
+    /// this standing so that its pictures can show the AI's states.
+    standing: Option<AiStanding>,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
     /// Tells how the request this window sent for the AI goes.
@@ -130,6 +142,8 @@ impl BlankWindow {
             _list_events: list_events,
             chosen_scopes: HashMap::new(),
             sheets: Vec::new(),
+            settings: None,
+            standing: None,
             store: None,
             _store_subscription: None,
             _store_events: None,
@@ -160,6 +174,7 @@ impl BlankWindow {
         this.copy_from(&store, cx);
         this._store_subscription = Some(cx.observe(&store, |this, store, cx| {
             this.copy_from(&store, cx);
+            this.refresh_settings(cx);
             this.load_list(cx);
             this.load_sheet(cx);
             cx.notify();
@@ -192,6 +207,104 @@ impl BlankWindow {
     /// The bar at the bottom of the window.
     pub fn bar(&self) -> &Entity<Bar> {
         &self.bar
+    }
+
+    /// Gives a window without a store the AI standing a store would hold.
+    pub fn set_standing(&mut self, standing: AiStanding, cx: &mut Context<Self>) {
+        self.standing = Some(standing);
+        self.refresh_settings(cx);
+        cx.notify();
+    }
+
+    /// What Settings shows: whether Blank is connected, how the AI stands, and whether a
+    /// look at it is under way.
+    fn settings_values(&self, cx: &App) -> SettingsValues {
+        if let Some(store) = &self.store {
+            let store = store.read(cx);
+            let connected = !matches!(store.phase(), Phase::Failed(_));
+            SettingsValues {
+                connected,
+                ai: if connected {
+                    store.ai().map(ai_details)
+                } else {
+                    None
+                },
+                checking: connected && store.is_looking(),
+            }
+        } else {
+            let ai = self.standing.as_ref().map(ai_details);
+            SettingsValues {
+                connected: ai.is_some(),
+                ai,
+                checking: false,
+            }
+        }
+    }
+
+    /// Gives the open Settings view the values from the store again.
+    fn refresh_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            return;
+        }
+        let values = self.settings_values(cx);
+        if let Some(open) = &self.settings {
+            open.view.update(cx, |view, cx| view.show(values, cx));
+        }
+    }
+
+    /// The name the back link of Settings shows: what is on top of the window.
+    fn back_title(&self, cx: &App) -> String {
+        match self.sheets.last() {
+            Some(open) => open
+                .view
+                .read(cx)
+                .shown()
+                .map(|sheet| sheet.title.clone())
+                .unwrap_or_else(|| "Back".to_string()),
+            None => self.place_title(),
+        }
+    }
+
+    /// Opens Settings over what the window shows. Does nothing while Settings is open.
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
+        tracing::info!("settings opened");
+        let back = self.back_title(cx);
+        let values = self.settings_values(cx);
+        let view = cx.new(|_| SettingsView::new(back));
+        view.update(cx, |view, cx| view.show(values, cx));
+        let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
+            this.settings_event(event, cx);
+        });
+        self.settings = Some(ShownSettings {
+            view,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// Closes Settings and shows what was under it. Does nothing while Settings is closed.
+    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
+        if event == &SettingsEvent::Back {
+            self.close_settings(cx);
+        }
+    }
+
+    fn open_settings_action(
+        &mut self,
+        _: &OpenSettings,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(cx);
     }
 
     /// Enter was pressed in the bar: sends what was typed with what the person is looking at.
@@ -340,6 +453,7 @@ impl BlankWindow {
 
     /// Opens Today or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.settings = None;
         self.sheets.clear();
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
@@ -489,15 +603,7 @@ impl BlankWindow {
         if self.sheets.last().is_some_and(|open| open.at == at) {
             return;
         }
-        let back = match self.sheets.last() {
-            Some(open) => open
-                .view
-                .read(cx)
-                .shown()
-                .map(|sheet| sheet.title.clone())
-                .unwrap_or_else(|| "Back".to_string()),
-            None => self.place_title(),
-        };
+        let back = self.back_title(cx);
         let view = cx.new(|_| SheetView::new(back));
         let events = cx.subscribe(&view, |this, _, event: &SheetEvent, cx| match event {
             SheetEvent::Back => this.back(cx),
@@ -610,6 +716,8 @@ impl BlankWindow {
         }
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+        } else if self.settings.is_some() {
+            self.close_settings(cx);
         } else if !self.sheets.is_empty() {
             self.back(cx);
         } else {
@@ -703,9 +811,9 @@ impl BlankWindow {
         self.move_cursor_to_end(true, cx);
     }
 
-    /// Moves the keyboard's row in the view that is showing. A sheet has none.
+    /// Moves the keyboard's row in the view that is showing. A sheet and Settings have none.
     fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() {
+        if !self.sheets.is_empty() || self.settings.is_some() {
             return;
         }
         match self.current_place() {
@@ -714,9 +822,10 @@ impl BlankWindow {
         }
     }
 
-    /// Moves the keyboard's row a screenful in the view that is showing. A sheet has none.
+    /// Moves the keyboard's row a screenful in the view that is showing. A sheet and Settings
+    /// have none.
     fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() {
+        if !self.sheets.is_empty() || self.settings.is_some() {
             return;
         }
         match self.current_place() {
@@ -730,9 +839,9 @@ impl BlankWindow {
     }
 
     /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
-    /// has none.
+    /// and Settings have none.
     fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() {
+        if !self.sheets.is_empty() || self.settings.is_some() {
             return;
         }
         match self.current_place() {
@@ -746,13 +855,24 @@ impl BlankWindow {
     }
 
     fn open_row(&mut self, _: &OpenRow, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() {
+        if !self.sheets.is_empty() || self.settings.is_some() {
             return;
         }
         match self.current_place() {
             Place::List(_) => self.list.update(cx, |list, cx| list.open_cursor(cx)),
             Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
+    }
+}
+
+/// What Settings is told about the AI from its standing.
+fn ai_details(standing: &AiStanding) -> AiDetails {
+    AiDetails {
+        name: standing.name.clone(),
+        version: standing.version.clone(),
+        state: standing.state,
+        sign_in: standing.sign_in.clone(),
+        setup_url: standing.setup_page.clone(),
     }
 }
 
@@ -906,12 +1026,15 @@ impl Render for BlankWindow {
         if let Some(aside) = self.aside() {
             header = header.aside(aside);
         }
+        let settings = self.settings.as_ref().map(|open| open.view.clone());
+        let settings_open = settings.is_some();
 
         div()
             .id("blank-window")
             .key_context("BlankWindow")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_window))
+            .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::paste_in_bar))
             .on_action(cx.listener(Self::move_down))
@@ -938,11 +1061,13 @@ impl Render for BlankWindow {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .when_some(self.sheets.last(), |this, open| {
-                        this.child(open.view.clone())
-                    })
-                    .when(self.sheets.is_empty(), |this| {
-                        this.child(header)
+                    .when_some(settings, |this, view| this.child(view))
+                    .when(!settings_open, |this| {
+                        this.when_some(self.sheets.last(), |this, open| {
+                            this.child(open.view.clone())
+                        })
+                        .when(self.sheets.is_empty(), |this| {
+                            this.child(header)
                             .when(active_list.is_none(), |this| match &phase {
                                 Some(Phase::Opening) => this.child(
                                     div()
@@ -1010,6 +1135,7 @@ impl Render for BlankWindow {
                                 _ => this.child(self.today.clone()),
                             })
                             .when(active_list.is_some(), |this| this.child(self.list.clone()))
+                        })
                     }),
             )
             .child(self.bar.clone())
@@ -1020,6 +1146,8 @@ impl Render for BlankWindow {
 pub fn install_menus(cx: &mut App) {
     cx.set_menus([
         Menu::new(APP_NAME).items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(format!("Quit {APP_NAME}"), Quit),
