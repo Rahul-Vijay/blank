@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use blank_core::{
     APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, ItemState, Place,
@@ -23,7 +23,9 @@ use crate::{
         NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
     },
     bar::{Bar, BarEvent},
-    first_run::{ConnectState, FirstRunEvent, FirstRunScreen, FirstRunView},
+    first_run::{
+        ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
+    },
     list::{ListEvent, ListView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -88,6 +90,12 @@ pub struct BlankWindow {
     first_run: Entity<FirstRunView>,
     /// The first-run step the picture tool put a window without a store on.
     first_run_preview: Option<FirstRunStep>,
+    /// The first-run step shown last, so that falling back to Describe forgets held asks.
+    shown_step: Option<FirstRunStep>,
+    /// The asks typed during the first run that wait to be sent, oldest first.
+    held: VecDeque<String>,
+    /// The words of the request this window sent last, for the first-run build screen.
+    request_words: Option<String>,
     _first_run_events: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
@@ -159,6 +167,9 @@ impl BlankWindow {
             _today_decisions: today_decisions,
             first_run,
             first_run_preview: None,
+            shown_step: None,
+            held: VecDeque::new(),
+            request_words: None,
             _first_run_events: first_run_events,
             list,
             list_load: None,
@@ -283,14 +294,75 @@ impl BlankWindow {
             .and_then(|store| store.read(cx).first_run())
     }
 
-    /// Shows the first-run screen for how the store stands now.
-    fn refresh_first_run(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(step) = self.first_run_step(cx)
+    /// Shows the first-run screen for how the store stands now, and sends the oldest held ask
+    /// when nothing keeps it back.
+    fn refresh_first_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.first_run_step(cx);
+        let fell_back = matches!(
+            self.shown_step,
+            Some(FirstRunStep::Build | FirstRunStep::Ready)
+        ) && step == Some(FirstRunStep::Describe);
+        if fell_back && !self.held.is_empty() {
+            let count = self.held.len();
+            self.held.clear();
+            tracing::info!(count, "forgot held asks after the first-run work ended");
+        }
+        self.shown_step = step;
+        if let Some(step) = step
             && let Some(screen) = self.first_run_screen(step, cx)
         {
             let differs = self.first_run.read(cx).screen() != &screen;
             if differs {
                 self.first_run.update(cx, |view, cx| view.show(screen, cx));
+            }
+        }
+        self.pump_held(window, cx);
+    }
+
+    /// Sends the oldest held ask when the workspace is open, the AI is ready, no request of
+    /// this window is under way, and the step is neither Build nor Ready.
+    fn pump_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.is_empty() || self.request.is_some() {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let step = self.first_run_step(cx);
+        if matches!(step, Some(FirstRunStep::Build | FirstRunStep::Ready)) {
+            return;
+        }
+        let (open, ai_ready) = {
+            let store = store.read(cx);
+            (
+                matches!(store.phase(), Phase::Open),
+                store
+                    .ai()
+                    .is_some_and(|standing| standing.state == AiState::Ready),
+            )
+        };
+        if !open || !ai_ready {
+            return;
+        }
+        let Some(words) = self.held.pop_front() else {
+            return;
+        };
+        let sent = store.update(cx, |store, cx| store.say(words.clone(), Vec::new(), cx));
+        match sent {
+            Ok(request) => {
+                self.request = Some(request);
+                self.request_words = Some(words.clone());
+                if step.is_none() {
+                    let status = status_with_more("Working", self.held.len());
+                    self.bar.update(cx, |bar, cx| {
+                        bar.set_text(words, cx);
+                        bar.set_working(status, window, cx);
+                    });
+                }
+            }
+            Err(_) => {
+                tracing::warn!("a held ask could not be sent");
+                self.held.push_front(words);
             }
         }
     }
@@ -330,10 +402,44 @@ impl BlankWindow {
                 store.setup(),
                 store.is_setting_up(),
             )),
-            FirstRunStep::Describe => FirstRunScreen::Describe {
-                note: describe_note(store.today(), store.turns()),
-            },
-            FirstRunStep::Build => FirstRunScreen::Build { rows: Vec::new() },
+            FirstRunStep::Describe => {
+                if matches!(store.phase(), Phase::Opening)
+                    && let Some(words) = self.held.front()
+                {
+                    FirstRunScreen::Build {
+                        rows: vec![FirstRunRow {
+                            state: FirstRunRowState::Working,
+                            words: words.clone(),
+                            beside: "Opening your workspace".to_string(),
+                        }],
+                    }
+                } else {
+                    FirstRunScreen::Describe {
+                        note: describe_note(store.today(), store.turns()),
+                    }
+                }
+            }
+            FirstRunStep::Build => {
+                let status = store
+                    .turns()
+                    .last()
+                    .map(|turn| status_words(turn).to_string())
+                    .unwrap_or_else(|| "Working".to_string());
+                let words = self.request_words.clone().unwrap_or_default();
+                let mut rows = vec![FirstRunRow {
+                    state: FirstRunRowState::Working,
+                    words,
+                    beside: status,
+                }];
+                for ask in &self.held {
+                    rows.push(FirstRunRow {
+                        state: FirstRunRowState::Later,
+                        words: ask.clone(),
+                        beside: "Next".to_string(),
+                    });
+                }
+                FirstRunScreen::Build { rows }
+            }
             FirstRunStep::Ready => FirstRunScreen::Ready {
                 rows: Vec::new(),
                 approving: false,
@@ -516,6 +622,10 @@ impl BlankWindow {
             return;
         }
         tracing::info!(characters = text.chars().count(), "bar sent text");
+        if let Some(step) = self.first_run_step(cx) {
+            self.first_run_bar(step, text, window, cx);
+            return;
+        }
         let context = self.context_items(cx);
         self.bar
             .update(cx, |bar, cx| bar.set_working("Working", window, cx));
@@ -525,15 +635,58 @@ impl BlankWindow {
             });
             return;
         };
+        self.request_words = Some(text.clone());
         let sent = store.update(cx, |store, cx| store.say(text.clone(), context, cx));
         match sent {
             Ok(request) => self.request = Some(request),
             Err(reason) => {
                 self.request = None;
+                self.request_words = None;
                 self.bar
                     .update(cx, |bar, cx| bar.set_failed(reason, window, cx));
             }
         }
+    }
+
+    /// Takes an ask typed in the bar during the first run: sends a description at once while
+    /// the workspace is open on Describe, and holds every other ask for later.
+    fn first_run_bar(
+        &mut self,
+        step: FirstRunStep,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.store.clone();
+        let open = store
+            .as_ref()
+            .is_some_and(|store| matches!(store.read(cx).phase(), Phase::Open));
+        self.bar.update(cx, |bar, cx| bar.set_text("", cx));
+        if step == FirstRunStep::Describe && open {
+            if let Some(store) = store {
+                let sent =
+                    store.update(cx, |store, cx| store.say(text.to_string(), Vec::new(), cx));
+                match sent {
+                    Ok(request) => {
+                        self.request = Some(request);
+                        self.request_words = Some(text.to_string());
+                    }
+                    Err(_) => {
+                        tracing::warn!("a first-run description could not be sent");
+                        self.held.push_back(text.to_string());
+                    }
+                }
+            } else {
+                self.held.push_back(text.to_string());
+            }
+        } else {
+            self.held.push_back(text.to_string());
+            tracing::info!(
+                held = self.held.len(),
+                "held an ask typed during the first run"
+            );
+        }
+        self.refresh_first_run(window, cx);
     }
 
     /// What the person is looking at, as the request tells it to the AI.
@@ -572,8 +725,13 @@ impl BlankWindow {
                     return;
                 }
                 self.request = None;
-                self.bar
-                    .update(cx, |bar, cx| bar.set_failed(reason.clone(), window, cx));
+                self.request_words = None;
+                if self.first_run_step(cx).is_some() {
+                    tracing::warn!("a first-run request could not be sent");
+                } else {
+                    self.bar
+                        .update(cx, |bar, cx| bar.set_failed(reason.clone(), window, cx));
+                }
             }
             StoreEvent::Turn { request, turn } => {
                 if self.request.as_deref() != Some(request.as_str()) {
@@ -586,38 +744,54 @@ impl BlankWindow {
                     return;
                 }
                 self.request = None;
-                self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                self.request_words = None;
+                if self.first_run_step(cx).is_none() {
+                    self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                }
             }
         }
+        self.refresh_first_run(window, cx);
     }
 
     /// Shows in the bar how the turn this window is following goes.
     fn turn_change(&mut self, turn: &Turn, window: &mut Window, cx: &mut Context<Self>) {
+        let first_run = self.first_run_step(cx).is_some();
         match turn.state {
             TurnState::Queued | TurnState::Running => {
-                self.bar
-                    .update(cx, |bar, cx| bar.set_status(status_words(turn), cx));
+                if !first_run {
+                    let status = status_with_more(status_words(turn), self.held.len());
+                    self.bar.update(cx, |bar, cx| bar.set_status(status, cx));
+                }
             }
             TurnState::Completed => {
                 self.request = None;
-                let summary = turn
-                    .summary
-                    .as_deref()
-                    .map(reply_text)
-                    .filter(|words| !words.is_empty())
-                    .unwrap_or_else(|| "Done.".to_string());
-                self.bar
-                    .update(cx, |bar, cx| bar.set_done(summary, window, cx));
+                self.request_words = None;
+                if !first_run {
+                    let summary = turn
+                        .summary
+                        .as_deref()
+                        .map(reply_text)
+                        .filter(|words| !words.is_empty())
+                        .unwrap_or_else(|| "Done.".to_string());
+                    self.bar
+                        .update(cx, |bar, cx| bar.set_done(summary, window, cx));
+                }
             }
             TurnState::Stopped => {
                 self.request = None;
-                self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                self.request_words = None;
+                if !first_run {
+                    self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                }
             }
             TurnState::Failed => {
                 self.request = None;
-                let summary = failure_sentence(turn);
-                self.bar
-                    .update(cx, |bar, cx| bar.set_failed(summary, window, cx));
+                self.request_words = None;
+                if !first_run {
+                    let summary = failure_sentence(turn);
+                    self.bar
+                        .update(cx, |bar, cx| bar.set_failed(summary, window, cx));
+                }
             }
         }
     }
@@ -921,6 +1095,12 @@ impl BlankWindow {
             }
             return;
         }
+        if self.first_run_step(cx) == Some(FirstRunStep::Build) {
+            if let (Some(request), Some(store)) = (self.request.clone(), self.store.clone()) {
+                store.update(cx, |store, cx| store.stop(&request, cx));
+            }
+            return;
+        }
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
         } else if self.settings.is_some() {
@@ -1168,6 +1348,15 @@ fn describe_note(today: &[TodayItem], turns: &[Turn]) -> Option<String> {
         }
         TurnState::Failed => Some(failure_sentence(turn)),
         TurnState::Stopped | TurnState::Queued | TurnState::Running => None,
+    }
+}
+
+/// The few words at the right of the bar, with how many held asks wait after this one.
+fn status_with_more(status: &str, more: usize) -> String {
+    if more > 0 {
+        format!("{status}, then {more} more")
+    } else {
+        status.to_string()
     }
 }
 
