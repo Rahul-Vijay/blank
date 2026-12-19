@@ -1,8 +1,9 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{KeyHint, TextInput, TextInputEvent, TextStyles, field_box};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, point, prelude::*, px, relative,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Pixels,
+    Render, ScrollHandle, SharedString, Subscription, Window, canvas, div, fill, point, prelude::*,
+    px, relative, size,
 };
 
 const BAR_HEIGHT: f32 = 56.0;
@@ -11,6 +12,12 @@ const BAR_HEIGHT: f32 = 56.0;
 const REPLY_LINE_HEIGHT: f32 = 20.0;
 /// The tallest the reply may be: twelve and a half lines.
 const REPLY_MAX_HEIGHT: f32 = 250.0;
+/// The width of the mark that shows how far a long reply is scrolled.
+const REPLY_MARK_WIDTH: f32 = 3.0;
+/// How far the mark sits in from the inside of the box's border.
+const REPLY_MARK_INSET: f32 = 4.0;
+/// The shortest the mark may be.
+const REPLY_MARK_MIN_HEIGHT: f32 = 24.0;
 
 const PLACEHOLDER: &str = "Type what you want changed, or paste an email, a note or a CSV";
 
@@ -263,6 +270,30 @@ fn one_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
+/// Paints a small mark at `bounds`'s left edge, at the right of the reply's area, when the
+/// reply is taller than the area. It shows how much of the reply is in view and where.
+fn paint_reply_mark(
+    bounds: Bounds<Pixels>,
+    scroll: &ScrollHandle,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let area = scroll.bounds();
+    let max = scroll.max_offset();
+    if max.y <= px(0.0) {
+        return;
+    }
+    let content_height = area.size.height + max.y;
+    let height = (area.size.height * (area.size.height / content_height))
+        .max(px(REPLY_MARK_MIN_HEIGHT))
+        .min(area.size.height);
+    let offset = scroll.offset();
+    let progress = (-offset.y / max.y).clamp(0.0, 1.0);
+    let top = area.top() + (area.size.height - height) * progress;
+    let mark = Bounds::new(point(bounds.left(), top), size(bounds.size.width, height));
+    window.paint_quad(fill(mark, color).corner_radii(px(REPLY_MARK_WIDTH * 0.5)));
+}
+
 /// How tall the reply's area may be in a window `window_height` px high: twelve and a half
 /// lines, never more than 40% of the window, and at least two and a half lines.
 fn reply_limit(window_height: f32) -> f32 {
@@ -289,6 +320,8 @@ impl Render for Bar {
                 let asked = asked.clone();
                 let summary = summary.clone();
                 let limit = px(reply_limit(f32::from(window.viewport_size().height)));
+                let mark_scroll = self.reply_scroll.clone();
+                let mark_color = colors.hairline_strong;
                 field_box(cx)
                     .flex_col()
                     .items_start()
@@ -341,6 +374,19 @@ impl Render for Bar {
                                     .text_color(colors.ink)
                                     .child(summary),
                             ),
+                    )
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, _| {
+                                paint_reply_mark(bounds, &mark_scroll, mark_color, window);
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .right(px(REPLY_MARK_INSET))
+                        .w(px(REPLY_MARK_WIDTH))
+                        .h(px(REPLY_MARK_WIDTH)),
                     )
                     .into_any_element()
             }
