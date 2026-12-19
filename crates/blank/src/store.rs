@@ -5,9 +5,9 @@ use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem};
+use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use blank_protocol::{
-    Ask, ContextItem, Decided, Decision, Failure, Lists, Nothing, Notice, RowsOf, Status,
+    Ask, Asked, ContextItem, Decided, Decision, Failure, Lists, Nothing, Notice, RowsOf, Status,
     TodayRows, WorkspacePhase, call,
 };
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
@@ -34,6 +34,18 @@ pub enum StoreEvent {
         /// The sentence to show the person.
         reason: String,
     },
+    /// The request became a turn, and how its work goes has changed.
+    Turn {
+        /// The id the window knows the request by.
+        request: String,
+        /// The turn as the server last told it.
+        turn: Turn,
+    },
+    /// The connection to the server closed while the request was under way.
+    Lost {
+        /// The id the window knows the request by.
+        request: String,
+    },
 }
 
 /// Where opening the workspace stands.
@@ -50,6 +62,16 @@ struct Started {
     server: LocalServer,
     link: Connection,
     notices: Notices,
+}
+
+/// A request this store sent, as the window that sent it knows it.
+struct Follow {
+    /// The id the window knows the request by.
+    request: String,
+    /// The turn the request became, once the server said.
+    turn: Option<i64>,
+    /// The last state of that turn already told to the window.
+    told: Option<Turn>,
 }
 
 /// What the windows show of the workspace, and the server it is read from.
@@ -71,6 +93,10 @@ pub struct Store {
     reading: Option<Task<()>>,
     /// How many decisions are being carried out.
     writes: usize,
+    /// The turns the server last told of, oldest first.
+    turns: Vec<Turn>,
+    /// The requests the windows sent that are still under way.
+    following: Vec<Follow>,
     /// Takes what the server says unasked. Stops when the store closes.
     _hearing: Option<Task<()>>,
 }
@@ -125,6 +151,8 @@ impl Store {
             day: None,
             reading: None,
             writes: 0,
+            turns: Vec::new(),
+            following: Vec::new(),
             _hearing: None,
         }
     }
@@ -177,7 +205,9 @@ impl Store {
     /// Takes where the server stands. The workspace is read once when it opens, and after
     /// that only when the server says that something changed.
     fn status(&mut self, status: Status, cx: &mut Context<Self>) {
-        match status.workspace {
+        let Status { workspace, turns } = status;
+        self.turns = turns;
+        match workspace {
             WorkspacePhase::Opening => {}
             WorkspacePhase::Open => {
                 if !self.ready {
@@ -193,6 +223,7 @@ impl Store {
                 cx.notify();
             }
         }
+        self.tell_follows(cx);
     }
 
     /// Takes what the server says unasked.
@@ -211,6 +242,12 @@ impl Store {
         self.ready = false;
         self.reading = None;
         self.phase = Phase::Failed(SERVER_GONE.to_string());
+        let following = std::mem::take(&mut self.following);
+        for follow in following {
+            cx.emit(StoreEvent::Lost {
+                request: follow.request,
+            });
+        }
         cx.notify();
     }
 
@@ -324,28 +361,83 @@ impl Store {
             thread: None,
         };
         let asked = link.call::<call::Say>(ask);
+        self.following.push(Follow {
+            request: request.clone(),
+            turn: None,
+            told: None,
+        });
         let named = request.clone();
-        cx.spawn(async move |this, cx| match asked.await {
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store: &mut Store, cx| store.said(named, result, cx))
+                .ok();
+        })
+        .detach();
+        Ok(request)
+    }
+
+    /// Takes the server's answer to a request: the turn it became, or why it was not taken.
+    fn said(&mut self, request: String, result: anyhow::Result<Asked>, cx: &mut Context<Self>) {
+        let Some(at) = self
+            .following
+            .iter()
+            .position(|follow| follow.request == request)
+        else {
+            return;
+        };
+        match result {
             Ok(asked) => {
+                self.following[at].turn = Some(asked.turn);
                 tracing::info!(turn = asked.turn, "a request became a turn");
+                self.tell_follows(cx);
             }
-            Err(error) => {
+            Err(error) if error.downcast_ref::<Failure>().is_some() => {
+                let follow = self.following.remove(at);
                 let reason = error
                     .downcast_ref::<Failure>()
                     .map(ToString::to_string)
                     .unwrap_or_else(|| format!("{error:#}"));
                 tracing::warn!("a request could not be sent");
-                this.update(cx, |_store: &mut Store, cx| {
-                    cx.emit(StoreEvent::Refused {
-                        request: named,
-                        reason,
-                    });
-                })
-                .ok();
+                cx.emit(StoreEvent::Refused {
+                    request: follow.request,
+                    reason,
+                });
             }
-        })
-        .detach();
-        Ok(request)
+            Err(_) => {
+                let follow = self.following.remove(at);
+                tracing::warn!("a request was lost with the connection");
+                cx.emit(StoreEvent::Lost {
+                    request: follow.request,
+                });
+            }
+        }
+    }
+
+    /// Tells each window following a turn how the turn stands now, once per change.
+    fn tell_follows(&mut self, cx: &mut Context<Self>) {
+        let mut told = Vec::new();
+        let mut finished = Vec::new();
+        for follow in &mut self.following {
+            let Some(id) = follow.turn else {
+                continue;
+            };
+            let Some(now) = self.turns.iter().find(|known| known.id == id).cloned() else {
+                continue;
+            };
+            if follow.told.as_ref() == Some(&now) {
+                continue;
+            }
+            follow.told = Some(now.clone());
+            if now.state.is_over() {
+                finished.push(follow.request.clone());
+            }
+            told.push((follow.request.clone(), now));
+        }
+        for (request, turn) in told {
+            cx.emit(StoreEvent::Turn { request, turn });
+        }
+        self.following
+            .retain(|follow| !finished.contains(&follow.request));
     }
 
     /// Approves a prepared row, then reads the workspace again.
@@ -409,6 +501,7 @@ impl Store {
     /// left running.
     pub fn close(&mut self) {
         self.reading = None;
+        self.following.clear();
         self._hearing = None;
         self.link = None;
         self.ready = false;

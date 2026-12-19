@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use blank_core::{APP_ID, APP_NAME, Place, SheetRef, TodayItem, Workspace, WorkspaceSession};
+use blank_core::{
+    APP_ID, APP_NAME, Place, SheetRef, TodayItem, Turn, TurnState, Workspace, WorkspaceSession,
+};
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -251,6 +253,50 @@ impl BlankWindow {
                 self.request = None;
                 self.bar
                     .update(cx, |bar, cx| bar.set_done(reason.clone(), window, cx));
+            }
+            StoreEvent::Turn { request, turn } => {
+                if self.request.as_deref() != Some(request.as_str()) {
+                    return;
+                }
+                self.turn_change(turn, window, cx);
+            }
+            StoreEvent::Lost { request } => {
+                if self.request.as_deref() != Some(request.as_str()) {
+                    return;
+                }
+                self.request = None;
+                self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+            }
+        }
+    }
+
+    /// Shows in the bar how the turn this window is following goes.
+    fn turn_change(&mut self, turn: &Turn, window: &mut Window, cx: &mut Context<Self>) {
+        match turn.state {
+            TurnState::Queued | TurnState::Running => {
+                self.bar
+                    .update(cx, |bar, cx| bar.set_status(status_words(turn), cx));
+            }
+            TurnState::Completed => {
+                self.request = None;
+                let summary = turn
+                    .summary
+                    .as_deref()
+                    .map(one_line)
+                    .filter(|words| !words.trim().is_empty())
+                    .unwrap_or_else(|| "Done.".to_string());
+                self.bar
+                    .update(cx, |bar, cx| bar.set_done(summary, window, cx));
+            }
+            TurnState::Stopped => {
+                self.request = None;
+                self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+            }
+            TurnState::Failed => {
+                self.request = None;
+                self.bar.update(cx, |bar, cx| {
+                    bar.set_done("The AI could not do this.", window, cx);
+                });
             }
         }
     }
@@ -666,6 +712,30 @@ impl BlankWindow {
             Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
     }
+}
+
+/// The few words at the right of the working bar for a turn that is not over.
+fn status_words(turn: &Turn) -> &'static str {
+    match turn.state {
+        TurnState::Queued => "Waiting",
+        TurnState::Running => match turn.activity.as_deref() {
+            Some("think") => "Thinking",
+            Some("read") => "Reading",
+            Some("write") => "Writing",
+            Some("guide") => "Reading the manual",
+            Some("workspace") => "Looking at the workspace",
+            Some("try_change") => "Trying a change",
+            Some("propose_change" | "propose_rows") => "Preparing a change",
+            Some("fact") => "Recording what happened",
+            _ => "Working",
+        },
+        _ => "Working",
+    }
+}
+
+/// Words on one line: line breaks become spaces.
+fn one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 /// A count the way people write it: 1,284.

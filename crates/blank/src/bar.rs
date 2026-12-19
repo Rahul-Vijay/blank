@@ -107,6 +107,14 @@ impl Bar {
         cx.notify();
     }
 
+    /// Changes the few words shown at the right while work is under way.
+    pub fn set_status(&mut self, status: impl Into<SharedString>, cx: &mut Context<Self>) {
+        if let BarState::Working { status: shown, .. } = &mut self.state {
+            *shown = status.into();
+            cx.notify();
+        }
+    }
+
     /// Shows one sentence that says what was done.
     pub fn set_done(
         &mut self,
@@ -119,6 +127,24 @@ impl Bar {
         };
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    /// Brings the field back with the text that was sent, its caret at the end. Does nothing
+    /// unless work is under way.
+    pub fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.state, BarState::Working { .. }) {
+            return;
+        }
+        let sent = self.field.read(cx).text().to_owned();
+        self.field.update(cx, |field, cx| field.set_text(sent, cx));
+        self.state = BarState::Ready;
+        self.focus_field(window, cx);
+        cx.notify();
+    }
+
+    /// Whether the bar shows work under way.
+    pub fn is_working(&self) -> bool {
+        matches!(self.state, BarState::Working { .. })
     }
 
     /// Whether the bar shows what was done and waits to be dismissed.
