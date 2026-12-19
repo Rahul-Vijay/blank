@@ -1,0 +1,304 @@
+use crate::Database;
+use anyhow::Context;
+use blank_core::{Turn, TurnFailure, TurnState};
+
+/// A turn as the queries below return it: id, thread, status, activity, summary, failure,
+/// error.
+type TurnDbRow = (
+    i64,
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// A turn that was taken to be run, as `claim_turn` reads it: the turn, then what the
+/// person said, the context, the thread's AI and the AI's name for the thread.
+type WorkDbRow = (
+    i64,
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    String,
+    Option<String>,
+);
+
+/// A request to store as a turn.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NewTurn {
+    /// The id the app made for the request: 8 to 64 letters, digits, `-` or `_`.
+    pub request: String,
+    /// The thread to go on in. `None` starts a new one.
+    pub thread: Option<i64>,
+    /// The AI a new thread runs on, for example `claude`.
+    pub agent: String,
+    /// The person's own words.
+    pub said: String,
+    /// What the person was looking at, as JSON text (a list).
+    pub context: String,
+}
+
+/// A turn that was taken to be run, with what the AI needs for it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TurnWork {
+    pub turn: Turn,
+    /// The AI the turn's thread runs on.
+    pub agent: String,
+    /// The AI's own name for the conversation, if it has given one.
+    pub session: Option<String>,
+    /// The person's own words.
+    pub said: String,
+    /// What the person was looking at, as JSON text (a list).
+    pub context: String,
+}
+
+/// How a turn ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnEnd {
+    /// `Completed`, `Stopped` or `Failed`.
+    pub state: TurnState,
+    /// The AI's last words.
+    pub summary: Option<String>,
+    /// Why it did not complete.
+    pub failure: Option<TurnFailure>,
+    /// The same in the AI's own words.
+    pub error: Option<String>,
+}
+
+fn turn(row: TurnDbRow) -> anyhow::Result<Turn> {
+    let (id, thread, status, activity, summary, failure, error) = row;
+    let state =
+        TurnState::from_code(&status).with_context(|| format!("unknown turn status: {status}"))?;
+    let failure = match failure {
+        Some(code) => Some(
+            TurnFailure::from_code(&code)
+                .with_context(|| format!("unknown turn failure: {code}"))?,
+        ),
+        None => None,
+    };
+    Ok(Turn {
+        id,
+        thread,
+        state,
+        activity,
+        summary,
+        failure,
+        error,
+    })
+}
+
+impl Database {
+    /// Stores a request as a turn that waits to be run. A request that was stored before
+    /// gives its turn back as it stands now, and nothing is added.
+    pub fn add_turn(
+        &self,
+        new: NewTurn,
+    ) -> impl Future<Output = anyhow::Result<Turn>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin the turn transaction")?;
+            let known: Option<TurnDbRow> = sqlx::query_as(
+                "SELECT id, thread_id, status, activity, summary, failure, error FROM blank_core.turns WHERE request = $1",
+            )
+            .bind(&new.request)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for the request")?;
+            if let Some(row) = known {
+                return turn(row);
+            }
+            let thread: i64 = match new.thread {
+                Some(id) => {
+                    let known: Option<i64> =
+                        sqlx::query_scalar("SELECT id FROM blank_core.threads WHERE id = $1")
+                            .bind(id)
+                            .fetch_optional(&mut *tx)
+                            .await
+                            .context("look for the thread")?;
+                    known.with_context(|| format!("there is no thread {id}"))?
+                }
+                None => sqlx::query_scalar(
+                    "INSERT INTO blank_core.threads (agent) VALUES ($1) RETURNING id",
+                )
+                .bind(&new.agent)
+                .fetch_one(&mut *tx)
+                .await
+                .context("start a thread")?,
+            };
+            let row: TurnDbRow = sqlx::query_as(
+                "INSERT INTO blank_core.turns (thread_id, request, said, context) VALUES ($1, $2, $3, $4::jsonb) RETURNING id, thread_id, status, activity, summary, failure, error",
+            )
+            .bind(thread)
+            .bind(&new.request)
+            .bind(&new.said)
+            .bind(&new.context)
+            .fetch_one(&mut *tx)
+            .await
+            .context("store the turn")?;
+            tx.commit()
+                .await
+                .context("commit the turn transaction")?;
+            turn(row)
+        })
+    }
+
+    /// Takes the turn that has waited longest and marks it running. `None` when none waits.
+    pub fn claim_turn(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Option<TurnWork>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let row: Option<WorkDbRow> = sqlx::query_as(
+                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND t.id = (SELECT id FROM blank_core.turns WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, th.agent, th.session",
+            )
+            .fetch_optional(db.core())
+            .await
+            .context("take the next turn")?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let (id, thread, status, activity, summary, failure, error, said, context, agent, session) =
+                row;
+            Ok(Some(TurnWork {
+                turn: turn((id, thread, status, activity, summary, failure, error))?,
+                agent,
+                session,
+                said,
+                context,
+            }))
+        })
+    }
+
+    /// Says what a running turn is doing now, or with `None` that it says nothing. Gives the
+    /// turn as it stands then, or `None` for a turn that is not running.
+    pub fn set_turn_activity(
+        &self,
+        id: i64,
+        activity: Option<String>,
+    ) -> impl Future<Output = anyhow::Result<Option<Turn>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let row: Option<TurnDbRow> = sqlx::query_as(
+                "UPDATE blank_core.turns SET activity = $2 WHERE id = $1 AND status = 'running' RETURNING id, thread_id, status, activity, summary, failure, error",
+            )
+            .bind(id)
+            .bind(&activity)
+            .fetch_optional(db.core())
+            .await
+            .context("say what the turn is doing")?;
+            row.map(turn).transpose()
+        })
+    }
+
+    /// Ends a running turn. Gives the turn as it stands then, or `None` for a turn that is
+    /// not running.
+    pub fn end_turn(
+        &self,
+        id: i64,
+        end: TurnEnd,
+    ) -> impl Future<Output = anyhow::Result<Option<Turn>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            anyhow::ensure!(
+                end.state.is_over(),
+                "a turn cannot end as {}",
+                end.state.code()
+            );
+            let row: Option<TurnDbRow> = sqlx::query_as(
+                "UPDATE blank_core.turns SET status = $2, activity = NULL, summary = $3, failure = $4, error = $5, ended_at = now() WHERE id = $1 AND status = 'running' RETURNING id, thread_id, status, activity, summary, failure, error",
+            )
+            .bind(id)
+            .bind(end.state.code())
+            .bind(&end.summary)
+            .bind(end.failure.map(TurnFailure::code))
+            .bind(&end.error)
+            .fetch_optional(db.core())
+            .await
+            .context("end the turn")?;
+            row.map(turn).transpose()
+        })
+    }
+
+    /// Takes a turn that still waits out of the queue: it ends as stopped. Gives the turn
+    /// as it stands then, or `None` for a turn that does not wait.
+    pub fn drop_turn(
+        &self,
+        id: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<Turn>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let row: Option<TurnDbRow> = sqlx::query_as(
+                "UPDATE blank_core.turns SET status = 'stopped', ended_at = now() WHERE id = $1 AND status = 'queued' RETURNING id, thread_id, status, activity, summary, failure, error",
+            )
+            .bind(id)
+            .fetch_optional(db.core())
+            .await
+            .context("take the turn out of the queue")?;
+            row.map(turn).transpose()
+        })
+    }
+
+    /// Ends every turn that a server which stopped left waiting or running. They are never
+    /// run again. Returns how many there were.
+    pub fn end_unfinished_turns(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<u64>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let ended = sqlx::query(
+                "UPDATE blank_core.turns SET status = 'stopped', activity = NULL, failure = 'restarted', ended_at = now() WHERE status IN ('queued', 'running')",
+            )
+            .execute(db.core())
+            .await
+            .context("end the unfinished turns")?;
+            Ok(ended.rows_affected())
+        })
+    }
+
+    /// The turns that are not over, and the last `finished` ones that are, oldest first.
+    pub fn turns(
+        &self,
+        finished: u32,
+    ) -> impl Future<Output = anyhow::Result<Vec<Turn>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let rows: Vec<TurnDbRow> = sqlx::query_as(
+                "SELECT id, thread_id, status, activity, summary, failure, error FROM blank_core.turns WHERE status IN ('queued', 'running') OR id IN (SELECT id FROM blank_core.turns WHERE status NOT IN ('queued', 'running') ORDER BY id DESC LIMIT $1) ORDER BY id",
+            )
+            .bind(i64::from(finished))
+            .fetch_all(db.core())
+            .await
+            .context("read the turns")?;
+            rows.into_iter().map(turn).collect()
+        })
+    }
+
+    /// Remembers the AI's own name for a thread's conversation.
+    pub fn name_thread(
+        &self,
+        thread: i64,
+        session: String,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query("UPDATE blank_core.threads SET session = $2 WHERE id = $1")
+                .bind(thread)
+                .bind(&session)
+                .execute(db.core())
+                .await
+                .context("name the thread")?;
+            Ok(())
+        })
+    }
+}
