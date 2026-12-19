@@ -58,6 +58,15 @@ const SLOW_START: Duration = Duration::from_secs(5);
 /// The file the stand-in hangs on `auth status` writes its process id to, next to itself.
 const HANG_AUTH_PID: &str = "stand-in-hang-auth-pid";
 
+/// The subfolder of the throwaway folder where the look that starts a child is checked.
+const GIVE_UP_CHILD_FOLDER: &str = "give-up-child";
+
+/// The file the stand-in that starts a child writes the child's process id to, next to itself.
+const HANG_CHILD_PID: &str = "stand-in-hang-child-pid";
+
+/// How long the child that keeps the stand-in's output open stays alive.
+const HOLD_OPEN: Duration = Duration::from_millis(1500);
+
 /// The made-up values the stand-in prints about the account besides `loggedIn`, which must
 /// never come back out of the adapter.
 const MADE_UP_VALUES: &[&str] = &[
@@ -124,6 +133,13 @@ fn main() -> ExitCode {
     {
         return env_child_main();
     }
+    // A stand-in that hangs starts this program again to keep its output open for a while.
+    if args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--hold-open")
+    {
+        return hold_open_main();
+    }
     // The adapter asks this same program how Claude Code stands with Claude Code's commands.
     if args_os()
         .nth(1)
@@ -157,13 +173,34 @@ fn main() -> ExitCode {
     };
 
     let mut checks = Checks::default();
-    if let Err(error) = runtime.block_on(run_all(&stand_in, &folder, &mut checks)) {
+    let mut child_checked = false;
+    if let Err(error) =
+        runtime.block_on(run_all(&stand_in, &folder, &mut checks, &mut child_checked))
+    {
         println!("FAIL checks: {error}");
         checks.failed = true;
     }
     drop(runtime);
+    let held = std::fs::read_to_string(folder.join(GIVE_UP_CHILD_FOLDER).join(HANG_CHILD_PID))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
     if let Err(error) = std::fs::remove_dir_all(&folder) {
         println!("FAIL remove the throwaway folder: {error}");
+        checks.failed = true;
+    }
+    if let Some(pid) = held {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut alive = process_alive(pid).unwrap_or(false);
+        while alive && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            alive = process_alive(pid).unwrap_or(false);
+        }
+        if alive {
+            println!("FAIL wait for the child the stand-in left behind");
+            checks.failed = true;
+        }
+    } else if child_checked {
+        println!("FAIL find the child the stand-in left behind");
         checks.failed = true;
     }
     if checks.failed {
@@ -188,7 +225,12 @@ where
 }
 
 /// Runs every check in the order the brief lists them.
-async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked<()> {
+async fn run_all(
+    stand_in: &Path,
+    folder: &Path,
+    checks: &mut Checks,
+    child_checked: &mut bool,
+) -> Checked<()> {
     // A look at a program that hangs on its sign-in check starts now, so that its wait
     // passes while the other checks run.
     let hang_path = linked(stand_in, folder, "claude-stand-in-hang")?;
@@ -393,6 +435,12 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         checks,
         "33: a look at the program that hangs, told to give up a moment after it began, ends well within a second and leaves nothing running",
         check_33(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "34: a look at a program that starts a child keeping its output open, told to give up a moment after it began, ends well within a second and leaves the program gone",
+        check_34(stand_in, folder, child_checked),
     )
     .await;
     Ok(())
@@ -1166,6 +1214,53 @@ async fn check_33(stand_in: &Path, folder: &Path) -> Checked<bool> {
     Ok(ended.is_none() && elapsed < Duration::from_secs(1) && !process_alive(pid)?)
 }
 
+async fn check_34(stand_in: &Path, folder: &Path, ran: &mut bool) -> Checked<bool> {
+    *ran = true;
+    let give_up_folder = folder.join(GIVE_UP_CHILD_FOLDER);
+    std::fs::create_dir_all(&give_up_folder)?;
+    let program = linked(stand_in, &give_up_folder, "claude-stand-in-hang-child")?;
+    let stop = blank_agent::LookStop::new();
+    let told = stop.clone();
+    let look = std::thread::spawn(move || {
+        blank_agent::standing_until(blank_agent::CLAUDE, Some(&program), &told)
+    });
+    let pid_file = give_up_folder.join(HANG_AUTH_PID);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !pid_file.is_file() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let Some(pid) = std::fs::read_to_string(&pid_file)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    else {
+        stop.stop();
+        let _ = look.join();
+        return Ok(false);
+    };
+    let at = Instant::now();
+    stop.stop();
+    let ended = look.join().map_err(|_| {
+        Problem("the look at the program that starts a child broke down".to_string())
+    })?;
+    let elapsed = at.elapsed();
+    let child = std::fs::read_to_string(give_up_folder.join(HANG_CHILD_PID))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    let Some(child) = child else {
+        return Ok(false);
+    };
+    Ok(ended.is_none()
+        && elapsed < Duration::from_secs(1)
+        && !process_alive(pid)?
+        && process_alive(child)?)
+}
+
+/// Keeps the stand-in's output open for a while, then ends by itself. It prints nothing.
+fn hold_open_main() -> ExitCode {
+    std::thread::sleep(HOLD_OPEN);
+    ExitCode::SUCCESS
+}
+
 /// The stand-in's answers to the commands that tell how Claude Code stands. It is started
 /// under another name in the throwaway folder to choose how it answers.
 fn probe_main() -> ExitCode {
@@ -1184,6 +1279,7 @@ fn probe_main() -> ExitCode {
     let not_signed_in = name.contains("not-signed-in");
     let garbled = name.contains("garbled");
     let hang = name.contains("hang");
+    let hang_child = name.contains("hang-child");
     let no_version = name.contains("no-version");
     match command {
         "--version" => {
@@ -1194,14 +1290,24 @@ fn probe_main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "auth" => {
-            if hang {
-                if let Some(folder) = argv0.as_deref().and_then(Path::parent) {
+            let folder = argv0.as_deref().and_then(Path::parent);
+            if hang && !hang_child {
+                if let Some(folder) = folder {
                     let _ =
                         std::fs::write(folder.join(HANG_AUTH_PID), std::process::id().to_string());
                 }
                 loop {
                     std::thread::sleep(Duration::from_secs(60));
                 }
+            }
+            if hang_child
+                && let Some(folder) = folder
+                && let Some(program) = argv0.as_deref()
+                && let Ok(child) = std::process::Command::new(program)
+                    .arg("--hold-open")
+                    .spawn()
+            {
+                let _ = std::fs::write(folder.join(HANG_CHILD_PID), child.id().to_string());
             }
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
@@ -1223,6 +1329,15 @@ fn probe_main() -> ExitCode {
             });
             let _ = writeln!(out, "{answer}");
             let _ = out.flush();
+            if hang_child {
+                if let Some(folder) = folder {
+                    let _ =
+                        std::fs::write(folder.join(HANG_AUTH_PID), std::process::id().to_string());
+                }
+                loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+            }
             if logged_in {
                 ExitCode::SUCCESS
             } else {

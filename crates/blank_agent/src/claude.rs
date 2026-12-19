@@ -286,7 +286,8 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            let _ = reader.join();
+            // Leave the thread that reads the output to end by itself when the output
+            // closes. Joining it could wait forever if the program left a child behind.
             return None;
         }
         if output.is_none() {
@@ -334,7 +335,8 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         let _ = child.wait();
     }
     if stop.stopped() {
-        let _ = reader.join();
+        // Leave the thread that reads the output to end by itself when the output closes.
+        // Joining it could wait forever if the program left a child behind.
         return None;
     }
     if output.is_none()
