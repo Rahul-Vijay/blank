@@ -45,6 +45,15 @@ const TOOLS_SECRET: &str = "blank-tools-secret-for-the-check";
 /// How long a check waits for a request to end.
 const REQUEST_WAIT: Duration = Duration::from_secs(25);
 
+/// The file the stand-in writes in its folder when a slow start begins.
+const SLOW_START_BEGAN: &str = "stand-in-slow-start-began";
+
+/// The file the stand-in writes in its folder when a slow-starting program is handed a request.
+const SLOW_START_REQUEST: &str = "stand-in-slow-start-request";
+
+/// How long the stand-in takes to answer its start when asked to be slow.
+const SLOW_START: Duration = Duration::from_secs(5);
+
 /// The error a failed check reports, without the person's or the program's words.
 #[derive(Debug)]
 struct Problem(String);
@@ -278,14 +287,35 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         check_20(stand_in, folder),
     )
     .await;
+    let mut stopped = None;
+    attempt(
+        checks,
+        "21: a request interrupted while the program starts ends as stopped within a second, and the program is never handed it",
+        check_21(stand_in, folder, &mut stopped),
+    )
+    .await;
+    attempt(
+        checks,
+        "22: after that stop, the session is closed and no program is left",
+        check_22(&mut stopped),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     attempt(
         checks,
-        "21: at the end, every program the check started is gone",
-        check_21(stand_in),
+        "23: at the end, every program the check started is gone",
+        check_23(stand_in),
     )
     .await;
     Ok(())
+}
+
+/// What a stop while the program was starting left for the next check to look at.
+struct AfterStop {
+    /// The session that was told to stop while the program was starting.
+    session: Session,
+    /// The process id of the program that was starting.
+    pid: u32,
 }
 
 /// The start a check gives the adapter, with the stand-in as the program.
@@ -787,7 +817,66 @@ async fn check_20(stand_in: &Path, folder: &Path) -> Checked<bool> {
         && !session.is_open())
 }
 
-async fn check_21(stand_in: &Path) -> Checked<bool> {
+async fn check_21(stand_in: &Path, folder: &Path, after: &mut Option<AfterStop>) -> Checked<bool> {
+    let slow_folder = folder.join("slow-start");
+    let mut session = opened(launch(stand_in, &slow_folder, "stand-in: slow-start"))?;
+    if !session.turn(TurnInput {
+        said: "Late request".to_string(),
+        context: "[]".to_string(),
+        view: String::new(),
+    }) {
+        return Ok(false);
+    }
+    let began = slow_folder.join(SLOW_START_BEGAN);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !began.is_file() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let Some(pid) = std::fs::read_to_string(&began)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    else {
+        return Ok(false);
+    };
+    let at = tokio::time::Instant::now();
+    if !session.interrupt() {
+        return Ok(false);
+    }
+    let events =
+        match tokio::time::timeout(Duration::from_secs(1), collect_until_ended(&mut session)).await
+        {
+            Ok(events) => events?,
+            Err(_) => {
+                *after = Some(AfterStop { session, pid });
+                return Ok(false);
+            }
+        };
+    let elapsed = at.elapsed();
+    let ending = only_ending(&events)?;
+    let ok = ending.how == How::Stopped
+        && ending.words.is_none()
+        && elapsed < Duration::from_secs(1)
+        && !slow_folder.join(SLOW_START_REQUEST).exists();
+    *after = Some(AfterStop { session, pid });
+    Ok(ok)
+}
+
+async fn check_22(after: &mut Option<AfterStop>) -> Checked<bool> {
+    let Some(state) = after.take() else {
+        return Ok(false);
+    };
+    Ok(!state.session.is_open() && !process_alive(state.pid)?)
+}
+
+/// Whether a process with this id is still there.
+fn process_alive(pid: u32) -> Checked<bool> {
+    let output = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "pid="])
+        .output()?;
+    Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
+async fn check_23(stand_in: &Path) -> Checked<bool> {
     let output = std::process::Command::new("ps")
         .args(["-axo", "pid=,command="])
         .output()?;
@@ -978,6 +1067,7 @@ fn stand_in_main() -> ExitCode {
     let resume = flag_value(&args, "--resume");
     let not_signed_in = briefing.contains("stand-in: not-signed-in");
     let tools_unreachable = briefing.contains("stand-in: tools-unreachable");
+    let slow_start = briefing.contains("stand-in: slow-start");
     let silent = resume.as_deref() == Some("silent-session");
 
     // A conversation that does not exist: one result line, no answer to initialize, code 1.
@@ -1024,6 +1114,10 @@ fn stand_in_main() -> ExitCode {
                 .unwrap_or_default();
             match subtype {
                 "initialize" => {
+                    if slow_start {
+                        let _ = std::fs::write(SLOW_START_BEGAN, std::process::id().to_string());
+                        std::thread::sleep(SLOW_START);
+                    }
                     initialize_count += 1;
                     let account = if not_signed_in {
                         json!({"tokenSource": "none"})
@@ -1069,6 +1163,9 @@ fn stand_in_main() -> ExitCode {
         }
         if kind != "user" {
             continue;
+        }
+        if slow_start {
+            let _ = std::fs::write(SLOW_START_REQUEST, std::process::id().to_string());
         }
         let uuid = value
             .get("uuid")

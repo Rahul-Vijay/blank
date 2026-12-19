@@ -77,6 +77,8 @@ enum Reply {
     Error,
     /// It gave no answer in time, or ended.
     Failed,
+    /// The person stopped the request while the program was starting.
+    Stopped,
     /// Whoever held the session let go of it.
     Gone,
 }
@@ -91,6 +93,8 @@ enum Greet {
     ToolsUnreachable,
     /// It did not get through its start.
     Failed,
+    /// The person stopped the request while the program was starting.
+    Stopped,
     /// Whoever held the session let go of it.
     Gone,
 }
@@ -103,6 +107,8 @@ enum StartResult {
     DidNotStart,
     /// It could not be started.
     Failed(Ending),
+    /// The person stopped the request while the program was starting.
+    Stopped,
     /// Whoever held the session let go of it.
     Gone,
 }
@@ -266,6 +272,13 @@ impl Adapter {
                     StartResult::Ready => {}
                     StartResult::Gone => return Underway::Gone,
                     StartResult::Failed(ending) => return Underway::Ended(ending),
+                    StartResult::Stopped => {
+                        return Underway::Ended(Ending {
+                            how: How::Stopped,
+                            words: None,
+                            reusable: false,
+                        });
+                    }
                     StartResult::DidNotStart => {
                         if may_restart {
                             may_restart = false;
@@ -335,19 +348,23 @@ impl Adapter {
                 StartResult::Ready
             }
             Greet::NotSignedIn => {
-                shutdown(program).await;
+                shutdown(program, END_WAIT).await;
                 StartResult::Failed(failed_closed(TurnFailure::NotSignedIn, NOT_SIGNED_IN))
             }
             Greet::ToolsUnreachable => {
-                shutdown(program).await;
+                shutdown(program, END_WAIT).await;
                 StartResult::Failed(failed_closed(TurnFailure::Agent, TOOLS_UNREACHABLE))
             }
             Greet::Failed => {
-                shutdown(program).await;
+                shutdown(program, END_WAIT).await;
                 StartResult::DidNotStart
             }
+            Greet::Stopped => {
+                shutdown(program, Duration::ZERO).await;
+                StartResult::Stopped
+            }
             Greet::Gone => {
-                shutdown(program).await;
+                shutdown(program, END_WAIT).await;
                 StartResult::Gone
             }
         }
@@ -499,7 +516,7 @@ impl Adapter {
     /// Ends the program and forgets it.
     async fn end_program(&mut self) {
         if let Some(program) = self.program.take() {
-            shutdown(program).await;
+            shutdown(program, END_WAIT).await;
         }
     }
 }
@@ -529,6 +546,7 @@ async fn greet(
             }
         }
         Reply::Error | Reply::Failed => return Greet::Failed,
+        Reply::Stopped => return Greet::Stopped,
         Reply::Gone => return Greet::Gone,
     }
     if let Some(tools) = &start.tools {
@@ -565,6 +583,7 @@ async fn greet(
                 }
             }
             Reply::Error | Reply::Failed => return Greet::Failed,
+            Reply::Stopped => return Greet::Stopped,
             Reply::Gone => return Greet::Gone,
         }
     }
@@ -585,7 +604,8 @@ async fn await_control(
         tokio::select! {
             command = commands.recv() => match command {
                 None => return Reply::Gone,
-                Some(Job::Interrupt) | Some(Job::Turn(_)) => {}
+                Some(Job::Interrupt) => return Reply::Stopped,
+                Some(Job::Turn(_)) => {}
             },
             _ = program.exited.recv(), if !program.gone => {
                 program.gone = true;
@@ -921,12 +941,12 @@ impl Drop for Program {
     }
 }
 
-/// Ends a program: closes its input, waits for it, kills it when it lingers, and joins its
-/// threads.
-async fn shutdown(mut program: Program) {
+/// Ends a program: closes its input, waits up to `patience` for it to end by itself, kills
+/// it when it lingers, and joins its threads.
+async fn shutdown(mut program: Program, patience: Duration) {
     program.text_in.take();
     if !program.gone {
-        match tokio::time::timeout(END_WAIT, program.exited.recv()).await {
+        match tokio::time::timeout(patience, program.exited.recv()).await {
             Ok(_) => {}
             Err(_) => {
                 {
