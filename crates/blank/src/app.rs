@@ -706,6 +706,11 @@ impl BlankWindow {
         self.sheets.last().map(|open| &open.view)
     }
 
+    /// The Settings view, when Settings is open.
+    pub fn settings(&self) -> Option<&Entity<SettingsView>> {
+        self.settings.as_ref().map(|open| &open.view)
+    }
+
     /// Whether the sheet on top is still being read.
     pub fn is_reading_sheet(&self) -> bool {
         self.sheets.last().is_some_and(|open| open.load.is_some())

@@ -79,6 +79,11 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The values the view holds, as last shown.
+    pub fn values(&self) -> &SettingsValues {
+        &self.values
+    }
+
     /// A `Check again` button. While a look again is under way it reads `Checking` and is
     /// disabled. With `text`, it is the quiet link style.
     fn check_again(&self, text: bool, cx: &mut Context<Self>) -> Button {

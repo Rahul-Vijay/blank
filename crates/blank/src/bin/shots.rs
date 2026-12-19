@@ -2638,6 +2638,8 @@ mod macos {
         BarOutcome,
         String,
         String,
+        String,
+        String,
     );
 
     fn live_session(
@@ -3226,6 +3228,41 @@ mod macos {
         })?;
         let looked = standing_line(&looked);
 
+        cx.simulate_keystrokes(window.into(), "cmd-,");
+        wait_until(cx, "opening Settings with Cmd+comma", |cx| {
+            view.read(cx).settings().is_some_and(|settings| {
+                let values = settings.read(cx).values();
+                values.connected && values.ai.is_some() && !values.checking
+            })
+        })?;
+        settle(cx);
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-settings-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+        let settings_ai = cx
+            .read(|cx| {
+                view.read(cx)
+                    .settings()
+                    .and_then(|settings| settings.read(cx).values().ai.clone())
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Settings did not show how the AI stands after opening with the key"
+                )
+            })?;
+        let settings_line = ai_line(
+            &settings_ai.name,
+            settings_ai.state,
+            settings_ai.version.as_deref(),
+        );
+        cx.simulate_keystrokes(window.into(), "escape");
+        wait_until(cx, "closing Settings with Escape", |cx| {
+            view.read(cx).settings().is_none()
+        })?;
+        settle(cx);
+        let settings_closed = "closed with Escape".to_string();
+
         Ok((
             saved,
             decided,
@@ -3241,24 +3278,31 @@ mod macos {
             },
             ai,
             looked,
+            settings_line,
+            settings_closed,
         ))
     }
 
     /// How the AI stands as one line says it: `Claude Code: ready, version 2.1.348`, or the
     /// state in words, without a version when there is none.
-    fn standing_line(ai: &blank_core::AiStanding) -> String {
-        let state = match ai.state {
-            blank_core::AiState::Ready => "ready",
-            blank_core::AiState::NotSignedIn => "not signed in",
-            blank_core::AiState::NotInstalled => "not installed",
-            blank_core::AiState::Unknown => "unknown",
+    fn ai_line(name: &str, state: AiState, version: Option<&str>) -> String {
+        let state = match state {
+            AiState::Ready => "ready",
+            AiState::NotSignedIn => "not signed in",
+            AiState::NotInstalled => "not installed",
+            AiState::Unknown => "unknown",
         };
-        match ai.version.as_deref() {
+        match version {
             Some(version) if !version.is_empty() => {
-                format!("{}: {state}, version {version}", ai.name)
+                format!("{name}: {state}, version {version}")
             }
-            _ => format!("{}: {state}", ai.name),
+            _ => format!("{name}: {state}"),
         }
+    }
+
+    /// How the AI stands as one line says it.
+    fn standing_line(ai: &AiStanding) -> String {
+        ai_line(&ai.name, ai.state, ai.version.as_deref())
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -3281,7 +3325,20 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets, process, keys, more, asides, bar, ai, looked_again) = result?;
+        let (
+            saved,
+            decided,
+            sheets,
+            process,
+            keys,
+            more,
+            asides,
+            bar,
+            ai,
+            looked_again,
+            settings,
+            settings_closed,
+        ) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -3316,6 +3373,8 @@ mod macos {
         }
         println!("ai: {ai}");
         println!("ai: looked again: {looked_again}");
+        println!("settings: {settings}");
+        println!("settings: {settings_closed}");
 
         Ok(())
     }
