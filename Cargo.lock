@@ -727,6 +727,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "blank_client",
  "blank_core",
  "blank_db",
  "blank_protocol",

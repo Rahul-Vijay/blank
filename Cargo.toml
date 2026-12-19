@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal workspace crates
+blank_client = { path = "crates/blank_client" }
 blank_core = { path = "crates/blank_core" }
 blank_db = { path = "crates/blank_db" }
 blank_protocol = { path = "crates/blank_protocol" }

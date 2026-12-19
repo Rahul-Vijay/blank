@@ -18,5 +18,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+[dev-dependencies]
+blank_client = { workspace = true }
+
 [lints]
 workspace = true
