@@ -683,6 +683,7 @@ name = "blank_agent"
 version = "0.1.0"
 dependencies = [
  "blank_core",
+ "rand 0.10.5",
  "serde_json",
  "tokio",
 ]

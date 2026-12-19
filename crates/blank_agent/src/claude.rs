@@ -1,0 +1,778 @@
+//! The adapter for Claude Code: it starts the program a person installed, hands it one
+//! request at a time over pipes and tells how each request goes.
+
+use std::{
+    ffi::OsString,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+    time::Duration,
+};
+
+use blank_core::TurnFailure;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires};
+
+/// How long the program may take to answer a control request.
+const CONTROL_WAIT: Duration = Duration::from_secs(60);
+
+/// How long the program may take to say its first line for a request.
+const ANSWER_WAIT: Duration = Duration::from_secs(15);
+
+/// How long the program may take to end by itself once its input is closed.
+const END_WAIT: Duration = Duration::from_secs(5);
+
+/// The words a failed request says when the program ended before its result.
+const STOPPED: &str = "Claude Code stopped before it finished.";
+
+/// The words a failed request says when the program gave no line back in time.
+const NO_ANSWER: &str = "Claude Code did not answer.";
+
+/// The words a failed request says when the program could not be started.
+const NOT_STARTED: &str = "Claude Code could not be started.";
+
+/// The variables of an enclosing Claude Code session, which must not reach the program.
+const STRIPPED: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_CODE_TASK_LIST_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+];
+
+/// How the program is doing with a control request.
+enum Reply {
+    /// It answered with success.
+    Success,
+    /// It answered with an error.
+    Error,
+    /// It gave no answer in time, or ended.
+    Failed,
+    /// Whoever held the session let go of it.
+    Gone,
+}
+
+/// How the program got through its start.
+enum Greet {
+    /// It answered like a signed-in program with its tools set.
+    Ready,
+    /// It did not get through its start.
+    Failed,
+    /// Whoever held the session let go of it.
+    Gone,
+}
+
+/// How the program was started for a request.
+enum StartResult {
+    /// It is running and ready for the request.
+    Ready,
+    /// It could not be started.
+    Failed(Ending),
+    /// Whoever held the session let go of it.
+    Gone,
+}
+
+/// What happened while no request was under way.
+enum Between {
+    /// A command arrived from the session.
+    Command(Job),
+    /// The program ended or its output did.
+    ProgramGone,
+    /// Whoever held the session let go of it.
+    Gone,
+}
+
+/// How a request ended.
+enum Underway {
+    /// The request is over with this ending.
+    Ended(Ending),
+    /// Whoever held the session let go of it.
+    Gone,
+}
+
+/// Opens a session with Claude Code.
+pub(crate) fn open(start: Start) -> Session {
+    let (session, wires) = Session::pair();
+    tokio::spawn(run(start, wires));
+    session
+}
+
+/// Takes one request after another until the session is let go of or the program ends.
+async fn run(start: Start, wires: Wires) {
+    let Wires {
+        mut commands,
+        events,
+    } = wires;
+    let mut adapter = Adapter {
+        start,
+        program: None,
+        known_name: None,
+        events,
+    };
+    loop {
+        let command = if adapter.program.is_some() {
+            match adapter.between(&mut commands).await {
+                Between::Command(command) => Some(command),
+                Between::ProgramGone | Between::Gone => {
+                    adapter.end_program().await;
+                    return;
+                }
+            }
+        } else {
+            match commands.recv().await {
+                Some(command) => Some(command),
+                None => {
+                    adapter.end_program().await;
+                    return;
+                }
+            }
+        };
+        let Some(command) = command else {
+            adapter.end_program().await;
+            return;
+        };
+        match command {
+            Job::Interrupt => {}
+            Job::Turn(input) => match adapter.turn(input, &mut commands).await {
+                Underway::Gone => {
+                    adapter.end_program().await;
+                    return;
+                }
+                Underway::Ended(ending) => {
+                    if ending.reusable {
+                        if adapter.events.send(Event::Ended(ending)).is_err() {
+                            adapter.end_program().await;
+                            return;
+                        }
+                    } else {
+                        adapter.end_program().await;
+                        drop(commands);
+                        let _ = adapter.events.send(Event::Ended(ending));
+                        return;
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// One session's adapter: the program it runs and what the session was opened with.
+struct Adapter {
+    start: Start,
+    program: Option<Program>,
+    /// The conversation name the session already knows, if any.
+    known_name: Option<String>,
+    events: mpsc::UnboundedSender<Event>,
+}
+
+impl Adapter {
+    /// Waits between requests: for a command, or for the program to end.
+    async fn between(&mut self, commands: &mut mpsc::UnboundedReceiver<Job>) -> Between {
+        let Some(program) = self.program.as_mut() else {
+            return Between::ProgramGone;
+        };
+        if program.gone {
+            return Between::ProgramGone;
+        }
+        loop {
+            tokio::select! {
+                command = commands.recv() => {
+                    return match command {
+                        Some(command) => Between::Command(command),
+                        None => Between::Gone,
+                    };
+                }
+                _ = program.exited.recv(), if !program.gone => {
+                    program.gone = true;
+                    return Between::ProgramGone;
+                }
+                line = program.lines.recv() => {
+                    if line.is_none() {
+                        return Between::ProgramGone;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Works on one request and tells how it ends.
+    async fn turn(
+        &mut self,
+        input: TurnInput,
+        commands: &mut mpsc::UnboundedReceiver<Job>,
+    ) -> Underway {
+        if self.program.is_none() {
+            match self.start_program(commands).await {
+                StartResult::Ready => {}
+                StartResult::Gone => return Underway::Gone,
+                StartResult::Failed(ending) => return Underway::Ended(ending),
+            }
+        }
+        self.ask(&input, commands).await
+    }
+
+    /// Finds, starts and greets the program. Leaves it in `self` when it is ready.
+    async fn start_program(&mut self, commands: &mut mpsc::UnboundedReceiver<Job>) -> StartResult {
+        let Some(path) = find_program(self.start.program.as_deref()) else {
+            return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
+        };
+        if let Some(folder) = &self.start.folder
+            && std::fs::create_dir_all(folder).is_err()
+        {
+            return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
+        }
+        let mut command = Command::new(&path);
+        command.args(arguments(&self.start));
+        if let Some(folder) = &self.start.folder {
+            command.current_dir(folder);
+        }
+        for name in STRIPPED {
+            command.env_remove(name);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(_) => return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED)),
+        };
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
+        };
+        let mut program = Program::start(child, stdin, stdout);
+        match greet(&mut program, &self.start, commands).await {
+            Greet::Ready => {
+                self.program = Some(program);
+                StartResult::Ready
+            }
+            Greet::Failed => {
+                shutdown(program).await;
+                StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED))
+            }
+            Greet::Gone => {
+                shutdown(program).await;
+                StartResult::Gone
+            }
+        }
+    }
+
+    /// Hands the program one request and waits for its result.
+    async fn ask(
+        &mut self,
+        input: &TurnInput,
+        commands: &mut mpsc::UnboundedReceiver<Job>,
+    ) -> Underway {
+        let Some(mut program) = self.program.take() else {
+            return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+        };
+        let outcome = self.ask_with(&mut program, input, commands).await;
+        self.program = Some(program);
+        outcome
+    }
+
+    /// Sends the request and reads the program's lines until the request ends.
+    async fn ask_with(
+        &mut self,
+        program: &mut Program,
+        input: &TurnInput,
+        commands: &mut mpsc::UnboundedReceiver<Job>,
+    ) -> Underway {
+        let uuid = new_uuid();
+        let _ = self.events.send(Event::Activity("think".to_string()));
+        let line = json!({
+            "type": "user",
+            "message": {"role": "user", "content": prompt_text(input)},
+            "parent_tool_use_id": null,
+            "uuid": uuid,
+        });
+        let sent = program.send(line);
+        if !sent && program.gone {
+            return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+        }
+        let deadline = tokio::time::Instant::now() + ANSWER_WAIT;
+        let mut answered = false;
+        loop {
+            if program.gone {
+                return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+            }
+            tokio::select! {
+                command = commands.recv() => match command {
+                    None => return Underway::Gone,
+                    Some(Job::Interrupt) | Some(Job::Turn(_)) => {}
+                },
+                _ = program.exited.recv(), if !program.gone => {
+                    program.gone = true;
+                    return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+                },
+                line = program.lines.recv() => match line {
+                    None => return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED)),
+                    Some(line) => {
+                        answered = true;
+                        if let Some(ending) = self.hear(&line, &uuid) {
+                            return Underway::Ended(ending);
+                        }
+                    }
+                },
+                _ = tokio::time::sleep_until(deadline), if !answered => {
+                    return Underway::Ended(failed_closed(TurnFailure::Agent, NO_ANSWER));
+                }
+            }
+        }
+    }
+
+    /// Reads one line from the program, keeping what the session must be told.
+    fn hear(&mut self, line: &str, request_uuid: &str) -> Option<Ending> {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            return None;
+        };
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match kind {
+            "user" => {
+                let _ = self.events.send(Event::Activity("think".to_string()));
+            }
+            "result" => {
+                if value.get("user_message_uuid").and_then(Value::as_str) != Some(request_uuid) {
+                    return None;
+                }
+                if let Some(name) = value.get("session_id").and_then(Value::as_str) {
+                    self.name(name);
+                }
+                return Some(result_ending(&value));
+            }
+            _ => {}
+        }
+        if kind != "result"
+            && let Some(name) = value.get("session_id").and_then(Value::as_str)
+        {
+            self.name(name);
+        }
+        None
+    }
+
+    /// Tells the conversation's name once, when it is not the one the session already knows.
+    fn name(&mut self, name: &str) {
+        if name.is_empty() || self.known_name.as_deref() == Some(name) {
+            return;
+        }
+        self.known_name = Some(name.to_string());
+        let _ = self.events.send(Event::Named(name.to_string()));
+    }
+
+    /// Ends the program and forgets it.
+    async fn end_program(&mut self) {
+        if let Some(program) = self.program.take() {
+            shutdown(program).await;
+        }
+    }
+}
+
+/// Greets a freshly started program: initialize, then the tools when there are any.
+async fn greet(
+    program: &mut Program,
+    start: &Start,
+    commands: &mut mpsc::UnboundedReceiver<Job>,
+) -> Greet {
+    let id = new_id();
+    if !program.send(json!({
+        "type": "control_request",
+        "request_id": id,
+        "request": {"subtype": "initialize"},
+    })) {
+        return Greet::Failed;
+    }
+    match await_control(program, &id, commands).await {
+        Reply::Success => {}
+        Reply::Error | Reply::Failed => return Greet::Failed,
+        Reply::Gone => return Greet::Gone,
+    }
+    if let Some(tools) = &start.tools {
+        let id = new_id();
+        let authorization = format!("Bearer {}", tools.secret);
+        if !program.send(json!({
+            "type": "control_request",
+            "request_id": id,
+            "request": {
+                "subtype": "mcp_set_servers",
+                "servers": {
+                    "blank": {
+                        "type": "http",
+                        "url": tools.url,
+                        "headers": {"Authorization": authorization},
+                    }
+                }
+            },
+        })) {
+            return Greet::Failed;
+        }
+        match await_control(program, &id, commands).await {
+            Reply::Success => {}
+            Reply::Error | Reply::Failed => return Greet::Failed,
+            Reply::Gone => return Greet::Gone,
+        }
+    }
+    Greet::Ready
+}
+
+/// Waits for the program's answer to a control request with this id.
+async fn await_control(
+    program: &mut Program,
+    id: &str,
+    commands: &mut mpsc::UnboundedReceiver<Job>,
+) -> Reply {
+    let deadline = tokio::time::Instant::now() + CONTROL_WAIT;
+    if program.gone {
+        return Reply::Failed;
+    }
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                None => return Reply::Gone,
+                Some(Job::Interrupt) | Some(Job::Turn(_)) => {}
+            },
+            _ = program.exited.recv(), if !program.gone => {
+                program.gone = true;
+                return Reply::Failed;
+            },
+            line = program.lines.recv() => match line {
+                None => return Reply::Failed,
+                Some(line) => {
+                    if let Some(reply) = read_control(&line, id) {
+                        return reply;
+                    }
+                }
+            },
+            _ = tokio::time::sleep_until(deadline) => return Reply::Failed,
+        }
+    }
+}
+
+/// Reads a control response for `id` from a line, when the line is one.
+fn read_control(line: &str, id: &str) -> Option<Reply> {
+    let value = serde_json::from_str::<Value>(line).ok()?;
+    if value.get("type").and_then(Value::as_str) != Some("control_response") {
+        return None;
+    }
+    let response = value.get("response")?;
+    if response.get("request_id").and_then(Value::as_str) != Some(id) {
+        return None;
+    }
+    match response.get("subtype").and_then(Value::as_str) {
+        Some("success") => Some(Reply::Success),
+        Some("error") => Some(Reply::Error),
+        _ => None,
+    }
+}
+
+/// How a request ended from the `result` line about it.
+fn result_ending(value: &Value) -> Ending {
+    let is_error = value
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let text = value
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if !is_error {
+        return Ending {
+            how: How::Completed,
+            words: Some(text),
+            reusable: true,
+        };
+    }
+    let words = if text.is_empty() {
+        "Claude Code could not do this.".to_string()
+    } else {
+        text
+    };
+    Ending {
+        how: How::Failed(TurnFailure::Agent),
+        words: Some(words),
+        reusable: true,
+    }
+}
+
+/// The text a request hands the program.
+fn prompt_text(input: &TurnInput) -> String {
+    let view = input.view.trim();
+    if view.is_empty() {
+        input.said.clone()
+    } else {
+        format!("{view}\n\nThe person typed:\n{}", input.said)
+    }
+}
+
+/// The arguments the program is started with.
+fn arguments(start: &Start) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--input-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        "--permission-prompts",
+        "none",
+        "--allowedTools",
+        "mcp__blank__*",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    if !start.briefing.is_empty() {
+        args.push(OsString::from("--system-prompt"));
+        args.push(OsString::from(&start.briefing));
+    }
+    if let Some(model) = std::env::var_os("BLANK_CLAUDE_MODEL").filter(|model| !model.is_empty()) {
+        args.push(OsString::from("--model"));
+        args.push(model);
+    }
+    args
+}
+
+/// Finds the program to start: the given one, or Claude Code on this computer.
+fn find_program(program: Option<&Path>) -> Option<PathBuf> {
+    if let Some(program) = program {
+        return program.is_file().then(|| program.to_path_buf());
+    }
+    let mut folders: Vec<PathBuf> = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        folders.extend(std::env::split_paths(&path));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        folders.push(home.join(".local/bin"));
+        folders.push(home.join(".claude/local"));
+    }
+    folders.push(PathBuf::from("/opt/homebrew/bin"));
+    folders.push(PathBuf::from("/usr/local/bin"));
+    for folder in folders {
+        let candidate = folder.join("claude");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The ending of a request that cannot be tried again.
+fn failed_closed(failure: TurnFailure, words: &str) -> Ending {
+    Ending {
+        how: How::Failed(failure),
+        words: Some(words.to_string()),
+        reusable: false,
+    }
+}
+
+/// A new request id for a control line.
+fn new_id() -> String {
+    format!("blank-{}", new_uuid())
+}
+
+/// A new random version 4 UUID.
+fn new_uuid() -> String {
+    let mut bytes = rand::random::<u128>().to_be_bytes();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut id = String::with_capacity(36);
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(at, 4 | 6 | 8 | 10) {
+            id.push('-');
+        }
+        id.push(HEX[(byte >> 4) as usize] as char);
+        id.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    id
+}
+
+/// A started program and the threads that talk to it.
+struct Program {
+    /// The child, shared so it can be killed while the waiter watches it.
+    child: Arc<Mutex<Child>>,
+    /// Where lines for its standard input go. `None` once its input is closed.
+    text_in: Option<std::sync::mpsc::Sender<String>>,
+    /// The lines it writes to its standard output, in order.
+    lines: mpsc::UnboundedReceiver<String>,
+    /// Told once when the program has ended and been collected.
+    exited: mpsc::UnboundedReceiver<()>,
+    /// Whether the program is known to have ended.
+    gone: bool,
+    /// The thread that reads its output.
+    reader: Option<JoinHandle<()>>,
+    /// The thread that writes its input.
+    writer: Option<JoinHandle<()>>,
+    /// The thread that waits for it to end.
+    waiter: Option<JoinHandle<()>>,
+    /// Whether it was already ended and its threads joined.
+    cleaned: bool,
+}
+
+impl Program {
+    /// Wraps a started child with the threads that talk to it.
+    fn start(child: Child, mut stdin: ChildStdin, stdout: ChildStdout) -> Program {
+        let child = Arc::new(Mutex::new(child));
+        let (to_stdin, from_stdin) = std::sync::mpsc::channel::<String>();
+        let writer = std::thread::spawn(move || {
+            for line in from_stdin {
+                if stdin.write_all(line.as_bytes()).is_err() {
+                    break;
+                }
+                if stdin.flush().is_err() {
+                    break;
+                }
+            }
+        });
+        let (line_tx, lines) = mpsc::unbounded_channel::<String>();
+        let reader = std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if line_tx.send(line.clone()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let (exit_tx, exited) = mpsc::unbounded_channel::<()>();
+        let waiter = {
+            let child = child.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let status = {
+                        let mut guard = match child.lock() {
+                            Ok(guard) => guard,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                        guard.try_wait()
+                    };
+                    match status {
+                        Ok(Some(_)) => {
+                            let _ = exit_tx.send(());
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                        Err(_) => {
+                            let _ = exit_tx.send(());
+                            break;
+                        }
+                    }
+                }
+            })
+        };
+        Program {
+            child,
+            text_in: Some(to_stdin),
+            lines,
+            exited,
+            gone: false,
+            reader: Some(reader),
+            writer: Some(writer),
+            waiter: Some(waiter),
+            cleaned: false,
+        }
+    }
+
+    /// Sends one JSON line to the program's standard input.
+    fn send(&mut self, value: Value) -> bool {
+        let Some(sender) = self.text_in.as_ref() else {
+            return false;
+        };
+        let mut line = value.to_string();
+        line.push('\n');
+        sender.send(line).is_ok()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.text_in.take();
+        {
+            let mut child = match self.child.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            match child.try_wait() {
+                Ok(Some(_)) => {}
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        for handle in [self.reader.take(), self.writer.take(), self.waiter.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = handle.join();
+        }
+        self.cleaned = true;
+    }
+}
+
+/// Ends a program: closes its input, waits for it, kills it when it lingers, and joins its
+/// threads.
+async fn shutdown(mut program: Program) {
+    program.cleaned = true;
+    program.text_in.take();
+    if !program.gone {
+        match tokio::time::timeout(END_WAIT, program.exited.recv()).await {
+            Ok(_) => {}
+            Err(_) => {
+                {
+                    let mut child = match program.child.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    let _ = child.kill();
+                }
+                let _ = tokio::time::timeout(END_WAIT, program.exited.recv()).await;
+            }
+        }
+    }
+    for handle in [
+        program.reader.take(),
+        program.writer.take(),
+        program.waiter.take(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let _ = handle.join();
+    }
+}
