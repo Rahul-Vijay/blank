@@ -241,6 +241,9 @@ async fn run(
         let start = Start {
             session: named,
             tools: Some(tools),
+            folder: None,
+            briefing: String::new(),
+            program: None,
         };
         blank_agent::open(&agent, start)
     });
@@ -249,7 +252,11 @@ async fn run(
         end(shared, db, turn, failed(TurnFailure::Agent, Some(error))).await;
         return;
     };
-    let ending = if session.turn(TurnInput { said, context }) {
+    let ending = if session.turn(TurnInput {
+        said,
+        context,
+        view: String::new(),
+    }) {
         follow(shared, db, &mut session, nudges, turn.id, thread).await
     } else {
         // The session went away before it could be handed the request.

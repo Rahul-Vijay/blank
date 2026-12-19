@@ -1,5 +1,7 @@
 //! A session with an AI: one conversation, which takes one request at a time.
 
+use std::path::PathBuf;
+
 use blank_core::TurnFailure;
 use tokio::sync::mpsc;
 
@@ -11,6 +13,16 @@ pub struct Start {
     pub session: Option<String>,
     /// Where the AI reaches Blank's tools. `None` gives it none.
     pub tools: Option<Tools>,
+    /// The folder the AI's program is started in. It is the same folder every time for a
+    /// workspace, so the AI can pick a conversation up again. `None` starts it where Blank
+    /// itself runs.
+    pub folder: Option<PathBuf>,
+    /// What the AI is told before any request: who it works for and how to work. Empty
+    /// tells it nothing.
+    pub briefing: String,
+    /// The AI's program, when it is not the one found on this computer. Blank's own checks
+    /// use it to run a stand-in program. `None` looks for the real one.
+    pub program: Option<PathBuf>,
 }
 
 /// Where an AI reaches Blank's tools, and what it shows there to be let in. It has no
@@ -31,6 +43,9 @@ pub struct TurnInput {
     pub said: String,
     /// What the person was looking at, as JSON text (a list).
     pub context: String,
+    /// What the person was looking at, in words written for the AI. Empty when there is
+    /// nothing to say.
+    pub view: String,
 }
 
 /// What a session is told.

@@ -52,7 +52,7 @@ async fn run(start: Start, wires: Wires) {
         mut commands,
         events,
     } = wires;
-    let Start { session, tools } = start;
+    let Start { session, tools, .. } = start;
     // A conversation that is picked up again keeps its name, and a new one gets the next.
     let picked_up = session.is_some();
     let name = session
@@ -277,6 +277,7 @@ mod tests {
         TurnInput {
             said: said.to_string(),
             context: r#"[{"kind": "today"}, {"kind": "list", "list": "jobs"}]"#.to_string(),
+            view: String::new(),
         }
     }
 
@@ -341,6 +342,7 @@ mod tests {
         let mut again = open(Start {
             session: Some("stand-in-1".to_string()),
             tools: None,
+            ..Start::default()
         });
         assert!(again.turn(ask("Hello")));
         assert_eq!(
