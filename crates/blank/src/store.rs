@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{AiStanding, ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
+use blank_core::{AiSetup, AiStanding, ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
     Status, TodayRows, WorkspacePhase, call,
@@ -93,6 +93,8 @@ pub struct Store {
     day: Option<String>,
     /// How the AI stands, as the server last said. `None` until the server has said.
     ai: Option<AiStanding>,
+    /// How setting the AI up stands, as the server last said.
+    setup: AiSetup,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -167,6 +169,7 @@ impl Store {
             today: Vec::new(),
             day: None,
             ai: None,
+            setup: AiSetup::default(),
             reading: None,
             looking: None,
             writes: 0,
@@ -228,11 +231,15 @@ impl Store {
             workspace,
             turns,
             ai,
-            setup: _,
+            setup,
         } = status;
         self.turns = turns;
         if self.ai != ai {
             self.ai = ai;
+            cx.notify();
+        }
+        if self.setup != setup {
+            self.setup = setup;
             cx.notify();
         }
         match workspace {
@@ -270,6 +277,7 @@ impl Store {
         self.ready = false;
         self.reading = None;
         self.looking = None;
+        self.setup = AiSetup::default();
         self.phase = Phase::Failed(SERVER_GONE.to_string());
         let following = std::mem::take(&mut self.following);
         for follow in following {
@@ -376,6 +384,12 @@ impl Store {
     /// How the AI stands, as the server last said. `None` until the server has said.
     pub fn ai(&self) -> Option<&AiStanding> {
         self.ai.as_ref()
+    }
+
+    /// How setting the AI up stands, as the server last said. The default until the server
+    /// says.
+    pub fn setup(&self) -> &AiSetup {
+        &self.setup
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
@@ -609,6 +623,7 @@ impl Store {
     pub fn close(&mut self) {
         self.reading = None;
         self.looking = None;
+        self.setup = AiSetup::default();
         self.following.clear();
         self._hearing = None;
         self.link = None;
