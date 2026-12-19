@@ -22,7 +22,7 @@ mod macos {
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
         BackLink, Button, HeaderScope, StepState, TextInput, TopBar, TopBarMark, TopBarNotice,
-        TopBarStep, UI_FONT, ViewHeader, field_box, ui_font_features,
+        TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box, ui_font_features,
     };
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
@@ -2023,6 +2023,34 @@ mod macos {
         cx.new(|_| BackLinkGallery).into()
     }
 
+    /// The turning ring alone in both sizes, standing at its start.
+    struct RingGallery;
+
+    impl Render for RingGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .child(WorkingRing::new(WorkingRingSize::Large))
+                .child(WorkingRing::new(WorkingRingSize::Small))
+        }
+    }
+
+    fn ring_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| RingGallery).into()
+    }
+
     struct ViewHeaderGallery;
 
     impl Render for ViewHeaderGallery {
@@ -2619,6 +2647,12 @@ mod macos {
                 hover: Some((60.0, 36.0)),
             },
             Scene {
+                name: "ring",
+                size: (120.0, 80.0),
+                build: ring_gallery,
+                hover: None,
+            },
+            Scene {
                 name: "view-header",
                 size: (480.0, 120.0),
                 build: view_header_gallery,
@@ -2931,6 +2965,8 @@ mod macos {
 
         let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
         cx.update(|cx| {
+            // Pictures show every turning ring at its start and let the offscreen window settle.
+            cx.set_reduce_motion(true);
             blank_ui::load_fonts(cx)?;
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);
@@ -4039,6 +4075,8 @@ mod macos {
         // would otherwise record each one as an error.
         cx.background_executor.allow_parking();
         cx.update(|cx| {
+            // Pictures show every turning ring at its start and let the offscreen window settle.
+            cx.set_reduce_motion(true);
             blank_ui::load_fonts(cx)?;
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);

@@ -9,6 +9,7 @@ pub mod text;
 pub mod text_input;
 pub mod top_bar;
 pub mod view_header;
+pub mod working_ring;
 
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
@@ -19,13 +20,15 @@ pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
 pub use top_bar::{StepState, TopBar, TopBarMark, TopBarNotice, TopBarStep};
 pub use view_header::{HeaderScope, ViewHeader};
+pub use working_ring::{WorkingRing, WorkingRingSize};
 
 /// Common UI imports for view crates.
 pub mod prelude {
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
         TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT,
-        ViewHeader, bind_text_input_keys, field_box, load_fonts, ui_font_features,
+        ViewHeader, WorkingRing, WorkingRingSize, bind_text_input_keys, field_box, load_fonts,
+        ui_font_features,
     };
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
 }
