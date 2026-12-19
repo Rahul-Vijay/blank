@@ -1,11 +1,17 @@
 //! The calls the server answers.
 
 use blank_core::SheetRef;
-use blank_db::Database;
-use blank_protocol::{Failure, Lists, Method, Nothing, RowsOf, SheetFound, TodayRows, call, code};
+use blank_db::{Database, Outcome};
+use blank_protocol::{
+    Decided, Decision, Failure, Lists, Method, Nothing, Notice, RowsOf, SheetFound, TodayRows,
+    call, code,
+};
 use serde_json::Value;
 
 use crate::shared::Shared;
+
+/// The name the audit log gives to the person using the app.
+const OWNER: &str = "owner";
 
 /// Answers one call.
 pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Result<Value, Failure> {
@@ -53,6 +59,22 @@ pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Resu
             })
             .await
         }
+        name if name == call::Approve::NAME => {
+            reply::<call::Approve, _, _>(params, |decision: Decision| async move {
+                let id = decision.proposal;
+                let outcome = open(shared)?.approve_proposal(id, OWNER).await;
+                decided(shared, "approve", id, outcome)
+            })
+            .await
+        }
+        name if name == call::Undo::NAME => {
+            reply::<call::Undo, _, _>(params, |decision: Decision| async move {
+                let id = decision.proposal;
+                let outcome = open(shared)?.undo_proposal(id, OWNER).await;
+                decided(shared, "undo", id, outcome)
+            })
+            .await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
@@ -70,6 +92,29 @@ fn open(shared: &Shared) -> Result<Database, Failure> {
 /// The failure that says the server could not do what was asked, and why.
 fn failed(error: anyhow::Error) -> Failure {
     Failure::new(code::FAILED, format!("{error:#}"))
+}
+
+/// Says how a decision went, and tells every window that the workspace changed.
+fn decided(
+    shared: &Shared,
+    what: &'static str,
+    id: i64,
+    outcome: anyhow::Result<Outcome>,
+) -> Result<Decided, Failure> {
+    let done = match outcome {
+        Ok(Outcome::Done) => true,
+        // What the workspace says in refusing stays out of the log. The row shows it.
+        Ok(Outcome::Failed(_)) => {
+            tracing::warn!(what, id, "the workspace refused a decision");
+            false
+        }
+        Err(error) => {
+            tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out");
+            return Err(failed(error));
+        }
+    };
+    shared.tell(Notice::Changed);
+    Ok(Decided { done })
 }
 
 /// Reads what a call was asked with, runs it and writes down what it answers.

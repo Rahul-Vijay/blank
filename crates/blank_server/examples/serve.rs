@@ -11,10 +11,10 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer};
-use blank_core::SheetRef;
+use blank_core::{ItemState, SheetRef};
 use blank_protocol::{
-    Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call, code,
-    ws_path_and_query,
+    Decision, Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call,
+    code, ws_path_and_query,
 };
 use tokio::{runtime::Runtime, sync::mpsc::UnboundedReceiver};
 
@@ -259,6 +259,53 @@ async fn ask(
             found.sheet.is_some_and(|sheet| !sheet.title.is_empty()),
         );
     }
+
+    // On a sample workspace the first waiting row is approved, and the approval taken back.
+    if let Some(row) = today
+        .items
+        .iter()
+        .find(|item| item.state == ItemState::Waiting)
+    {
+        // Whatever the server said so far is not about this decision.
+        while notices.try_recv().is_ok() {}
+        let approved = link
+            .call::<call::Approve>(Decision { proposal: row.id })
+            .await?;
+        let told = tokio::time::timeout(Duration::from_secs(5), changed(notices)).await;
+        let after = link.call::<call::Today>(Nothing {}).await?;
+        println!("decided about: {}", row.name);
+        checks.record(
+            "a row is approved",
+            approved.done
+                && after
+                    .items
+                    .iter()
+                    .any(|item| item.id == row.id && item.state == ItemState::Approved),
+        );
+        checks.record(
+            "the app is told that the workspace changed",
+            matches!(told, Ok(true)),
+        );
+
+        let undone = link
+            .call::<call::Undo>(Decision { proposal: row.id })
+            .await?;
+        let after = link.call::<call::Today>(Nothing {}).await?;
+        checks.record(
+            "the approval is taken back",
+            undone.done
+                && after
+                    .items
+                    .iter()
+                    .any(|item| item.id == row.id && item.asks()),
+        );
+
+        let again = link.call::<call::Undo>(Decision { proposal: row.id }).await;
+        checks.record(
+            "a decision that cannot be carried out is refused",
+            refused_with(again, code::FAILED),
+        );
+    }
     Ok(())
 }
 
@@ -295,6 +342,18 @@ fn refused_with<T>(answer: anyhow::Result<T>, code: i64) -> bool {
             .downcast_ref::<Failure>()
             .is_some_and(|failure| failure.code == code)
     })
+}
+
+/// Waits for the server to say that the workspace changed. False when the connection closes
+/// first.
+async fn changed(notices: &mut UnboundedReceiver<Notice>) -> bool {
+    loop {
+        match notices.recv().await {
+            Some(Notice::Changed) => return true,
+            Some(_) => {}
+            None => return false,
+        }
+    }
 }
 
 /// Starts a second server on a workspace that another server has open, and checks that it
