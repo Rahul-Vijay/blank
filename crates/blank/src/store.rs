@@ -1,5 +1,7 @@
 //! The workspace as the windows see it.
 
+use std::time::Duration;
+
 use blank_core::{APP_ID, ListPage, ListSummary, Sheet, SheetRef, TodayItem};
 use blank_db::{Database, DbConfig, Outcome};
 use gpui::{App, AppContext, Context, Entity, Global, Task};
@@ -9,6 +11,9 @@ pub const LIST_ROWS: u32 = 500;
 
 /// The name the audit log gives to the person using this app.
 const OWNER: &str = "owner";
+
+/// How often the store looks whether a new day has begun.
+const DAY_CHECK: Duration = Duration::from_secs(60);
 
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +36,8 @@ pub struct Store {
     reading: Option<Task<()>>,
     /// How many decisions are being carried out.
     writes: usize,
+    /// Looks now and then whether a new day has begun. Stops when the workspace closes.
+    _day_watch: Option<Task<()>>,
 }
 
 /// The one store every window of the app shares.
@@ -57,6 +64,7 @@ impl Store {
                 day: None,
                 reading: None,
                 writes: 0,
+                _day_watch: None,
             }
         })
     }
@@ -71,6 +79,7 @@ impl Store {
             day: None,
             reading: None,
             writes: 0,
+            _day_watch: None,
         }
     }
 
@@ -80,6 +89,7 @@ impl Store {
                 tracing::info!("the workspace is open");
                 self.db = Some(db);
                 self.read(cx);
+                self.watch_the_day(cx);
             }
             Err(error) => {
                 let reason = format!("{error:#}");
@@ -138,6 +148,34 @@ impl Store {
             }
         }
         cx.notify();
+    }
+
+    /// Reads the workspace again once a new day has begun: at midnight, or when the
+    /// computer wakes on a later day with the window still in front.
+    fn watch_the_day(&mut self, cx: &mut Context<Self>) {
+        self._day_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DAY_CHECK).await;
+                let Ok(Some(db)) = this.read_with(cx, |store: &Store, _| store.db.clone()) else {
+                    break;
+                };
+                // A day that cannot be read now is asked for again in a minute.
+                let Ok(day) = db.day().await else {
+                    continue;
+                };
+                let still_here = this.update(cx, |store: &mut Store, cx| {
+                    // Only a day that is shown can be out of date.
+                    let changed = store.day.as_deref().is_some_and(|shown| shown != day);
+                    if changed && !store.is_busy() {
+                        tracing::info!("a new day has begun, reading the workspace again");
+                        store.read(cx);
+                    }
+                });
+                if still_here.is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     /// The workspace's lists, in the order the top bar shows them.
@@ -237,6 +275,7 @@ impl Store {
     /// Stops the database. Blocks for about a second.
     pub fn close(&mut self) {
         self.reading = None;
+        self._day_watch = None;
         if let Some(db) = self.db.take() {
             match db.stop() {
                 Ok(()) => tracing::info!("the workspace is closed"),
