@@ -9,7 +9,7 @@ use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     HeaderScope, Mark, MarkKind, TextStyles, TopBar, TopBarMark, TopBarNotice, UI_FONT, ViewHeader,
-    ui_font_features,
+    WorkingRing, WorkingRingSize, ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
@@ -1201,15 +1201,26 @@ impl Render for BlankWindow {
                             .when(active_list.is_none(), |this| match &phase {
                                 Some(Phase::Opening) => this.child(
                                     div()
+                                        .flex()
+                                        .gap(px(12.0))
                                         .pt(px(14.0))
                                         .pr(px(140.0))
                                         .pb(px(18.0))
-                                        .pl(px(48.0))
+                                        .pl(px(24.0))
                                         .border_t_1()
                                         .border_color(colors.hairline)
-                                        .text_body()
-                                        .text_color(colors.ink_3)
-                                        .child("Opening your workspace."),
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .mt(px(4.0))
+                                                .child(WorkingRing::new(WorkingRingSize::Small)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_body()
+                                                .text_color(colors.ink_3)
+                                                .child("Opening your workspace."),
+                                        ),
                                 ),
                                 Some(Phase::Failed(reason)) => this.child(
                                     div()
