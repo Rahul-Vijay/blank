@@ -35,19 +35,26 @@ mod macos {
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
     const LIVE_AI: &str = "scripted";
 
-    /// The stand-in AI for the set-up session that goes through: not installed at first, then
-    /// installed, signed in and ready.
+    /// The stand-in AI that starts not installed, for the set-up session that goes through
+    /// and for the first-run session.
     const LIVE_FRESH_AI: &str = "scripted_fresh";
 
     /// The stand-in AI for the set-up session that is stopped: not installed at first, then
     /// its sign-in waits until it is told to stop.
     const LIVE_SIGN_IN_WAITS_AI: &str = "scripted_fresh:sign-in-waits";
 
+    /// The folder the live first-run session builds its workspace in, inside the pictures
+    /// folder.
+    const FIRST_RUN_WORKSPACE: &str = "first-run-workspace";
+
     /// Where the button `Set up` sits in the 1440 × 900 Settings window.
     const SET_UP_CLICK: (f32, f32) = (1383.0, 210.0);
 
     /// Where the link `Cancel` sits in the 1440 × 900 Settings window.
     const CANCEL_CLICK: (f32, f32) = (1394.0, 204.0);
+
+    /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run window.
+    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 501.0);
 
     /// The four-line reply shown in the bar pictures.
     const REPLY_LINES: &str = concat!(
@@ -4499,6 +4506,103 @@ mod macos {
         Ok(SetupOutcome { saved, ai })
     }
 
+    /// What the first-run session saved and what it found.
+    struct FirstRunOutcome {
+        /// The pictures the session saved.
+        saved: Saved,
+        /// How the connected AI stood, as `ai_line` says it.
+        connected: String,
+    }
+
+    /// Connects a stand-in AI from the first-run screen and checks that the first run then
+    /// asks for the business to be described.
+    fn live_first_run(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+        output_dir: &Path,
+    ) -> Result<FirstRunOutcome> {
+        let (window, _view) = open_live_window(cx, store)?;
+        let result = (|| -> Result<FirstRunOutcome> {
+            let mut saved = Vec::new();
+
+            wait_for_live_workspace(cx, store)?;
+            wait_for_setup(
+                cx,
+                "the first-run screen offering to connect Stand-in",
+                |cx| {
+                    let store = store.read(cx);
+                    let ai = store.ai();
+                    let setup = store.setup();
+                    store.first_run() == Some(FirstRunStep::Connect)
+                        && ai.is_some_and(|ai| {
+                            ai.name == "Stand-in" && ai.state == AiState::NotInstalled
+                        })
+                        && setup.can_install
+                        && setup.can_sign_in
+                        && setup.step.is_none()
+                        && setup.failed.is_none()
+                        && !store.is_setting_up()
+                        && !store.is_stopping_set_up()
+                },
+            )?;
+            check_fresh_stand_in(cx, store)?;
+            settle(cx);
+            save_live_picture(
+                cx,
+                window,
+                output_dir,
+                "live-first-run-connect-light.png",
+                &mut saved,
+            )?;
+
+            cx.simulate_click(
+                window,
+                point(px(FIRST_RUN_CONNECT_CLICK.0), px(FIRST_RUN_CONNECT_CLICK.1)),
+                Modifiers::default(),
+            );
+            let started = cx.read(|cx| {
+                let store = store.read(cx);
+                store.is_setting_up() || store.setup().step.is_some()
+            });
+            if !started {
+                anyhow::bail!("the click on Connect Stand-in did not start a set-up");
+            }
+            wait_for_setup(
+                cx,
+                "the stand-in AI connected and the first run asking for the business",
+                |cx| {
+                    let store = store.read(cx);
+                    let ready = store.ai().is_some_and(|ai| ai.state == AiState::Ready);
+                    let setup = store.setup();
+                    store.first_run() == Some(FirstRunStep::Describe)
+                        && ready
+                        && setup.step.is_none()
+                        && setup.failed.is_none()
+                        && !store.is_setting_up()
+                        && !store.is_stopping_set_up()
+                },
+            )?;
+            let connected = store_ai_line(cx, store)?;
+            if connected != "Stand-in: ready" {
+                anyhow::bail!(
+                    "expected the connected AI to be \"Stand-in: ready\", but it was \"{connected}\""
+                );
+            }
+            settle(cx);
+            save_live_picture(
+                cx,
+                window,
+                output_dir,
+                "live-first-run-describe-light.png",
+                &mut saved,
+            )?;
+
+            Ok(FirstRunOutcome { saved, connected })
+        })();
+        cx.update_window(window, |_, window, _| window.remove_window())?;
+        result
+    }
+
     /// How the AI stands now, as one line says it from `ai_line` and what the store says.
     fn store_ai_line(cx: &VisualTestAppContext, store: &Entity<Store>) -> Result<String> {
         let ai = cx
@@ -4598,6 +4702,29 @@ mod macos {
             ai: cancel_ai,
         } = cancel;
 
+        let first_run_workspace = output_dir.join(FIRST_RUN_WORKSPACE);
+        if first_run_workspace.exists() {
+            std::fs::remove_dir_all(&first_run_workspace)?;
+        }
+        std::fs::create_dir_all(&first_run_workspace)?;
+        let store = cx.update(|cx| {
+            Store::open_with_agent(
+                Some(first_run_workspace.clone()),
+                Some(LIVE_FRESH_AI.to_string()),
+                cx,
+            )
+        });
+        let first_run = live_first_run(&mut cx, &store, &output_dir);
+        cx.update(|cx| store.update(cx, |store, _| store.close()));
+        if first_run_workspace.exists() {
+            std::fs::remove_dir_all(&first_run_workspace)?;
+        }
+        let first_run = first_run?;
+        let FirstRunOutcome {
+            saved: first_run_saved,
+            connected,
+        } = first_run;
+
         for (path, width, height) in saved {
             println!("{} {}x{}", path.display(), width, height);
         }
@@ -4605,6 +4732,9 @@ mod macos {
             println!("{} {}x{}", path.display(), width, height);
         }
         for (path, width, height) in cancel_saved {
+            println!("{} {}x{}", path.display(), width, height);
+        }
+        for (path, width, height) in first_run_saved {
             println!("{} {}x{}", path.display(), width, height);
         }
         if let Some(name) = decided {
@@ -4636,6 +4766,7 @@ mod macos {
         println!("settings: {settings_closed}");
         println!("set-up: went through: {through_ai}");
         println!("set-up: cancelled while waiting for the sign-in: {cancel_ai}");
+        println!("first run: connected: {connected}");
 
         Ok(())
     }
