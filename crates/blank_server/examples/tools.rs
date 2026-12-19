@@ -124,7 +124,7 @@ async fn use_tools(
     checks.record(
         "the AI is told which tools there are",
         listed.state == TurnState::Completed
-            && words(&listed) == "guide, workspace, read, try_change, propose_change",
+            && words(&listed) == "guide, workspace, read, try_change, propose_change, propose_rows",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:
@@ -196,7 +196,8 @@ async fn use_tools(
     use_guide(link, notices, checks).await?;
     use_read(link, notices, checks).await?;
     use_try_change(link, notices, checks).await?;
-    use_propose_change(link, notices, checks).await
+    use_propose_change(link, notices, checks).await?;
+    use_propose_rows(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -373,6 +374,71 @@ async fn use_propose_change(
             "The tool said no: Nothing was prepared. Undoing this change would not put \
              everything back: ",
         ) && today(link).await?.len() == 1,
+    );
+    Ok(())
+}
+
+/// Has the stand-in put row changes on Today, and approves them as the app does.
+async fn use_propose_rows(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let asked = json!({
+        "card": {
+            "name": "Biscuit",
+            "meta": "You asked",
+            "plan": "Add Biscuit, who belongs to Dana.",
+            "done": "Biscuit added.",
+        },
+        "changes": [
+            {"op": "insert", "table": "pets", "row": {"name": "Biscuit", "owner": "Dana"}},
+        ],
+    });
+    let said = tool(link, notices, "tools-rows-wait", "propose_rows", asked).await?;
+    let rows = today(link).await?;
+    let waits = rows.iter().find(|row| row.name == "Biscuit");
+    checks.record(
+        "row changes the AI prepares wait on Today",
+        said == "The row changes now wait on Today for a person's yes. Nothing changes until \
+                 then."
+            && rows.len() == 2
+            && waits.is_some_and(|row| row.state == ItemState::Waiting),
+    );
+    let approved = match waits {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+    let asked = json!({"sql": "SELECT \"Pet\", \"Owner\" FROM org.pet_list"});
+    let read = tool(link, notices, "tools-rows-read", "read", asked).await?;
+    checks.record(
+        "approving them changes the rows",
+        approved && read == r#"{"Pet":"Biscuit","Owner":"Dana"}"#,
+    );
+
+    let asked = json!({
+        "card": {"name": "Rex", "plan": "Add Rex."},
+        "changes": [{"op": "insert", "table": "pets", "row": {"nope": 1}}],
+    });
+    let said = tool(link, notices, "tools-rows-wrong", "propose_rows", asked).await?;
+    checks.record(
+        "row changes that would not work are refused",
+        said.starts_with(
+            "The tool said no: These row changes would not work, so nothing was prepared: ",
+        ),
+    );
+    let asked = json!({
+        "card": {"name": "Rex", "plan": "Add Rex."},
+        "changes": [
+            {"op": "insert", "table": "pets", "row": {"id": 99, "name": "Rex"}, "exact": true},
+        ],
+    });
+    let said = tool(link, notices, "tools-rows-exact", "propose_rows", asked).await?;
+    checks.record(
+        "a row change cannot set what a table fills by itself",
+        said == "The tool said no: Row change 1 has \"exact\", which a row change cannot \
+                 have. It can have op, table, row, key, set, as, expect."
+            && today(link).await?.len() == 2,
     );
     Ok(())
 }

@@ -1,6 +1,8 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_db::{ChangeKind, Database, DryRun, MOST_READ_ROWS, MigrationProposal, ReadOutcome};
+use blank_db::{
+    ChangeKind, Database, DryRun, MOST_READ_ROWS, MigrationProposal, NewProposal, ReadOutcome,
+};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -23,6 +25,13 @@ const MOST_TITLE: usize = 400;
 
 /// The longest card, as JSON text, in bytes.
 const MOST_CARD: usize = 16 * 1024;
+
+/// How many row changes one proposal holds at most.
+const MOST_CHANGES: usize = 200;
+
+/// The keys a row change may have. The engine knows one more, which sets what a table
+/// fills by itself. That one is for undoing only, and an AI may not use it.
+const CHANGE_KEYS: [&str; 7] = ["op", "table", "row", "key", "set", "as", "expect"];
 
 /// What a tool says back to the AI.
 pub(crate) struct Said {
@@ -120,6 +129,16 @@ const TOOLS: &[Tool] = &[
                       says: read the guide on cards.",
         takes: propose_change_takes,
     },
+    Tool {
+        name: "propose_rows",
+        description: "Puts changes to rows on Today as one row that waits for a person's yes: \
+                      inserts, updates and deletes that are applied together when they \
+                      approve, and put back when they undo. Blank tries them first and \
+                      refuses what would not work. Read the guide on rows for how a change \
+                      is written, and the guide on cards for the card. When the map lists a \
+                      fact for what happened, record the fact instead.",
+        takes: propose_rows_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -150,6 +169,7 @@ pub(crate) async fn call(db: &Database, actor: &str, name: &str, given: Value) -
         "read" => read(db, given).await,
         "try_change" => try_change(db, given).await,
         "propose_change" => propose_change(db, actor, given).await,
+        "propose_rows" => propose_rows(db, actor, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -549,5 +569,136 @@ fn card_text(card: &Value) -> Result<String, Said> {
     }
     let text = card.to_string();
     written("The card", &text, MOST_CARD)?;
+    Ok(text)
+}
+
+/// What the `propose_rows` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposeRowsAsked {
+    card: Value,
+    changes: Vec<Value>,
+}
+
+fn propose_rows_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "card": card_takes(),
+            "changes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MOST_CHANGES,
+                "description": "The row changes, applied in order. The guide on rows says \
+                                how one is written.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "op": { "type": "string", "enum": ["insert", "update", "delete"] },
+                        "table": {
+                            "type": "string",
+                            "description": "The table's name, without org.",
+                        },
+                        "row": {
+                            "type": "object",
+                            "description": "For an insert: the columns and their values.",
+                        },
+                        "key": {
+                            "type": "object",
+                            "description": "For an update or a delete: the row's primary key.",
+                        },
+                        "set": {
+                            "type": "object",
+                            "description": "For an update: the columns to change, with their \
+                                            new values.",
+                        },
+                        "as": {
+                            "type": "string",
+                            "description": "A name for the row this change touches, for a \
+                                            later change to refer to.",
+                        },
+                        "expect": {
+                            "type": "object",
+                            "description": "For an update or a delete: values the row must \
+                                            still hold when the person approves.",
+                        },
+                    },
+                    "required": ["op", "table"],
+                },
+            },
+        },
+        "required": ["card", "changes"],
+        "additionalProperties": false,
+    })
+}
+
+/// Puts row changes on Today as one row, after trying them.
+async fn propose_rows(db: &Database, actor: &str, given: Value) -> Said {
+    let asked: ProposeRowsAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let card = match card_text(&asked.card) {
+        Ok(card) => card,
+        Err(said) => return said,
+    };
+    let changes = match changes_text(asked.changes) {
+        Ok(changes) => changes,
+        Err(said) => return said,
+    };
+    match db.try_rows(changes.clone()).await {
+        Ok(None) => {}
+        Ok(Some(why)) => {
+            return Said::no(format!(
+                "These row changes would not work, so nothing was prepared: {why}"
+            ));
+        }
+        Err(error) => return broke(error),
+    }
+    let proposal = NewProposal {
+        card,
+        changes,
+        held: false,
+    };
+    match db.add_proposal(actor, proposal).await {
+        Ok(_) => Said::changed(
+            "The row changes now wait on Today for a person's yes. Nothing changes until then.",
+        ),
+        Err(error) => broke(error),
+    }
+}
+
+/// Checks the shape of a list of row changes and gives it as JSON text. What the changes
+/// would do is for the engine to try.
+fn changes_text(changes: Vec<Value>) -> Result<String, Said> {
+    if changes.is_empty() {
+        return Err(Said::no("There are no row changes to prepare."));
+    }
+    if changes.len() > MOST_CHANGES {
+        return Err(Said::no(format!(
+            "That is {} row changes. One proposal holds up to {MOST_CHANGES}.",
+            changes.len()
+        )));
+    }
+    for (at, change) in changes.iter().enumerate() {
+        let Some(fields) = change.as_object() else {
+            return Err(Said::no(format!(
+                "Row change {} is not a JSON object.",
+                at + 1
+            )));
+        };
+        let unknown = fields
+            .keys()
+            .find(|key| !CHANGE_KEYS.contains(&key.as_str()));
+        if let Some(key) = unknown {
+            return Err(Said::no(format!(
+                "Row change {} has \"{key}\", which a row change cannot have. It can have {}.",
+                at + 1,
+                CHANGE_KEYS.join(", ")
+            )));
+        }
+    }
+    let text = Value::Array(changes).to_string();
+    written("The row changes", &text, MOST_WRITTEN)?;
     Ok(text)
 }
