@@ -125,6 +125,9 @@ pub struct Store {
     stopping_set_up: Option<Task<()>>,
     /// How many decisions are being carried out.
     writes: usize,
+    /// The ask to approve every waiting row that is under way. Dropping it stops waiting for
+    /// its answers.
+    approving_all: Option<Task<()>>,
     /// The turns the server last told of, oldest first.
     turns: Vec<Turn>,
     /// The requests the windows sent that are still under way.
@@ -201,6 +204,7 @@ impl Store {
             setting_up: None,
             stopping_set_up: None,
             writes: 0,
+            approving_all: None,
             turns: Vec::new(),
             following: Vec::new(),
             _hearing: None,
@@ -310,6 +314,7 @@ impl Store {
         self.looking = None;
         self.setting_up = None;
         self.stopping_set_up = None;
+        self.approving_all = None;
         self.setup = AiSetup::default();
         self.phase = Phase::Failed(SERVER_GONE.to_string());
         let following = std::mem::take(&mut self.following);
@@ -328,7 +333,7 @@ impl Store {
 
     /// Reads again what the windows show. Does nothing while the workspace is not open.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        if self.writes > 0 {
+        if self.writes > 0 || self.approving_all.is_some() {
             return;
         }
         let Some(link) = self.open_link().cloned() else {
@@ -683,6 +688,60 @@ impl Store {
         self.write("approve", id, asked, cx);
     }
 
+    /// Approves every row on Today that waits or needs a look, oldest first, one after the
+    /// other. Stops at the first one that did not end approved, and reads the workspace again
+    /// at the end. Does nothing while an earlier call is under way or while there is no
+    /// connection.
+    pub fn approve_all(&mut self, cx: &mut Context<Self>) {
+        if self.approving_all.is_some() {
+            return;
+        }
+        let Some(link) = self.open_link().cloned() else {
+            return;
+        };
+        let mut ids: Vec<i64> = self
+            .today
+            .iter()
+            .filter(|item| item.asks())
+            .map(|item| item.id)
+            .collect();
+        ids.sort_unstable();
+        // A read that started before these decisions would show the rows as they were.
+        self.reading = None;
+        tracing::info!(count = ids.len(), "approving the rows that wait");
+        self.approving_all = Some(cx.spawn(async move |this, cx| {
+            for id in ids {
+                let asked = link.call::<call::Approve>(Decision { proposal: id });
+                match asked.await {
+                    Ok(Decided { done: true }) => {}
+                    Ok(Decided { done: false }) => {
+                        tracing::warn!(id, "the workspace refused a decision");
+                        break;
+                    }
+                    Err(_) => {
+                        tracing::error!(id, "a decision could not be carried out");
+                        break;
+                    }
+                }
+            }
+            this.update(cx, |store: &mut Store, cx| store.approved_all(cx))
+                .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Takes that approving every waiting row is over, and reads the workspace again.
+    fn approved_all(&mut self, cx: &mut Context<Self>) {
+        self.approving_all = None;
+        self.read(cx);
+        cx.notify();
+    }
+
+    /// Whether every waiting row on Today is being approved.
+    pub fn is_approving_all(&self) -> bool {
+        self.approving_all.is_some()
+    }
+
     /// Takes an approval back, then reads the workspace again.
     pub fn undo(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(link) = self.open_link().cloned() else {
@@ -723,7 +782,7 @@ impl Store {
 
     /// Whether a read or a decision is still under way.
     pub fn is_busy(&self) -> bool {
-        self.reading.is_some() || self.writes > 0
+        self.reading.is_some() || self.writes > 0 || self.approving_all.is_some()
     }
 
     /// Whether the server is looking again at how the AI stands.
@@ -753,6 +812,7 @@ impl Store {
         self.looking = None;
         self.setting_up = None;
         self.stopping_set_up = None;
+        self.approving_all = None;
         self.setup = AiSetup::default();
         self.following.clear();
         self._hearing = None;
