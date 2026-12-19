@@ -1,4 +1,5 @@
-//! Starts the Blank server on a throwaway workspace and checks what it answers.
+//! Starts the Blank server and checks what it answers: on a throwaway workspace, which is
+//! empty, or on the sample workspace in the folder given as the argument.
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -10,14 +11,18 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer};
+use blank_core::SheetRef;
 use blank_protocol::{
-    Failure, Method, Nothing, Notice, Status, WS_PATH, WorkspacePhase, call, code,
+    Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call, code,
     ws_path_and_query,
 };
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::{runtime::Runtime, sync::mpsc::UnboundedReceiver};
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
 const OPEN_WAIT: Duration = Duration::from_secs(180);
+
+/// How many rows of each list the check asks for.
+const ROWS: u32 = 50;
 
 #[derive(Default)]
 struct Checks {
@@ -60,13 +65,15 @@ fn main() -> ExitCode {
         return ended;
     }
 
-    let state_dir = throwaway_state_dir();
+    // A folder that was given holds a sample workspace, and is kept.
+    let sample = std::env::args().nth(1).map(PathBuf::from);
+    let state_dir = sample.clone().unwrap_or_else(throwaway_state_dir);
     let mut checks = Checks::default();
-    if let Err(error) = run(&state_dir, &mut checks) {
+    if let Err(error) = run(&state_dir, sample.is_some(), &mut checks) {
         println!("FAIL serve: {error:#}");
         checks.failed = true;
     }
-    if state_dir.exists() {
+    if sample.is_none() && state_dir.exists() {
         match std::fs::remove_dir_all(&state_dir) {
             Ok(()) => checks.record("remove throwaway state directory", true),
             Err(error) => {
@@ -82,7 +89,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
+fn run(state_dir: &Path, sample: bool, checks: &mut Checks) -> anyhow::Result<()> {
     let program = std::env::current_exe().context("find this program")?;
     let mut server = LocalServer::start(&program, Some(state_dir.to_path_buf()), None)?;
     checks.record(
@@ -132,7 +139,15 @@ fn run(state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
         .enable_time()
         .build()
         .context("start a runtime to wait on")?;
-    let asked = runtime.block_on(ask(&link, &mut notices, checks));
+    let asked = runtime.block_on(ask(&link, &mut notices, sample, checks));
+
+    // This server has the workspace open, so a second one on the same folder cannot.
+    let second = second_server(&program, state_dir, &runtime, checks);
+    let still = runtime.block_on(link.call::<call::Today>(Nothing {}));
+    checks.record(
+        "the first server still has the workspace open",
+        still.is_ok(),
+    );
     drop(link);
 
     checks.record("the server stops when the app leaves", server.stop());
@@ -140,13 +155,14 @@ fn run(state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
         "the database stopped with it",
         !state_dir.join("data").join("postmaster.pid").exists(),
     );
-    asked
+    asked.and(second)
 }
 
 /// Everything that is asked over the connection.
 async fn ask(
     link: &Connection,
     notices: &mut UnboundedReceiver<Notice>,
+    sample: bool,
     checks: &mut Checks,
 ) -> anyhow::Result<()> {
     let status = tokio::time::timeout(OPEN_WAIT, opened(link, notices))
@@ -160,12 +176,89 @@ async fn ask(
     let unknown = link.call::<Later>(Nothing {}).await;
     checks.record(
         "a call the server does not know is refused",
-        unknown.is_err_and(|error| {
-            error
-                .downcast_ref::<Failure>()
-                .is_some_and(|failure| failure.code == code::UNKNOWN_METHOD)
-        }),
+        refused_with(unknown, code::UNKNOWN_METHOD),
     );
+
+    let lists = link.call::<call::Lists>(Nothing {}).await?.lists;
+    let names: Vec<String> = lists
+        .iter()
+        .map(|list| match list.count {
+            Some(count) => format!("{} {count}", list.name),
+            None => list.name.clone(),
+        })
+        .collect();
+    if names.is_empty() {
+        println!("lists: none");
+    } else {
+        println!("lists: {}", names.join(", "));
+    }
+    // A sample workspace has lists, and an empty one has none.
+    checks.record("the lists are read", lists.is_empty() != sample);
+
+    let most = u64::from(ROWS);
+    let mut read = 0;
+    for list in &lists {
+        let page = link.call::<call::Rows>(rows_of(&list.id, None)).await?;
+        let whole = page.rows.iter().all(|row| row.len() == page.columns.len());
+        let counted = list
+            .count
+            .is_none_or(|count| page.rows.len() as u64 == count.min(most));
+        if !page.columns.is_empty() && whole && counted {
+            read += 1;
+        }
+    }
+    checks.record("every list's rows are read", read == lists.len());
+
+    // A list that is split into processes: the rows of its first one.
+    let split = lists
+        .iter()
+        .find_map(|list| Some((list, list.scopes.first()?)));
+    if let Some((list, scope)) = split {
+        let page = link
+            .call::<call::Rows>(rows_of(&list.id, Some(&scope.name)))
+            .await?;
+        println!(
+            "process: {} of {}, {} rows",
+            scope.name, list.name, scope.count
+        );
+        checks.record(
+            "a process's rows are read",
+            page.rows.len() as u64 == scope.count.min(most),
+        );
+    }
+
+    let today = link.call::<call::Today>(Nothing {}).await?;
+    println!(
+        "today: {} rows, {}",
+        today.items.len(),
+        today.day.as_deref().unwrap_or("no day")
+    );
+    checks.record(
+        "Today is read",
+        today.day.is_some() && today.items.is_empty() != sample,
+    );
+
+    let nothing = link
+        .call::<call::Sheet>(SheetRef {
+            kind: "nothing".to_string(),
+            key: "0".to_string(),
+        })
+        .await?;
+    checks.record(
+        "a sheet that is not there reads as none",
+        nothing.sheet.is_none(),
+    );
+
+    if let Some(about) = today.items.iter().find_map(|item| item.about.clone()) {
+        let found = link.call::<call::Sheet>(about).await?;
+        if let Some(sheet) = &found.sheet {
+            println!("sheet: {} ({})", sheet.title, sheet.sub);
+        }
+        checks.record(
+            "a sheet is read",
+            found.sheet.is_some_and(|sheet| !sheet.title.is_empty()),
+        );
+    }
     Ok(())
 }
 
@@ -183,6 +276,52 @@ async fn opened(
         }
     }
     Ok(status)
+}
+
+/// Asks for the first rows of a list, or of one of its processes.
+fn rows_of(list: &str, scope: Option<&str>) -> RowsOf {
+    RowsOf {
+        list: list.to_string(),
+        scope: scope.map(str::to_string),
+        limit: ROWS,
+        offset: 0,
+    }
+}
+
+/// Whether a call was refused with that code.
+fn refused_with<T>(answer: anyhow::Result<T>, code: i64) -> bool {
+    answer.is_err_and(|error| {
+        error
+            .downcast_ref::<Failure>()
+            .is_some_and(|failure| failure.code == code)
+    })
+}
+
+/// Starts a second server on a workspace that another server has open, and checks that it
+/// says so and answers nothing about the workspace.
+fn second_server(
+    program: &Path,
+    state_dir: &Path,
+    runtime: &Runtime,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let mut server = LocalServer::start(program, Some(state_dir.to_path_buf()), None)?;
+    let (link, mut notices) = server.connect()?;
+    let status = runtime
+        .block_on(async { tokio::time::timeout(OPEN_WAIT, opened(&link, &mut notices)).await })
+        .context("the second server did not say where it stands")??;
+    checks.record(
+        "a second server says the workspace is already open",
+        matches!(&status.workspace, WorkspacePhase::Failed { reason } if reason.contains("already open")),
+    );
+    let today = runtime.block_on(link.call::<call::Today>(Nothing {}));
+    checks.record(
+        "a call is refused while the workspace is not open",
+        refused_with(today, code::NOT_OPEN),
+    );
+    drop(link);
+    checks.record("the second server stops", server.stop());
+    Ok(())
 }
 
 /// Asks for a WebSocket connection by hand, and gives the status the server answers with.

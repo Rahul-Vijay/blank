@@ -31,6 +31,7 @@ Builds are large. Keep them from multiplying:
   - `cargo run -q -p blank_db --example <name>` runs a database check on a throwaway data folder (`boot`, `dry_run`, `migrations`, `proposals`, `lists`, `facts`, `sheets`).
   - `cargo run -q -p blank_db --example demo -- <new folder>` builds a sample workspace in a folder that does not exist yet, and keeps it.
   - `cargo run -q -p blank_server --example serve` starts the Blank server on a throwaway data folder and checks what it answers.
+  - `cargo run -q -p blank_server --example serve -- <folder>` does the same on a sample workspace folder, and keeps the folder.
   - `BLANK_STATE_DIR=<folder> cargo run` opens the app on that folder instead of the normal one.
   - `cargo run -p blank --features shots --bin blank-shots` saves pictures of the UI in `target/shots` without opening a window (macOS only).
   - `cargo run -p blank --features shots --bin blank-shots -- --workspace <folder>` saves pictures of the window on a real workspace folder in `target/shots/live`. It approves the first waiting row and undoes it again, so give it a sample folder.

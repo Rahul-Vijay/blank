@@ -75,6 +75,14 @@ impl Shared {
         Status { workspace }
     }
 
+    /// The database, once the workspace is open.
+    pub(crate) fn database(&self) -> Option<Database> {
+        match &*self.workspace.read().unwrap() {
+            Workspace::Open(db) => Some(db.clone()),
+            _ => None,
+        }
+    }
+
     /// Says something to every connection. With none, nobody hears it.
     pub(crate) fn tell(&self, notice: Notice) {
         let _ = self.notices.send(notice);
