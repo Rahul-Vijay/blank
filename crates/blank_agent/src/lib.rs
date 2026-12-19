@@ -18,15 +18,20 @@ mod session;
 mod setup;
 
 pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
-pub use setup::{Offers, offers};
+pub use setup::{Offers, SetupEnd, install_until, offers, sign_in_until};
 
 /// The name of the stand-in for an AI. It follows a script and reaches no real AI.
 pub const SCRIPTED: &str = "scripted";
 
+/// The name of the stand-in for an AI that is not set up yet. It begins as not installed and
+/// both parts of its set-up work.
+pub const SCRIPTED_FRESH: &str = "scripted-fresh";
+
 /// The name of Claude Code, run as an AI on this computer.
 pub const CLAUDE: &str = "claude";
 
-/// Tells a look at how an AI stands to give up. Clones share the same word.
+/// Tells a look at how an AI stands, or a part of setting it up, to give up. Clones share
+/// the same word.
 #[derive(Clone, Debug, Default)]
 pub struct LookStop {
     stopped: Arc<AtomicBool>,
@@ -38,13 +43,13 @@ impl LookStop {
         LookStop::default()
     }
 
-    /// Tells a look that is under way to give up. A look told before it starts starts no
-    /// program.
+    /// Tells a look, or a part of a set-up, that is under way to give up. One told before it
+    /// starts starts no program.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
 
-    /// Whether a look was told to give up.
+    /// Whether a look, or a part of a set-up, was told to give up.
     pub fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
@@ -65,6 +70,9 @@ pub fn standing_until(agent: &str, program: Option<&Path>, stop: &LookStop) -> O
     if stop.stopped() {
         return None;
     }
+    if let Some(standing) = setup::fresh_standing(agent) {
+        return Some(standing);
+    }
     match agent {
         SCRIPTED => Some(AiStanding {
             adapter: SCRIPTED.to_string(),
@@ -82,6 +90,9 @@ pub fn standing_until(agent: &str, program: Option<&Path>, stop: &LookStop) -> O
 /// Opens a session with the AI named `agent`. `None` for an AI this copy of Blank cannot
 /// run. The session works on a task of its own, so this must be called on a Tokio runtime.
 pub fn open(agent: &str, start: Start) -> Option<Session> {
+    if setup::is_fresh(agent) {
+        return Some(scripted::open(start));
+    }
     match agent {
         SCRIPTED => Some(scripted::open(start)),
         CLAUDE => Some(claude::open(start)),

@@ -428,4 +428,102 @@ mod tests {
             ]
         );
     }
+
+    #[tokio::test]
+    async fn the_fresh_stand_ins_are_set_up_as_their_names_say() {
+        use std::time::{Duration, Instant};
+
+        use blank_core::AiState;
+
+        use crate::{
+            CLAUDE, LookStop, SCRIPTED, SCRIPTED_FRESH, SetupEnd, Start, install_until, offers,
+            sign_in_until, standing,
+        };
+
+        let names = [
+            SCRIPTED_FRESH,
+            "scripted-fresh:install-fails",
+            "scripted-fresh:install-waits",
+            "scripted-fresh:sign-in-fails",
+            "scripted-fresh:sign-in-waits",
+        ];
+        for name in names {
+            let offered = offers(name);
+            assert!(offered.install && offered.sign_in);
+            assert!(crate::open(name, Start::default()).is_some());
+        }
+
+        // The plain one goes from not installed over not signed in to ready.
+        let stop = LookStop::new();
+        let standing_of = |name: &str| {
+            let standing = standing(name, None).expect("the fresh stand-in has a standing");
+            assert_eq!(standing.adapter, name);
+            assert_eq!(standing.name, "Stand-in");
+            assert!(standing.version.is_none());
+            assert!(standing.sign_in.is_none());
+            assert!(standing.setup_page.is_none());
+            standing.state
+        };
+        assert_eq!(standing_of(SCRIPTED_FRESH), AiState::NotInstalled);
+        assert_eq!(
+            sign_in_until(SCRIPTED_FRESH, None, &stop),
+            SetupEnd::NotStarted
+        );
+        assert_eq!(install_until(SCRIPTED_FRESH, None, &stop), SetupEnd::Done);
+        assert_eq!(standing_of(SCRIPTED_FRESH), AiState::NotSignedIn);
+        assert_eq!(sign_in_until(SCRIPTED_FRESH, None, &stop), SetupEnd::Done);
+        assert_eq!(standing_of(SCRIPTED_FRESH), AiState::Ready);
+        assert_eq!(install_until(SCRIPTED_FRESH, None, &stop), SetupEnd::Done);
+
+        // An install that fails leaves the stand-in not installed.
+        let failing = "scripted-fresh:install-fails";
+        assert_eq!(install_until(failing, None, &stop), SetupEnd::Failed);
+        assert_eq!(standing_of(failing), AiState::NotInstalled);
+        assert_eq!(sign_in_until(failing, None, &stop), SetupEnd::NotStarted);
+
+        // An install that waits ends when told to give up, and changes nothing.
+        let waiting = "scripted-fresh:install-waits";
+        let told = LookStop::new();
+        let giving_up = told.clone();
+        let install = std::thread::spawn(move || install_until(waiting, None, &giving_up));
+        std::thread::sleep(Duration::from_millis(30));
+        let at = Instant::now();
+        told.stop();
+        assert_eq!(install.join().unwrap(), SetupEnd::Stopped);
+        assert!(at.elapsed() < Duration::from_millis(200));
+        assert_eq!(standing_of(waiting), AiState::NotInstalled);
+        assert_eq!(sign_in_until(waiting, None, &stop), SetupEnd::NotStarted);
+
+        // A sign-in that fails leaves the stand-in installed and not signed in.
+        let failing = "scripted-fresh:sign-in-fails";
+        assert_eq!(install_until(failing, None, &stop), SetupEnd::Done);
+        assert_eq!(sign_in_until(failing, None, &stop), SetupEnd::Failed);
+        assert_eq!(standing_of(failing), AiState::NotSignedIn);
+
+        // A sign-in that waits ends when told to give up, and changes nothing.
+        let waiting = "scripted-fresh:sign-in-waits";
+        assert_eq!(install_until(waiting, None, &stop), SetupEnd::Done);
+        let told = LookStop::new();
+        let giving_up = told.clone();
+        let sign_in = std::thread::spawn(move || sign_in_until(waiting, None, &giving_up));
+        std::thread::sleep(Duration::from_millis(30));
+        let at = Instant::now();
+        told.stop();
+        assert_eq!(sign_in.join().unwrap(), SetupEnd::Stopped);
+        assert!(at.elapsed() < Duration::from_millis(200));
+        assert_eq!(standing_of(waiting), AiState::NotSignedIn);
+
+        // The scripted stand-in offers neither part and says so for both.
+        let offered = offers(SCRIPTED);
+        assert!(!offered.install && !offered.sign_in);
+        assert_eq!(install_until(SCRIPTED, None, &stop), SetupEnd::NotStarted);
+        assert_eq!(sign_in_until(SCRIPTED, None, &stop), SetupEnd::NotStarted);
+
+        // Claude Code offers both parts on this computer, and a name nobody knows neither.
+        let offered = offers(CLAUDE);
+        assert_eq!(offered.install, cfg!(unix));
+        assert_eq!(offered.sign_in, cfg!(unix));
+        let offered = offers("not-an-adapter-blank-knows");
+        assert!(!offered.install && !offered.sign_in);
+    }
 }
