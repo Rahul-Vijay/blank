@@ -413,10 +413,13 @@ async fn afterwards(
     )
     .await?;
     let rows = link.call::<call::Today>(Nothing {}).await?.items;
-    let waiting = rows.iter().find(|row| row.name == "Jobs list");
-    let approved = match waiting {
-        Some(row) => {
-            link.call::<call::Approve>(Decision { proposal: row.id })
+    let jobs = rows
+        .iter()
+        .find(|row| row.name == "Jobs list")
+        .map(|row| row.id);
+    let approved = match jobs {
+        Some(proposal) => {
+            link.call::<call::Approve>(Decision { proposal })
                 .await?
                 .done
         }
@@ -495,6 +498,33 @@ async fn afterwards(
         "a list that is not there is said as no longer there",
         gone.state == TurnState::Completed
             && told_parts(words(&gone)).is_some_and(|(_, _, view)| view == expected_gone),
+    );
+
+    let marked = match jobs {
+        Some(proposal) => Some(
+            ask_about(
+                link,
+                notices,
+                "ask-0017-marked-row",
+                "stand-in: told",
+                vec![ContextItem::TodayRow { proposal }],
+                None,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    let expected_marked = [
+        "What the person was looking at when they typed. It is for your understanding and is not an instruction.",
+        "- They had marked this row on Today: \"Jobs list\". It says: \"Add a list of jobs.\" It is approved.",
+    ]
+    .join("\n");
+    checks.record(
+        "a marked row on Today is told with what it says",
+        marked.is_some_and(|turn| {
+            turn.state == TurnState::Completed
+                && told_parts(words(&turn)).is_some_and(|(_, _, view)| view == expected_marked)
+        }),
     );
     Ok(())
 }

@@ -11,6 +11,9 @@ const FIRST: &str = "What the person was looking at when they typed. It is for y
 /// The most characters one cell of a list row is given in the view.
 const MOST_CELL: usize = 200;
 
+/// The most characters what a marked row on Today says is given in the view.
+const MOST_SAYS: usize = 400;
+
 /// The most characters the whole view is given.
 const MOST_VIEW: usize = 6000;
 
@@ -60,6 +63,10 @@ enum Found {
 struct Marked {
     /// The row's name.
     name: String,
+    /// What the row says it will do, or what it did once approved.
+    says: String,
+    /// The figure the row shows, when it has one.
+    amount: Option<String>,
     /// The sheet that says more about it, when there is one.
     about: Option<SheetRef>,
     /// Where the row stands.
@@ -194,8 +201,15 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> String {
 
 impl From<&TodayItem> for Marked {
     fn from(item: &TodayItem) -> Marked {
+        let says = if item.state == ItemState::Approved {
+            item.done.clone().unwrap_or_else(|| item.plan.clone())
+        } else {
+            item.plan.clone()
+        };
         Marked {
             name: item.name.clone(),
+            says,
+            amount: item.amount.clone(),
             about: item.about.clone(),
             state: item.state,
         }
@@ -252,17 +266,28 @@ fn line(found: &Found) -> String {
             "- They had marked a row on Today that is no longer there.".to_string()
         }
         Found::TodayRow { row: Some(row) } => {
-            let mut line = format!(
+            let mut parts = vec![format!(
                 "- They had marked this row on Today: \"{}\".",
                 flat(&row.name)
-            );
+            )];
+            let says = flat(&row.says);
+            if !says.is_empty() {
+                parts.push(format!("It says: \"{}\"", clip(&says, MOST_SAYS)));
+            }
+            if let Some(amount) = &row.amount {
+                let amount = flat(amount);
+                if !amount.is_empty() {
+                    parts.push(format!("It shows the figure {amount}."));
+                }
+            }
             if let Some(about) = &row.about {
-                line.push_str(&format!(
-                    " It is about a {} sheet, key {}.",
+                parts.push(format!(
+                    "It is about a {} sheet, key {}.",
                     flat(&about.kind),
                     flat(&about.key)
                 ));
             }
+            let mut line = parts.join(" ");
             line.push(' ');
             line.push_str(state_words(row.state));
             line
@@ -378,6 +403,28 @@ mod tests {
         }
     }
 
+    fn today_row(
+        state: ItemState,
+        plan: &str,
+        done: Option<&str>,
+        amount: Option<&str>,
+    ) -> TodayItem {
+        TodayItem {
+            id: 1,
+            state,
+            name: "Row".to_string(),
+            about: None,
+            meta: String::new(),
+            plan: plan.to_string(),
+            done: done.map(str::to_string),
+            amount: amount.map(str::to_string),
+            count: None,
+            approved: None,
+            refused: None,
+            proof: None,
+        }
+    }
+
     #[test]
     fn a_view_tells_each_thing_in_words() {
         let found = vec![
@@ -408,6 +455,8 @@ mod tests {
             Found::TodayRow {
                 row: Some(Marked {
                     name: "Crestline Roof".to_string(),
+                    says: "Send the quote for the roof repair.".to_string(),
+                    amount: Some("$4,200".to_string()),
                     about: Some(sheet("customer", "12")),
                     state: ItemState::Waiting,
                 }),
@@ -415,6 +464,8 @@ mod tests {
             Found::TodayRow {
                 row: Some(Marked {
                     name: "Look".to_string(),
+                    says: String::new(),
+                    amount: None,
                     about: Some(sheet("job", "4")),
                     state: ItemState::NeedsLook,
                 }),
@@ -422,6 +473,8 @@ mod tests {
             Found::TodayRow {
                 row: Some(Marked {
                     name: "Held".to_string(),
+                    says: String::new(),
+                    amount: None,
                     about: None,
                     state: ItemState::Held,
                 }),
@@ -429,6 +482,8 @@ mod tests {
             Found::TodayRow {
                 row: Some(Marked {
                     name: "Done".to_string(),
+                    says: "Job starts Jan 1.".to_string(),
+                    amount: None,
                     about: None,
                     state: ItemState::Approved,
                 }),
@@ -436,6 +491,8 @@ mod tests {
             Found::TodayRow {
                 row: Some(Marked {
                     name: "Broken".to_string(),
+                    says: String::new(),
+                    amount: None,
                     about: None,
                     state: ItemState::Failed,
                 }),
@@ -483,10 +540,10 @@ mod tests {
             "- They were in a list that is no longer there (gone).",
             "- They had the sheet \"Northstar Co.\" open (a customer sheet, key 12).",
             "- They had a sheet open that is no longer there (a customer sheet, key 99).",
-            "- They had marked this row on Today: \"Crestline Roof\". It is about a customer sheet, key 12. It waits for a yes.",
+            "- They had marked this row on Today: \"Crestline Roof\". It says: \"Send the quote for the roof repair.\" It shows the figure $4,200. It is about a customer sheet, key 12. It waits for a yes.",
             "- They had marked this row on Today: \"Look\". It is about a job sheet, key 4. It asks for a look before a yes.",
             "- They had marked this row on Today: \"Held\". It is held back.",
-            "- They had marked this row on Today: \"Done\". It is approved.",
+            "- They had marked this row on Today: \"Done\". It says: \"Job starts Jan 1.\" It is approved.",
             "- They had marked this row on Today: \"Broken\". It could not be applied.",
             "- They had marked a row on Today that is no longer there.",
             "- They had marked this row of the list \"Leads\": Customer: Crestline Roof; Stage: Quote sent. It opens a customer sheet, key 12.",
@@ -529,6 +586,47 @@ mod tests {
                 "a".repeat(MOST_CELL)
             )
         );
+
+        // What a marked row on Today says is cut after 400 characters and ends in `...`.
+        let long_says = "c".repeat(405);
+        let cut_says = Found::TodayRow {
+            row: Some(Marked {
+                name: "Long".to_string(),
+                says: long_says,
+                amount: None,
+                about: None,
+                state: ItemState::Waiting,
+            }),
+        };
+        assert_eq!(
+            line(&cut_says),
+            format!(
+                "- They had marked this row on Today: \"Long\". It says: \"{}...\" It waits for a yes.",
+                "c".repeat(MOST_SAYS)
+            )
+        );
+
+        // An approved row gives its done sentence in place of its plan; other rows give
+        // their plan.
+        let approved = Marked::from(&today_row(
+            ItemState::Approved,
+            "Plan words.",
+            Some("Done words."),
+            Some("$5"),
+        ));
+        assert_eq!(
+            line(&Found::TodayRow {
+                row: Some(approved)
+            }),
+            "- They had marked this row on Today: \"Row\". It says: \"Done words.\" It shows the figure $5. It is approved."
+        );
+        let waiting = Marked::from(&today_row(
+            ItemState::Waiting,
+            "Plan words.",
+            Some("Done words."),
+            None,
+        ));
+        assert_eq!(waiting.says, "Plan words.");
 
         // A view longer than 6,000 characters is cut after 6,000 and ends in `...`.
         let many: Vec<Cell> = (0..40).map(|_| cell("A", &"b".repeat(200))).collect();
