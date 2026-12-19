@@ -6,7 +6,8 @@ use std::{path::PathBuf, sync::mpsc, time::Duration};
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{
-    APP_ID, AiSetup, AiStanding, ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn,
+    APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, Sheet, SheetRef,
+    TodayItem, Turn, TurnState,
 };
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
@@ -57,6 +58,19 @@ pub enum Phase {
     Open,
     /// It could not be opened. The text says why.
     Failed(String),
+}
+
+/// The step of the first run a workspace is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstRunStep {
+    /// Connect the AI.
+    Connect,
+    /// Describe the business.
+    Describe,
+    /// The AI is building the workspace.
+    Build,
+    /// Approve what the AI prepared.
+    Ready,
 }
 
 /// The app's own server once it runs, and the connection to it.
@@ -247,7 +261,10 @@ impl Store {
             ai,
             setup,
         } = status;
-        self.turns = turns;
+        if self.turns != turns {
+            self.turns = turns;
+            cx.notify();
+        }
         if self.ai != ai {
             self.ai = ai;
             cx.notify();
@@ -447,6 +464,24 @@ impl Store {
     /// fresh.
     pub fn is_fresh(&self) -> bool {
         self.fresh
+    }
+
+    /// Which step of the first run a workspace is on, or `None` when it is past the first
+    /// run or could not be opened.
+    pub fn first_run(&self) -> Option<FirstRunStep> {
+        first_run_step(
+            &self.phase,
+            self.fresh,
+            &self.lists,
+            &self.today,
+            &self.turns,
+            self.ai.as_ref(),
+        )
+    }
+
+    /// The work asked of the AI, as the server last told it, oldest first.
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
     }
 
     /// The workspace's lists, in the order the top bar shows them.
@@ -744,6 +779,49 @@ impl Store {
     }
 }
 
+/// The step of the first run a workspace is on, by what the store holds.
+fn first_run_step(
+    phase: &Phase,
+    fresh: bool,
+    lists: &[ListSummary],
+    today: &[TodayItem],
+    turns: &[Turn],
+    ai: Option<&AiStanding>,
+) -> Option<FirstRunStep> {
+    let ai_ready = ai.is_some_and(|ai| ai.state == AiState::Ready);
+    let after_connecting = |ready| {
+        if ready {
+            FirstRunStep::Describe
+        } else {
+            FirstRunStep::Connect
+        }
+    };
+    match phase {
+        Phase::Failed(_) => None,
+        Phase::Opening => {
+            if !fresh {
+                return None;
+            }
+            Some(after_connecting(ai_ready))
+        }
+        Phase::Open => {
+            if !lists.is_empty() || today.iter().any(|item| item.state == ItemState::Approved) {
+                return None;
+            }
+            let building = turns
+                .last()
+                .is_some_and(|turn| matches!(turn.state, TurnState::Queued | TurnState::Running));
+            if building {
+                return Some(FirstRunStep::Build);
+            }
+            if today.iter().any(TodayItem::asks) {
+                return Some(FirstRunStep::Ready);
+            }
+            Some(after_connecting(ai_ready))
+        }
+    }
+}
+
 /// Whether the workspace had no database before this start of the app. A workspace keeps its
 /// database in `<workspace folder>/data`.
 fn workspace_is_new(state_dir: Option<&PathBuf>) -> bool {
@@ -826,4 +904,220 @@ pub fn open_shared(cx: &mut App) {
         async {}
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Today row in the given state.
+    fn row(id: i64, state: ItemState) -> TodayItem {
+        TodayItem {
+            id,
+            state,
+            name: String::new(),
+            about: None,
+            meta: String::new(),
+            plan: String::new(),
+            done: None,
+            amount: None,
+            count: None,
+            approved: None,
+            refused: None,
+            proof: None,
+        }
+    }
+
+    /// A turn in the given state.
+    fn turn(id: i64, state: TurnState) -> Turn {
+        Turn {
+            id,
+            thread: 1,
+            state,
+            activity: None,
+            summary: None,
+            failure: None,
+            error: None,
+        }
+    }
+
+    /// How the AI stands with the given state.
+    fn ai(state: AiState) -> AiStanding {
+        AiStanding {
+            adapter: "stand-in".to_string(),
+            name: "Stand-in".to_string(),
+            state,
+            version: None,
+            sign_in: None,
+            setup_page: None,
+        }
+    }
+
+    /// One list in the workspace.
+    fn list() -> ListSummary {
+        ListSummary {
+            id: "list".to_string(),
+            name: "List".to_string(),
+            count: None,
+            aside: None,
+            scopes: Vec::new(),
+        }
+    }
+
+    /// The first-run step for the given state.
+    fn step(
+        phase: &Phase,
+        fresh: bool,
+        lists: &[ListSummary],
+        today: &[TodayItem],
+        turns: &[Turn],
+        ai: Option<&AiStanding>,
+    ) -> Option<FirstRunStep> {
+        first_run_step(phase, fresh, lists, today, turns, ai)
+    }
+
+    #[test]
+    fn first_run_follows_the_workspace_state() {
+        let ready = ai(AiState::Ready);
+        let not_ready = ai(AiState::NotSignedIn);
+        let opening = Phase::Opening;
+        let open = Phase::Open;
+        let failed = Phase::Failed("could not open".to_string());
+
+        // A workspace that could not be opened is on no step.
+        assert_eq!(step(&failed, true, &[], &[], &[], Some(&ready)), None);
+        assert_eq!(
+            step(
+                &failed,
+                false,
+                &[],
+                &[row(1, ItemState::Waiting)],
+                &[],
+                Some(&ready)
+            ),
+            None
+        );
+
+        // While opening, only a fresh workspace is on a step.
+        assert_eq!(step(&opening, false, &[], &[], &[], Some(&ready)), None);
+        assert_eq!(step(&opening, false, &[], &[], &[], None), None);
+        assert_eq!(
+            step(&opening, true, &[], &[], &[], Some(&ready)),
+            Some(FirstRunStep::Describe)
+        );
+        assert_eq!(
+            step(&opening, true, &[], &[], &[], Some(&not_ready)),
+            Some(FirstRunStep::Connect)
+        );
+        assert_eq!(
+            step(&opening, true, &[], &[], &[], None),
+            Some(FirstRunStep::Connect)
+        );
+
+        // An open workspace with a list, or an approved row, is past the first run.
+        assert_eq!(
+            step(
+                &open,
+                false,
+                &[list()],
+                &[row(1, ItemState::Waiting)],
+                &[turn(1, TurnState::Running)],
+                Some(&ready)
+            ),
+            None
+        );
+        assert_eq!(
+            step(
+                &open,
+                false,
+                &[],
+                &[row(1, ItemState::Approved)],
+                &[turn(1, TurnState::Running)],
+                Some(&ready)
+            ),
+            None
+        );
+
+        // Queued or running newest work builds, even with rows waiting.
+        let waiting = [row(1, ItemState::Waiting)];
+        assert_eq!(
+            step(
+                &open,
+                false,
+                &[],
+                &waiting,
+                &[turn(1, TurnState::Queued)],
+                Some(&ready)
+            ),
+            Some(FirstRunStep::Build)
+        );
+        assert_eq!(
+            step(
+                &open,
+                false,
+                &[],
+                &waiting,
+                &[turn(1, TurnState::Running)],
+                Some(&ready)
+            ),
+            Some(FirstRunStep::Build)
+        );
+
+        // Only the newest turn decides whether the AI is building.
+        let turns = [turn(1, TurnState::Running), turn(2, TurnState::Completed)];
+        assert_eq!(
+            step(&open, false, &[], &waiting, &turns, Some(&ready)),
+            Some(FirstRunStep::Ready)
+        );
+        let turns = [turn(1, TurnState::Completed), turn(2, TurnState::Failed)];
+        assert_eq!(
+            step(&open, false, &[], &[], &turns, Some(&ready)),
+            Some(FirstRunStep::Describe)
+        );
+
+        // A row that waits or needs a look is ready to approve.
+        assert_eq!(
+            step(
+                &open,
+                false,
+                &[],
+                &[row(1, ItemState::Waiting)],
+                &[],
+                Some(&ready)
+            ),
+            Some(FirstRunStep::Ready)
+        );
+        assert_eq!(
+            step(
+                &open,
+                false,
+                &[],
+                &[row(1, ItemState::NeedsLook)],
+                &[],
+                None
+            ),
+            Some(FirstRunStep::Ready)
+        );
+
+        // Rows that do not ask for a decision do not make it ready.
+        let quiet = [row(1, ItemState::Held), row(2, ItemState::Failed)];
+        assert_eq!(
+            step(&open, false, &[], &quiet, &[], Some(&ready)),
+            Some(FirstRunStep::Describe)
+        );
+        assert_eq!(
+            step(&open, false, &[], &quiet, &[], Some(&not_ready)),
+            Some(FirstRunStep::Connect)
+        );
+        assert_eq!(
+            step(&open, false, &[], &[], &[], None),
+            Some(FirstRunStep::Connect)
+        );
+
+        // A fresh workspace that is already open follows the same open rules.
+        assert_eq!(
+            step(&open, true, &[], &[], &[], Some(&ready)),
+            Some(FirstRunStep::Describe)
+        );
+    }
 }
