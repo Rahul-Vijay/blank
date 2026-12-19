@@ -1,9 +1,12 @@
 //! What Today shows. Plain data, filled in by whatever prepares the rows.
 
+use serde::{Deserialize, Serialize};
+
 use crate::SheetRef;
 
 /// Where a Today row stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ItemState {
     /// Prepared and waiting for a person.
     Waiting,
@@ -18,7 +21,7 @@ pub enum ItemState {
 }
 
 /// One row on Today.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodayItem {
     pub id: i64,
     pub state: ItemState,
@@ -518,7 +521,7 @@ mod tests {
 }
 
 /// What a row is based on, shown when the row is opened.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proof {
     /// Where it came from and when.
     pub source: String,
@@ -531,19 +534,19 @@ pub struct Proof {
     pub more: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotePiece {
     pub text: String,
     pub marked: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
     pub label: String,
     pub value: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofLine {
     pub name: String,
     pub detail: String,

@@ -1,11 +1,13 @@
 //! One thing's sheet: what a workspace says about a customer, a job, an invoice.
 //! Plain data, filled in by whatever reads the workspace.
 
+use serde::{Deserialize, Serialize};
+
 use crate::QuotePiece;
 use crate::today::{quote_pieces, text};
 
 /// Names one sheet: a kind of thing and which one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetRef {
     /// The kind of thing, as the workspace names it.
     pub kind: String,
@@ -28,7 +30,7 @@ impl SheetRef {
 }
 
 /// Everything about one thing.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sheet {
     pub title: String,
     /// A few words under the title.
@@ -41,7 +43,7 @@ pub struct Sheet {
 }
 
 /// Words captured about a thing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
     /// The day they were captured, for example "Dec 12".
     pub day: String,
@@ -63,7 +65,7 @@ impl Memory {
 }
 
 /// One labelled value on a sheet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetField {
     pub label: String,
     pub value: String,
@@ -72,14 +74,14 @@ pub struct SheetField {
 }
 
 /// Linked things under one heading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetGroup {
     pub name: String,
     pub rows: Vec<SheetRow>,
 }
 
 /// One linked thing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetRow {
     pub name: String,
     pub detail: String,

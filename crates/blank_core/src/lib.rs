@@ -7,6 +7,8 @@ mod list;
 mod sheet;
 mod today;
 
+use serde::{Deserialize, Serialize};
+
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
 pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};
@@ -59,7 +61,7 @@ pub struct Workspace {
 }
 
 /// One of the processes a list is split into.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListScope {
     /// The process's name, as the list's rows hold it.
     pub name: String,
@@ -71,7 +73,7 @@ pub struct ListScope {
 }
 
 /// One list as the top bar shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSummary {
     /// Stays the same when the list is renamed.
     pub id: String,
