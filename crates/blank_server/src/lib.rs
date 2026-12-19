@@ -11,7 +11,14 @@ mod tools;
 mod turns;
 mod ws;
 
-use std::{future::IntoFuture, net::Ipv4Addr, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    future::IntoFuture,
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::Context;
 use axum::{
@@ -19,8 +26,8 @@ use axum::{
     routing::{any, post},
 };
 use blank_core::Turn;
-use blank_db::Database;
-use blank_protocol::{Boot, Notice, SERVER_FLAG, WS_PATH};
+use blank_db::{Database, DbConfig};
+use blank_protocol::{Notice, SERVER_FLAG, WS_PATH};
 use tokio::sync::{mpsc, oneshot};
 use tracing_subscriber::EnvFilter;
 
@@ -65,6 +72,12 @@ fn run() -> anyhow::Result<()> {
         .agent
         .clone()
         .unwrap_or_else(|| DEFAULT_AGENT.to_string());
+    let config = boot::db_config(&boot);
+    // The workspace's folder, as an absolute path, for sessions with an AI to start in.
+    let folder = config
+        .as_ref()
+        .ok()
+        .map(|config| absolute(&config.state_dir));
     // The worker that runs the turns is told of work through this.
     let (nudges, nudged) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared::new(boot.secret.clone(), agent, nudges));
@@ -75,7 +88,10 @@ fn run() -> anyhow::Result<()> {
         let shared = shared.clone();
         std::thread::Builder::new()
             .name("blank-db-start".to_string())
-            .spawn(move || shared.opened(open_workspace(&boot)))
+            .spawn(move || {
+                let started = config.and_then(open_workspace);
+                shared.opened(started)
+            })
             .context("start the thread that opens the workspace")?
     };
 
@@ -85,7 +101,7 @@ fn run() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("start the server's runtime")?;
-    let served = runtime.block_on(serve(shared.clone(), nudged, app_gone));
+    let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     runtime.shutdown_timeout(WIND_DOWN);
 
     // A database that is still starting is waited for, so that it is not left running.
@@ -99,8 +115,8 @@ fn run() -> anyhow::Result<()> {
 /// Starts the workspace's database and reads the work asked of the AI. What an earlier run
 /// left waiting or running is ended first, and is never run again. Blocks, and is not for
 /// the runtime's threads.
-fn open_workspace(boot: &Boot) -> anyhow::Result<(Database, Vec<Turn>)> {
-    let db = Database::start(boot::db_config(boot)?)?;
+fn open_workspace(config: DbConfig) -> anyhow::Result<(Database, Vec<Turn>)> {
+    let db = Database::start(config)?;
     let turns = db
         .block_on(async {
             let ended = db.end_unfinished_turns().await?;
@@ -113,11 +129,17 @@ fn open_workspace(boot: &Boot) -> anyhow::Result<(Database, Vec<Turn>)> {
     Ok((db, turns))
 }
 
+/// A folder path made absolute against where Blank runs, when it is not one already.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Listens, tells the app where, and answers it until it is gone.
 async fn serve(
     shared: Arc<Shared>,
     nudged: mpsc::UnboundedReceiver<Nudge>,
     app_gone: oneshot::Receiver<()>,
+    folder: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -136,7 +158,7 @@ async fn serve(
     tokio::spawn(watch_the_day(shared.clone()));
     // Where a session with an AI reaches Blank's tools.
     let tools_url = format!("http://{}:{port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
-    tokio::spawn(turns::work(shared.clone(), nudged, tools_url));
+    tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
     tokio::select! {
         served = axum::serve(listener, routes).into_future() => served.context("serve the app"),
         // The app closed the server's standard input, or it died. Either way it is gone.

@@ -1,7 +1,12 @@
 //! The work people ask the AI for: taking a request, keeping it as a turn, and running the
 //! turns one at a time.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use blank_agent::{Ending, Event, How, Session, Start, Tools, TurnInput};
 use blank_core::{Turn, TurnFailure, TurnState};
@@ -169,11 +174,13 @@ pub(crate) async fn stop(shared: &Shared, db: &Database, id: i64) -> Result<Noth
 }
 
 /// Runs the turns that wait, one at a time, for as long as the server runs. `tools_url` is
-/// where a session reaches Blank's tools.
+/// where a session reaches Blank's tools, and `folder` is the workspace's folder, when it
+/// is known.
 pub(crate) async fn work(
     shared: Arc<Shared>,
     mut nudges: mpsc::UnboundedReceiver<Nudge>,
     tools_url: String,
+    folder: Option<PathBuf>,
 ) {
     // The sessions that are kept open, by thread.
     let mut sessions: HashMap<i64, Kept> = HashMap::new();
@@ -182,7 +189,16 @@ pub(crate) async fn work(
         while let Some(db) = shared.database() {
             match db.claim_turn().await {
                 Ok(Some(next)) => {
-                    run(&shared, &db, &mut sessions, &mut nudges, &tools_url, next).await
+                    run(
+                        &shared,
+                        &db,
+                        &mut sessions,
+                        &mut nudges,
+                        &tools_url,
+                        folder.as_deref(),
+                        next,
+                    )
+                    .await
                 }
                 Ok(None) => break,
                 Err(error) => {
@@ -208,6 +224,7 @@ async fn run(
     sessions: &mut HashMap<i64, Kept>,
     nudges: &mut mpsc::UnboundedReceiver<Nudge>,
     tools_url: &str,
+    workspace_folder: Option<&Path>,
     next: TurnWork,
 ) {
     let TurnWork {
@@ -241,7 +258,7 @@ async fn run(
         let start = Start {
             session: named,
             tools: Some(tools),
-            folder: None,
+            folder: agent_folder(workspace_folder, &agent),
             briefing: String::new(),
             program: None,
         };
@@ -269,6 +286,21 @@ async fn run(
     if reusable {
         keep_session(sessions, thread, session, pass);
     }
+}
+
+/// The folder a session with this AI runs in: a folder of its own under the workspace's
+/// folder, or `None` when the workspace's folder is not known or the AI's name cannot name
+/// one.
+fn agent_folder(workspace: Option<&Path>, agent: &str) -> Option<PathBuf> {
+    let workspace = workspace?;
+    if agent.is_empty()
+        || !agent
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return None;
+    }
+    Some(workspace.join("agents").join(agent))
 }
 
 /// Follows a turn until it is over, and keeps what the AI says it is doing. A stop that is

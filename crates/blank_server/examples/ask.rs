@@ -92,7 +92,7 @@ fn run(state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
     // A second server on the same workspace finds what the first one left.
     let mut server = LocalServer::start(&program, setup(state_dir))?;
     let (link, mut notices) = server.connect()?;
-    let after = runtime.block_on(afterwards(&link, &mut notices, left, checks));
+    let after = runtime.block_on(afterwards(&link, &mut notices, left, state_dir, checks));
     drop(link);
     checks.record("the server stops when the app leaves", server.stop());
     checks.record(
@@ -308,6 +308,7 @@ async fn afterwards(
     link: &Connection,
     notices: &mut Notices,
     left: Left,
+    state_dir: &Path,
     checks: &mut Checks,
 ) -> anyhow::Result<()> {
     let status = tokio::time::timeout(OPEN_WAIT, opened(link, notices))
@@ -344,16 +345,71 @@ async fn afterwards(
         again.thread == left.thread
             && ended_saying(&again_end, "Turn 1 of stand-in-1, picked up again."),
     );
+
+    // What a new session was told: its folder, its briefing and the view of its request.
+    let told = ask_about(
+        link,
+        notices,
+        "ask-0013-told",
+        "stand-in: told",
+        Vec::new(),
+        None,
+    )
+    .await?;
+    let parts = told_parts(words(&told));
+    let workspace = std::path::absolute(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
+    let own_folder = workspace.join("agents").join("scripted");
+    checks.record(
+        "a session is given a folder of its own in the workspace",
+        told.state == TurnState::Completed
+            && parts.is_some_and(|(folder, _, _)| {
+                let folder = Path::new(folder);
+                folder.is_absolute() && folder == own_folder
+            }),
+    );
     Ok(())
+}
+
+/// Asks the stand-in for something with these things in view, and gives the turn once it
+/// is over.
+async fn ask_about(
+    link: &Connection,
+    notices: &mut Notices,
+    id: &str,
+    text: &str,
+    context: Vec<ContextItem>,
+    thread: Option<i64>,
+) -> anyhow::Result<Turn> {
+    let asked = link
+        .call::<call::Say>(request_with(id, text, context, thread))
+        .await?;
+    reach(link, notices, asked.turn, is_over).await
+}
+
+/// What a `stand-in: told` turn says back: its folder, how many characters its briefing
+/// has, and the view of its request.
+fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
+    let rest = words.strip_prefix("folder: ")?;
+    let (folder, rest) = rest.split_once('\n')?;
+    let rest = rest.strip_prefix("briefing: ")?;
+    let (count, view) = rest.split_once('\n')?;
+    let view = view.strip_prefix("view:")?;
+    let view = view.strip_prefix('\n').unwrap_or(view);
+    Some((folder, count.parse().ok()?, view))
+}
+
+/// A turn's last words, or nothing when it has none.
+fn words(turn: &Turn) -> &str {
+    turn.summary.as_deref().unwrap_or_default()
 }
 
 /// A request with these words and two things in view, in a new conversation or in the one
 /// given.
 fn request(id: &str, text: &str, thread: Option<i64>) -> Ask {
-    Ask {
-        request: id.to_string(),
-        text: text.to_string(),
-        context: vec![
+    request_with(
+        id,
+        text,
+        vec![
             ContextItem::Today,
             ContextItem::Sheet {
                 at: SheetRef {
@@ -362,6 +418,17 @@ fn request(id: &str, text: &str, thread: Option<i64>) -> Ask {
                 },
             },
         ],
+        thread,
+    )
+}
+
+/// A request with these words and these things in view, in a new conversation or in the
+/// one given.
+fn request_with(id: &str, text: &str, context: Vec<ContextItem>, thread: Option<i64>) -> Ask {
+    Ask {
+        request: id.to_string(),
+        text: text.to_string(),
+        context,
         thread,
     }
 }
