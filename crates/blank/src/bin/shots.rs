@@ -1803,45 +1803,6 @@ mod macos {
         cx.new(|_| SettingsStates { rows }).into()
     }
 
-    /// The vertical pixel offset at which the set-up states rows are drawn while the tall
-    /// stack is pictured in slices.
-    static SETUP_STATES_OFFSET: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-    struct SetupStates {
-        rows: Vec<Entity<SettingsView>>,
-    }
-
-    impl Render for SetupStates {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let colors = cx.theme().colors;
-            let offset = SETUP_STATES_OFFSET.load(std::sync::atomic::Ordering::Relaxed) as f32;
-
-            div()
-                .size_full()
-                .bg(colors.window)
-                .text_color(colors.ink)
-                .font_family(UI_FONT)
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .font_features(ui_font_features())
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .relative()
-                        .top(px(-offset))
-                        .flex()
-                        .flex_col()
-                        .children(
-                            self.rows
-                                .iter()
-                                .map(|row| row.update(cx, |view, cx| view.row(cx))),
-                        ),
-                )
-        }
-    }
-
     fn settings_setup_states(_window: &mut Window, cx: &mut App) -> AnyView {
         let name = "Claude Code";
         let installed = Some("2.1.348");
@@ -1898,6 +1859,18 @@ mod macos {
         row.setup = Some(SetupStep::SigningIn);
         row.cancelling = true;
         values.push(row);
+        let rows = values
+            .into_iter()
+            .map(|values| settings_view(cx, values))
+            .collect();
+        cx.new(|_| SettingsStates { rows }).into()
+    }
+
+    fn settings_setup_failures(_window: &mut Window, cx: &mut App) -> AnyView {
+        let name = "Claude Code";
+        let installed = Some("2.1.348");
+        let line = Some("claude auth login");
+        let mut values = Vec::new();
         // 12. Not signed in, with a line, and the sign-in failed.
         let mut row = setup_ai(AiState::NotSignedIn, name, installed, line);
         row.failure = Some(SetupFailure {
@@ -1970,40 +1943,7 @@ mod macos {
             .into_iter()
             .map(|values| settings_view(cx, values))
             .collect();
-        cx.new(|_| SetupStates { rows }).into()
-    }
-
-    /// Pictures the tall stack of set-up states in slices that fit an offscreen window, and
-    /// joins them into one image.
-    fn capture_setup_states(
-        cx: &mut VisualTestAppContext,
-        (width, height): (f32, f32),
-    ) -> Result<image::RgbaImage> {
-        const SLICE: f32 = 1200.0;
-        let mut picture: Option<image::RgbaImage> = None;
-        let mut offset = 0.0;
-        while offset < height {
-            let slice_height = SLICE.min(height - offset);
-            SETUP_STATES_OFFSET.store(offset as i32, std::sync::atomic::Ordering::Relaxed);
-            let window =
-                cx.open_offscreen_window(size(px(width), px(slice_height)), |window, cx| {
-                    let root = settings_setup_states(window, cx);
-                    cx.new(|_| SceneView(root))
-                })?;
-            cx.run_until_parked();
-            let slice = cx.capture_screenshot(window.into())?;
-            cx.update_window(window.into(), |_, window, _| window.remove_window())?;
-            let picture = picture.get_or_insert_with(|| {
-                let scale = slice.width() as f32 / width;
-                image::RgbaImage::new(slice.width(), (height * scale).round() as u32)
-            });
-            let scale = slice.width() as f32 / width;
-            let top = (offset * scale).round() as i64;
-            image::imageops::replace(picture, &slice, 0, top);
-            offset += slice_height;
-        }
-        SETUP_STATES_OFFSET.store(0, std::sync::atomic::Ordering::Relaxed);
-        picture.ok_or_else(|| anyhow::anyhow!("no picture was saved"))
+        cx.new(|_| SettingsStates { rows }).into()
     }
 
     struct ButtonsGallery;
@@ -2692,8 +2632,14 @@ mod macos {
             },
             Scene {
                 name: "settings-setup-states",
-                size: (960.0, 2295.0),
+                size: (960.0, 1203.0),
                 build: settings_setup_states,
+                hover: None,
+            },
+            Scene {
+                name: "settings-setup-failures",
+                size: (960.0, 1092.0),
+                build: settings_setup_failures,
                 hover: None,
             },
             Scene {
@@ -2902,13 +2848,6 @@ mod macos {
 
             for scene in scenes() {
                 let (width, height) = scene.size;
-                if scene.name == "settings-setup-states" {
-                    let image = capture_setup_states(&mut cx, scene.size)?;
-                    let path = output_dir.join(format!("{}-{}.png", scene.name, palette_name));
-                    image.save(&path)?;
-                    println!("{} {}x{}", path.display(), image.width(), image.height());
-                    continue;
-                }
                 let window =
                     cx.open_offscreen_window(size(px(width), px(height)), |window, cx| {
                         let root = (scene.build)(window, cx);
