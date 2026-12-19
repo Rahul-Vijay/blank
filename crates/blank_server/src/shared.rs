@@ -5,7 +5,7 @@ use std::sync::{Mutex, RwLock};
 use blank_core::{Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
@@ -13,6 +13,12 @@ const NOTICE_ROOM: usize = 64;
 
 /// How many turns that are over the app is told of. Turns that are not over are all told.
 pub(crate) const KEPT_TURNS: u32 = 8;
+
+/// What the worker that runs the turns is told.
+pub(crate) enum Nudge {
+    /// A turn waits to be run.
+    Work,
+}
 
 /// Where the workspace stands.
 enum Workspace {
@@ -36,10 +42,16 @@ pub(crate) struct Shared {
     /// what is, oldest first.
     turns: Mutex<Vec<Turn>>,
     notices: broadcast::Sender<Notice>,
+    /// Where the worker that runs the turns is told of work.
+    nudges: mpsc::UnboundedSender<Nudge>,
 }
 
 impl Shared {
-    pub(crate) fn new(secret: String, agent: String) -> Shared {
+    pub(crate) fn new(
+        secret: String,
+        agent: String,
+        nudges: mpsc::UnboundedSender<Nudge>,
+    ) -> Shared {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         Shared {
             secret,
@@ -48,6 +60,7 @@ impl Shared {
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
             notices,
+            nudges,
         }
     }
 
@@ -133,6 +146,11 @@ impl Shared {
     /// Tells the app where the server stands now.
     pub(crate) fn tell_status(&self) {
         self.tell(Notice::Status(self.status()));
+    }
+
+    /// Tells the worker that runs the turns something. Once it is gone, nobody hears it.
+    pub(crate) fn nudge(&self, nudge: Nudge) {
+        let _ = self.nudges.send(nudge);
     }
 
     /// Remembers the day the app is told, so that a later one can be noticed.

@@ -15,10 +15,10 @@ use axum::{Router, routing::any};
 use blank_core::Turn;
 use blank_db::Database;
 use blank_protocol::{Boot, Notice, SERVER_FLAG, WS_PATH};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tracing_subscriber::EnvFilter;
 
-use crate::shared::{KEPT_TURNS, Shared};
+use crate::shared::{KEPT_TURNS, Nudge, Shared};
 
 /// How long work that is still under way gets to finish once the server stops.
 const WIND_DOWN: Duration = Duration::from_secs(1);
@@ -59,7 +59,9 @@ fn run() -> anyhow::Result<()> {
         .agent
         .clone()
         .unwrap_or_else(|| DEFAULT_AGENT.to_string());
-    let shared = Arc::new(Shared::new(boot.secret.clone(), agent));
+    // The worker that runs the turns is told of work through this.
+    let (nudges, nudged) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(boot.secret.clone(), agent, nudges));
     let app_gone = boot::watch_for_the_end()?;
 
     // Starting the database blocks, and must not happen on the runtime's own threads.
@@ -77,7 +79,7 @@ fn run() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("start the server's runtime")?;
-    let served = runtime.block_on(serve(shared.clone(), app_gone));
+    let served = runtime.block_on(serve(shared.clone(), nudged, app_gone));
     runtime.shutdown_timeout(WIND_DOWN);
 
     // A database that is still starting is waited for, so that it is not left running.
@@ -106,7 +108,11 @@ fn open_workspace(boot: &Boot) -> anyhow::Result<(Database, Vec<Turn>)> {
 }
 
 /// Listens, tells the app where, and answers it until it is gone.
-async fn serve(shared: Arc<Shared>, app_gone: oneshot::Receiver<()>) -> anyhow::Result<()> {
+async fn serve(
+    shared: Arc<Shared>,
+    nudged: mpsc::UnboundedReceiver<Nudge>,
+    app_gone: oneshot::Receiver<()>,
+) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .context("listen on this computer")?;
@@ -121,6 +127,7 @@ async fn serve(shared: Arc<Shared>, app_gone: oneshot::Receiver<()>) -> anyhow::
     tracing::info!(port, "the Blank server is listening");
 
     tokio::spawn(watch_the_day(shared.clone()));
+    tokio::spawn(turns::work(shared.clone(), nudged));
     tokio::select! {
         served = axum::serve(listener, routes).into_future() => served.context("serve the app"),
         // The app closed the server's standard input, or it died. Either way it is gone.
