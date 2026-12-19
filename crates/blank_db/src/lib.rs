@@ -29,6 +29,7 @@ pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use proposals::{NewProposal, Proposal, ProposalStatus};
 pub use turns::{NewTurn, TurnEnd, TurnWork};
+pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";
