@@ -1482,10 +1482,12 @@ mod macos {
         });
         let done = cx.new(|cx| Bar::new(window, cx));
         done.update(cx, |bar, cx| {
+            bar.set_text("signed over $5,000", cx);
             bar.set_done("Showing 3 of 84 leads: signed, over $5,000", window, cx);
         });
         let failed = cx.new(|cx| Bar::new(window, cx));
         failed.update(cx, |bar, cx| {
+            bar.set_text("signed over $5,000", cx);
             bar.set_failed(
                 "The AI has reached its limit for now. Try again later.",
                 window,
@@ -1718,7 +1720,7 @@ mod macos {
             },
             Scene {
                 name: "bar",
-                size: (720.0, 280.0),
+                size: (720.0, 336.0),
                 build: bar_gallery,
                 hover: None,
             },

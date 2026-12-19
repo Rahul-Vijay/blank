@@ -10,7 +10,7 @@ const BAR_HEIGHT: f32 = 56.0;
 const PLACEHOLDER: &str = "Type what you want changed, or paste an email, a note or a CSV";
 
 /// What the bar tells the window.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BarEvent {
     /// Enter was pressed. Carries the text exactly as typed or pasted.
     Sent(String),
@@ -24,6 +24,8 @@ enum BarState {
         status: SharedString,
     },
     Done {
+        /// What the person asked, on one line.
+        asked: SharedString,
         summary: SharedString,
         /// The text to put back in the field when dismissed; `None` brings the empty field.
         restore: Option<String>,
@@ -117,14 +119,16 @@ impl Bar {
         }
     }
 
-    /// Shows one sentence that says what was done.
+    /// Shows what was asked and, under it, one sentence that says what was done.
     pub fn set_done(
         &mut self,
         summary: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let asked = one_line(self.field.read(cx).text()).into();
         self.state = BarState::Done {
+            asked,
             summary: summary.into(),
             restore: None,
         };
@@ -132,8 +136,8 @@ impl Bar {
         cx.notify();
     }
 
-    /// Shows one sentence that says why the work could not be done, and keeps the text so
-    /// that dismissing brings it back.
+    /// Shows what was asked and, under it, one sentence that says why the work could not be
+    /// done, and keeps the text so that dismissing brings it back.
     pub fn set_failed(
         &mut self,
         summary: impl Into<SharedString>,
@@ -141,7 +145,9 @@ impl Bar {
         cx: &mut Context<Self>,
     ) {
         let sent = self.field.read(cx).text().to_owned();
+        let asked = one_line(&sent).into();
         self.state = BarState::Done {
+            asked,
             summary: summary.into(),
             restore: Some(sent),
         };
@@ -205,13 +211,63 @@ impl Bar {
     }
 }
 
+/// Words on one line: line breaks become spaces.
+fn one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
 impl EventEmitter<BarEvent> for Bar {}
 
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let done = matches!(self.state, BarState::Done { .. });
 
         let content = match &self.state {
+            BarState::Done { asked, summary, .. } => {
+                let asked = asked.clone();
+                let summary = summary.clone();
+                field_box(cx)
+                    .flex_col()
+                    .items_start()
+                    .gap(px(8.0))
+                    .h_auto()
+                    .w_full()
+                    .min_w_0()
+                    .pt(px(9.0))
+                    .pb(px(9.0))
+                    .id(("bar-done", cx.entity_id()))
+                    .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .w_full()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_body()
+                                    .text_color(colors.ink_3)
+                                    .child(asked),
+                            )
+                            .child(KeyHint::new("Esc")),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(summary),
+                    )
+                    .into_any_element()
+            }
             BarState::Ready => {
                 let typing = self.field.focus_handle(cx).is_focused(window)
                     && !self.field.read(cx).is_empty();
@@ -260,38 +316,23 @@ impl Render for Bar {
                     )
                     .into_any_element()
             }
-            BarState::Done { summary, .. } => {
-                let summary = summary.clone();
-                field_box(cx)
-                    .flex_1()
-                    .min_w_0()
-                    .id(("bar-done", cx.entity_id()))
-                    .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(colors.ink_2)
-                            .child(summary),
-                    )
-                    .child(KeyHint::new("Esc"))
-                    .into_any_element()
-            }
         };
 
-        div()
+        let mut root = div()
             .flex()
-            .flex_row()
             .items_center()
             .flex_none()
             .track_focus(&self.focus_handle)
             .w_full()
-            .h(px(BAR_HEIGHT))
             .bg(colors.window)
             .border_t_1()
             .border_color(colors.hairline)
-            .px(px(24.0))
-            .child(content)
+            .px(px(24.0));
+        if done {
+            root = root.flex_col().pt(px(7.0)).pb(px(8.0));
+        } else {
+            root = root.flex_row().h(px(BAR_HEIGHT));
+        }
+        root.child(content)
     }
 }
