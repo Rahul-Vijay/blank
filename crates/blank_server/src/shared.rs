@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use blank_agent::LookStop;
+use blank_agent::{LookStop, offers};
 use blank_core::{AiSetup, AiStanding, AiState, Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
@@ -145,11 +145,16 @@ impl Shared {
                 reason: "The workspace is closed.".to_string(),
             },
         };
+        let offered = offers(&self.agent);
         Status {
             workspace,
             turns: self.turns.lock().unwrap().clone(),
             ai: self.ai.lock().unwrap().clone(),
-            setup: AiSetup::default(),
+            setup: AiSetup {
+                can_install: offered.install,
+                can_sign_in: offered.sign_in,
+                ..AiSetup::default()
+            },
         }
     }
 
