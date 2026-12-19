@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{AiState, FailedSetup, SetupFailure, SetupStep};
-use blank_protocol::{Nothing, Notice, Status, WorkspacePhase, call};
+use blank_core::{AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState};
+use blank_protocol::{Ask, Nothing, Notice, Status, WorkspacePhase, call};
 use tokio::runtime::Runtime;
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
@@ -21,6 +21,9 @@ const LOOK_WAIT: Duration = Duration::from_secs(5);
 
 /// How long a set-up may take to get where a check waits for it.
 const SETUP_WAIT: Duration = Duration::from_secs(10);
+
+/// How long a turn may take to get where a check waits for it.
+const TURN_WAIT: Duration = Duration::from_secs(20);
 
 /// How long a call that changes nothing is waited on to say so.
 const QUIET_WAIT: Duration = Duration::from_millis(250);
@@ -186,6 +189,26 @@ async fn fresh_checks(
                 .as_ref()
                 .is_some_and(|standing| standing.state == AiState::Ready)
             && quiet,
+    );
+
+    drain(notices);
+    let asked = link
+        .call::<call::Say>(Ask {
+            request: "setup-0001-work".to_string(),
+            text: "Say hello".to_string(),
+            context: Vec::new(),
+            thread: None,
+        })
+        .await;
+    let completed = match asked {
+        Ok(asked) => wait_turn_over(link, notices, asked.turn)
+            .await
+            .is_ok_and(|turn| turn.state == TurnState::Completed),
+        Err(_) => false,
+    };
+    checks.record(
+        "after it is set up the fresh stand-in takes a request and ends it completed",
+        completed,
     );
 
     drain(notices);
@@ -581,6 +604,43 @@ async fn follow_setup(
     .context("a set-up did not get where it was waited for")?;
     anyhow::ensure!(reached, "the connection closed while a set-up was followed");
     Ok(seen)
+}
+
+/// Waits until the server says the turn is over, and gives it as it was told then.
+async fn wait_turn_over(
+    link: &Connection,
+    notices: &mut Notices,
+    turn: i64,
+) -> anyhow::Result<Turn> {
+    let known = link
+        .call::<call::Status>(Nothing {})
+        .await?
+        .turns
+        .into_iter()
+        .find(|known| known.id == turn && known.state.is_over());
+    if let Some(known) = known {
+        return Ok(known);
+    }
+    let reached = tokio::time::timeout(TURN_WAIT, async {
+        loop {
+            match notices.recv().await {
+                Some(Notice::Status(status)) => {
+                    if let Some(known) = status
+                        .turns
+                        .into_iter()
+                        .find(|known| known.id == turn && known.state.is_over())
+                    {
+                        return Some(known);
+                    }
+                }
+                Some(Notice::Changed) => {}
+                None => return None,
+            }
+        }
+    })
+    .await
+    .context("a turn did not end in time")?;
+    reached.context("the connection closed while a turn was followed")
 }
 
 /// The parts of a set-up as status notices told them, with repeats of one part left out.
