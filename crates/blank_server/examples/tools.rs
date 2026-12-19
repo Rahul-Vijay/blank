@@ -1,0 +1,378 @@
+//! Starts the Blank server with a stand-in for an AI on a throwaway workspace, has the
+//! stand-in use Blank's tools and checks what they say and who may reach them.
+
+use std::{
+    io::{Read, Write},
+    net::TcpStream,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::Context;
+use blank_client::{Connection, LocalServer, Notices, Setup};
+use blank_core::{Turn, TurnFailure, TurnState};
+use blank_protocol::{Ask, Nothing, Notice, Status, WorkspacePhase, call};
+
+/// How long the workspace may take to open. The first run on a computer downloads Postgres.
+const OPEN_WAIT: Duration = Duration::from_secs(180);
+
+/// How long a turn may take to get where a check waits for it.
+const TURN_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the tools' door may take to answer a knock.
+const KNOCK_WAIT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct Checks {
+    failed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: &str, ok: bool) {
+        if ok {
+            println!("PASS {name}");
+        } else {
+            println!("FAIL {name}");
+            self.failed = true;
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    // The check starts this same program again as the server.
+    if let Some(ended) = blank_server::run_if_asked() {
+        return ended;
+    }
+
+    let state_dir = throwaway_state_dir();
+    let mut checks = Checks::default();
+    if let Err(error) = run(&state_dir, &mut checks) {
+        println!("FAIL tools: {error:#}");
+        checks.failed = true;
+    }
+    if state_dir.exists() {
+        match std::fs::remove_dir_all(&state_dir) {
+            Ok(()) => checks.record("remove throwaway state directory", true),
+            Err(error) => {
+                println!("  error: {error:#}");
+                checks.record("remove throwaway state directory", false);
+            }
+        }
+    }
+    if checks.failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run(state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
+    let program = std::env::current_exe().context("find this program")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .context("start a runtime to wait on")?;
+
+    let mut server = LocalServer::start(&program, setup(state_dir))?;
+    let (link, mut notices) = server.connect()?;
+    let used = runtime.block_on(use_tools(&link, &mut notices, checks));
+    // Whoever is not a session with an AI is turned away at the tools' door.
+    let knocked = knock_as_others(server.port(), server.secret(), checks);
+    drop(link);
+    checks.record("the server stops when the app leaves", server.stop());
+    checks.record(
+        "the database stopped with it",
+        !state_dir.join("data").join("postmaster.pid").exists(),
+    );
+    used.and(knocked)
+}
+
+/// Has the stand-in use Blank's tools, one request for each use.
+async fn use_tools(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let status = tokio::time::timeout(OPEN_WAIT, opened(link, notices))
+        .await
+        .context("the workspace did not open in time")??;
+    checks.record(
+        "the workspace opens",
+        status.workspace == WorkspacePhase::Open,
+    );
+    // Whatever the server said so far is not about a turn.
+    while notices.try_recv().is_ok() {}
+
+    let listed = ask(link, notices, "tools-0001-list", "stand-in: tools", None).await?;
+    println!("the tools: {}", words(&listed));
+    checks.record(
+        "the AI is told which tools there are",
+        listed.state == TurnState::Completed && words(&listed) == "workspace",
+    );
+
+    // The map of a workspace that holds nothing yet, asked for in the same conversation:
+    // the session is the one that was kept, and so is its pass.
+    let asked = link
+        .call::<call::Say>(request(
+            "tools-0002-map",
+            "stand-in: tool workspace",
+            Some(listed.thread),
+        ))
+        .await?;
+    let told = follow(notices, asked.turn, is_over).await?;
+    let steps: Vec<String> = told.iter().map(step).collect();
+    println!("a turn that uses a tool: {}", steps.join(", "));
+    checks.record(
+        "the app is told which tool a turn uses",
+        steps == ["queued", "running", "running workspace", "completed"],
+    );
+    let map = told.last().map(words).unwrap_or_default();
+    checks.record(
+        "the AI reads the workspace's map",
+        map.starts_with("Tables\n\n(none)\n")
+            && map.contains("\nLists, in the order the top bar shows them\n\n(none)\n"),
+    );
+
+    let absent = ask(
+        link,
+        notices,
+        "tools-0003-absent",
+        r#"stand-in: tool workspace {"show": "org.nothing_here"}"#,
+        None,
+    )
+    .await?;
+    checks.record(
+        "a thing the workspace does not have is said to be absent",
+        absent.state == TurnState::Completed
+            && words(&absent) == "The workspace has nothing named nothing_here.",
+    );
+
+    let wrong = ask(
+        link,
+        notices,
+        "tools-0004-wrong",
+        r#"stand-in: tool workspace {"sho": "jobs"}"#,
+        None,
+    )
+    .await?;
+    checks.record(
+        "a tool says no to what it does not take",
+        wrong.state == TurnState::Completed
+            && words(&wrong).starts_with("The tool said no: The arguments are not right: "),
+    );
+
+    let unknown = ask(
+        link,
+        notices,
+        "tools-0005-unknown",
+        "stand-in: tool no_such_tool",
+        None,
+    )
+    .await?;
+    checks.record(
+        "a tool Blank does not have is refused",
+        unknown.state == TurnState::Failed
+            && unknown.failure == Some(TurnFailure::Agent)
+            && unknown.error.as_deref()
+                == Some("The tools refused: Blank has no tool named no_such_tool."),
+    );
+    Ok(())
+}
+
+/// Knocks on the tools' door as someone who is not a session with an AI.
+fn knock_as_others(port: u16, app_secret: &str, checks: &mut Checks) -> anyhow::Result<()> {
+    let message = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let as_app = format!("Bearer {app_secret}");
+    let no_pass = knock(port, "POST", &[], message)?;
+    let made_up = knock(
+        port,
+        "POST",
+        &[("Authorization", "Bearer not-a-pass-at-all")],
+        message,
+    )?;
+    let app = knock(port, "POST", &[("Authorization", as_app.as_str())], message)?;
+    println!("without a pass: {no_pass}, {made_up}, {app}");
+    checks.record(
+        "the tools turn away whoever shows no pass, a made-up one or the app's own secret",
+        no_pass == 401 && made_up == 401 && app == 401,
+    );
+    let page = knock(
+        port,
+        "POST",
+        &[
+            ("Origin", "http://example.com"),
+            ("Authorization", as_app.as_str()),
+        ],
+        message,
+    )?;
+    checks.record("the tools turn away a web page", page == 403);
+    let reading = knock(port, "GET", &[], "")?;
+    checks.record("the tools take messages and nothing else", reading == 405);
+    Ok(())
+}
+
+/// Sends one HTTP request to the tools' endpoint, and gives the status it is answered with.
+fn knock(port: u16, method: &str, headers: &[(&str, &str)], body: &str) -> anyhow::Result<u16> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).context("reach the server")?;
+    stream
+        .set_read_timeout(Some(KNOCK_WAIT))
+        .context("set how long to wait for the answer")?;
+    let mut request = format!(
+        "{method} /mcp HTTP/1.1\r\n\
+         Host: 127.0.0.1:{port}\r\n\
+         Connection: close\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    request.push_str(body);
+    stream
+        .write_all(request.as_bytes())
+        .context("send the request")?;
+    let mut answer = String::new();
+    stream
+        .read_to_string(&mut answer)
+        .context("read the answer")?;
+    answer
+        .split_whitespace()
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .context("the answer has no status")
+}
+
+/// Asks the stand-in for something, and gives the turn once it is over. `thread` is the
+/// conversation to go on in, and `None` starts a new one.
+async fn ask(
+    link: &Connection,
+    notices: &mut Notices,
+    id: &str,
+    text: &str,
+    thread: Option<i64>,
+) -> anyhow::Result<Turn> {
+    let asked = link.call::<call::Say>(request(id, text, thread)).await?;
+    reach(link, notices, asked.turn, is_over).await
+}
+
+/// A request with these words and nothing in view.
+fn request(id: &str, text: &str, thread: Option<i64>) -> Ask {
+    Ask {
+        request: id.to_string(),
+        text: text.to_string(),
+        context: Vec::new(),
+        thread,
+    }
+}
+
+/// A turn's last words, or nothing when it has none.
+fn words(turn: &Turn) -> &str {
+    turn.summary.as_deref().unwrap_or_default()
+}
+
+/// A turn's state, with what it is doing when it says so: `running workspace`.
+fn step(turn: &Turn) -> String {
+    match &turn.activity {
+        Some(activity) => format!("{} {activity}", turn.state.code()),
+        None => turn.state.code().to_string(),
+    }
+}
+
+/// Whether a turn is over.
+fn is_over(turn: &Turn) -> bool {
+    turn.state.is_over()
+}
+
+/// How the server tells of a turn right now. `None` when it does not tell of it.
+async fn turn_now(link: &Connection, turn: i64) -> anyhow::Result<Option<Turn>> {
+    let status = link.call::<call::Status>(Nothing {}).await?;
+    Ok(status.turns.into_iter().find(|known| known.id == turn))
+}
+
+/// Reads what the server says until the turn is told as `there` wants it. Gives every way
+/// the turn was told on the way, the last one included.
+async fn follow(
+    notices: &mut Notices,
+    turn: i64,
+    there: impl Fn(&Turn) -> bool,
+) -> anyhow::Result<Vec<Turn>> {
+    let mut told: Vec<Turn> = Vec::new();
+    let followed = tokio::time::timeout(TURN_WAIT, async {
+        loop {
+            match notices.recv().await {
+                Some(Notice::Status(status)) => {
+                    let now = status.turns.into_iter().find(|known| known.id == turn);
+                    let Some(now) = now else {
+                        continue;
+                    };
+                    let arrived = there(&now);
+                    if told.last() != Some(&now) {
+                        told.push(now);
+                    }
+                    if arrived {
+                        return true;
+                    }
+                }
+                Some(Notice::Changed) => {}
+                None => return false,
+            }
+        }
+    })
+    .await
+    .context("a turn did not get where it was waited for")?;
+    anyhow::ensure!(followed, "the connection closed while a turn was followed");
+    Ok(told)
+}
+
+/// Waits until the turn is told as `there` wants it, and gives it as it was told then.
+async fn reach(
+    link: &Connection,
+    notices: &mut Notices,
+    turn: i64,
+    there: impl Fn(&Turn) -> bool,
+) -> anyhow::Result<Turn> {
+    // It may be there already.
+    if let Some(now) = turn_now(link, turn).await?.filter(&there) {
+        return Ok(now);
+    }
+    let mut told = follow(notices, turn, there).await?;
+    told.pop()
+        .context("a turn that was followed was never told")
+}
+
+/// Asks where the server stands, and waits while it says the workspace is still opening.
+async fn opened(link: &Connection, notices: &mut Notices) -> anyhow::Result<Status> {
+    let mut status = link.call::<call::Status>(Nothing {}).await?;
+    while status.workspace == WorkspacePhase::Opening {
+        match notices.recv().await {
+            Some(Notice::Status(next)) => status = next,
+            Some(Notice::Changed) => {}
+            None => anyhow::bail!("the connection closed while the workspace was opening"),
+        }
+    }
+    Ok(status)
+}
+
+/// What a server is started with: the workspace in `state_dir`, and the stand-in for an AI.
+fn setup(state_dir: &Path) -> Setup {
+    Setup {
+        state_dir: Some(state_dir.to_path_buf()),
+        agent: Some(blank_agent::SCRIPTED.to_string()),
+        ..Setup::default()
+    }
+}
+
+fn throwaway_state_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "blank_server_tools_{}_{}",
+        std::process::id(),
+        nanos
+    ))
+}
