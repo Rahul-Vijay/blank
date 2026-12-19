@@ -1,0 +1,110 @@
+//! What every connection to the server shares.
+
+use std::sync::RwLock;
+
+use blank_db::Database;
+use blank_protocol::{Notice, Status, WorkspacePhase};
+use tokio::sync::broadcast;
+
+/// How many notices a connection may fall behind before it is told to read everything
+/// again.
+const NOTICE_ROOM: usize = 64;
+
+/// Where the workspace stands.
+enum Workspace {
+    Opening,
+    Open(Database),
+    /// It could not be opened. The text says why.
+    Failed(String),
+    Closed,
+}
+
+/// What every connection shares: the secret, the workspace and the notices.
+pub(crate) struct Shared {
+    /// What the app shows to be let in.
+    secret: String,
+    workspace: RwLock<Workspace>,
+    notices: broadcast::Sender<Notice>,
+}
+
+impl Shared {
+    pub(crate) fn new(secret: String) -> Shared {
+        let (notices, _) = broadcast::channel(NOTICE_ROOM);
+        Shared {
+            secret,
+            workspace: RwLock::new(Workspace::Opening),
+            notices,
+        }
+    }
+
+    /// Whether `shown` is the secret the app was given.
+    pub(crate) fn lets_in(&self, shown: &str) -> bool {
+        same(shown.as_bytes(), self.secret.as_bytes())
+    }
+
+    /// Takes the database that was started, or the reason it could not be, and tells the
+    /// app.
+    pub(crate) fn opened(&self, started: anyhow::Result<Database>) {
+        let workspace = match started {
+            Ok(db) => {
+                tracing::info!("the workspace is open");
+                Workspace::Open(db)
+            }
+            Err(error) => {
+                let reason = format!("{error:#}");
+                tracing::error!(%reason, "the workspace could not be opened");
+                Workspace::Failed(reason)
+            }
+        };
+        *self.workspace.write().unwrap() = workspace;
+        self.tell(Notice::Status(self.status()));
+    }
+
+    /// Where the server stands.
+    pub(crate) fn status(&self) -> Status {
+        let workspace = match &*self.workspace.read().unwrap() {
+            Workspace::Opening => WorkspacePhase::Opening,
+            Workspace::Open(_) => WorkspacePhase::Open,
+            Workspace::Failed(reason) => WorkspacePhase::Failed {
+                reason: reason.clone(),
+            },
+            Workspace::Closed => WorkspacePhase::Failed {
+                reason: "The workspace is closed.".to_string(),
+            },
+        };
+        Status { workspace }
+    }
+
+    /// Says something to every connection. With none, nobody hears it.
+    pub(crate) fn tell(&self, notice: Notice) {
+        let _ = self.notices.send(notice);
+    }
+
+    /// What the server says from now on.
+    pub(crate) fn notices(&self) -> broadcast::Receiver<Notice> {
+        self.notices.subscribe()
+    }
+
+    /// Stops the database. Blocks for about a second, and is not for the runtime's threads.
+    pub(crate) fn close(&self) {
+        let workspace = std::mem::replace(&mut *self.workspace.write().unwrap(), Workspace::Closed);
+        if let Workspace::Open(db) = workspace {
+            match db.stop() {
+                Ok(()) => tracing::info!("the workspace is closed"),
+                Err(error) => {
+                    tracing::error!(reason = %format!("{error:#}"), "the workspace did not close cleanly")
+                }
+            }
+        }
+    }
+}
+
+/// Compares two secrets without stopping at the first byte that differs.
+fn same(shown: &[u8], secret: &[u8]) -> bool {
+    shown.len() == secret.len()
+        && shown
+            .iter()
+            .zip(secret)
+            .fold(0u8, |differs, (a, b)| differs | (a ^ b))
+            == 0
+}

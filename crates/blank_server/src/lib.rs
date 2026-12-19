@@ -1,0 +1,102 @@
+//! The Blank server. It owns the workspace's database and answers the app over the Blank
+//! protocol. The app starts it as a process of its own, and stops it by closing its
+//! standard input.
+
+mod boot;
+mod calls;
+mod shared;
+mod ws;
+
+use std::{future::IntoFuture, net::Ipv4Addr, process::ExitCode, sync::Arc, time::Duration};
+
+use anyhow::Context;
+use axum::{Router, routing::any};
+use blank_db::Database;
+use blank_protocol::{SERVER_FLAG, WS_PATH};
+use tokio::sync::oneshot;
+use tracing_subscriber::EnvFilter;
+
+use crate::shared::Shared;
+
+/// How long work that is still under way gets to finish once the server stops.
+const WIND_DOWN: Duration = Duration::from_secs(1);
+
+/// Runs the server when the program was started with `--server`, and says how it ended.
+/// `None` when it was not: the program goes on as itself.
+pub fn run_if_asked() -> Option<ExitCode> {
+    if std::env::args().nth(1).as_deref() != Some(SERVER_FLAG) {
+        return None;
+    }
+    Some(match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("the Blank server stopped: {error:#}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+/// Runs the server until the app closes its standard input.
+fn run() -> anyhow::Result<()> {
+    // Standard output carries one line for the app, so the log goes to standard error.
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("blank=info,warn"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+
+    let boot = boot::read()?;
+    let shared = Arc::new(Shared::new(boot.secret.clone()));
+    let app_gone = boot::watch_for_the_end()?;
+
+    // Starting the database blocks, and must not happen on the runtime's own threads.
+    let starting = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("blank-db-start".to_string())
+            .spawn(move || shared.opened(boot::db_config(&boot).and_then(Database::start)))
+            .context("start the thread that opens the workspace")?
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("blank-server")
+        .enable_all()
+        .build()
+        .context("start the server's runtime")?;
+    let served = runtime.block_on(serve(shared.clone(), app_gone));
+    runtime.shutdown_timeout(WIND_DOWN);
+
+    // A database that is still starting is waited for, so that it is not left running.
+    if starting.join().is_err() {
+        tracing::error!("the thread that opens the workspace broke down");
+    }
+    shared.close();
+    served
+}
+
+/// Listens, tells the app where, and answers it until it is gone.
+async fn serve(shared: Arc<Shared>, app_gone: oneshot::Receiver<()>) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .context("listen on this computer")?;
+    let port = listener
+        .local_addr()
+        .context("read the port the server listens on")?
+        .port();
+    let routes = Router::new()
+        .route(WS_PATH, any(ws::upgrade))
+        .with_state(shared);
+    boot::say_ready(port)?;
+    tracing::info!(port, "the Blank server is listening");
+
+    tokio::select! {
+        served = axum::serve(listener, routes).into_future() => served.context("serve the app"),
+        // The app closed the server's standard input, or it died. Either way it is gone.
+        _ = app_gone => {
+            tracing::info!("the app is gone, stopping");
+            Ok(())
+        }
+    }
+}
