@@ -1,5 +1,7 @@
 //! The calls the server answers.
 
+use std::sync::Arc;
+
 use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
@@ -14,7 +16,11 @@ use crate::{shared::Shared, turns};
 const OWNER: &str = "owner";
 
 /// Answers one call.
-pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Result<Value, Failure> {
+pub(crate) async fn answer(
+    shared: &Arc<Shared>,
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
     match method {
         name if name == call::Status::NAME => {
             reply::<call::Status, _, _>(params, |_: Nothing| async move { Ok(shared.status()) })
@@ -96,6 +102,10 @@ pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Resu
                 turns::stop(shared, &open(shared)?, halt.turn).await
             })
             .await
+        }
+        name if name == call::SetUp::NAME => {
+            reply::<call::SetUp, _, _>(params, |_: Nothing| async move { Ok(shared.set_up()) })
+                .await
         }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,

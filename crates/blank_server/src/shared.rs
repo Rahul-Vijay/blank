@@ -1,12 +1,14 @@
 //! What every connection to the server shares.
 
-use std::sync::{
-    Mutex, RwLock,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{Arc, Condvar, Mutex, RwLock},
+    time::{Duration, Instant},
 };
 
-use blank_agent::{LookStop, offers};
-use blank_core::{AiSetup, AiStanding, AiState, Turn, TurnState};
+use blank_agent::{LookStop, SetupEnd, offers};
+use blank_core::{
+    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState,
+};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
 use rand::{RngExt, distr::Alphanumeric};
@@ -15,6 +17,13 @@ use tokio::sync::{broadcast, mpsc, watch};
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
 const NOTICE_ROOM: usize = 64;
+
+/// How long a look that waits for another look to end may wait.
+const LOOK_FRESH_WAIT: Duration = Duration::from_secs(60);
+
+/// How often a look that waits for another look to end checks whether it was told to give
+/// up.
+const LOOK_WAIT_STEP: Duration = Duration::from_millis(10);
 
 /// How many turns that are over the app is told of. Turns that are not over are all told.
 pub(crate) const KEPT_TURNS: u32 = 8;
@@ -44,6 +53,27 @@ struct ToolPass {
     turn: Option<i64>,
 }
 
+/// How setting the AI up stands, as the server keeps it.
+#[derive(Default)]
+struct Setup {
+    /// Whether a set-up is under way.
+    underway: bool,
+    /// The part of the set-up that is under way now, when one is known.
+    step: Option<SetupStep>,
+    /// What the last set-up did not get through.
+    failed: Option<FailedSetup>,
+}
+
+/// How a set-up ended.
+enum SetupOutcome {
+    /// Every part it needed got through.
+    Through,
+    /// It was told to give up.
+    Stopped,
+    /// A part did not get through, and why.
+    Failed(FailedSetup),
+}
+
 /// What every connection shares: the secret, the workspace and the notices.
 pub(crate) struct Shared {
     /// What the app shows to be let in.
@@ -58,12 +88,16 @@ pub(crate) struct Shared {
     turns: Mutex<Vec<Turn>>,
     /// How the AI stands, as the last look found it. `None` until the first look is over.
     ai: Mutex<Option<AiStanding>>,
-    /// Whether a look at how the AI stands is under way.
-    looking: AtomicBool,
+    /// Whether a look at how the AI stands is under way, and wakes whoever waits for it.
+    looking: Mutex<bool>,
+    /// Wakes whoever waits for a look that is under way to end.
+    look_cond: Condvar,
     /// How many looks have finished, so that an ask that waits for one knows it is over.
     looks: watch::Sender<u64>,
     /// Tells a look at how the AI stands to give up when the server is told to stop.
     look_stop: LookStop,
+    /// How setting the AI up stands.
+    setup: Mutex<Setup>,
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
@@ -86,9 +120,11 @@ impl Shared {
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
             ai: Mutex::new(None),
-            looking: AtomicBool::new(false),
+            looking: Mutex::new(false),
+            look_cond: Condvar::new(),
             looks,
             look_stop: LookStop::new(),
+            setup: Mutex::new(Setup::default()),
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -146,6 +182,10 @@ impl Shared {
             },
         };
         let offered = offers(&self.agent);
+        let (step, failed) = {
+            let setup = self.setup.lock().unwrap();
+            (setup.step, setup.failed)
+        };
         Status {
             workspace,
             turns: self.turns.lock().unwrap().clone(),
@@ -153,36 +193,264 @@ impl Shared {
             setup: AiSetup {
                 can_install: offered.install,
                 can_sign_in: offered.sign_in,
-                ..AiSetup::default()
+                step,
+                failed,
             },
         }
+    }
+
+    /// Sets the AI up when Blank knows what is needed and can do it, and answers at once
+    /// with where the server stands. The work itself runs on a thread of its own.
+    pub(crate) fn set_up(self: &Arc<Self>) -> Status {
+        let known = self.ai.lock().unwrap().clone();
+        let offered = offers(&self.agent);
+        let mut setup = self.setup.lock().unwrap();
+        if setup.underway {
+            drop(setup);
+            return self.status();
+        }
+        let starts = match known.as_ref().map(|standing| standing.state) {
+            Some(AiState::Ready) => false,
+            Some(AiState::NotInstalled) => offered.install,
+            Some(AiState::NotSignedIn) => offered.sign_in,
+            Some(AiState::Unknown) | None => true,
+        };
+        if !starts {
+            drop(setup);
+            return self.status();
+        }
+        let step = match known.as_ref().map(|standing| standing.state) {
+            Some(AiState::NotInstalled) => Some(SetupStep::Installing),
+            Some(AiState::NotSignedIn) => Some(SetupStep::SigningIn),
+            _ => None,
+        };
+        setup.underway = true;
+        setup.step = step;
+        setup.failed = None;
+        drop(setup);
+        self.tell_status();
+        let answer = self.status();
+
+        let shared = Arc::clone(self);
+        let stop = LookStop::new();
+        let spawned = std::thread::Builder::new()
+            .name("blank-ai-setup".to_string())
+            .spawn(move || shared.run_setup(stop));
+        if spawned.is_err() {
+            let mut setup = self.setup.lock().unwrap();
+            setup.underway = false;
+            setup.step = None;
+            drop(setup);
+            tracing::error!("the thread of the set-up could not be started");
+            self.tell_status();
+            return self.status();
+        }
+        answer
+    }
+
+    /// Runs one set-up on a thread of its own: looks how the AI stands now, installs its
+    /// program when it is not installed, starts its sign-in when nobody is signed in, and
+    /// tells the app each change. `stop` tells it to give up.
+    fn run_setup(&self, stop: LookStop) {
+        let agent = self.agent().to_string();
+        let offered = offers(&agent);
+        tracing::info!(agent = %agent, "setting the AI up started");
+        let mut outcome = SetupOutcome::Through;
+
+        'setup: {
+            let Some(mut state) = self.look_for_setup(&stop) else {
+                outcome = SetupOutcome::Stopped;
+                break 'setup;
+            };
+            if state == AiState::NotInstalled && offered.install {
+                self.set_step(Some(SetupStep::Installing));
+                tracing::info!(
+                    agent = %agent,
+                    step = SetupStep::Installing.code(),
+                    "a part of setting the AI up started"
+                );
+                let ended = blank_agent::install_until(&agent, None, &stop);
+                tracing::info!(
+                    agent = %agent,
+                    step = SetupStep::Installing.code(),
+                    ending = setup_end_code(ended),
+                    "a part of setting the AI up ended"
+                );
+                if stopped_part(&stop, ended) {
+                    outcome = SetupOutcome::Stopped;
+                    break 'setup;
+                }
+                let Some(found) = self.look_for_setup(&stop) else {
+                    outcome = SetupOutcome::Stopped;
+                    break 'setup;
+                };
+                state = found;
+                if state == AiState::NotInstalled {
+                    outcome = SetupOutcome::Failed(FailedSetup {
+                        step: SetupStep::Installing,
+                        why: setup_failure(ended),
+                    });
+                    break 'setup;
+                }
+            }
+            if state == AiState::NotSignedIn && offered.sign_in {
+                self.set_step(Some(SetupStep::SigningIn));
+                tracing::info!(
+                    agent = %agent,
+                    step = SetupStep::SigningIn.code(),
+                    "a part of setting the AI up started"
+                );
+                let ended = blank_agent::sign_in_until(&agent, None, &stop);
+                tracing::info!(
+                    agent = %agent,
+                    step = SetupStep::SigningIn.code(),
+                    ending = setup_end_code(ended),
+                    "a part of setting the AI up ended"
+                );
+                if stopped_part(&stop, ended) {
+                    outcome = SetupOutcome::Stopped;
+                    break 'setup;
+                }
+                let Some(found) = self.look_for_setup(&stop) else {
+                    outcome = SetupOutcome::Stopped;
+                    break 'setup;
+                };
+                if found == AiState::NotSignedIn {
+                    outcome = SetupOutcome::Failed(FailedSetup {
+                        step: SetupStep::SigningIn,
+                        why: setup_failure(ended),
+                    });
+                    break 'setup;
+                }
+            }
+        }
+
+        if stop.stopped() {
+            outcome = SetupOutcome::Stopped;
+        }
+        let failed = match &outcome {
+            SetupOutcome::Failed(failed) => Some(*failed),
+            SetupOutcome::Through | SetupOutcome::Stopped => None,
+        };
+        self.finish_setup(failed);
+        match outcome {
+            SetupOutcome::Through => {
+                tracing::info!(agent = %agent, how = "through", "setting the AI up ended")
+            }
+            SetupOutcome::Stopped => {
+                tracing::info!(agent = %agent, how = "stopped", "setting the AI up ended")
+            }
+            SetupOutcome::Failed(failed) => tracing::info!(
+                agent = %agent,
+                how = "failed",
+                step = failed.step.code(),
+                why = failed.why.code(),
+                "setting the AI up ended"
+            ),
+        }
+    }
+
+    /// Looks how the AI stands with a look that begins now, and gives its state. `None`
+    /// when `stop` says to give up or the look under way did not end in time.
+    fn look_for_setup(&self, stop: &LookStop) -> Option<AiState> {
+        if !self.look_fresh(stop) {
+            return None;
+        }
+        if stop.stopped() || self.look_stop.stopped() {
+            return None;
+        }
+        self.ai
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|standing| standing.state)
+    }
+
+    /// Says which part of the set-up is under way, and tells the app when it changed.
+    fn set_step(&self, step: Option<SetupStep>) {
+        let changed = {
+            let mut setup = self.setup.lock().unwrap();
+            let changed = setup.step != step;
+            setup.step = step;
+            changed
+        };
+        if changed {
+            self.tell_status();
+        }
+    }
+
+    /// Ends the set-up with `failed` as what did not get through, and tells the app.
+    fn finish_setup(&self, failed: Option<FailedSetup>) {
+        {
+            let mut setup = self.setup.lock().unwrap();
+            setup.step = None;
+            setup.failed = failed;
+            setup.underway = false;
+        }
+        self.tell_status();
     }
 
     /// Looks how the AI stands and keeps what it finds. Blocks, so it is not for a runtime's
     /// own threads. While a look is under way, this starts no second one.
     pub(crate) fn look(&self) {
-        if self
-            .looking
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if !self.begin_look() {
             return;
         }
         let found = probe(self.agent(), &self.look_stop);
         self.finished(found);
     }
 
+    /// Looks how the AI stands with a look that begins after any look under way has
+    /// ended, so that what it finds was read later. Gives false when `stop` says to give
+    /// up, or when the look under way did not end in time. Blocks.
+    fn look_fresh(&self, stop: &LookStop) -> bool {
+        let deadline = Instant::now() + LOOK_FRESH_WAIT;
+        let mut looking = self.looking.lock().unwrap();
+        loop {
+            if stop.stopped() || self.look_stop.stopped() {
+                return false;
+            }
+            if !*looking {
+                *looking = true;
+                break;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                tracing::warn!("a look at how the AI stands did not end in time");
+                return false;
+            }
+            let wait = (deadline - now).min(LOOK_WAIT_STEP);
+            let (guard, _) = self.look_cond.wait_timeout(looking, wait).unwrap();
+            looking = guard;
+        }
+        drop(looking);
+        let found = probe(self.agent(), stop);
+        let stopped = stop.stopped() || self.look_stop.stopped();
+        self.finished(found);
+        !stopped
+    }
+
+    /// Starts a look unless one is under way. True when this call starts one.
+    fn begin_look(&self) -> bool {
+        let mut looking = self.looking.lock().unwrap();
+        if *looking {
+            return false;
+        }
+        *looking = true;
+        true
+    }
+
     /// Looks again how the AI stands when the app asks. While a look is under way, waits
     /// for that one instead of starting another. Blocks on a thread of its own, not a
     /// runtime's.
     pub(crate) async fn look_again(&self) {
-        if self
-            .looking
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if !self.begin_look() {
             let mut finished = self.looks.subscribe();
-            while self.looking.load(Ordering::Acquire) {
+            loop {
+                let still = *self.looking.lock().unwrap();
+                if !still {
+                    break;
+                }
                 if finished.changed().await.is_err() {
                     break;
                 }
@@ -216,7 +484,11 @@ impl Shared {
         if let Some(found) = found {
             self.found(found);
         }
-        self.looking.store(false, Ordering::Release);
+        {
+            let mut looking = self.looking.lock().unwrap();
+            *looking = false;
+        }
+        self.look_cond.notify_all();
         self.looks.send_modify(|count| *count += 1);
     }
 
@@ -373,6 +645,31 @@ impl Shared {
             }
         }
     }
+}
+
+/// How a part of a set-up ended, as a fixed word for logs.
+fn setup_end_code(ended: SetupEnd) -> &'static str {
+    match ended {
+        SetupEnd::Done => "done",
+        SetupEnd::Stopped => "stopped",
+        SetupEnd::NotStarted => "not_started",
+        SetupEnd::Failed => "failed",
+        SetupEnd::TookTooLong => "took_too_long",
+    }
+}
+
+/// Why a part of a set-up did not get through, when the AI still stands as before.
+fn setup_failure(ended: SetupEnd) -> SetupFailure {
+    match ended {
+        SetupEnd::NotStarted => SetupFailure::NotStarted,
+        SetupEnd::TookTooLong => SetupFailure::TookTooLong,
+        SetupEnd::Done | SetupEnd::Failed | SetupEnd::Stopped => SetupFailure::Failed,
+    }
+}
+
+/// Whether a part of a set-up ended because it was told to give up.
+fn stopped_part(stop: &LookStop, ended: SetupEnd) -> bool {
+    stop.stopped() || ended == SetupEnd::Stopped
 }
 
 /// Asks the adapter named `agent` how its AI stands. A name this copy of Blank cannot run
