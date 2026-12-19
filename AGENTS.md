@@ -28,7 +28,7 @@ Builds are large. Keep them from multiplying:
   - `cargo fmt --all --check`
   - `cargo test -p <crate>`, only for a crate whose tests you changed
   - `cargo run`, only when you need to see the app
-  - `cargo run -q -p blank_db --example <name>` runs a database check on a throwaway data folder (`boot`, `dry_run`, `migrations`, `proposals`, `lists`, `facts`, `sheets`, `turns`).
+  - `cargo run -q -p blank_db --example <name>` runs a database check on a throwaway data folder (`boot`, `dry_run`, `migrations`, `proposals`, `lists`, `facts`, `sheets`, `turns`, `map`).
   - `cargo run -q -p blank_db --example demo -- <new folder>` builds a sample workspace in a folder that does not exist yet, and keeps it.
   - `cargo run -q -p blank_server --example serve` starts the Blank server on a throwaway data folder and checks what it answers.
   - `cargo run -q -p blank_server --example serve -- <folder>` does the same on a sample workspace folder, and keeps the folder. It approves the first waiting row and undoes it again.

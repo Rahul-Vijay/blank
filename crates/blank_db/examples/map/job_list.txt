@@ -1,0 +1,11 @@
+CREATE VIEW org.job_list AS
+ SELECT j.title AS "Job",
+    c.name AS "Customer",
+    j.price AS "Price",
+    j.stage AS "Stage",
+    j.customer_id
+   FROM org.jobs j
+     JOIN org.customers c ON c.id = j.customer_id
+  ORDER BY j.id;
+COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 1, "scope": "Stage",
+               "links": {"Customer": {"sheet": "customer", "key": "customer_id"}}}}';
