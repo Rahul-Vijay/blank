@@ -54,6 +54,11 @@ pub enum ConnectState {
 pub enum FirstRunScreen {
     /// Connect to the AI, in the state given.
     Connect(ConnectState),
+    /// Ask the person to describe their business.
+    Describe {
+        /// A note shown under the sub, when there is one.
+        note: Option<String>,
+    },
 }
 
 /// The first-run screen: connect the AI, describe the business, then approve what was built.
@@ -86,6 +91,27 @@ impl FirstRunView {
     /// The screen the view holds, as last shown.
     pub fn screen(&self) -> &FirstRunScreen {
         &self.screen
+    }
+
+    /// The screen for describing the business.
+    fn describe(&self, note: &Option<String>, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let mut page = column()
+            .child(title("Describe your business.", colors))
+            .child(sub("What you do, and the apps you pay for today.", colors));
+        if let Some(note) = note {
+            page = page.child(
+                div()
+                    .mt(px(16.0))
+                    .max_w(px(416.0))
+                    .line_clamp(3)
+                    .text_body()
+                    .text_color(colors.ink)
+                    .text_center()
+                    .child(note.clone()),
+            );
+        }
+        page
     }
 
     /// The screens for connecting the AI.
@@ -157,6 +183,7 @@ impl Render for FirstRunView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
             FirstRunScreen::Connect(state) => self.connect(state, cx),
+            FirstRunScreen::Describe { note } => self.describe(note, cx),
         };
         room(content)
     }
@@ -190,6 +217,16 @@ fn title(text: &str, colors: ThemeColors) -> Div {
     div()
         .text_hello()
         .text_color(colors.ink)
+        .text_center()
+        .child(text.to_string())
+}
+
+/// The sub line, centred 6 px under the title.
+fn sub(text: &str, colors: ThemeColors) -> Div {
+    div()
+        .mt(px(6.0))
+        .text_body()
+        .text_color(colors.ink_2)
         .text_center()
         .child(text.to_string())
 }
