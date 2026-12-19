@@ -1,6 +1,6 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_db::{ChangeKind, Database, DryRun, MOST_READ_ROWS, ReadOutcome};
+use blank_db::{ChangeKind, Database, DryRun, MOST_READ_ROWS, MigrationProposal, ReadOutcome};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -18,11 +18,19 @@ const MOST_WRITTEN: usize = 64 * 1024;
 /// How many things a trial names one by one. The rest are counted.
 const MOST_NAMED: usize = 40;
 
+/// The longest title of a change, in bytes.
+const MOST_TITLE: usize = 400;
+
+/// The longest card, as JSON text, in bytes.
+const MOST_CARD: usize = 16 * 1024;
+
 /// What a tool says back to the AI.
 pub(crate) struct Said {
     pub(crate) text: String,
     /// Whether the tool refused or failed. The AI is told so.
     pub(crate) refused: bool,
+    /// Whether the tool put something on Today. The app is told to read it again.
+    pub(crate) changed: bool,
 }
 
 impl Said {
@@ -31,6 +39,16 @@ impl Said {
         Said {
             text: clip(text.into()),
             refused: false,
+            changed: false,
+        }
+    }
+
+    /// What a tool says when it put something on Today.
+    fn changed(text: impl Into<String>) -> Said {
+        Said {
+            text: clip(text.into()),
+            refused: false,
+            changed: true,
         }
     }
 
@@ -39,6 +57,7 @@ impl Said {
         Said {
             text: clip(why.into()),
             refused: true,
+            changed: false,
         }
     }
 }
@@ -92,6 +111,15 @@ const TOOLS: &[Tool] = &[
                       passes, then call propose_change.",
         takes: try_change_takes,
     },
+    Tool {
+        name: "propose_change",
+        description: "Puts a change to the workspace's structure on Today, where it waits for \
+                      a person's yes. Nothing changes until they approve, and they can undo \
+                      it afterwards. Blank tries the change first, the way try_change does, \
+                      and refuses one that does not pass. card is what the row on Today \
+                      says: read the guide on cards.",
+        takes: propose_change_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -113,13 +141,15 @@ pub(crate) fn has(name: &str) -> bool {
     TOOLS.iter().any(|tool| tool.name == name)
 }
 
-/// Runs the tool named `name` with what it was called with.
-pub(crate) async fn call(db: &Database, name: &str, given: Value) -> Said {
+/// Runs the tool named `name` with what it was called with. `actor` is the name the audit
+/// log gives to whoever uses the tool.
+pub(crate) async fn call(db: &Database, actor: &str, name: &str, given: Value) -> Said {
     match name {
         "guide" => guide(given),
         "workspace" => workspace(db, given).await,
         "read" => read(db, given).await,
         "try_change" => try_change(db, given).await,
+        "propose_change" => propose_change(db, actor, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -395,4 +425,129 @@ fn refused_change(problem: &str, trial: &DryRun) -> String {
     } else {
         format!("{problem}\n{}", would(trial))
     }
+}
+
+/// What the `propose_change` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposeChangeAsked {
+    title: String,
+    up: String,
+    down: String,
+    card: Value,
+}
+
+fn propose_change_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "One plain sentence for the record: Add a list of suppliers.",
+            },
+            "up": {
+                "type": "string",
+                "description": "The SQL script that makes the change.",
+            },
+            "down": {
+                "type": "string",
+                "description": "The SQL script that undoes it and leaves the workspace \
+                                exactly as it was.",
+            },
+            "card": card_takes(),
+        },
+        "required": ["title", "up", "down", "card"],
+        "additionalProperties": false,
+    })
+}
+
+/// What a card is, as a JSON schema. The guide on cards says what goes in it.
+fn card_takes() -> Value {
+    json!({
+        "type": "object",
+        "description": "What the row on Today says, written for a person who is not \
+                        technical. It needs name and plan. The guide on cards lists the rest.",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "Who or what the row is about.",
+            },
+            "plan": {
+                "type": "string",
+                "description": "What approving will do, in a sentence or two.",
+            },
+        },
+        "required": ["name", "plan"],
+    })
+}
+
+/// Puts a change to the structure on Today, after trying it.
+async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
+    let asked: ProposeChangeAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let title = asked.title.trim();
+    if let Err(said) = written("The title", title, MOST_TITLE) {
+        return said;
+    }
+    if let Err(said) = scripts(&asked.up, &asked.down) {
+        return said;
+    }
+    let card = match card_text(&asked.card) {
+        Ok(card) => card,
+        Err(said) => return said,
+    };
+    let proposed = db
+        .propose_migration(actor, title, asked.up, asked.down)
+        .await;
+    let change = match proposed {
+        Ok(MigrationProposal::Recorded(change)) => change,
+        Ok(MigrationProposal::Refused(trial)) => {
+            let problem = trial
+                .problem()
+                .unwrap_or_else(|| "The change did not pass its trial.".to_string());
+            return Said::no(format!(
+                "Nothing was prepared. {}",
+                refused_change(&problem, &trial)
+            ));
+        }
+        Err(error) => return broke(error),
+    };
+    match db.add_rule(actor, change.id, card).await {
+        Ok(_) => Said::changed(
+            "The change now waits on Today for a person's yes. Nothing changes until then.",
+        ),
+        Err(error) => {
+            // Without a row on Today nobody could ever decide on the change.
+            if let Err(error) = db.reject_migration(change.id, actor).await {
+                tracing::warn!(doing = %error, "a change without a row could not be set aside");
+            }
+            broke(error)
+        }
+    }
+}
+
+/// Checks a card and gives it as JSON text. A card is an object that says who or what the
+/// row is about, and what approving does.
+fn card_text(card: &Value) -> Result<String, Said> {
+    let Some(fields) = card.as_object() else {
+        return Err(Said::no(
+            "The card must be a JSON object. The guide on cards says what goes in it.",
+        ));
+    };
+    for needed in ["name", "plan"] {
+        let there = fields
+            .get(needed)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty());
+        if !there {
+            return Err(Said::no(format!(
+                "The card needs \"{needed}\" as text. The guide on cards says what goes in it."
+            )));
+        }
+    }
+    let text = card.to_string();
+    written("The card", &text, MOST_CARD)?;
+    Ok(text)
 }

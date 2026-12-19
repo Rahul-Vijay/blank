@@ -11,8 +11,8 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{Turn, TurnFailure, TurnState};
-use blank_protocol::{Ask, Nothing, Notice, Status, WorkspacePhase, call};
+use blank_core::{ItemState, TodayItem, Turn, TurnFailure, TurnState};
+use blank_protocol::{Ask, Decision, Nothing, Notice, Status, WorkspacePhase, call};
 use serde_json::{Value, json};
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
@@ -124,7 +124,7 @@ async fn use_tools(
     checks.record(
         "the AI is told which tools there are",
         listed.state == TurnState::Completed
-            && words(&listed) == "guide, workspace, read, try_change",
+            && words(&listed) == "guide, workspace, read, try_change, propose_change",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:
@@ -195,7 +195,8 @@ async fn use_tools(
     );
     use_guide(link, notices, checks).await?;
     use_read(link, notices, checks).await?;
-    use_try_change(link, notices, checks).await
+    use_try_change(link, notices, checks).await?;
+    use_propose_change(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -304,6 +305,78 @@ async fn use_try_change(
     Ok(())
 }
 
+/// Has the stand-in put a change to the structure on Today, and approves it as the app
+/// does.
+async fn use_propose_change(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let asked = json!({
+        "title": "Add a list of pets",
+        "up": PETS_UP,
+        "down": PETS_DOWN,
+        "card": {
+            "name": "Pets list",
+            "meta": "You asked",
+            "plan": "Add a list of pets with their owners.",
+            "done": "Pets list added.",
+        },
+    });
+    let said = tool(link, notices, "tools-change-waits", "propose_change", asked).await?;
+    let rows = today(link).await?;
+    let waits = rows.iter().find(|row| row.name == "Pets list");
+    checks.record(
+        "a change the AI prepares waits on Today",
+        said == "The change now waits on Today for a person's yes. Nothing changes until then."
+            && rows.len() == 1
+            && waits.is_some_and(|row| {
+                row.state == ItemState::Waiting
+                    && row.plan == "Add a list of pets with their owners."
+            }),
+    );
+    let approved = match waits {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+    let map = tool(link, notices, "tools-change-map", "workspace", json!({})).await?;
+    checks.record(
+        "approving it changes the workspace",
+        approved
+            && map.contains("org.pets, 0 rows")
+            && map.contains("Pets: org.pet_list, a view, 0 rows"),
+    );
+
+    // The card is looked at before the change is tried.
+    let asked = json!({
+        "title": "Add a list of pets again",
+        "up": PETS_UP,
+        "down": PETS_DOWN,
+        "card": {"name": "Pets list"},
+    });
+    let said = tool(link, notices, "tools-change-card", "propose_change", asked).await?;
+    checks.record(
+        "a card that does not say what approving does is refused",
+        said == "The tool said no: The card needs \"plan\" as text. The guide on cards says \
+                 what goes in it.",
+    );
+    let asked = json!({
+        "title": "Add the day a pet was born",
+        "up": "ALTER TABLE org.pets ADD COLUMN born_on date;",
+        "down": "SELECT 1;",
+        "card": {"name": "Pets", "plan": "Add the day a pet was born."},
+    });
+    let said = tool(link, notices, "tools-change-undo", "propose_change", asked).await?;
+    checks.record(
+        "a change that cannot be undone is not put on Today",
+        said.starts_with(
+            "The tool said no: Nothing was prepared. Undoing this change would not put \
+             everything back: ",
+        ) && today(link).await?.len() == 1,
+    );
+    Ok(())
+}
+
 /// Knocks on the tools' door as someone who is not a session with an AI.
 fn knock_as_others(port: u16, app_secret: &str, checks: &mut Checks) -> anyhow::Result<()> {
     let message = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
@@ -394,6 +467,19 @@ async fn tool(
     let text = format!("stand-in: tool {name} {arguments}");
     let turn = ask(link, notices, id, &text, None).await?;
     Ok(words(&turn).to_string())
+}
+
+/// What Today shows right now.
+async fn today(link: &Connection) -> anyhow::Result<Vec<TodayItem>> {
+    Ok(link.call::<call::Today>(Nothing {}).await?.items)
+}
+
+/// Approves a row on Today as the app does, and says whether the workspace went along.
+async fn approve(link: &Connection, row: i64) -> anyhow::Result<bool> {
+    let decided = link
+        .call::<call::Approve>(Decision { proposal: row })
+        .await?;
+    Ok(decided.done)
 }
 
 /// A request with these words and nothing in view.

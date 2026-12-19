@@ -10,6 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use blank_db::Database;
+use blank_protocol::Notice;
 use serde_json::{Value, json};
 
 use crate::{
@@ -127,10 +128,16 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
     };
     let started = Instant::now();
     let turn = shared.turn_of_tools(shown);
+    // The audit log names the AI by what it is.
+    let actor = format!("ai:{}", shared.agent());
     let said = match begin(shared, turn, name).await {
-        Ok(db) => tools::call(&db, name, given).await,
+        Ok(db) => tools::call(&db, &actor, name, given).await,
         Err(why) => Said::no(why),
     };
+    if said.changed {
+        // Today has a new row. Every window reads it again.
+        shared.tell(Notice::Changed);
+    }
     // What the tool was called with and what it said stay out of the log.
     tracing::info!(
         turn,
