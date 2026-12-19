@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 use anyhow::Context as _;
-use blank_client::{Connection, LocalServer, Notices};
+use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem};
 use blank_protocol::{
     Decided, Decision, Lists, Nothing, Notice, RowsOf, Status, TodayRows, WorkspacePhase, call,
@@ -372,7 +372,11 @@ impl Store {
 fn start_server(state_dir: Option<PathBuf>) -> anyhow::Result<Started> {
     // The server is this same program, started with another argument.
     let program = std::env::current_exe().context("find the Blank program")?;
-    let server = LocalServer::start(&program, state_dir, None)?;
+    let setup = Setup {
+        state_dir,
+        ..Setup::default()
+    };
+    let server = LocalServer::start(&program, setup)?;
     let (link, notices) = server.connect()?;
     Ok(Started {
         server,

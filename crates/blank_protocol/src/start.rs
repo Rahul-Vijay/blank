@@ -19,6 +19,10 @@ pub struct Boot {
     /// Where the database's programs are kept. `None` is the normal place.
     #[serde(default)]
     pub install_dir: Option<PathBuf>,
+    /// The AI that what people ask for runs on, by the name of its adapter. `None` is the
+    /// normal one.
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 /// What the server writes to its standard output once it listens: one line of JSON.

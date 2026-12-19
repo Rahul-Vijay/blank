@@ -22,6 +22,17 @@ const READY_WAIT: Duration = Duration::from_secs(10);
 /// second, and waits for one that is still starting.
 const STOP_WAIT: Duration = Duration::from_secs(8);
 
+/// What a server of the app's own is started with. `None` is the normal choice for each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    /// The workspace's folder.
+    pub state_dir: Option<PathBuf>,
+    /// Where the database's programs are kept.
+    pub install_dir: Option<PathBuf>,
+    /// The AI that what people ask for runs on, by the name of its adapter.
+    pub agent: Option<String>,
+}
+
 /// A Blank server that runs as a process of its own for as long as this is kept.
 pub struct LocalServer {
     child: Child,
@@ -33,14 +44,8 @@ pub struct LocalServer {
 
 impl LocalServer {
     /// Starts `program` as a Blank server and waits until it listens, which takes a moment.
-    /// `state_dir` is the workspace's folder and `install_dir` where the database's programs
-    /// are kept; `None` is the normal place for each. The workspace itself opens afterwards,
-    /// and the server says how that went.
-    pub fn start(
-        program: &Path,
-        state_dir: Option<PathBuf>,
-        install_dir: Option<PathBuf>,
-    ) -> anyhow::Result<LocalServer> {
+    /// The workspace itself opens afterwards, and the server says how that went.
+    pub fn start(program: &Path, setup: Setup) -> anyhow::Result<LocalServer> {
         let mut child = Command::new(program)
             .arg(SERVER_FLAG)
             .stdin(Stdio::piped())
@@ -56,20 +61,17 @@ impl LocalServer {
             port: 0,
             secret: new_secret(),
         };
-        server.port = server.boot(state_dir, install_dir)?;
+        server.port = server.boot(setup)?;
         Ok(server)
     }
 
     /// Hands the server its first line and waits for the port it listens on.
-    fn boot(
-        &mut self,
-        state_dir: Option<PathBuf>,
-        install_dir: Option<PathBuf>,
-    ) -> anyhow::Result<u16> {
+    fn boot(&mut self, setup: Setup) -> anyhow::Result<u16> {
         let boot = Boot {
             secret: self.secret.clone(),
-            state_dir,
-            install_dir,
+            state_dir: setup.state_dir,
+            install_dir: setup.install_dir,
+            agent: setup.agent,
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;
         line.push('\n');

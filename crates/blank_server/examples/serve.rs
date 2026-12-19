@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_client::{Connection, LocalServer, Notices};
+use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{ItemState, SheetRef};
 use blank_protocol::{
     Decision, Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call,
@@ -91,7 +91,7 @@ fn main() -> ExitCode {
 
 fn run(state_dir: &Path, sample: bool, checks: &mut Checks) -> anyhow::Result<()> {
     let program = std::env::current_exe().context("find this program")?;
-    let mut server = LocalServer::start(&program, Some(state_dir.to_path_buf()), None)?;
+    let mut server = LocalServer::start(&program, setup(state_dir))?;
     checks.record(
         "the server starts and says where it listens",
         server.port() != 0,
@@ -361,7 +361,7 @@ fn second_server(
     runtime: &Runtime,
     checks: &mut Checks,
 ) -> anyhow::Result<()> {
-    let mut server = LocalServer::start(program, Some(state_dir.to_path_buf()), None)?;
+    let mut server = LocalServer::start(program, setup(state_dir))?;
     let (link, mut notices) = server.connect()?;
     let status = runtime
         .block_on(async { tokio::time::timeout(OPEN_WAIT, opened(&link, &mut notices)).await })
@@ -400,6 +400,14 @@ fn knock(port: u16, path: &str, headers: &[(&str, &str)]) -> anyhow::Result<u16>
         .nth(1)
         .and_then(|status| status.parse().ok())
         .with_context(|| format!("understand the server's answer: {line}"))
+}
+
+/// What a server is started with for the workspace in `state_dir`.
+fn setup(state_dir: &Path) -> Setup {
+    Setup {
+        state_dir: Some(state_dir.to_path_buf()),
+        ..Setup::default()
+    }
 }
 
 fn throwaway_state_dir() -> PathBuf {
