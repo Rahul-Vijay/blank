@@ -18,6 +18,7 @@ pub(crate) async fn apply_in_tx(
     if let Some(reason) = report.problem() {
         return Ok(Outcome::Failed(reason));
     }
+    let settings_before = dry_run::role_settings(conn).await?;
     match dry_run::run_script(conn, up)
         .await
         .context("apply the up script")?
@@ -28,6 +29,9 @@ pub(crate) async fn apply_in_tx(
                 "The change could not run: {message}"
             )));
         }
+    }
+    if dry_run::role_settings(conn).await? != settings_before {
+        return Ok(Outcome::Failed(dry_run::ROLE_SETTINGS_PROBLEM.to_string()));
     }
     sqlx::query("SELECT blank.migration_applied($1, $2::uuid)")
         .bind(id)
@@ -55,12 +59,16 @@ pub(crate) async fn undo_in_tx(
     {
         return Ok(Outcome::Failed(reason));
     }
+    let settings_before = dry_run::role_settings(conn).await?;
     match dry_run::run_script(conn, down)
         .await
         .context("apply the down script")?
     {
         ScriptOutcome::Ran => {}
         ScriptOutcome::Refused(message) => return Ok(Outcome::Failed(message)),
+    }
+    if dry_run::role_settings(conn).await? != settings_before {
+        return Ok(Outcome::Failed(dry_run::ROLE_SETTINGS_PROBLEM.to_string()));
     }
     sqlx::query("SELECT blank.migration_undone($1, $2::uuid)")
         .bind(id)

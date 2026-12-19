@@ -26,6 +26,7 @@ const RATES_DOWN: &str = "DROP TABLE org.rates;";
 const STAFF_UP: &str = "CREATE TABLE org.staff (id bigint PRIMARY KEY);";
 const STAFF_DOWN: &str = "DROP TABLE org.staff;";
 const RULE_CARD: &str = r#"{"name":"New rule","plan":"Keep a list of hourly rates.","done":"Hourly rates are kept in their own list."}"#;
+const ROLE_SETTINGS_PROBLEM: &str = "A change cannot alter the settings of the workspace's role.";
 
 #[derive(Default)]
 struct Checks {
@@ -575,6 +576,134 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         rule_impossible_check,
     );
 
+    let role_apply_by_rows_check = db.block_on(async {
+        sqlx::raw_sql("CREATE TABLE org.role_guard (id bigint PRIMARY KEY);")
+            .execute(db.org())
+            .await?;
+        let up = r#"DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM org.role_guard) THEN
+                EXECUTE 'ALTER ROLE org SET statement_timeout = ''5s''';
+            END IF;
+        END $$;"#;
+        let migration = match db
+            .propose_migration("ai", "Guard role settings by rows", up, "SELECT 1;")
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        sqlx::query("INSERT INTO org.role_guard (id) VALUES (1)")
+            .execute(db.org())
+            .await?;
+        let settings_before = role_settings(&db).await?;
+        let outcome = db.apply_migration(id, "owner").await?;
+        let settings_after = role_settings(&db).await?;
+        let migrations = db.migrations().await?;
+        let mine = migrations.iter().find(|m| m.id == id);
+        let refused = match outcome {
+            Outcome::Failed(reason) => reason == ROLE_SETTINGS_PROBLEM,
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            refused
+                && settings_after == settings_before
+                && mine.is_some_and(|m| {
+                    m.status == MigrationStatus::Failed
+                        && m.error.as_deref() == Some(ROLE_SETTINGS_PROBLEM)
+                }),
+        )
+    });
+    checks.result(
+        "a change that alters the role's settings after its trial is not applied",
+        role_apply_by_rows_check,
+    );
+
+    let role_apply_by_sequence_check = db.block_on(async {
+        sqlx::raw_sql("CREATE SEQUENCE org.apply_counter;")
+            .execute(db.org())
+            .await?;
+        let up = r#"DO $$ BEGIN
+            IF nextval('org.apply_counter') = 3 THEN
+                EXECUTE 'ALTER ROLE org SET default_transaction_read_only = on';
+            END IF;
+        END $$;"#;
+        let migration = match db
+            .propose_migration("ai", "Guard role settings by a sequence", up, "SELECT 1;")
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        let settings_before = role_settings(&db).await?;
+        let outcome = db.apply_migration(id, "owner").await?;
+        let settings_after = role_settings(&db).await?;
+        let migrations = db.migrations().await?;
+        let mine = migrations.iter().find(|m| m.id == id);
+        let refused = match outcome {
+            Outcome::Failed(reason) => reason == ROLE_SETTINGS_PROBLEM,
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            refused
+                && settings_after == settings_before
+                && mine.is_some_and(|m| {
+                    m.status == MigrationStatus::Failed
+                        && m.error.as_deref() == Some(ROLE_SETTINGS_PROBLEM)
+                }),
+        )
+    });
+    checks.result(
+        "a change that alters the role's settings only when really applied is not applied",
+        role_apply_by_sequence_check,
+    );
+
+    let role_undo_check = db.block_on(async {
+        sqlx::raw_sql("CREATE SEQUENCE org.undo_counter;")
+            .execute(db.org())
+            .await?;
+        let up = "CREATE TABLE org.role_undo_dynamic (id bigint PRIMARY KEY);";
+        let down = r#"DROP TABLE org.role_undo_dynamic;
+        DO $$ BEGIN
+            IF nextval('org.undo_counter') = 4 THEN
+                EXECUTE 'ALTER ROLE org SET default_transaction_read_only = on';
+            END IF;
+        END $$;"#;
+        let migration = match db
+            .propose_migration("ai", "Guard role settings when undoing", up, down)
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let id = migration.id;
+        let applied = db.apply_migration(id, "owner").await?;
+        let settings_before = role_settings(&db).await?;
+        let undo = db.undo_migration(id, "owner").await?;
+        let settings_after = role_settings(&db).await?;
+        let migrations = db.migrations().await?;
+        let mine = migrations.iter().find(|m| m.id == id);
+        let refused = match undo {
+            Outcome::Failed(reason) => reason == ROLE_SETTINGS_PROBLEM,
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            applied == Outcome::Done
+                && refused
+                && settings_after == settings_before
+                && table_exists(&db, "org.role_undo_dynamic").await?
+                && mine.is_some_and(|m| {
+                    m.status == MigrationStatus::Applied
+                        && m.error.as_deref() == Some(ROLE_SETTINGS_PROBLEM)
+                }),
+        )
+    });
+    checks.result(
+        "a change whose undo alters the role's settings only when really undone is not undone",
+        role_undo_check,
+    );
+
     let check16 = db.block_on(async {
         let entries = db.audit_log().await?;
         let has = |actor: &str, action: &str| {
@@ -671,6 +800,15 @@ async fn status_of(db: &Database, id: i64) -> anyhow::Result<Option<MigrationSta
         .into_iter()
         .find(|migration| migration.id == id)
         .map(|migration| migration.status))
+}
+
+async fn role_settings(db: &Database) -> anyhow::Result<Vec<String>> {
+    let items = db.org_schema().await?;
+    Ok(items
+        .into_iter()
+        .filter(|item| item.kind == "role settings")
+        .map(|item| format!("{}: {}", item.name, item.definition))
+        .collect())
 }
 
 fn throwaway_state_dir() -> PathBuf {
