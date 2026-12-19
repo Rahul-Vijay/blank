@@ -1,6 +1,6 @@
 //! What calls are asked with, what they answer, and what the server says unasked.
 
-use blank_core::{ListSummary, Sheet, TodayItem};
+use blank_core::{ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -12,6 +12,10 @@ pub struct Nothing {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     pub workspace: WorkspacePhase,
+    /// The work asked of the AI: what is not over yet and the last of what is, oldest
+    /// first.
+    #[serde(default)]
+    pub turns: Vec<Turn>,
 }
 
 /// Where opening the workspace stands.
@@ -74,6 +78,75 @@ pub struct Decision {
 pub struct Decided {
     /// False when the workspace refused it. The row then says why.
     pub done: bool,
+}
+
+/// One cell of a row, as a list shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cell {
+    /// The column's name.
+    pub column: String,
+    /// What the cell says.
+    pub text: String,
+}
+
+/// Something the person was looking at when they asked. The app names it, and the server
+/// reads what it holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ContextItem {
+    /// The person was on Today.
+    Today,
+    /// The person was in a list, or in one of its processes.
+    List {
+        /// The list's id.
+        list: String,
+        /// The process, when the list showed only one.
+        #[serde(default)]
+        scope: Option<String>,
+    },
+    /// The person had a sheet open.
+    Sheet { at: SheetRef },
+    /// The row of Today the person was on.
+    TodayRow { proposal: i64 },
+    /// The row of a list the person was on, as the list showed it.
+    ListRow {
+        /// The list's id.
+        list: String,
+        cells: Vec<Cell>,
+        /// The sheet the row opens, if it opens one.
+        #[serde(default)]
+        opens: Option<SheetRef>,
+    },
+}
+
+/// A request to the AI. It has no `Debug`, so that what a person typed is never printed by
+/// accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// An id the app makes for this request: 8 to 64 letters, digits, `-` or `_`. Asking
+    /// again with the same id gives the same turn back, so nothing runs twice.
+    pub request: String,
+    /// The person's own words.
+    pub text: String,
+    /// What the person was looking at.
+    #[serde(default)]
+    pub context: Vec<ContextItem>,
+    /// The thread to go on in. `None` starts a new one.
+    #[serde(default)]
+    pub thread: Option<i64>,
+}
+
+/// The turn a request became. It is stored and waits; how it goes is told in `status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    pub turn: i64,
+    pub thread: i64,
+}
+
+/// Which turn to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Halt {
+    pub turn: i64,
 }
 
 /// Something the server says without being asked.

@@ -75,7 +75,10 @@ impl Shared {
                 reason: "The workspace is closed.".to_string(),
             },
         };
-        Status { workspace }
+        Status {
+            workspace,
+            turns: Vec::new(),
+        }
     }
 
     /// The database, once the workspace is open.

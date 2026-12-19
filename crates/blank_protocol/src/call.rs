@@ -3,7 +3,7 @@
 use blank_core::{ListPage, SheetRef};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Decided, Decision, Nothing, RowsOf, SheetFound, TodayRows};
+use crate::{Ask, Asked, Decided, Decision, Halt, Nothing, RowsOf, SheetFound, TodayRows};
 
 /// One call: its name on the wire, what it is asked with and what it answers.
 pub trait Method {
@@ -76,4 +76,22 @@ impl Method for Undo {
     const NAME: &'static str = "undo";
     type Params = Decision;
     type Answer = Decided;
+}
+
+/// Asks the AI for something. The answer says which turn the request became.
+pub struct Say;
+
+impl Method for Say {
+    const NAME: &'static str = "say";
+    type Params = Ask;
+    type Answer = Asked;
+}
+
+/// Stops a turn that waits or runs. Does nothing to one that is over.
+pub struct Stop;
+
+impl Method for Stop {
+    const NAME: &'static str = "stop";
+    type Params = Halt;
+    type Answer = Nothing;
 }

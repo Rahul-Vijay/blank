@@ -14,8 +14,8 @@ pub use call::Method;
 pub use frame::{Failure, Frame, Message, code};
 pub use start::{Boot, Ready, SERVER_FLAG};
 pub use types::{
-    Decided, Decision, Lists, Nothing, Notice, RowsOf, SheetFound, Status, TodayRows,
-    WorkspacePhase,
+    Ask, Asked, Cell, ContextItem, Decided, Decision, Halt, Lists, Nothing, Notice, RowsOf,
+    SheetFound, Status, TodayRows, WorkspacePhase,
 };
 
 /// The version of the protocol this crate speaks. The app names it when it connects, and a

@@ -170,10 +170,11 @@ fn nothing() -> Value {
 
 #[cfg(test)]
 mod tests {
+    use blank_core::SheetRef;
     use serde_json::json;
 
     use super::*;
-    use crate::{RowsOf, Status, WorkspacePhase, call};
+    use crate::{Ask, ContextItem, RowsOf, Status, WorkspacePhase, call};
 
     fn written(frame: &Frame) -> Value {
         serde_json::from_str(&frame.to_text()).unwrap()
@@ -237,11 +238,12 @@ mod tests {
             workspace: WorkspacePhase::Failed {
                 reason: "no room".to_string(),
             },
+            turns: Vec::new(),
         });
         let notice = Frame::notice(&failed);
         assert_eq!(
             written(&notice),
-            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}}})
+            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": []}})
         );
         let Some(Message::Notice { method, params }) = read(&notice) else {
             panic!("a notice reads as a notice");
@@ -264,5 +266,40 @@ mod tests {
             })
         );
         assert_eq!(Notice::read("later", json!({})), None);
+
+        // What a person asks, with what they were looking at.
+        let ask = Ask {
+            request: "request-0001".to_string(),
+            text: "Add a due date".to_string(),
+            context: vec![
+                ContextItem::List {
+                    list: "jobs".to_string(),
+                    scope: None,
+                },
+                ContextItem::Sheet {
+                    at: SheetRef {
+                        kind: "customer".to_string(),
+                        key: "7".to_string(),
+                    },
+                },
+            ],
+            thread: None,
+        };
+        let said = Frame::call::<call::Say>(9, &ask).unwrap();
+        assert_eq!(
+            written(&said),
+            json!({"jsonrpc": "2.0", "id": 9, "method": "say", "params": {
+                "request": "request-0001",
+                "text": "Add a due date",
+                "context": [
+                    {"kind": "list", "list": "jobs", "scope": null},
+                    {"kind": "sheet", "at": {"kind": "customer", "key": "7"}},
+                ],
+                "thread": null,
+            }})
+        );
+        let read: Ask =
+            serde_json::from_value(json!({"request": "request-0002", "text": "Hello"})).unwrap();
+        assert!(read.context.is_empty() && read.thread.is_none());
     }
 }
