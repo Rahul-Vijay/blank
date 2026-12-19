@@ -1,6 +1,6 @@
 //! What calls are asked with, what they answer, and what the server says unasked.
 
-use blank_core::{AiStanding, ListSummary, Sheet, SheetRef, TodayItem, Turn};
+use blank_core::{AiSetup, AiStanding, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -19,6 +19,9 @@ pub struct Status {
     /// How the AI stands. `None` until Blank's first look is over: it is still looking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<AiStanding>,
+    /// How setting the AI up stands.
+    #[serde(default)]
+    pub setup: AiSetup,
 }
 
 /// Where opening the workspace stands.
@@ -185,5 +188,44 @@ impl Notice {
             "status" => serde_json::from_value(params).ok().map(Notice::Status),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use blank_core::{AiSetup, FailedSetup, SetupFailure, SetupStep};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_status_without_setup_reads_as_the_default() {
+        let status: Status = serde_json::from_value(json!({
+            "workspace": {"phase": "open"},
+            "turns": [],
+        }))
+        .unwrap();
+        assert_eq!(status.setup, AiSetup::default());
+
+        let setup = AiSetup {
+            can_install: true,
+            can_sign_in: true,
+            step: Some(SetupStep::SigningIn),
+            failed: Some(FailedSetup {
+                step: SetupStep::Installing,
+                why: SetupFailure::TookTooLong,
+            }),
+        };
+        let written = serde_json::to_value(&setup).unwrap();
+        assert_eq!(
+            written,
+            json!({
+                "can_install": true,
+                "can_sign_in": true,
+                "step": "signing_in",
+                "failed": {"step": "installing", "why": "took_too_long"},
+            })
+        );
+        assert_eq!(serde_json::from_value::<AiSetup>(written).unwrap(), setup);
     }
 }

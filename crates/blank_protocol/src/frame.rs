@@ -170,7 +170,7 @@ fn nothing() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use blank_core::SheetRef;
+    use blank_core::{AiSetup, SheetRef};
     use serde_json::json;
 
     use super::*;
@@ -240,11 +240,12 @@ mod tests {
             },
             turns: Vec::new(),
             ai: None,
+            setup: AiSetup::default(),
         });
         let notice = Frame::notice(&failed);
         assert_eq!(
             written(&notice),
-            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": []}})
+            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": [], "setup": {"can_install": false, "can_sign_in": false}}})
         );
         let Some(Message::Notice { method, params }) = read(&notice) else {
             panic!("a notice reads as a notice");
@@ -278,6 +279,7 @@ mod tests {
                 workspace: WorkspacePhase::Open,
                 turns: Vec::new(),
                 ai: None,
+                setup: AiSetup::default(),
             }))
         );
 

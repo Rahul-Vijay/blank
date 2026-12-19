@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 use blank_agent::LookStop;
-use blank_core::{AiStanding, AiState, Turn, TurnState};
+use blank_core::{AiSetup, AiStanding, AiState, Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
 use rand::{RngExt, distr::Alphanumeric};
@@ -149,6 +149,7 @@ impl Shared {
             workspace,
             turns: self.turns.lock().unwrap().clone(),
             ai: self.ai.lock().unwrap().clone(),
+            setup: AiSetup::default(),
         }
     }
 

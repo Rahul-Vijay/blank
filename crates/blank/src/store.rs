@@ -228,6 +228,7 @@ impl Store {
             workspace,
             turns,
             ai,
+            setup: _,
         } = status;
         self.turns = turns;
         if self.ai != ai {
