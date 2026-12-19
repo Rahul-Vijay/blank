@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use blank_agent::{Ending, Event, How, Session, Start, TurnInput};
+use blank_agent::{Ending, Event, How, Session, Start, Tools, TurnInput};
 use blank_core::{Turn, TurnFailure, TurnState};
 use blank_db::{Database, NewTurn, TurnEnd, TurnWork};
 use blank_protocol::{Ask, Asked, Failure, Nothing, Notice, code};
@@ -43,8 +43,34 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 /// A session that is kept open for the next turn of its conversation.
 struct Kept {
     session: Session,
+    /// What lets the session use Blank's tools.
+    pass: Pass,
     /// When its last turn ended.
     since: Instant,
+}
+
+/// One session's pass to Blank's tools. Dropping it takes the pass away, so a session that
+/// is let go of can use the tools no more.
+struct Pass {
+    shared: Arc<Shared>,
+    /// What the session shows to be let in.
+    secret: String,
+}
+
+impl Pass {
+    /// Makes a pass for a new session.
+    fn open(shared: &Arc<Shared>) -> Pass {
+        Pass {
+            shared: shared.clone(),
+            secret: shared.open_tools(),
+        }
+    }
+}
+
+impl Drop for Pass {
+    fn drop(&mut self) {
+        self.shared.close_tools(&self.secret);
+    }
 }
 
 /// Takes a request for the AI and keeps it as a turn that waits. A request that was kept
@@ -137,15 +163,22 @@ pub(crate) async fn stop(shared: &Shared, db: &Database, id: i64) -> Result<Noth
     Ok(Nothing {})
 }
 
-/// Runs the turns that wait, one at a time, for as long as the server runs.
-pub(crate) async fn work(shared: Arc<Shared>, mut nudges: mpsc::UnboundedReceiver<Nudge>) {
+/// Runs the turns that wait, one at a time, for as long as the server runs. `tools_url` is
+/// where a session reaches Blank's tools.
+pub(crate) async fn work(
+    shared: Arc<Shared>,
+    mut nudges: mpsc::UnboundedReceiver<Nudge>,
+    tools_url: String,
+) {
     // The sessions that are kept open, by thread.
     let mut sessions: HashMap<i64, Kept> = HashMap::new();
     loop {
         // Everything that waits is run before the worker rests.
         while let Some(db) = shared.database() {
             match db.claim_turn().await {
-                Ok(Some(next)) => run(&shared, &db, &mut sessions, &mut nudges, next).await,
+                Ok(Some(next)) => {
+                    run(&shared, &db, &mut sessions, &mut nudges, &tools_url, next).await
+                }
                 Ok(None) => break,
                 Err(error) => {
                     tracing::error!(reason = %format!("{error:#}"), "the next turn could not be taken");
@@ -165,10 +198,11 @@ pub(crate) async fn work(shared: Arc<Shared>, mut nudges: mpsc::UnboundedReceive
 
 /// Runs one turn on its conversation's AI, and keeps how it went.
 async fn run(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     db: &Database,
     sessions: &mut HashMap<i64, Kept>,
     nudges: &mut mpsc::UnboundedReceiver<Nudge>,
+    tools_url: &str,
     next: TurnWork,
 ) {
     let TurnWork {
@@ -183,19 +217,25 @@ async fn run(
     shared.keep(turn.clone());
     shared.tell_status();
 
-    // The conversation's session if it is still open, or else a new one.
+    // The conversation's session if it is still open, or else a new one. A session keeps
+    // its pass to the tools for as long as it is kept.
     let kept = sessions
         .remove(&thread)
-        .map(|kept| kept.session)
-        .filter(Session::is_open);
+        .filter(|kept| kept.session.is_open());
+    let (kept, pass) = match kept {
+        Some(Kept { session, pass, .. }) => (Some(session), pass),
+        None => (None, Pass::open(shared)),
+    };
     let opened = kept.or_else(|| {
-        blank_agent::open(
-            &agent,
-            Start {
-                session: named,
-                tools: None,
-            },
-        )
+        let tools = Tools {
+            url: tools_url.to_string(),
+            secret: pass.secret.clone(),
+        };
+        let start = Start {
+            session: named,
+            tools: Some(tools),
+        };
+        blank_agent::open(&agent, start)
     });
     let Some(mut session) = opened else {
         let error = format!("This copy of Blank cannot run the AI named {agent}.");
@@ -211,7 +251,7 @@ async fn run(
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
     end(shared, db, turn, turn_end(ending)).await;
     if reusable {
-        keep_session(sessions, thread, session);
+        keep_session(sessions, thread, session, pass);
     }
 }
 
@@ -379,13 +419,14 @@ fn clip(mut text: String, most: usize) -> String {
     text
 }
 
-/// Keeps a session for the next turn of its conversation. With too many, the one kept
-/// longest is let go of.
-fn keep_session(sessions: &mut HashMap<i64, Kept>, thread: i64, session: Session) {
+/// Keeps a session, with its pass to the tools, for the next turn of its conversation.
+/// With too many, the one kept longest is let go of.
+fn keep_session(sessions: &mut HashMap<i64, Kept>, thread: i64, session: Session, pass: Pass) {
     sessions.insert(
         thread,
         Kept {
             session,
+            pass,
             since: Instant::now(),
         },
     );

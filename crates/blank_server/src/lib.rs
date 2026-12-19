@@ -4,6 +4,7 @@
 
 mod boot;
 mod calls;
+mod mcp;
 mod shared;
 mod turns;
 mod ws;
@@ -11,7 +12,10 @@ mod ws;
 use std::{future::IntoFuture, net::Ipv4Addr, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use axum::{Router, routing::any};
+use axum::{
+    Router,
+    routing::{any, post},
+};
 use blank_core::Turn;
 use blank_db::Database;
 use blank_protocol::{Boot, Notice, SERVER_FLAG, WS_PATH};
@@ -122,12 +126,15 @@ async fn serve(
         .port();
     let routes = Router::new()
         .route(WS_PATH, any(ws::upgrade))
+        .route(mcp::PATH, post(mcp::answer))
         .with_state(shared.clone());
     boot::say_ready(port)?;
     tracing::info!(port, "the Blank server is listening");
 
     tokio::spawn(watch_the_day(shared.clone()));
-    tokio::spawn(turns::work(shared.clone(), nudged));
+    // Where a session with an AI reaches Blank's tools.
+    let tools_url = format!("http://{}:{port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
+    tokio::spawn(turns::work(shared.clone(), nudged, tools_url));
     tokio::select! {
         served = axum::serve(listener, routes).into_future() => served.context("serve the app"),
         // The app closed the server's standard input, or it died. Either way it is gone.

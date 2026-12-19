@@ -5,6 +5,7 @@ use std::sync::{Mutex, RwLock};
 use blank_core::{Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
+use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc};
 
 /// How many notices a connection may fall behind before it is told to read everything
@@ -46,6 +47,8 @@ pub(crate) struct Shared {
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
+    /// What the sessions with an AI show to reach Blank's tools: one secret for each.
+    tool_passes: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -63,6 +66,7 @@ impl Shared {
             turns: Mutex::new(Vec::new()),
             notices,
             nudges,
+            tool_passes: Mutex::new(Vec::new()),
         }
     }
 
@@ -153,6 +157,35 @@ impl Shared {
     /// Tells the worker that runs the turns something. Once it is gone, nobody hears it.
     pub(crate) fn nudge(&self, nudge: Nudge) {
         let _ = self.nudges.send(nudge);
+    }
+
+    /// Makes a pass to Blank's tools for one session with an AI, and gives the secret the
+    /// session shows.
+    pub(crate) fn open_tools(&self) -> String {
+        let secret: String = rand::rng()
+            .sample_iter(&Alphanumeric)
+            .take(32)
+            .map(char::from)
+            .collect();
+        self.tool_passes.lock().unwrap().push(secret.clone());
+        secret
+    }
+
+    /// Takes a session's pass away.
+    pub(crate) fn close_tools(&self, secret: &str) {
+        self.tool_passes
+            .lock()
+            .unwrap()
+            .retain(|pass| pass != secret);
+    }
+
+    /// Whether `shown` is a pass to Blank's tools that a session holds.
+    pub(crate) fn opens_tools(&self, shown: &str) -> bool {
+        self.tool_passes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|pass| same(shown.as_bytes(), pass.as_bytes()))
     }
 
     /// Remembers the day the app is told, so that a later one can be noticed.
