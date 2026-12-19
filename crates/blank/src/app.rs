@@ -284,7 +284,7 @@ impl BlankWindow {
                 setup: step,
                 failure,
                 starting: connected && store.is_setting_up(),
-                cancelling: false,
+                cancelling: connected && store.is_stopping_set_up(),
             }
         } else {
             let ai = self.standing.as_ref().map(ai_details);
@@ -388,7 +388,12 @@ impl BlankWindow {
                     store.update(cx, |store, cx| store.set_up(cx));
                 }
             }
-            SettingsEvent::Cancel => {}
+            SettingsEvent::Cancel => {
+                tracing::info!("asking to stop setting the AI up");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.stop_set_up(cx));
+                }
+            }
         }
     }
 

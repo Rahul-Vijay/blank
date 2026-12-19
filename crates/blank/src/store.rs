@@ -102,6 +102,9 @@ pub struct Store {
     looking: Option<Task<()>>,
     /// The ask to set the AI up that is under way. Dropping it stops waiting for its answer.
     setting_up: Option<Task<()>>,
+    /// The ask to stop setting the AI up that is under way. Dropping it stops waiting for
+    /// its answer.
+    stopping_set_up: Option<Task<()>>,
     /// How many decisions are being carried out.
     writes: usize,
     /// The turns the server last told of, oldest first.
@@ -175,6 +178,7 @@ impl Store {
             reading: None,
             looking: None,
             setting_up: None,
+            stopping_set_up: None,
             writes: 0,
             turns: Vec::new(),
             following: Vec::new(),
@@ -281,6 +285,7 @@ impl Store {
         self.reading = None;
         self.looking = None;
         self.setting_up = None;
+        self.stopping_set_up = None;
         self.setup = AiSetup::default();
         self.phase = Phase::Failed(SERVER_GONE.to_string());
         let following = std::mem::take(&mut self.following);
@@ -395,6 +400,37 @@ impl Store {
         match result {
             Ok(status) => self.status(status, cx),
             Err(_) => tracing::warn!("an ask to set the AI up could not be carried out"),
+        }
+        cx.notify();
+    }
+
+    /// Asks the server to stop setting the AI up. Does nothing while an ask to stop it is
+    /// already under way or while there is no connection to the server.
+    pub fn stop_set_up(&mut self, cx: &mut Context<Self>) {
+        if self.stopping_set_up.is_some() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let asked = link.call::<call::StopSetUp>(Nothing {});
+        self.stopping_set_up = Some(cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store: &mut Store, cx| {
+                store.stop_set_up_done(result, cx)
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Takes the server's answer to an ask to stop setting the AI up, and says that no ask
+    /// to stop it is under way any more.
+    fn stop_set_up_done(&mut self, result: anyhow::Result<Status>, cx: &mut Context<Self>) {
+        self.stopping_set_up = None;
+        match result {
+            Ok(status) => self.status(status, cx),
+            Err(_) => tracing::warn!("an ask to stop setting the AI up could not be carried out"),
         }
         cx.notify();
     }
@@ -651,6 +687,11 @@ impl Store {
         self.setting_up.is_some()
     }
 
+    /// Whether the server was asked to stop setting the AI up and has not answered yet.
+    pub fn is_stopping_set_up(&self) -> bool {
+        self.stopping_set_up.is_some()
+    }
+
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
@@ -662,6 +703,7 @@ impl Store {
         self.reading = None;
         self.looking = None;
         self.setting_up = None;
+        self.stopping_set_up = None;
         self.setup = AiSetup::default();
         self.following.clear();
         self._hearing = None;
