@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
+use blank_core::{AiStanding, ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
     Status, TodayRows, WorkspacePhase, call,
@@ -91,6 +91,8 @@ pub struct Store {
     today: Vec<TodayItem>,
     /// The day as Today's title says it. `None` until it has been read.
     day: Option<String>,
+    /// How the AI stands, as the server last said. `None` until the server has said.
+    ai: Option<AiStanding>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// How many decisions are being carried out.
@@ -161,6 +163,7 @@ impl Store {
             lists: Vec::new(),
             today: Vec::new(),
             day: None,
+            ai: None,
             reading: None,
             writes: 0,
             turns: Vec::new(),
@@ -220,9 +223,13 @@ impl Store {
         let Status {
             workspace,
             turns,
-            ai: _,
+            ai,
         } = status;
         self.turns = turns;
+        if self.ai != ai {
+            self.ai = ai;
+            cx.notify();
+        }
         match workspace {
             WorkspacePhase::Opening => {}
             WorkspacePhase::Open => {
@@ -329,6 +336,11 @@ impl Store {
     /// The day as Today's title says it: `Friday, December 18`. `None` until it has been read.
     pub fn day(&self) -> Option<&str> {
         self.day.as_deref()
+    }
+
+    /// How the AI stands, as the server last said. `None` until the server has said.
+    pub fn ai(&self) -> Option<&AiStanding> {
+        self.ai.as_ref()
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a

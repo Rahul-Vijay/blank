@@ -2087,6 +2087,7 @@ mod macos {
         Option<String>,
         Vec<String>,
         BarOutcome,
+        String,
     );
 
     fn live_session(
@@ -2647,6 +2648,13 @@ mod macos {
         });
         settle(cx);
 
+        let ai = cx.read(|cx| store.read(cx).ai().cloned()).ok_or_else(|| {
+            anyhow::anyhow!(
+                "the store holds nothing about how the AI stands after the workspace opened"
+            )
+        })?;
+        let ai = standing_line(&ai);
+
         Ok((
             saved,
             decided,
@@ -2660,7 +2668,25 @@ mod macos {
                 failed,
                 told,
             },
+            ai,
         ))
+    }
+
+    /// How the AI stands as one line says it: `Claude Code: ready, version 2.1.348`, or the
+    /// state in words, without a version when there is none.
+    fn standing_line(ai: &blank_core::AiStanding) -> String {
+        let state = match ai.state {
+            blank_core::AiState::Ready => "ready",
+            blank_core::AiState::NotSignedIn => "not signed in",
+            blank_core::AiState::NotInstalled => "not installed",
+            blank_core::AiState::Unknown => "unknown",
+        };
+        match ai.version.as_deref() {
+            Some(version) if !version.is_empty() => {
+                format!("{}: {state}, version {version}", ai.name)
+            }
+            _ => format!("{}: {state}", ai.name),
+        }
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -2683,7 +2709,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets, process, keys, more, asides, bar) = result?;
+        let (saved, decided, sheets, process, keys, more, asides, bar, ai) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -2716,6 +2742,7 @@ mod macos {
             Some(name) => println!("bar: told the AI the marked row of {name}"),
             None => println!("bar: no row to mark"),
         }
+        println!("ai: {ai}");
 
         Ok(())
     }
