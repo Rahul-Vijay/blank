@@ -31,6 +31,10 @@ pub enum DryRunStep {
     Down,
 }
 
+/// What a trial says when one of its scripts altered the workspace role's settings.
+pub(crate) const ROLE_SETTINGS_PROBLEM: &str =
+    "A change cannot alter the settings of the workspace's role.";
+
 /// A script the database refused to run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DryRunFailure {
@@ -49,6 +53,9 @@ pub struct DryRun {
     pub left_after_undo: Vec<SchemaChange>,
     /// Tables whose rows are not the same after the down script as before the up script.
     pub rows_not_restored: Vec<String>,
+    /// True when the up or the down script altered the workspace role's settings.
+    #[serde(default)]
+    pub role_settings_altered: bool,
 }
 
 impl DryRun {
@@ -66,6 +73,9 @@ impl DryRun {
                 DryRunStep::Up => format!("The change could not run: {}", failure.message),
                 DryRunStep::Down => format!("The undo could not run: {}", failure.message),
             });
+        }
+        if self.role_settings_altered {
+            return Some(ROLE_SETTINGS_PROBLEM.to_string());
         }
         if self.left_after_undo.is_empty() && self.rows_not_restored.is_empty() {
             return None;
@@ -181,6 +191,21 @@ pub(crate) async fn run_script(
     }
 }
 
+/// The settings kept for role `org`, in every database and everywhere, as plain lines.
+pub(crate) async fn role_settings(conn: &mut PgConnection) -> anyhow::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT s.setdatabase::text || ':' || coalesce( \
+             (SELECT string_agg(setting, ',' ORDER BY setting) \
+                FROM unnest(s.setconfig) setting), '') \
+         FROM pg_catalog.pg_db_role_setting s \
+         WHERE s.setrole = 'org'::regrole \
+         ORDER BY s.setdatabase",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the settings of the org role")
+}
+
 async fn row_fingerprints(conn: &mut PgConnection) -> anyhow::Result<Vec<(String, String)>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT c.relname::text, blank.row_fingerprint(c.relname::text) \
@@ -226,6 +251,7 @@ pub(crate) async fn attempt(
         .await
         .context("set the dry run statement timeout")?;
 
+    let settings_before = role_settings(conn).await?;
     let before = org_schema::read(conn).await?;
     let rows_before = row_fingerprints(conn).await?;
 
@@ -240,8 +266,10 @@ pub(crate) async fn attempt(
             changes: Vec::new(),
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
+            role_settings_altered: false,
         });
     }
+    let changed_by_up = role_settings(conn).await? != settings_before;
     let after_up = org_schema::read(conn).await?;
     let changes = compare(&before, &after_up);
 
@@ -257,8 +285,10 @@ pub(crate) async fn attempt(
             changes,
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
+            role_settings_altered: changed_by_up,
         });
     }
+    let changed_by_down = role_settings(conn).await? != settings_before;
     let after_down = org_schema::read(conn).await?;
     let left_after_undo = compare(&before, &after_down);
     let rows_after = row_fingerprints(conn).await?;
@@ -269,6 +299,7 @@ pub(crate) async fn attempt(
         changes,
         left_after_undo,
         rows_not_restored,
+        role_settings_altered: changed_by_up || changed_by_down,
     })
 }
 
@@ -282,6 +313,7 @@ pub(crate) async fn undo_loses(
     up: &str,
     down: &str,
 ) -> anyhow::Result<Option<String>> {
+    let settings_before = role_settings(conn).await?;
     let before = org_schema::read(conn).await?;
     let rows_before = row_fingerprints(conn).await?;
 
@@ -295,6 +327,9 @@ pub(crate) async fn undo_loses(
             run_script(conn, down).await.context("try the down script")?
         {
             return Ok(Some(format!("The undo could not run: {message}")));
+        }
+        if role_settings(conn).await? != settings_before {
+            return Ok(Some(ROLE_SETTINGS_PROBLEM.to_string()));
         }
         if let ScriptOutcome::Refused(message) =
             run_script(conn, up).await.context("try the up script again")?

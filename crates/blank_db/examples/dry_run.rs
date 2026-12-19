@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const JOBS_UP: &str = "CREATE TABLE org.jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), starts_on date); CREATE INDEX jobs_customer_idx ON org.jobs (customer_id);";
 const JOBS_DOWN: &str = "DROP TABLE org.jobs;";
+const ROLE_SETTINGS_PROBLEM: &str = "A change cannot alter the settings of the workspace's role.";
 
 #[derive(Default)]
 struct Checks {
@@ -190,10 +191,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
 
     let rights = db.block_on(db.dry_run(
         "GRANT SELECT ON org.customers TO blank_core; \
-         ALTER TABLE org.customers ENABLE ROW LEVEL SECURITY; \
-         ALTER ROLE org SET statement_timeout = '5s';",
-        "ALTER ROLE org RESET statement_timeout; \
-         ALTER TABLE org.customers DISABLE ROW LEVEL SECURITY;",
+         ALTER TABLE org.customers ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE org.customers DISABLE ROW LEVEL SECURITY;",
     ));
     let rights_ok = match &rights {
         Ok(dry_run) => {
@@ -204,12 +203,6 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     ChangeKind::Added,
                     "row security",
                     "customers",
-                )
-                && has_change(
-                    &dry_run.changes,
-                    ChangeKind::Added,
-                    "role settings",
-                    "org everywhere",
                 )
                 && dry_run.left_after_undo.len() == 1
                 && has_change(
@@ -228,6 +221,90 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     checks.record(
         "a right that is given and not taken back is reported",
         rights_ok,
+    );
+
+    let role_settings_before = read_role_settings(&db).ok();
+
+    let role_in_database = db.block_on(db.dry_run(
+        "ALTER ROLE org IN DATABASE blank SET statement_timeout = '5s';",
+        "ALTER ROLE org IN DATABASE blank RESET statement_timeout;",
+    ));
+    let role_in_database_ok = match &role_in_database {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && dry_run.undo_restores()
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Altered,
+                    "role settings",
+                    "org",
+                )
+                && dry_run.problem().as_deref() == Some(ROLE_SETTINGS_PROBLEM)
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &role_in_database {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a change that sets an option on the role is refused with the sentence, even though its down takes the option back",
+        role_in_database_ok,
+    );
+
+    let role_in_down = db.block_on(db.dry_run(
+        "CREATE TABLE org.jobs ();",
+        "DROP TABLE org.jobs; ALTER ROLE org SET statement_timeout = '5s';",
+    ));
+    let role_in_down_ok = match &role_in_down {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && !dry_run.left_after_undo.is_empty()
+                && dry_run.problem().as_deref() == Some(ROLE_SETTINGS_PROBLEM)
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &role_in_down {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a change that sets an option only in its down is refused with the sentence",
+        role_in_down_ok,
+    );
+
+    let role_everywhere = db.block_on(db.dry_run(
+        "ALTER ROLE org SET default_transaction_read_only = on;",
+        "ALTER ROLE org RESET default_transaction_read_only;",
+    ));
+    let role_everywhere_ok = match &role_everywhere {
+        Ok(dry_run) => {
+            dry_run.failure.is_none()
+                && dry_run.undo_restores()
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "role settings",
+                    "org everywhere",
+                )
+                && dry_run.problem().as_deref() == Some(ROLE_SETTINGS_PROBLEM)
+        }
+        Err(_) => false,
+    };
+    if let Err(error) = &role_everywhere {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a change that sets an option for the role everywhere is refused with the sentence",
+        role_everywhere_ok,
+    );
+
+    let role_settings_after = read_role_settings(&db);
+    let role_settings_kept = match (&role_settings_before, role_settings_after) {
+        (Some(before), Ok(after)) => before == &after,
+        (None, _) | (_, Err(_)) => false,
+    };
+    checks.record(
+        "after these trials the role's settings are what they were before",
+        role_settings_kept,
     );
 
     let fuller = db.block_on(db.dry_run(
@@ -465,6 +542,15 @@ fn table_is_gone(db: &Database, table: &str) -> anyhow::Result<bool> {
             .await
     })?;
     Ok(gone)
+}
+
+fn read_role_settings(db: &Database) -> anyhow::Result<Vec<String>> {
+    let items = db.block_on(db.org_schema())?;
+    Ok(items
+        .into_iter()
+        .filter(|item| item.kind == "role settings")
+        .map(|item| format!("{}: {}", item.name, item.definition))
+        .collect())
 }
 
 fn non_null_emails_still_there(db: &Database) -> anyhow::Result<bool> {
