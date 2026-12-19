@@ -24,6 +24,15 @@ impl Method for Status {
     type Answer = crate::Status;
 }
 
+/// Asks the server to look again at how the AI stands. Answered once a look is over.
+pub struct Look;
+
+impl Method for Look {
+    const NAME: &'static str = "look";
+    type Params = Nothing;
+    type Answer = crate::Status;
+}
+
 /// What Today shows.
 pub struct Today;
 

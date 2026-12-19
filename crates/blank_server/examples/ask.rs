@@ -145,6 +145,27 @@ async fn ask(
     // Whatever the server said so far is not about a turn.
     while notices.try_recv().is_ok() {}
 
+    // Asking to look again is answered once the look is over, and a look that finds the
+    // same says nothing unasked.
+    let looked = link.call::<call::Look>(Nothing {}).await?;
+    checks.record(
+        "asking to look again answers with how the AI stands",
+        looked.workspace == WorkspacePhase::Open && looked.ai == Some(ai),
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(250), async {
+        loop {
+            match notices.recv().await {
+                Some(Notice::Status(_)) | None => return true,
+                Some(Notice::Changed) => {}
+            }
+        }
+    })
+    .await;
+    checks.record(
+        "a look that finds the same sends no status notice",
+        quiet.is_err(),
+    );
+
     // A first request, with two things in view.
     let first = link
         .call::<call::Say>(request("ask-0001-first", "Add a due date", None))

@@ -20,6 +20,13 @@ pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Resu
             reply::<call::Status, _, _>(params, |_: Nothing| async move { Ok(shared.status()) })
                 .await
         }
+        name if name == call::Look::NAME => {
+            reply::<call::Look, _, _>(params, |_: Nothing| async move {
+                shared.look_again().await;
+                Ok(shared.status())
+            })
+            .await
+        }
         name if name == call::Today::NAME => {
             reply::<call::Today, _, _>(params, |_: Nothing| async move {
                 let db = open(shared)?;

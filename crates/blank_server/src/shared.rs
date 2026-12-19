@@ -1,12 +1,15 @@
 //! What every connection to the server shares.
 
-use std::sync::{Mutex, RwLock};
+use std::sync::{
+    Mutex, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use blank_core::{AiStanding, AiState, Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
 use rand::{RngExt, distr::Alphanumeric};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
@@ -54,6 +57,10 @@ pub(crate) struct Shared {
     turns: Mutex<Vec<Turn>>,
     /// How the AI stands, as the last look found it. `None` until the first look is over.
     ai: Mutex<Option<AiStanding>>,
+    /// Whether a look at how the AI stands is under way.
+    looking: AtomicBool,
+    /// How many looks have finished, so that an ask that waits for one knows it is over.
+    looks: watch::Sender<u64>,
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
@@ -68,6 +75,7 @@ impl Shared {
         nudges: mpsc::UnboundedSender<Nudge>,
     ) -> Shared {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
+        let (looks, _) = watch::channel(0);
         Shared {
             secret,
             agent,
@@ -75,6 +83,8 @@ impl Shared {
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
             ai: Mutex::new(None),
+            looking: AtomicBool::new(false),
+            looks,
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -130,10 +140,55 @@ impl Shared {
     }
 
     /// Looks how the AI stands and keeps what it finds. Blocks, so it is not for a runtime's
-    /// own threads.
+    /// own threads. While a look is under way, this starts no second one.
     pub(crate) fn look(&self) {
+        if self
+            .looking
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         let found = probe(self.agent());
+        self.finished(found);
+    }
+
+    /// Looks again how the AI stands when the app asks. While a look is under way, waits
+    /// for that one instead of starting another. Blocks on a thread of its own, not a
+    /// runtime's.
+    pub(crate) async fn look_again(&self) {
+        if self
+            .looking
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            let mut finished = self.looks.subscribe();
+            while self.looking.load(Ordering::Acquire) {
+                if finished.changed().await.is_err() {
+                    break;
+                }
+            }
+            return;
+        }
+        let agent = self.agent().to_string();
+        let looked = {
+            let agent = agent.clone();
+            tokio::task::spawn_blocking(move || probe(&agent)).await
+        };
+        let found = looked.unwrap_or_else(|_| AiStanding {
+            adapter: agent.clone(),
+            name: agent,
+            state: AiState::Unknown,
+            version: None,
+        });
+        self.finished(found);
+    }
+
+    /// Keeps what a look found and lets anyone waiting for it know it is over.
+    fn finished(&self, found: AiStanding) {
         self.found(found);
+        self.looking.store(false, Ordering::Release);
+        self.looks.send_modify(|count| *count += 1);
     }
 
     /// Keeps how the AI stands, logs one line about it and tells the app when it changed.
