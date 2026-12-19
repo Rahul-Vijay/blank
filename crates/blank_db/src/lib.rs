@@ -20,6 +20,7 @@ mod own_sql;
 mod proposals;
 mod sheets;
 mod turns;
+mod workspace;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
