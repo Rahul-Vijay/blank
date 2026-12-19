@@ -1,0 +1,31 @@
+//! How the app starts a server of its own on this computer.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// The argument that makes a Blank program run as the server.
+pub const SERVER_FLAG: &str = "--server";
+
+/// What the app writes to the server's standard input when it starts it: one line of JSON.
+/// It has no `Debug`, so that the secret is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Boot {
+    /// What the app must show to be let in.
+    pub secret: String,
+    /// The workspace's folder. `None` is the normal one.
+    #[serde(default)]
+    pub state_dir: Option<PathBuf>,
+    /// Where the database's programs are kept. `None` is the normal place.
+    #[serde(default)]
+    pub install_dir: Option<PathBuf>,
+}
+
+/// What the server writes to its standard output once it listens: one line of JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ready {
+    /// The version of the protocol it speaks.
+    pub protocol: u32,
+    /// The port it listens on, on this computer only.
+    pub port: u16,
+}

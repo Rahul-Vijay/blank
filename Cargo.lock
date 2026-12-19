@@ -647,6 +647,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_protocol"
+version = "0.1.0"
+dependencies = [
+ "blank_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "blank_theme"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,31 @@
+//! The Blank protocol: what the app and the Blank server say to each other.
+//!
+//! One WebSocket connection carries JSON-RPC 2.0 messages, one in each text frame. The app
+//! asks and the server answers, and the server sends a notice when something changed.
+//! Every call is a type in [`call`]: its name on the wire, what it is asked with and what
+//! it answers.
+
+pub mod call;
+mod frame;
+mod start;
+mod types;
+
+pub use call::Method;
+pub use frame::{Failure, Frame, Message, code};
+pub use start::{Boot, Ready, SERVER_FLAG};
+pub use types::{
+    Decided, Decision, Lists, Nothing, Notice, RowsOf, SheetFound, Status, TodayRows,
+    WorkspacePhase,
+};
+
+/// The version of the protocol this crate speaks. The app names it when it connects, and a
+/// server that speaks another one turns the app away.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The path of the WebSocket endpoint.
+pub const WS_PATH: &str = "/ws";
+
+/// The path and query the app connects to: the endpoint, and the version the app speaks.
+pub fn ws_path_and_query() -> String {
+    format!("{WS_PATH}?protocol={PROTOCOL_VERSION}")
+}
