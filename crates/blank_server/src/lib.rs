@@ -112,6 +112,8 @@ fn run() -> anyhow::Result<()> {
         .build()
         .context("start the server's runtime")?;
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
+    // The app is gone, so a look that is still under way ends the program it started.
+    shared.stop_looking();
     runtime.shutdown_timeout(WIND_DOWN);
 
     // The look at how the AI stands and a database that is still starting are waited for, so

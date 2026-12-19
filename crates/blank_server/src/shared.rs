@@ -5,6 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use blank_agent::LookStop;
 use blank_core::{AiStanding, AiState, Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
@@ -61,6 +62,8 @@ pub(crate) struct Shared {
     looking: AtomicBool,
     /// How many looks have finished, so that an ask that waits for one knows it is over.
     looks: watch::Sender<u64>,
+    /// Tells a look at how the AI stands to give up when the server is told to stop.
+    look_stop: LookStop,
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
@@ -85,6 +88,7 @@ impl Shared {
             ai: Mutex::new(None),
             looking: AtomicBool::new(false),
             looks,
+            look_stop: LookStop::new(),
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -158,7 +162,7 @@ impl Shared {
         {
             return;
         }
-        let found = probe(self.agent());
+        let found = probe(self.agent(), &self.look_stop);
         self.finished(found);
     }
 
@@ -180,26 +184,40 @@ impl Shared {
             return;
         }
         let agent = self.agent().to_string();
+        let stop = self.look_stop.clone();
         let looked = {
             let agent = agent.clone();
-            tokio::task::spawn_blocking(move || probe(&agent)).await
+            tokio::task::spawn_blocking(move || probe(&agent, &stop)).await
         };
-        let found = looked.unwrap_or_else(|_| AiStanding {
-            adapter: agent.clone(),
-            name: agent,
-            state: AiState::Unknown,
-            version: None,
-            sign_in: None,
-            setup_page: None,
-        });
+        let found = match looked {
+            Ok(found) => found,
+            Err(_) if self.look_stop.stopped() => None,
+            Err(_) => Some(AiStanding {
+                adapter: agent.clone(),
+                name: agent,
+                state: AiState::Unknown,
+                version: None,
+                sign_in: None,
+                setup_page: None,
+            }),
+        };
         self.finished(found);
     }
 
-    /// Keeps what a look found and lets anyone waiting for it know it is over.
-    fn finished(&self, found: AiStanding) {
-        self.found(found);
+    /// Keeps what a look found, when it found something, and lets anyone waiting for it
+    /// know it is over.
+    fn finished(&self, found: Option<AiStanding>) {
+        if let Some(found) = found {
+            self.found(found);
+        }
         self.looking.store(false, Ordering::Release);
         self.looks.send_modify(|count| *count += 1);
+    }
+
+    /// Tells a look at how the AI stands to give up, so that it ends the program it
+    /// started and changes nothing.
+    pub(crate) fn stop_looking(&self) {
+        self.look_stop.stop();
     }
 
     /// Keeps how the AI stands, logs one line about it and tells the app when it changed.
@@ -352,16 +370,21 @@ impl Shared {
 }
 
 /// Asks the adapter named `agent` how its AI stands. A name this copy of Blank cannot run
-/// stands as unknown, with the adapter's name as the AI's name.
-pub(crate) fn probe(agent: &str) -> AiStanding {
-    blank_agent::standing(agent, None).unwrap_or_else(|| AiStanding {
+/// stands as unknown, with the adapter's name as the AI's name. Gives `None` when `stop`
+/// tells the look to give up.
+pub(crate) fn probe(agent: &str, stop: &LookStop) -> Option<AiStanding> {
+    let found = blank_agent::standing_until(agent, None, stop);
+    if stop.stopped() {
+        return None;
+    }
+    Some(found.unwrap_or_else(|| AiStanding {
         adapter: agent.to_string(),
         name: agent.to_string(),
         state: AiState::Unknown,
         version: None,
         sign_in: None,
         setup_page: None,
-    })
+    }))
 }
 
 /// How far along a turn is: it waits, it runs, it is over.
