@@ -2208,6 +2208,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "settings-small",
+                size: (640.0, 420.0),
+                build: settings_not_signed_in,
+                hover: None,
+            },
+            Scene {
                 name: "field",
                 size: (560.0, 300.0),
                 build: field_gallery,
