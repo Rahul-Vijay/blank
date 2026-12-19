@@ -271,6 +271,9 @@ impl BlankWindow {
             return;
         }
         tracing::info!("settings opened");
+        if let Some(store) = &self.store {
+            store.update(cx, |store, cx| store.look_again(cx));
+        }
         let back = self.back_title(cx);
         let values = self.settings_values(cx);
         let view = cx.new(|_| SettingsView::new(back));
@@ -293,8 +296,14 @@ impl BlankWindow {
     }
 
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
-        if event == &SettingsEvent::Back {
-            self.close_settings(cx);
+        match event {
+            SettingsEvent::Back => self.close_settings(cx),
+            SettingsEvent::CheckAgain => {
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.look_again(cx));
+                }
+            }
+            SettingsEvent::OpenSetupPage(_) => {}
         }
     }
 
