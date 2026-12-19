@@ -32,6 +32,13 @@ mod macos {
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
     const LIVE_AI: &str = "scripted";
 
+    /// The stand-in AI for the set-up session that goes through: not installed at first, then
+    /// installed, signed in and ready.
+    const LIVE_FRESH_AI: &str = "scripted-fresh";
+
+    /// Where the button `Set up` sits in the 1440 × 900 Settings window.
+    const SET_UP_CLICK: (f32, f32) = (1383.0, 210.0);
+
     /// The four-line reply shown in the bar pictures.
     const REPLY_LINES: &str = concat!(
         "Three invoices are overdue, $8,940 in all.\n",
@@ -2945,6 +2952,15 @@ mod macos {
         wait_until_within(cx, what, Duration::from_secs(30), ready)
     }
 
+    /// Waits up to thirty seconds for one step of a set-up session.
+    fn wait_for_setup(
+        cx: &VisualTestAppContext,
+        what: &str,
+        ready: impl Fn(&App) -> bool,
+    ) -> Result<()> {
+        wait_until_within(cx, what, Duration::from_secs(30), ready)
+    }
+
     /// Types `text` at the keyboard and presses Enter. With `replace`, selects the bar's
     /// text first so that what is typed replaces it.
     fn type_in_bar(
@@ -3628,6 +3644,177 @@ mod macos {
         ))
     }
 
+    /// Opens a 1440 × 900 window on `store` with the keyboard on it, as `live_session` does.
+    fn open_live_window(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+    ) -> Result<(AnyWindowHandle, Entity<BlankWindow>)> {
+        let mut blank_window = None;
+        let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
+            let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
+            blank_window = Some(view.clone());
+            view.focus_handle(cx).focus(window, cx);
+            cx.new(|_| SceneView(view.into()))
+        })?;
+        let view = blank_window.expect("the window view is built");
+        Ok((window.into(), view))
+    }
+
+    /// Waits for the workspace to open and the store to say how the AI stands.
+    fn wait_for_live_workspace(cx: &VisualTestAppContext, store: &Entity<Store>) -> Result<()> {
+        wait_for_setup(cx, "opening the workspace", |cx| {
+            !matches!(store.read(cx).phase(), Phase::Opening)
+        })?;
+        let phase = cx.read(|cx| store.read(cx).phase().clone());
+        if let Phase::Failed(reason) = phase {
+            anyhow::bail!("{reason}");
+        }
+        wait_for_setup(cx, "learning how the AI stands", |cx| {
+            store.read(cx).ai().is_some()
+        })?;
+        Ok(())
+    }
+
+    /// Checks that the stand-in AI starts as not installed, with Blank able to install it and
+    /// start its sign-in, nothing under way and nothing failed.
+    fn check_fresh_stand_in(cx: &VisualTestAppContext, store: &Entity<Store>) -> Result<()> {
+        let (ai, setup, setting_up, stopping) = cx.read(|cx| {
+            let store = store.read(cx);
+            (
+                store.ai().cloned(),
+                store.setup().clone(),
+                store.is_setting_up(),
+                store.is_stopping_set_up(),
+            )
+        });
+        let ai =
+            ai.ok_or_else(|| anyhow::anyhow!("the store says nothing about how the AI stands"))?;
+        if ai.state != AiState::NotInstalled {
+            anyhow::bail!("the stand-in AI does not start as not installed");
+        }
+        if !setup.can_install
+            || !setup.can_sign_in
+            || setup.step.is_some()
+            || setup.failed.is_some()
+            || setting_up
+            || stopping
+        {
+            anyhow::bail!(
+                "the stand-in AI does not start with Blank able to install it and start its sign-in, with nothing under way and nothing failed"
+            );
+        }
+        Ok(())
+    }
+
+    /// Opens Settings with Cmd+comma and waits until it is connected, knows how the AI stands
+    /// and no look at it is under way.
+    fn open_live_settings(
+        cx: &mut VisualTestAppContext,
+        window: AnyWindowHandle,
+        view: &Entity<BlankWindow>,
+    ) -> Result<()> {
+        cx.simulate_keystrokes(window, "cmd-,");
+        wait_for_setup(cx, "opening Settings with Cmd+comma", |cx| {
+            view.read(cx).settings().is_some_and(|settings| {
+                let values = settings.read(cx).values();
+                values.connected && values.ai.is_some() && !values.checking
+            })
+        })
+    }
+
+    /// Saves a picture of the window into `output_dir` under `name` and notes its size.
+    fn save_live_picture(
+        cx: &mut VisualTestAppContext,
+        window: AnyWindowHandle,
+        output_dir: &Path,
+        name: &str,
+        saved: &mut Saved,
+    ) -> Result<()> {
+        let image = cx.capture_screenshot(window)?;
+        let path = output_dir.join(name);
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+        Ok(())
+    }
+
+    /// What one of the set-up sessions saved and how the AI stood at its end.
+    struct SetupOutcome {
+        /// The pictures the session saved.
+        saved: Saved,
+        /// How the AI stood at the end of the session, as `ai_line` says it.
+        ai: String,
+    }
+
+    /// Sets a fresh stand-in AI up through Settings and follows it until it stands as ready.
+    fn live_set_up_through(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+        output_dir: &Path,
+    ) -> Result<SetupOutcome> {
+        let (window, view) = open_live_window(cx, store)?;
+        let mut saved = Vec::new();
+
+        wait_for_live_workspace(cx, store)?;
+        check_fresh_stand_in(cx, store)?;
+
+        open_live_settings(cx, window, &view)?;
+        settle(cx);
+        save_live_picture(cx, window, output_dir, "live-set-up-light.png", &mut saved)?;
+
+        cx.simulate_click(
+            window,
+            point(px(SET_UP_CLICK.0), px(SET_UP_CLICK.1)),
+            Modifiers::default(),
+        );
+        let started = cx.read(|cx| {
+            let store = store.read(cx);
+            store.is_setting_up() || store.setup().step.is_some()
+        });
+        if !started {
+            anyhow::bail!("the click on Set up did not start a set-up");
+        }
+        wait_for_setup(
+            cx,
+            "the stand-in AI standing as ready with nothing under way",
+            |cx| {
+                let store = store.read(cx);
+                let ready = store.ai().is_some_and(|ai| ai.state == AiState::Ready);
+                let setup = store.setup();
+                ready
+                    && setup.step.is_none()
+                    && setup.failed.is_none()
+                    && !store.is_setting_up()
+                    && !store.is_stopping_set_up()
+            },
+        )?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window,
+            output_dir,
+            "live-set-up-ready-light.png",
+            &mut saved,
+        )?;
+
+        cx.simulate_keystrokes(window, "escape");
+        wait_for_setup(cx, "closing Settings with Escape", |cx| {
+            view.read(cx).settings().is_none()
+        })?;
+        settle(cx);
+        cx.update_window(window, |_, window, _| window.remove_window())?;
+
+        let ai = store_ai_line(cx, store)?;
+        Ok(SetupOutcome { saved, ai })
+    }
+
+    /// How the AI stands now, as one line says it from `ai_line` and what the store says.
+    fn store_ai_line(cx: &VisualTestAppContext, store: &Entity<Store>) -> Result<String> {
+        let ai = cx
+            .read(|cx| store.read(cx).ai().cloned())
+            .ok_or_else(|| anyhow::anyhow!("the store says nothing about how the AI stands"))?;
+        Ok(ai_line(&ai.name, ai.state, ai.version.as_deref()))
+    }
+
     /// How the AI stands as one line says it: `Claude Code: ready, version 2.1.348`, or the
     /// state in words, without a version when there is none.
     fn ai_line(name: &str, state: AiState, version: Option<&str>) -> String {
@@ -3665,8 +3852,9 @@ mod macos {
         })?;
         cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));
 
-        let store =
-            cx.update(|cx| Store::open_with_agent(Some(folder), Some(LIVE_AI.to_string()), cx));
+        let store = cx.update(|cx| {
+            Store::open_with_agent(Some(folder.clone()), Some(LIVE_AI.to_string()), cx)
+        });
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
@@ -3690,7 +3878,21 @@ mod macos {
             anyhow::bail!("{reason}");
         }
 
+        let store = cx.update(|cx| {
+            Store::open_with_agent(Some(folder.clone()), Some(LIVE_FRESH_AI.to_string()), cx)
+        });
+        let through = live_set_up_through(&mut cx, &store, &output_dir);
+        cx.update(|cx| store.update(cx, |store, _| store.close()));
+        let through = through?;
+        let SetupOutcome {
+            saved: through_saved,
+            ai: through_ai,
+        } = through;
+
         for (path, width, height) in saved {
+            println!("{} {}x{}", path.display(), width, height);
+        }
+        for (path, width, height) in through_saved {
             println!("{} {}x{}", path.display(), width, height);
         }
         if let Some(name) = decided {
@@ -3720,6 +3922,7 @@ mod macos {
         println!("ai: looked again: {looked_again}");
         println!("settings: {settings}");
         println!("settings: {settings_closed}");
+        println!("set-up: went through: {through_ai}");
 
         Ok(())
     }
