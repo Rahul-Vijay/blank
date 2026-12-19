@@ -27,6 +27,24 @@ mod macos {
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
     const LIVE_AI: &str = "scripted";
 
+    /// The four-line reply shown in the bar pictures.
+    const REPLY_LINES: &str = concat!(
+        "Three invoices are overdue, $8,940 in all.\n",
+        "1041 Marlow Bakery, $2,400, due 2 December\n",
+        "1038 Kestrel Foods, $4,180, due 28 November\n",
+        "1033 Ironwood Storage, $2,360, due 21 November",
+    );
+
+    /// The long reply shown in the window pictures.
+    const REPLY_LONG: &str = concat!(
+        "Crestline Roof has been a customer since March. Here is the year in order.\n\n",
+        "In March they asked for a repair after the storm. The job took four days and cost $3,200, and they paid eleven days after the invoice went out.\n\n",
+        "In June they signed the yearly inspection plan at $1,450. The first inspection found two loose ridge tiles, which the crew fixed on the same visit at no extra cost.\n\n",
+        "In September they asked for a quote to replace the whole north slope. The quote of $18,600 went out on 14 September and they have not answered it. Two reminders were sent, on 1 October and on 3 November.\n\n",
+        "In November invoice 1039 for the second inspection, $725, went out. It was due on 5 December and is still unpaid.\n\n",
+        "In all they have paid $4,650 this year and owe $725. The open quote is the largest thing waiting, and nobody has called them about it since the last reminder.",
+    );
+
     struct Scene {
         name: &'static str,
         size: (f32, f32),
@@ -778,6 +796,52 @@ mod macos {
         view.into()
     }
 
+    /// Opens the sample leads list and shows `reply` in the bar as the answer to `asked`.
+    fn list_with_reply(
+        asked: &str,
+        reply: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+            view.bar().clone().update(cx, |bar, cx| {
+                bar.set_text(asked, cx);
+                bar.set_done(reply, window, cx);
+            });
+        });
+        view
+    }
+
+    fn blank_window_reply(window: &mut Window, cx: &mut App) -> AnyView {
+        list_with_reply("Which invoices are overdue?", REPLY_LINES, window, cx).into()
+    }
+
+    fn blank_window_reply_long(window: &mut Window, cx: &mut App) -> AnyView {
+        list_with_reply(
+            "What happened with Crestline Roof this year?",
+            REPLY_LONG,
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    fn blank_window_reply_long_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = list_with_reply(
+            "What happened with Crestline Roof this year?",
+            REPLY_LONG,
+            window,
+            cx,
+        );
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
     /// The sample workspace with its leads split into three processes.
     fn split_workspace() -> Workspace {
         let mut workspace = sample_workspace();
@@ -1506,6 +1570,38 @@ mod macos {
         .into()
     }
 
+    struct BarReplyScene {
+        bar: Entity<Bar>,
+    }
+
+    impl Render for BarReplyScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.bar.clone())
+        }
+    }
+
+    /// One bar showing the four-line reply.
+    fn bar_reply_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_text("Which invoices are overdue?", cx);
+            bar.set_done(REPLY_LINES, window, cx);
+        });
+        cx.new(|_| BarReplyScene { bar }).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -1602,6 +1698,24 @@ mod macos {
                 name: "window-list-long",
                 size: (1440.0, 900.0),
                 build: blank_window_list_long,
+                hover: None,
+            },
+            Scene {
+                name: "window-reply",
+                size: (1440.0, 900.0),
+                build: blank_window_reply,
+                hover: None,
+            },
+            Scene {
+                name: "window-reply-long",
+                size: (1440.0, 900.0),
+                build: blank_window_reply_long,
+                hover: None,
+            },
+            Scene {
+                name: "window-reply-small",
+                size: (640.0, 420.0),
+                build: blank_window_reply_long,
                 hover: None,
             },
             Scene {
@@ -1724,6 +1838,12 @@ mod macos {
                 build: bar_gallery,
                 hover: None,
             },
+            Scene {
+                name: "bar-reply",
+                size: (720.0, 280.0),
+                build: bar_reply_scene,
+                hover: None,
+            },
         ]
     }
 
@@ -1806,6 +1926,12 @@ mod macos {
                 size: (640.0, 420.0),
                 build: blank_window_keys,
                 keys: "end home",
+            },
+            KeyScene {
+                name: "window-reply-scrolled",
+                size: (1440.0, 900.0),
+                build: blank_window_reply_long_keys,
+                keys: "pagedown",
             },
         ]
     }
