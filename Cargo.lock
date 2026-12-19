@@ -682,6 +682,7 @@ dependencies = [
  "anyhow",
  "blank_protocol",
  "futures-util",
+ "rand 0.10.5",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
