@@ -1,7 +1,7 @@
 //! Where an AI reaches Blank's tools: an endpoint that speaks the Model Context Protocol
 //! and answers every message with plain JSON.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     body::Bytes,
@@ -9,9 +9,13 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use blank_db::Database;
 use serde_json::{Value, json};
 
-use crate::shared::Shared;
+use crate::{
+    shared::Shared,
+    tools::{self, Said},
+};
 
 /// The path of the endpoint.
 pub(crate) const PATH: &str = "/mcp";
@@ -24,6 +28,9 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+
+/// What a tool says when the session that calls it works on no turn.
+const CLOSED: &str = "No request is under way, so Blank's tools are closed.";
 
 /// Answers one message from an AI's program.
 pub(crate) async fn answer(
@@ -39,10 +46,11 @@ pub(crate) async fn answer(
     let shown = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-    if !shown.is_some_and(|shown| shared.opens_tools(shown)) {
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|shown| shared.opens_tools(shown));
+    let Some(shown) = shown else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
     let message = match serde_json::from_slice::<Value>(&body) {
         Ok(Value::Object(message)) => message,
         Ok(_) => {
@@ -69,11 +77,8 @@ pub(crate) async fn answer(
     let result = match method {
         "initialize" => Ok(hello(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": [] })),
-        "tools/call" => Err((
-            INVALID_PARAMS,
-            format!("Blank has no tool named {}.", tool_name(&params)),
-        )),
+        "tools/list" => Ok(json!({ "tools": tools::list() })),
+        "tools/call" => call(&shared, shown, &params).await,
         _ => Err((
             METHOD_NOT_FOUND,
             format!("Blank has no method named {method}."),
@@ -100,12 +105,58 @@ fn hello(params: &Value) -> Value {
     })
 }
 
-/// The tool a call names.
-fn tool_name(params: &Value) -> &str {
-    params
+/// Runs the tool a call names, and gives what the tool says.
+async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i64, String)> {
+    let name = params
         .get("name")
         .and_then(Value::as_str)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !tools::has(name) {
+        return Err((INVALID_PARAMS, format!("Blank has no tool named {name}.")));
+    }
+    let given = match params.get("arguments") {
+        Some(given) if !given.is_null() => given.clone(),
+        _ => json!({}),
+    };
+    let started = Instant::now();
+    let turn = shared.turn_of_tools(shown);
+    let said = match begin(shared, turn, name).await {
+        Ok(db) => tools::call(&db, name, given).await,
+        Err(why) => Said::no(why),
+    };
+    // What the tool was called with and what it said stay out of the log.
+    tracing::info!(
+        turn,
+        tool = name,
+        refused = said.refused,
+        ms = started.elapsed().as_millis() as u64,
+        "the AI used a tool"
+    );
+    Ok(json!({
+        "content": [{ "type": "text", "text": said.text }],
+        "isError": said.refused,
+    }))
+}
+
+/// Lets a tool begin. The workspace must be open, and the session must work on a turn that
+/// still runs: a turn that was stopped gets nothing more done. The app is told which tool
+/// the turn uses.
+async fn begin(shared: &Shared, turn: Option<i64>, tool: &str) -> Result<Database, &'static str> {
+    let turn = turn.ok_or(CLOSED)?;
+    let db = shared.database().ok_or("The workspace is not open.")?;
+    match db.set_turn_activity(turn, Some(tool.to_string())).await {
+        Ok(Some(now)) => {
+            shared.keep(now);
+            shared.tell_status();
+            Ok(db)
+        }
+        // The turn does not run any more.
+        Ok(None) => Err(CLOSED),
+        Err(error) => {
+            tracing::warn!(turn, reason = %format!("{error:#}"), "what a turn is doing could not be kept");
+            Err("Blank could not reach the workspace.")
+        }
+    }
 }
 
 /// A message that says why another one could not be answered.

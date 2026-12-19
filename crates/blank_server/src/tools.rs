@@ -1,0 +1,149 @@
+//! Blank's tools for an AI: what each is called, what it takes and what it does.
+
+use blank_db::Database;
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+/// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
+const MOST_SAID: usize = 80_000;
+
+/// What a tool says back to the AI.
+pub(crate) struct Said {
+    pub(crate) text: String,
+    /// Whether the tool refused or failed. The AI is told so.
+    pub(crate) refused: bool,
+}
+
+impl Said {
+    /// What a tool says when it did what was asked.
+    fn yes(text: impl Into<String>) -> Said {
+        Said {
+            text: clip(text.into()),
+            refused: false,
+        }
+    }
+
+    /// What a tool says when it did not, and why.
+    pub(crate) fn no(why: impl Into<String>) -> Said {
+        Said {
+            text: clip(why.into()),
+            refused: true,
+        }
+    }
+}
+
+/// One tool, as an AI is told of it.
+struct Tool {
+    name: &'static str,
+    /// What the tool is for, and when to use it.
+    description: &'static str,
+    /// What it takes, as a JSON schema.
+    takes: fn() -> Value,
+}
+
+/// The tools, in the order an AI is told of them.
+const TOOLS: &[Tool] = &[Tool {
+    name: "workspace",
+    description: "Reads what the workspace has. Without arguments it gives the map: every \
+                  table with its columns and rules, the lists in the order of the top bar, \
+                  the sheets, the facts the workspace handles, and its other views and \
+                  functions. With show it gives one thing in full, as the SQL statements \
+                  that make it. Call it before you read rows or prepare a change.",
+    takes: workspace_takes,
+}];
+
+/// The tools, as an AI's program is told of them.
+pub(crate) fn list() -> Value {
+    TOOLS
+        .iter()
+        .map(|tool| {
+            json!({
+                "name": tool.name,
+                "description": tool.description,
+                "inputSchema": (tool.takes)(),
+            })
+        })
+        .collect()
+}
+
+/// Whether there is a tool with this name.
+pub(crate) fn has(name: &str) -> bool {
+    TOOLS.iter().any(|tool| tool.name == name)
+}
+
+/// Runs the tool named `name` with what it was called with.
+pub(crate) async fn call(db: &Database, name: &str, given: Value) -> Said {
+    match name {
+        "workspace" => workspace(db, given).await,
+        _ => Said::no(format!("Blank has no tool named {name}.")),
+    }
+}
+
+/// Reads what a tool was called with. When that is not what the tool takes, gives what
+/// the tool says instead.
+fn arguments<T: DeserializeOwned>(given: Value) -> Result<T, Said> {
+    serde_json::from_value(given)
+        .map_err(|error| Said::no(format!("The arguments are not right: {error}")))
+}
+
+/// What a tool says when Blank itself could not do its part.
+fn broke(error: anyhow::Error) -> Said {
+    // Only what Blank was doing is logged. The rest may hold what the AI wrote.
+    tracing::warn!(doing = %error, "a tool could not do its part");
+    Said::no(format!("Blank could not do that: {error:#}"))
+}
+
+/// Cuts what a tool says to what an AI can take in, and says so when it does.
+fn clip(mut text: String) -> String {
+    if let Some((at, _)) = text.char_indices().nth(MOST_SAID) {
+        text.truncate(at);
+        text.push_str("\n(The rest was cut: it is too long to give whole.)");
+    }
+    text
+}
+
+/// What the `workspace` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceAsked {
+    #[serde(default)]
+    show: Option<String>,
+}
+
+fn workspace_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "show": {
+                "type": "string",
+                "description": "The name of one thing to see in full, as the map writes it: \
+                                a table, a view, a function or a type. Leave it out for the map.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// Gives the workspace's map, or one of its things in full.
+async fn workspace(db: &Database, given: Value) -> Said {
+    let asked: WorkspaceAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let show = asked.show.as_deref().map(str::trim).unwrap_or_default();
+    if show.is_empty() {
+        return match db.workspace_map().await {
+            Ok(map) => Said::yes(map),
+            Err(error) => broke(error),
+        };
+    }
+    // The map writes a name with its schema, and a function with what it takes.
+    let name = show.strip_prefix("org.").unwrap_or(show);
+    let name = name.split('(').next().unwrap_or(name);
+    let name = name.trim().trim_matches('"');
+    match db.workspace_item(name).await {
+        Ok(Some(item)) => Said::yes(item),
+        Ok(None) => Said::yes(format!("The workspace has nothing named {name}.")),
+        Err(error) => broke(error),
+    }
+}

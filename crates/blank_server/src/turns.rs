@@ -65,6 +65,11 @@ impl Pass {
             secret: shared.open_tools(),
         }
     }
+
+    /// Says which turn the session works on now, or with `None` that it works on none.
+    fn turn(&self, turn: Option<i64>) {
+        self.shared.tools_turn(&self.secret, turn);
+    }
 }
 
 impl Drop for Pass {
@@ -226,6 +231,8 @@ async fn run(
         Some(Kept { session, pass, .. }) => (Some(session), pass),
         None => (None, Pass::open(shared)),
     };
+    // From here on the tools answer the session, until this turn is over.
+    pass.turn(Some(turn.id));
     let opened = kept.or_else(|| {
         let tools = Tools {
             url: tools_url.to_string(),
@@ -248,6 +255,8 @@ async fn run(
         // The session went away before it could be handed the request.
         None
     };
+    // The turn is over, and so is the session's use of the tools.
+    pass.turn(None);
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
     end(shared, db, turn, turn_end(ending)).await;
     if reusable {

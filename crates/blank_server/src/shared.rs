@@ -32,6 +32,14 @@ enum Workspace {
     Closed,
 }
 
+/// One session's pass to Blank's tools.
+struct ToolPass {
+    /// What the session shows to be let in.
+    secret: String,
+    /// The turn the session works on. The tools can be used only while there is one.
+    turn: Option<i64>,
+}
+
 /// What every connection shares: the secret, the workspace and the notices.
 pub(crate) struct Shared {
     /// What the app shows to be let in.
@@ -47,8 +55,8 @@ pub(crate) struct Shared {
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
-    /// What the sessions with an AI show to reach Blank's tools: one secret for each.
-    tool_passes: Mutex<Vec<String>>,
+    /// The passes to Blank's tools: one for each session with an AI.
+    tool_passes: Mutex<Vec<ToolPass>>,
 }
 
 impl Shared {
@@ -160,14 +168,17 @@ impl Shared {
     }
 
     /// Makes a pass to Blank's tools for one session with an AI, and gives the secret the
-    /// session shows.
+    /// session shows. The pass stands for no turn yet.
     pub(crate) fn open_tools(&self) -> String {
         let secret: String = rand::rng()
             .sample_iter(&Alphanumeric)
             .take(32)
             .map(char::from)
             .collect();
-        self.tool_passes.lock().unwrap().push(secret.clone());
+        self.tool_passes.lock().unwrap().push(ToolPass {
+            secret: secret.clone(),
+            turn: None,
+        });
         secret
     }
 
@@ -176,7 +187,16 @@ impl Shared {
         self.tool_passes
             .lock()
             .unwrap()
-            .retain(|pass| pass != secret);
+            .retain(|pass| pass.secret != secret);
+    }
+
+    /// Says which turn the session with this pass works on now, or with `None` that it
+    /// works on none.
+    pub(crate) fn tools_turn(&self, secret: &str, turn: Option<i64>) {
+        let mut passes = self.tool_passes.lock().unwrap();
+        if let Some(pass) = passes.iter_mut().find(|pass| pass.secret == secret) {
+            pass.turn = turn;
+        }
     }
 
     /// Whether `shown` is a pass to Blank's tools that a session holds.
@@ -185,7 +205,18 @@ impl Shared {
             .lock()
             .unwrap()
             .iter()
-            .any(|pass| same(shown.as_bytes(), pass.as_bytes()))
+            .any(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))
+    }
+
+    /// The turn that the session showing this pass works on. `None` when it works on none,
+    /// and when nobody holds such a pass.
+    pub(crate) fn turn_of_tools(&self, shown: &str) -> Option<i64> {
+        self.tool_passes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))
+            .and_then(|pass| pass.turn)
     }
 
     /// Remembers the day the app is told, so that a later one can be noticed.
@@ -244,4 +275,39 @@ fn same(shown: &[u8], secret: &[u8]) -> bool {
             .zip(secret)
             .fold(0u8, |differs, (a, b)| differs | (a ^ b))
             == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_opens_the_tools_for_its_own_session_and_turn() {
+        let (nudges, _nudged) = mpsc::unbounded_channel();
+        let shared = Shared::new(
+            "the-apps-own-secret".to_string(),
+            "scripted".to_string(),
+            nudges,
+        );
+        let first = shared.open_tools();
+        let second = shared.open_tools();
+        assert!(first != second && first.len() == 32);
+        // The app's secret is no pass, and a pass does not let in as the app.
+        assert!(!shared.opens_tools("the-apps-own-secret") && !shared.lets_in(&first));
+        assert!(shared.opens_tools(&first) && shared.opens_tools(&second));
+
+        // A pass stands for the turn its session works on, and for none between turns.
+        assert_eq!(shared.turn_of_tools(&first), None);
+        shared.tools_turn(&first, Some(7));
+        assert_eq!(shared.turn_of_tools(&first), Some(7));
+        assert_eq!(shared.turn_of_tools(&second), None);
+        shared.tools_turn(&first, None);
+        assert_eq!(shared.turn_of_tools(&first), None);
+
+        // A pass that was taken away opens nothing.
+        shared.tools_turn(&first, Some(8));
+        shared.close_tools(&first);
+        assert!(!shared.opens_tools(&first) && shared.opens_tools(&second));
+        assert_eq!(shared.turn_of_tools(&first), None);
+    }
 }

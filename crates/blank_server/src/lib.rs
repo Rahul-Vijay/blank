@@ -6,6 +6,7 @@ mod boot;
 mod calls;
 mod mcp;
 mod shared;
+mod tools;
 mod turns;
 mod ws;
 
