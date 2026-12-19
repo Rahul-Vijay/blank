@@ -288,8 +288,8 @@ impl BlankWindow {
                 let summary = turn
                     .summary
                     .as_deref()
-                    .map(one_line)
-                    .filter(|words| !words.trim().is_empty())
+                    .map(reply_text)
+                    .filter(|words| !words.is_empty())
                     .unwrap_or_else(|| "Done.".to_string());
                 self.bar
                     .update(cx, |bar, cx| bar.set_done(summary, window, cx));
@@ -757,15 +757,38 @@ fn failure_sentence(turn: &Turn) -> String {
         Some(TurnFailure::Agent) | None => turn
             .error
             .as_deref()
-            .map(one_line)
-            .filter(|words| !words.trim().is_empty())
+            .map(reply_text)
+            .filter(|words| !words.is_empty())
             .unwrap_or_else(|| "The AI could not do this.".to_string()),
     }
 }
 
-/// Words on one line: line breaks become spaces.
-fn one_line(text: &str) -> String {
-    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+/// The words of a reply or a failure as the bar shows them: every kind of line break kept,
+/// tabs as spaces, no spaces left at the ends of lines, no empty lines at the start or the
+/// end, and no more than one empty line in a row.
+fn reply_text(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut shown = String::new();
+    let mut blank = false;
+    for raw in text.split('\n') {
+        let line = raw.replace('\t', " ");
+        let line = line.trim_end_matches(' ');
+        if line.is_empty() {
+            if !shown.is_empty() {
+                blank = true;
+            }
+            continue;
+        }
+        if blank {
+            shown.push('\n');
+            blank = false;
+        }
+        if !shown.is_empty() {
+            shown.push('\n');
+        }
+        shown.push_str(line);
+    }
+    shown
 }
 
 /// A count the way people write it: 1,284.
@@ -1016,4 +1039,20 @@ pub fn open_blank_window(cx: &mut App) {
         view
     })
     .detach_and_log_err(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reply_text;
+
+    /// The reply's lines are kept, with tidy ends and at most one empty line in a row.
+    #[test]
+    fn reply_text_keeps_lines_and_tidies_edges() {
+        assert_eq!(
+            reply_text("a\r\nb\rc\td  \n\n\n\n e \n\n"),
+            "a\nb\nc d\n\n e"
+        );
+        assert_eq!(reply_text("\n \n\t\n"), "");
+        assert_eq!(reply_text("**plain** - `text`"), "**plain** - `text`");
+    }
 }

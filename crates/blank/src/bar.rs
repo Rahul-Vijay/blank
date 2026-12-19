@@ -260,8 +260,9 @@ impl Render for Bar {
                     .child(
                         div()
                             .w_full()
+                            .max_w(px(720.0))
                             .min_w_0()
-                            .truncate()
+                            .overflow_hidden()
                             .text_body()
                             .text_color(colors.ink)
                             .child(summary),
