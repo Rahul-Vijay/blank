@@ -21,6 +21,9 @@ const DEFAULT_SECONDS: u64 = 300;
 /// How long a turn may take to end after it was told to stop.
 const STOP_WAIT: Duration = Duration::from_secs(30);
 
+/// The most characters what a waiting row says is printed with.
+const MOST_SAID: usize = 200;
+
 /// How to call the program, printed when the arguments are not as it takes them.
 const USAGE: &str = "usage: cargo run -q -p blank_server --example say -- <agent> <folder> \
                      <words> [<seconds>]";
@@ -184,11 +187,12 @@ async fn one_turn(
     let waiting: Vec<_> = today.items.iter().filter(|item| item.asks()).collect();
     println!("Today: {} waiting", waiting.len());
     for item in waiting {
-        let about = match &item.about {
-            Some(at) => format!("{} {}", at.kind, at.key),
-            None => "none".to_string(),
-        };
-        println!("- {} | {about}", item.name);
+        let says = flat(&item.plan);
+        if says.is_empty() {
+            println!("- {}", item.name);
+        } else {
+            println!("- {}: {}", item.name, clip(&says, MOST_SAID));
+        }
     }
     Ok(turn.state == TurnState::Completed)
 }
@@ -253,4 +257,34 @@ fn setup(invocation: &Invocation) -> Setup {
 /// `text` with any line breaks turned into spaces, so an error stays on one line.
 fn one_line(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join(" ")
+}
+
+/// Looked-up text on one line: every kind of line break becomes a space.
+fn flat(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            '\n' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The first `most` characters of `text`, ending in `...` when any were cut.
+fn clip(text: &str, most: usize) -> String {
+    let mut chars = text.chars();
+    let kept: String = chars.by_ref().take(most).collect();
+    if chars.next().is_some() {
+        format!("{kept}...")
+    } else {
+        kept
+    }
 }
