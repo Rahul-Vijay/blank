@@ -56,6 +56,20 @@ mod macos {
     /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run window.
     const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 501.0);
 
+    /// Where the button `Approve` sits in the 1440 × 900 first-run window with two prepared
+    /// rows and one held row.
+    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (720.0, 539.0);
+
+    /// The list the first-run stand-in prepares.
+    const FIRST_RUN_LIST_NAME: &str = "Orders";
+
+    /// What the first run's stand-in is told to prepare: one new table, one list on it, and a
+    /// card named `Your workspace` with two lines.
+    const FIRST_RUN_DESCRIBE: &str = r##"stand-in: tool propose_change {"title": "Add a list of orders", "up": "CREATE TABLE org.orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, status text); CREATE VIEW org.order_list AS SELECT o.name AS \"Name\", o.status AS \"Status\", o.id AS order_id FROM org.orders o ORDER BY o.name; COMMENT ON VIEW org.order_list IS '{\"list\": {\"name\": \"Orders\", \"order\": 1}}';", "down": "DROP VIEW org.order_list; DROP TABLE org.orders;", "card": {"name": "Your workspace", "plan": "Add a list of orders with their status.", "lines": [{"name": "Orders", "detail": "Your spreadsheet"}, {"name": "Order status", "detail": "Open or done"}]}}"##;
+
+    /// The ask typed while the first run waits for approval, which is held until approval.
+    const FIRST_RUN_HELD_ASK: &str = "stand-in: one more thing";
+
     /// The four-line reply shown in the bar pictures.
     const REPLY_LINES: &str = concat!(
         "Three invoices are overdue, $8,940 in all.\n",
@@ -4512,16 +4526,38 @@ mod macos {
         saved: Saved,
         /// How the connected AI stood, as `ai_line` says it.
         connected: String,
+        /// How many prepared rows the ready screen showed.
+        prepared: usize,
+        /// How many asks were held while the first run waited for approval.
+        held: usize,
+        /// The names in the top bar after approval, joined by a comma and a space.
+        lists: String,
     }
 
-    /// Connects a stand-in AI from the first-run screen and checks that the first run then
-    /// asks for the business to be described.
+    /// How many rows the first-run ready screen shows for the rows that ask for a decision:
+    /// one for each line of a row's proof, or one for the row itself.
+    fn prepared_rows_on_ready_screen(store: &Store) -> usize {
+        let mut asking: Vec<&TodayItem> = store.today().iter().filter(|item| item.asks()).collect();
+        asking.sort_by_key(|item| item.id);
+        asking
+            .iter()
+            .map(
+                |item| match item.proof.as_ref().filter(|proof| !proof.lines.is_empty()) {
+                    Some(proof) => proof.lines.len(),
+                    None => 1,
+                },
+            )
+            .sum()
+    }
+
+    /// Goes through the whole first run with a stand-in AI: connects it, describes the
+    /// business, holds an ask typed while ready, and approves what the AI built.
     fn live_first_run(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
         output_dir: &Path,
     ) -> Result<FirstRunOutcome> {
-        let (window, _view) = open_live_window(cx, store)?;
+        let (window, view) = open_live_window(cx, store)?;
         let result = (|| -> Result<FirstRunOutcome> {
             let mut saved = Vec::new();
 
@@ -4597,7 +4633,113 @@ mod macos {
                 &mut saved,
             )?;
 
-            Ok(FirstRunOutcome { saved, connected })
+            type_in_bar(cx, window, FIRST_RUN_DESCRIBE, false);
+            wait_for_setup(
+                cx,
+                "the first run ready to approve what was prepared",
+                |cx| {
+                    let store = store.read(cx);
+                    store.first_run() == Some(FirstRunStep::Ready) && !store.is_busy()
+                },
+            )?;
+            settle(cx);
+            let prepared = cx.read(|cx| prepared_rows_on_ready_screen(store.read(cx)));
+            if prepared != 2 {
+                anyhow::bail!(
+                    "the ready screen showed {prepared} prepared rows, not the card's 2 lines"
+                );
+            }
+            save_live_picture(
+                cx,
+                window,
+                output_dir,
+                "live-first-run-ready-light.png",
+                &mut saved,
+            )?;
+
+            let turns_before = cx.read(|cx| store.read(cx).turns().len());
+            type_in_bar(cx, window, FIRST_RUN_HELD_ASK, false);
+            wait_for_setup(cx, "the ask typed while ready to be held", |cx| {
+                let bar = view.read(cx).bar().read(cx);
+                let store = store.read(cx);
+                !bar.is_working()
+                    && !bar.is_done()
+                    && store.turns().len() == turns_before
+                    && store.first_run() == Some(FirstRunStep::Ready)
+            })?;
+            settle(cx);
+            let held = 1usize;
+            let still_ready = cx.read(|cx| {
+                let bar = view.read(cx).bar().read(cx);
+                let store = store.read(cx);
+                !bar.is_working()
+                    && !bar.is_done()
+                    && store.turns().len() == turns_before
+                    && store.first_run() == Some(FirstRunStep::Ready)
+                    && prepared_rows_on_ready_screen(store) == prepared
+            });
+            if !still_ready {
+                anyhow::bail!("the ask typed while ready was not held");
+            }
+            save_live_picture(
+                cx,
+                window,
+                output_dir,
+                "live-first-run-held-light.png",
+                &mut saved,
+            )?;
+
+            cx.simulate_click(
+                window,
+                point(px(FIRST_RUN_APPROVE_CLICK.0), px(FIRST_RUN_APPROVE_CLICK.1)),
+                Modifiers::default(),
+            );
+            let heard = format!(
+                "The stand-in heard {} characters. Things in view: 0.",
+                FIRST_RUN_HELD_ASK.chars().count()
+            );
+            wait_for_setup(
+                cx,
+                "approving the first run and the held ask being answered in the bar",
+                |cx| {
+                    let store = store.read(cx);
+                    let named = store
+                        .lists()
+                        .iter()
+                        .any(|list| list.name == FIRST_RUN_LIST_NAME);
+                    let bar = view.read(cx).bar().read(cx);
+                    let answered = bar.is_done()
+                        && bar
+                            .summary()
+                            .is_some_and(|summary| summary.starts_with(&heard));
+                    store.first_run().is_none() && store.lists().len() == 1 && named && answered
+                },
+            )?;
+            settle(cx);
+            save_live_picture(
+                cx,
+                window,
+                output_dir,
+                "live-first-run-today-light.png",
+                &mut saved,
+            )?;
+            let lists = cx.read(|cx| {
+                store
+                    .read(cx)
+                    .lists()
+                    .iter()
+                    .map(|list| list.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
+
+            Ok(FirstRunOutcome {
+                saved,
+                connected,
+                prepared,
+                held,
+                lists,
+            })
         })();
         cx.update_window(window, |_, window, _| window.remove_window())?;
         result
@@ -4723,6 +4865,9 @@ mod macos {
         let FirstRunOutcome {
             saved: first_run_saved,
             connected,
+            prepared,
+            held,
+            lists,
         } = first_run;
 
         for (path, width, height) in saved {
@@ -4767,6 +4912,10 @@ mod macos {
         println!("set-up: went through: {through_ai}");
         println!("set-up: cancelled while waiting for the sign-in: {cancel_ai}");
         println!("first run: connected: {connected}");
+        println!("first run: prepared: {prepared}");
+        println!("first run: held: {held}");
+        println!("first run: approved: lists: {lists}");
+        println!("first run: held ask answered");
 
         Ok(())
     }
