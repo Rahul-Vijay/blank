@@ -367,6 +367,11 @@ async fn afterwards(
                 folder.is_absolute() && folder == own_folder
             }),
     );
+    let briefing = include_str!("../manual/briefing.md").chars().count();
+    checks.record(
+        "a session is given the briefing",
+        told.state == TurnState::Completed && parts.is_some_and(|(_, count, _)| count == briefing),
+    );
     Ok(())
 }
 

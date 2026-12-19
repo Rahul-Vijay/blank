@@ -14,7 +14,10 @@ use blank_db::{Database, NewTurn, TurnEnd, TurnWork};
 use blank_protocol::{Ask, Asked, Failure, Nothing, Notice, code};
 use tokio::{sync::mpsc, time::Instant};
 
-use crate::shared::{Nudge, Shared};
+use crate::{
+    manual,
+    shared::{Nudge, Shared},
+};
 
 /// How much a person can ask at once, in bytes.
 const MOST_WORDS: usize = 64 * 1024;
@@ -259,7 +262,7 @@ async fn run(
             session: named,
             tools: Some(tools),
             folder: agent_folder(workspace_folder, &agent),
-            briefing: String::new(),
+            briefing: manual::briefing().to_string(),
             program: None,
         };
         blank_agent::open(&agent, start)
