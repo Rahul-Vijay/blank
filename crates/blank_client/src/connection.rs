@@ -1,0 +1,200 @@
+//! A connection to a Blank server.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::Context;
+use blank_protocol::{Failure, Frame, Message, Method, Notice, ws_path_and_query};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use tokio::{
+    net::TcpStream,
+    sync::{mpsc, oneshot},
+};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{
+        Error as WsError, Message as WsMessage,
+        client::IntoClientRequest,
+        http::{HeaderValue, StatusCode, header::AUTHORIZATION},
+    },
+};
+
+/// How long connecting may take.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+/// What a call ends with when the connection closes before its answer arrives.
+const CLOSED: &str = "The connection to the Blank server is closed.";
+
+/// What a call is answered with.
+type Answer = Result<Value, Failure>;
+
+/// A call on its way to the server.
+struct Asked {
+    id: u64,
+    frame: Frame,
+    answer: oneshot::Sender<Answer>,
+}
+
+/// A connection to a Blank server. Cheap to clone. It closes when the last clone is
+/// dropped.
+#[derive(Clone)]
+pub struct Connection {
+    calls: mpsc::UnboundedSender<Asked>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl Connection {
+    /// Connects to the server on this computer that listens on `port`, and shows it
+    /// `secret`. Blocks until the server lets the app in or turns it away. Also gives what
+    /// the server says unasked, which ends when the connection closes.
+    pub fn open(
+        port: u16,
+        secret: &str,
+    ) -> anyhow::Result<(Connection, mpsc::UnboundedReceiver<Notice>)> {
+        let mut request = format!("ws://127.0.0.1:{port}{}", ws_path_and_query())
+            .into_client_request()
+            .context("address the Blank server")?;
+        let bearer = HeaderValue::from_str(&format!("Bearer {secret}"))
+            .context("write the secret into the request")?;
+        request.headers_mut().insert(AUTHORIZATION, bearer);
+
+        let (calls, asked) = mpsc::unbounded_channel();
+        let (notices, heard) = mpsc::unbounded_channel();
+        let (connected, connecting) = std::sync::mpsc::channel();
+        // The connection lives on a thread of its own, so that the app needs no runtime.
+        std::thread::Builder::new()
+            .name("blank-connection".to_string())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let error =
+                            anyhow::Error::new(error).context("start the connection's runtime");
+                        connected.send(Err(error)).ok();
+                        return;
+                    }
+                };
+                runtime.block_on(async move {
+                    let socket = match connect_async(request).await {
+                        Ok((socket, _)) => socket,
+                        Err(error) => {
+                            connected.send(Err(turned_away(error))).ok();
+                            return;
+                        }
+                    };
+                    connected.send(Ok(())).ok();
+                    talk(socket, asked, notices).await;
+                });
+            })
+            .context("start the connection's thread")?;
+        connecting
+            .recv_timeout(CONNECT_WAIT)
+            .context("The Blank server did not answer in time.")??;
+        Ok((
+            Connection {
+                calls,
+                next_id: Arc::new(AtomicU64::new(1)),
+            },
+            heard,
+        ))
+    }
+
+    /// Makes a call and gives its answer. The call is sent at once; the future, which can
+    /// be awaited on any executor, waits for the answer.
+    pub fn call<M: Method>(
+        &self,
+        params: M::Params,
+    ) -> impl Future<Output = anyhow::Result<M::Answer>> + Send + 'static {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let sent = Frame::call::<M>(id, &params)
+            .map_err(anyhow::Error::from)
+            .and_then(|frame| {
+                let (answer, answered) = oneshot::channel();
+                self.calls
+                    .send(Asked { id, frame, answer })
+                    .map_err(|_| anyhow::anyhow!(CLOSED))?;
+                Ok(answered)
+            });
+        async move {
+            let answer = sent?.await.map_err(|_| anyhow::anyhow!(CLOSED))??;
+            Ok(serde_json::from_value(answer)?)
+        }
+    }
+}
+
+/// Says why the server did not let the app in.
+fn turned_away(error: WsError) -> anyhow::Error {
+    match error {
+        WsError::Http(response) if response.status() == StatusCode::UPGRADE_REQUIRED => {
+            anyhow::anyhow!(
+                "This copy of Blank and its server speak different versions of the Blank protocol."
+            )
+        }
+        WsError::Http(response) => {
+            anyhow::anyhow!(
+                "The Blank server turned the app away ({}).",
+                response.status()
+            )
+        }
+        error => anyhow::Error::new(error).context("connect to the Blank server"),
+    }
+}
+
+/// Sends the app's calls and hands out the server's answers and notices, until either side
+/// leaves.
+async fn talk(
+    mut socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    mut asked: mpsc::UnboundedReceiver<Asked>,
+    notices: mpsc::UnboundedSender<Notice>,
+) {
+    // The calls that wait for their answer.
+    let mut waiting: HashMap<u64, oneshot::Sender<Answer>> = HashMap::new();
+    loop {
+        tokio::select! {
+            call = asked.recv() => {
+                // Every `Connection` is dropped: nobody is left to ask.
+                let Some(Asked { id, frame, answer }) = call else {
+                    break;
+                };
+                waiting.insert(id, answer);
+                if socket.send(WsMessage::Text(frame.to_text().into())).await.is_err() {
+                    break;
+                }
+            }
+            heard = socket.next() => match heard {
+                Some(Ok(WsMessage::Text(text))) => {
+                    match Frame::from_text(text.as_str()).ok().and_then(Frame::into_message) {
+                        Some(Message::Answer { id, result }) => {
+                            // Whoever asked may have stopped waiting.
+                            if let Some(answer) = waiting.remove(&id) {
+                                answer.send(result).ok();
+                            }
+                        }
+                        Some(Message::Notice { method, params }) => {
+                            // A notice only a newer server knows is passed over.
+                            if let Some(notice) = Notice::read(&method, params) {
+                                notices.send(notice).ok();
+                            }
+                        }
+                        _ => tracing::warn!("the Blank server sent something this app does not understand"),
+                    }
+                }
+                Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break,
+                // The socket answers pings itself.
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+    // Dropping `waiting` and `notices` tells whoever still waits that the connection closed.
+    socket.close(None).await.ok();
+}

@@ -31,6 +31,8 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync",
 
 # Server and connection
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio", "ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = "0.29"
 
 # Utilities & logging
 anyhow = "1"

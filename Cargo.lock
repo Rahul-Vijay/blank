@@ -676,6 +676,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blank_protocol",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+]
+
+[[package]]
 name = "blank_core"
 version = "0.1.0"
 dependencies = [
