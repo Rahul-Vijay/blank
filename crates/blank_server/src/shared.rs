@@ -101,6 +101,15 @@ impl Shared {
         &self.agent
     }
 
+    /// Whether the last look found the AI ready. False before a look has said so.
+    pub(crate) fn ai_ready(&self) -> bool {
+        self.ai
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|standing| standing.state == AiState::Ready)
+    }
+
     /// Takes the database that was started and the turns it holds, or the reason the
     /// workspace could not be opened, and tells the app.
     pub(crate) fn opened(&self, started: anyhow::Result<(Database, Vec<Turn>)>) {

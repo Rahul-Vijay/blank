@@ -284,12 +284,26 @@ async fn run(
         // The session went away before it could be handed the request.
         None
     };
+    // How the AI stands may explain a failed turn, or a completed one may mean a look that
+    // was out of date has to be made again.
+    let look_again = match ending.as_ref().map(|ending| &ending.how) {
+        Some(How::Failed(TurnFailure::NotInstalled))
+        | Some(How::Failed(TurnFailure::NotSignedIn)) => true,
+        Some(How::Completed) => !shared.ai_ready(),
+        _ => false,
+    };
     // The turn is over, and so is the session's use of the tools.
     pass.turn(None);
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
     end(shared, db, turn, turn_end(ending)).await;
     if reusable {
         keep_session(sessions, thread, session, pass);
+    }
+    if look_again {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            shared.look_again().await;
+        });
     }
 }
 
