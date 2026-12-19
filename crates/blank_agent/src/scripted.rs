@@ -226,6 +226,7 @@ mod tests {
         // A conversation that is picked up again keeps its name, and is not named anew.
         let mut again = open(Start {
             session: Some("stand-in-1".to_string()),
+            tools: None,
         });
         assert!(again.turn(ask("Hello")));
         assert_eq!(

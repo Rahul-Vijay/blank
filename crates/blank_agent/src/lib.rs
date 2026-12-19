@@ -4,7 +4,7 @@
 mod scripted;
 mod session;
 
-pub use session::{Ending, Event, How, Session, Start, TurnInput};
+pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
 
 /// The name of the stand-in for an AI. It follows a script and reaches no real AI.
 pub const SCRIPTED: &str = "scripted";

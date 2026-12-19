@@ -188,7 +188,15 @@ async fn run(
         .remove(&thread)
         .map(|kept| kept.session)
         .filter(Session::is_open);
-    let opened = kept.or_else(|| blank_agent::open(&agent, Start { session: named }));
+    let opened = kept.or_else(|| {
+        blank_agent::open(
+            &agent,
+            Start {
+                session: named,
+                tools: None,
+            },
+        )
+    });
     let Some(mut session) = opened else {
         let error = format!("This copy of Blank cannot run the AI named {agent}.");
         end(shared, db, turn, failed(TurnFailure::Agent, Some(error))).await;

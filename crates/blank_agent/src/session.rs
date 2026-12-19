@@ -3,11 +3,24 @@
 use blank_core::TurnFailure;
 use tokio::sync::mpsc;
 
-/// What a session is opened with.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What a session is opened with. It has no `Debug`, so that what lets an AI use Blank's
+/// tools is never printed by accident.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Start {
     /// The AI's own name for a conversation to pick up again. `None` starts a new one.
     pub session: Option<String>,
+    /// Where the AI reaches Blank's tools. `None` gives it none.
+    pub tools: Option<Tools>,
+}
+
+/// Where an AI reaches Blank's tools, and what it shows there to be let in. It has no
+/// `Debug`, so that the secret is never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Tools {
+    /// The address of the endpoint, on this computer: `http://127.0.0.1:50123/mcp`.
+    pub url: String,
+    /// What the AI shows as a bearer token. It lets in this session and no other.
+    pub secret: String,
 }
 
 /// One request for the AI. It has no `Debug`, so that what a person typed is never printed
