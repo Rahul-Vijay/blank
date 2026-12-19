@@ -189,6 +189,11 @@ impl BlankWindow {
         &self.list
     }
 
+    /// The bar at the bottom of the window.
+    pub fn bar(&self) -> &Entity<Bar> {
+        &self.bar
+    }
+
     /// Enter was pressed in the bar: sends what was typed with what the person is looking at.
     fn bar_event(&mut self, event: &BarEvent, window: &mut Window, cx: &mut Context<Self>) {
         let BarEvent::Sent(text) = event;

@@ -20,8 +20,8 @@ mod macos {
         BackLink, Button, HeaderScope, TextInput, UI_FONT, ViewHeader, field_box, ui_font_features,
     };
     use gpui::{
-        AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, Modifiers, Render,
-        VisualTestAppContext, Window, div, point, prelude::*, px, size,
+        AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
+        Modifiers, Render, VisualTestAppContext, Window, div, point, prelude::*, px, size,
     };
 
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
@@ -1892,20 +1892,62 @@ mod macos {
         what: &str,
         ready: impl Fn(&App) -> bool,
     ) -> Result<()> {
+        wait_until_within(cx, what, Duration::from_secs(120), ready)
+    }
+
+    fn wait_until_within(
+        cx: &VisualTestAppContext,
+        what: &str,
+        limit: Duration,
+        ready: impl Fn(&App) -> bool,
+    ) -> Result<()> {
         let started = Instant::now();
         loop {
             cx.run_until_parked();
             if cx.read(|cx| ready(cx)) {
                 return Ok(());
             }
-            if started.elapsed() >= Duration::from_secs(120) {
-                anyhow::bail!("{what} took more than two minutes");
+            if started.elapsed() >= limit {
+                anyhow::bail!("{what} took more than {} seconds", limit.as_secs());
             }
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
+    /// Waits up to thirty seconds for one of the bar steps.
+    fn wait_for_bar(
+        cx: &VisualTestAppContext,
+        what: &str,
+        ready: impl Fn(&App) -> bool,
+    ) -> Result<()> {
+        wait_until_within(cx, what, Duration::from_secs(30), ready)
+    }
+
+    /// Types `text` at the keyboard and presses Enter. With `replace`, selects the bar's
+    /// text first so that what is typed replaces it.
+    fn type_in_bar(
+        cx: &mut VisualTestAppContext,
+        window: AnyWindowHandle,
+        text: &str,
+        replace: bool,
+    ) {
+        if replace {
+            cx.simulate_keystrokes(window, "cmd-a");
+        }
+        cx.simulate_input(window, text);
+        cx.simulate_keystrokes(window, "enter");
+    }
+
     type Saved = Vec<(PathBuf, u32, u32)>;
+
+    /// What the bar steps said.
+    struct BarOutcome {
+        /// The words the bar showed when the stand-in answered.
+        answered: String,
+        /// The sentence the bar showed when the turn failed.
+        failed: String,
+    }
+
     type LiveOutcome = (
         Saved,
         Option<String>,
@@ -1914,6 +1956,7 @@ mod macos {
         Option<String>,
         Option<String>,
         Vec<String>,
+        BarOutcome,
     );
 
     fn live_session(
@@ -2313,7 +2356,119 @@ mod macos {
         });
         settle(cx);
 
-        Ok((saved, decided, sheets, process, keys, more, asides))
+        // The walk leaves Today open, the bar resting and its field empty.
+        // Step 1: a request that waits, stopped with Escape.
+        type_in_bar(cx, window.into(), "stand-in: wait", false);
+        wait_for_bar(
+            cx,
+            "step 1 (stop): the turn to be running and the bar to show the work going",
+            |cx| {
+                let bar = view.read(cx).bar().read(cx);
+                bar.is_working() && bar.working_status() == Some("Thinking")
+            },
+        )?;
+        settle(cx);
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-bar-working-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+        cx.simulate_keystrokes(window.into(), "escape");
+        wait_for_bar(cx, "step 1 (stop): the turn to stop with Escape", |cx| {
+            let bar = view.read(cx).bar().read(cx);
+            !bar.is_working() && !bar.is_done()
+        })?;
+        settle(cx);
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-bar-stopped-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+
+        // Step 2: a question the stand-in answers.
+        type_in_bar(cx, window.into(), "What is waiting today?", true);
+        wait_for_bar(
+            cx,
+            "step 2 (answer): the turn to complete and the bar to show the stand-in's words",
+            |cx| view.read(cx).bar().read(cx).is_done(),
+        )?;
+        let answered = cx
+            .read(|cx| {
+                view.read(cx)
+                    .bar()
+                    .read(cx)
+                    .summary()
+                    .map(str::to_string)
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "step 2 (answer): expected the bar to show the stand-in's words, but it showed nothing"
+                )
+            })?;
+        if !answered
+            .starts_with("The stand-in heard 22 characters. Things in view: 1. Turn 1 of stand-in-")
+        {
+            anyhow::bail!(
+                "step 2 (answer): expected the bar to show the stand-in's words, but it showed \"{answered}\""
+            );
+        }
+        settle(cx);
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-bar-done-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+        cx.simulate_keystrokes(window.into(), "escape");
+        wait_for_bar(
+            cx,
+            "step 2 (answer): Escape to put the bar's answer away",
+            |cx| !view.read(cx).bar().read(cx).is_done(),
+        )?;
+
+        // Step 3: a request the stand-in fails.
+        type_in_bar(cx, window.into(), "stand-in: fail", false);
+        wait_for_bar(
+            cx,
+            "step 3 (failure): the turn to fail and the bar to say so",
+            |cx| view.read(cx).bar().read(cx).is_done(),
+        )?;
+        let failed = cx
+            .read(|cx| {
+                view.read(cx)
+                    .bar()
+                    .read(cx)
+                    .summary()
+                    .map(str::to_string)
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "step 3 (failure): expected the bar to say why the work failed, but it showed nothing"
+                )
+            })?;
+        if failed != "The stand-in was told to fail." {
+            anyhow::bail!(
+                "step 3 (failure): expected the bar to say \"The stand-in was told to fail.\", but it showed \"{failed}\""
+            );
+        }
+        settle(cx);
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join("live-bar-failed-light.png");
+        image.save(&path)?;
+        saved.push((path, image.width(), image.height()));
+        cx.simulate_keystrokes(window.into(), "escape");
+        wait_for_bar(
+            cx,
+            "step 3 (failure): Escape to put the failure away",
+            |cx| !view.read(cx).bar().read(cx).is_done(),
+        )?;
+
+        Ok((
+            saved,
+            decided,
+            sheets,
+            process,
+            keys,
+            more,
+            asides,
+            BarOutcome { answered, failed },
+        ))
     }
 
     pub fn run_live(folder: PathBuf, output_dir: PathBuf) -> Result<()> {
@@ -2336,7 +2491,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets, process, keys, more, asides) = result?;
+        let (saved, decided, sheets, process, keys, more, asides, bar) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -2362,6 +2517,9 @@ mod macos {
         if !asides.is_empty() {
             println!("beside the titles: {}", asides.join(", "));
         }
+        println!("bar: stopped with Escape");
+        println!("bar: answered: {}", bar.answered);
+        println!("bar: failed: {}", bar.failed);
 
         Ok(())
     }

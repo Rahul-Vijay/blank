@@ -172,6 +172,22 @@ impl Bar {
         matches!(self.state, BarState::Done { .. })
     }
 
+    /// The few words shown at the right while work is under way.
+    pub fn working_status(&self) -> Option<&str> {
+        match &self.state {
+            BarState::Working { status, .. } => Some(status.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// The sentence shown once work is done or failed.
+    pub fn summary(&self) -> Option<&str> {
+        match &self.state {
+            BarState::Done { summary, .. } => Some(summary.as_ref()),
+            _ => None,
+        }
+    }
+
     /// Brings the field back, empty after work that was done or with the text that was sent
     /// after work that failed, its caret at the end. Does nothing unless the bar is done.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
