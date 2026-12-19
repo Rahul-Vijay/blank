@@ -106,10 +106,8 @@ async fn serve(shared: Arc<Shared>, app_gone: oneshot::Receiver<()>) -> anyhow::
 }
 
 /// Tells the app when a new day has begun: at midnight, or when the computer wakes on a
-/// later day.
+/// later day. The app then reads Today again, and is told the new day.
 async fn watch_the_day(shared: Arc<Shared>) {
-    // The day as it was last read. Only a day that was read can be out of date.
-    let mut shown: Option<String> = None;
     loop {
         tokio::time::sleep(DAY_CHECK).await;
         let Some(db) = shared.database() else {
@@ -119,10 +117,9 @@ async fn watch_the_day(shared: Arc<Shared>) {
         let Ok(day) = db.day().await else {
             continue;
         };
-        if shown.as_deref().is_some_and(|shown| shown != day) {
+        if shared.is_new_day(&day) {
             tracing::info!("a new day has begun");
             shared.tell(Notice::Changed);
         }
-        shown = Some(day);
     }
 }

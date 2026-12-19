@@ -1,6 +1,6 @@
 //! What every connection to the server shares.
 
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
@@ -24,6 +24,8 @@ pub(crate) struct Shared {
     /// What the app shows to be let in.
     secret: String,
     workspace: RwLock<Workspace>,
+    /// The day the app was last told, as Today's title says it. `None` until it asked.
+    day: Mutex<Option<String>>,
     notices: broadcast::Sender<Notice>,
 }
 
@@ -33,6 +35,7 @@ impl Shared {
         Shared {
             secret,
             workspace: RwLock::new(Workspace::Opening),
+            day: Mutex::new(None),
             notices,
         }
     }
@@ -81,6 +84,21 @@ impl Shared {
             Workspace::Open(db) => Some(db.clone()),
             _ => None,
         }
+    }
+
+    /// Remembers the day the app is told, so that a later one can be noticed.
+    pub(crate) fn told_day(&self, day: &str) {
+        *self.day.lock().unwrap() = Some(day.to_string());
+    }
+
+    /// Whether `day` is another day than the one the app was last told. False while it was
+    /// told none: only a day that is shown can be out of date.
+    pub(crate) fn is_new_day(&self, day: &str) -> bool {
+        self.day
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(|told| told != day)
     }
 
     /// Says something to every connection. With none, nobody hears it.
