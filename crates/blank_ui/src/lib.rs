@@ -17,15 +17,15 @@ pub use key_hint::KeyHint;
 pub use mark::{Mark, MarkKind};
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
-pub use top_bar::{TopBar, TopBarMark};
+pub use top_bar::{TopBar, TopBarMark, TopBarNotice};
 pub use view_header::{HeaderScope, ViewHeader};
 
 /// Common UI imports for view crates.
 pub mod prelude {
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, TextInput, TextInputEvent,
-        TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader, bind_text_input_keys, field_box,
-        load_fonts, ui_font_features,
+        TextStyles, TopBar, TopBarMark, TopBarNotice, UI_FONT, ViewHeader, bind_text_input_keys,
+        field_box, load_fonts, ui_font_features,
     };
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
 }

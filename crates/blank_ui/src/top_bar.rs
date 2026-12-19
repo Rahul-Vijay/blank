@@ -4,7 +4,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use crate::TextStyles;
+use crate::{Mark, MarkKind, TextStyles};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -14,10 +14,12 @@ const TOP_BAR_HEIGHT: f32 = 44.0;
 /// Horizontal inset reserved for macOS traffic lights.
 const MACOS_INSET: f32 = 88.0;
 
-/// The top bar: a draggable strip holding the workspace's view marks.
+/// The top bar: a draggable strip holding the workspace's view marks and at most one
+/// notice at its right end.
 #[derive(IntoElement, Default)]
 pub struct TopBar {
     marks: Vec<TopBarMark>,
+    notice: Option<TopBarNotice>,
 }
 
 impl TopBar {
@@ -31,6 +33,12 @@ impl TopBar {
         self.marks.push(mark);
         self
     }
+
+    /// Puts one clickable notice at the right end of the bar.
+    pub fn notice(mut self, notice: TopBarNotice) -> Self {
+        self.notice = Some(notice);
+        self
+    }
 }
 
 impl RenderOnce for TopBar {
@@ -41,11 +49,14 @@ impl RenderOnce for TopBar {
         } else {
             px(16.0)
         };
+        let TopBar { marks, notice } = self;
+        let has_notice = notice.is_some();
 
         div()
             .flex()
             .flex_row()
             .items_stretch()
+            .when(has_notice, |this| this.gap(px(2.0)))
             .w_full()
             .h(px(TOP_BAR_HEIGHT))
             .bg(colors.window)
@@ -61,8 +72,69 @@ impl RenderOnce for TopBar {
                     .items_stretch()
                     .gap(px(4.0))
                     .h_full()
-                    .children(self.marks),
+                    .when(has_notice, |this| this.flex_1())
+                    .children(marks),
             )
+            .when_some(notice, |this, notice| this.child(notice))
+    }
+}
+
+/// One clickable notice at the right end of the [`TopBar`]: a look mark and a few words.
+#[derive(IntoElement)]
+pub struct TopBarNotice {
+    id: ElementId,
+    words: SharedString,
+    on_click: Option<ClickHandler>,
+}
+
+impl TopBarNotice {
+    /// Creates a new notice with an element ID and its words.
+    pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            words: words.into(),
+            on_click: None,
+        }
+    }
+
+    /// Registers a click handler for the notice.
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for TopBarNotice {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let TopBarNotice {
+            id,
+            words,
+            on_click,
+        } = self;
+
+        div()
+            .id(id)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .pl(px(10.0))
+            .h_full()
+            .text_strong()
+            .text_color(colors.ink_2)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |style| style.text_color(colors.ink))
+            .when_some(on_click, |this, handler| {
+                this.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .child(Mark::new(MarkKind::Look))
+            .child(div().flex_none().child(words))
     }
 }
 

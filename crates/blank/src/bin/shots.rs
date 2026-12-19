@@ -17,7 +17,8 @@ mod macos {
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
-        BackLink, Button, HeaderScope, TextInput, UI_FONT, ViewHeader, field_box, ui_font_features,
+        BackLink, Button, HeaderScope, TextInput, TopBar, TopBarMark, TopBarNotice, UI_FONT,
+        ViewHeader, field_box, ui_font_features,
     };
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
@@ -1442,6 +1443,50 @@ mod macos {
         cx.new(|_| ViewHeaderAsideGallery).into()
     }
 
+    /// The two bars shown in the picture of a top bar: one with marks only, then the
+    /// same marks with a notice at the right end.
+    struct TopBarGallery;
+
+    impl Render for TopBarGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(top_bar_marks(0))
+                .child(div().h(px(8.0)))
+                .child(top_bar_marks(1).notice(TopBarNotice::new(
+                    ("top-bar-notice", 1usize),
+                    "Connect your AI",
+                )))
+        }
+    }
+
+    fn top_bar_marks(bar: usize) -> TopBar {
+        TopBar::new()
+            .mark(
+                TopBarMark::new(("top-bar-today", bar), "Today")
+                    .count("4")
+                    .pencil_count()
+                    .active(true),
+            )
+            .mark(TopBarMark::new(("top-bar-leads", bar), "Leads").count("84"))
+            .mark(TopBarMark::new(("top-bar-jobs", bar), "Jobs").count("41"))
+            .mark(TopBarMark::new(("top-bar-invoices", bar), "Invoices").count("63"))
+    }
+
+    fn top_bar_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| TopBarGallery).into()
+    }
+
     struct FieldGallery {
         placeholder: Entity<TextInput>,
         focused: Entity<TextInput>,
@@ -1819,6 +1864,12 @@ mod macos {
                 size: (720.0, 180.0),
                 build: view_header_aside_gallery,
                 hover: None,
+            },
+            Scene {
+                name: "top-bar",
+                size: (960.0, 96.0),
+                build: top_bar_gallery,
+                hover: Some((884.0, 74.0)),
             },
             Scene {
                 name: "sheet",
