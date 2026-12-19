@@ -80,6 +80,8 @@ enum Greet {
 enum StartResult {
     /// It is running and ready for the request.
     Ready,
+    /// It did not get through its start, and may be tried again.
+    DidNotStart,
     /// It could not be started.
     Failed(Ending),
     /// Whoever held the session let go of it.
@@ -104,6 +106,16 @@ enum Underway {
     Gone,
 }
 
+/// How one attempt at a request ended.
+enum Attempt {
+    /// The attempt ended with this ending.
+    Ended(Ending),
+    /// The program gave no line back in time.
+    NoLine,
+    /// Whoever held the session let go of it.
+    Gone,
+}
+
 /// Opens a session with Claude Code.
 pub(crate) fn open(start: Start) -> Session {
     let (session, wires) = Session::pair();
@@ -117,10 +129,12 @@ async fn run(start: Start, wires: Wires) {
         mut commands,
         events,
     } = wires;
+    let known_name = start.session.clone();
     let mut adapter = Adapter {
         start,
         program: None,
-        known_name: None,
+        known_name,
+        first_turn: true,
         events,
     };
     loop {
@@ -176,6 +190,8 @@ struct Adapter {
     program: Option<Program>,
     /// The conversation name the session already knows, if any.
     known_name: Option<String>,
+    /// Whether no request has been taken yet.
+    first_turn: bool,
     events: mpsc::UnboundedSender<Event>,
 }
 
@@ -209,24 +225,61 @@ impl Adapter {
         }
     }
 
-    /// Works on one request and tells how it ends.
+    /// Works on one request and tells how it ends. A conversation that is picked up may be
+    /// started anew once, without `--resume`, when its program does not get through its start
+    /// or gives no line back in time.
     async fn turn(
         &mut self,
         input: TurnInput,
         commands: &mut mpsc::UnboundedReceiver<Job>,
     ) -> Underway {
-        if self.program.is_none() {
-            match self.start_program(commands).await {
-                StartResult::Ready => {}
-                StartResult::Gone => return Underway::Gone,
-                StartResult::Failed(ending) => return Underway::Ended(ending),
+        let first_request = self.first_turn;
+        self.first_turn = false;
+        let mut resume = if first_request {
+            self.start.session.clone()
+        } else {
+            None
+        };
+        let mut may_restart = first_request && self.start.session.is_some();
+        loop {
+            if self.program.is_none() {
+                match self.start_program(resume.clone(), commands).await {
+                    StartResult::Ready => {}
+                    StartResult::Gone => return Underway::Gone,
+                    StartResult::Failed(ending) => return Underway::Ended(ending),
+                    StartResult::DidNotStart => {
+                        if may_restart {
+                            may_restart = false;
+                            resume = None;
+                            continue;
+                        }
+                        return Underway::Ended(failed_closed(TurnFailure::Agent, NOT_STARTED));
+                    }
+                }
+            }
+            match self.ask(&input, commands).await {
+                Attempt::Ended(ending) => return Underway::Ended(ending),
+                Attempt::Gone => return Underway::Gone,
+                Attempt::NoLine => {
+                    if may_restart {
+                        may_restart = false;
+                        self.end_program().await;
+                        resume = None;
+                        continue;
+                    }
+                    return Underway::Ended(failed_closed(TurnFailure::Agent, NO_ANSWER));
+                }
             }
         }
-        self.ask(&input, commands).await
     }
 
     /// Finds, starts and greets the program. Leaves it in `self` when it is ready.
-    async fn start_program(&mut self, commands: &mut mpsc::UnboundedReceiver<Job>) -> StartResult {
+    async fn start_program(
+        &mut self,
+        resume: Option<String>,
+        commands: &mut mpsc::UnboundedReceiver<Job>,
+    ) -> StartResult {
+        self.known_name = resume.clone();
         let Some(path) = find_program(self.start.program.as_deref()) else {
             return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
         };
@@ -236,7 +289,7 @@ impl Adapter {
             return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
         }
         let mut command = Command::new(&path);
-        command.args(arguments(&self.start));
+        command.args(arguments(&self.start, resume.as_deref()));
         if let Some(folder) = &self.start.folder {
             command.current_dir(folder);
         }
@@ -264,7 +317,7 @@ impl Adapter {
             }
             Greet::Failed => {
                 shutdown(program).await;
-                StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED))
+                StartResult::DidNotStart
             }
             Greet::Gone => {
                 shutdown(program).await;
@@ -278,9 +331,9 @@ impl Adapter {
         &mut self,
         input: &TurnInput,
         commands: &mut mpsc::UnboundedReceiver<Job>,
-    ) -> Underway {
+    ) -> Attempt {
         let Some(mut program) = self.program.take() else {
-            return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+            return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED));
         };
         let outcome = self.ask_with(&mut program, input, commands).await;
         self.program = Some(program);
@@ -293,7 +346,7 @@ impl Adapter {
         program: &mut Program,
         input: &TurnInput,
         commands: &mut mpsc::UnboundedReceiver<Job>,
-    ) -> Underway {
+    ) -> Attempt {
         let uuid = new_uuid();
         let _ = self.events.send(Event::Activity("think".to_string()));
         let line = json!({
@@ -304,7 +357,7 @@ impl Adapter {
         });
         let sent = program.send(line);
         if !sent && program.gone {
-            return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+            return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED));
         }
         let deadline = tokio::time::Instant::now() + ANSWER_WAIT;
         let mut answered = false;
@@ -312,11 +365,11 @@ impl Adapter {
         let mut interrupt_written = false;
         loop {
             if program.gone {
-                return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+                return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED));
             }
             tokio::select! {
                 command = commands.recv() => match command {
-                    None => return Underway::Gone,
+                    None => return Attempt::Gone,
                     Some(Job::Interrupt) => {
                         stop_asked = true;
                         if !interrupt_written {
@@ -332,19 +385,19 @@ impl Adapter {
                 },
                 _ = program.exited.recv(), if !program.gone => {
                     program.gone = true;
-                    return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED));
+                    return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED));
                 },
                 line = program.lines.recv() => match line {
-                    None => return Underway::Ended(failed_closed(TurnFailure::Agent, STOPPED)),
+                    None => return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED)),
                     Some(line) => {
                         answered = true;
                         if let Some(ending) = self.hear(&line, &uuid, stop_asked) {
-                            return Underway::Ended(ending);
+                            return Attempt::Ended(ending);
                         }
                     }
                 },
                 _ = tokio::time::sleep_until(deadline), if !answered => {
-                    return Underway::Ended(failed_closed(TurnFailure::Agent, NO_ANSWER));
+                    return Attempt::NoLine;
                 }
             }
         }
@@ -544,7 +597,7 @@ fn prompt_text(input: &TurnInput) -> String {
 }
 
 /// The arguments the program is started with.
-fn arguments(start: &Start) -> Vec<OsString> {
+fn arguments(start: &Start, resume: Option<&str>) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-p",
         "--output-format",
@@ -573,6 +626,10 @@ fn arguments(start: &Start) -> Vec<OsString> {
     if let Some(model) = std::env::var_os("BLANK_CLAUDE_MODEL").filter(|model| !model.is_empty()) {
         args.push(OsString::from("--model"));
         args.push(model);
+    }
+    if let Some(name) = resume {
+        args.push(OsString::from("--resume"));
+        args.push(OsString::from(name));
     }
     args
 }

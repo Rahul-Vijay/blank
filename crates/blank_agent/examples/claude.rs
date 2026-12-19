@@ -224,6 +224,24 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         check_11(stand_in, folder),
     )
     .await;
+    attempt(
+        checks,
+        "12: a conversation is picked up again (--resume is passed, the name is not told)",
+        check_12(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "13: a conversation that is gone is started anew, and the new name is told",
+        check_13(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "14: a conversation that gives no answer is started anew after the wait, and the new name is told (this line takes 15 s)",
+        check_14(stand_in, folder),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     attempt(
         checks,
@@ -598,6 +616,63 @@ async fn check_11(stand_in: &Path, folder: &Path) -> Checked<bool> {
     Ok(!session.is_open())
 }
 
+async fn check_12(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut start = launch(stand_in, folder, "");
+    start.session = Some("kept-session".to_string());
+    let mut session = opened(start)?;
+    let events = turn_events(&mut session, "stand-in: report", "").await?;
+    let ending = only_ending(&events)?;
+    let report = report_of(&ending)?;
+    let args = reported_args(&report)?;
+    let resumed = args.len() >= 2
+        && args[args.len() - 2] == "--resume"
+        && args[args.len() - 1] == "kept-session";
+    Ok(resumed
+        && names(&events).is_empty()
+        && ending.how == How::Completed
+        && ending.reusable
+        && report.get("session_id").and_then(Value::as_str) == Some("kept-session")
+        && report.get("resume").and_then(Value::as_str) == Some("kept-session"))
+}
+
+async fn check_13(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut start = launch(stand_in, folder, "");
+    start.session = Some("gone-session".to_string());
+    let mut session = opened(start)?;
+    let events = turn_events(&mut session, "stand-in: report", "").await?;
+    let ending = only_ending(&events)?;
+    let report = report_of(&ending)?;
+    let args = reported_args(&report)?;
+    let told = names(&events);
+    let session_id = report
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Ok(ending.how == How::Completed
+        && ending.reusable
+        && told.len() == 1
+        && told[0] == session_id
+        && !told[0].is_empty()
+        && told[0] != "gone-session"
+        && !args.iter().any(|argument| argument == "--resume")
+        && report.get("resume").is_some_and(Value::is_null))
+}
+
+async fn check_14(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut start = launch(stand_in, folder, "");
+    start.session = Some("silent-session".to_string());
+    let mut session = opened(start)?;
+    let events = turn_events(&mut session, "Hello after the wait", "").await?;
+    let ending = only_ending(&events)?;
+    let told = names(&events);
+    Ok(ending.how == How::Completed
+        && ending.words.as_deref() == Some("Hello after the wait")
+        && ending.reusable
+        && told.len() == 1
+        && !told[0].is_empty()
+        && told[0] != "silent-session")
+}
+
 async fn check_21(stand_in: &Path) -> Checked<bool> {
     let output = std::process::Command::new("ps")
         .args(["-axo", "pid=,command="])
@@ -891,6 +966,9 @@ fn stand_in_main() -> ExitCode {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        if silent {
+            continue;
+        }
         lifecycle(&mut out, &uuid, "queued", &session_id);
         lifecycle(&mut out, &uuid, "started", &session_id);
         write_line(
@@ -902,9 +980,6 @@ fn stand_in_main() -> ExitCode {
                 "user_message_uuids": [uuid],
             }),
         );
-        if silent {
-            continue;
-        }
         if content.contains("stand-in: wait") {
             let mut interrupted = false;
             while let Some(inner) = read_line(&mut input) {
