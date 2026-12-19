@@ -814,6 +814,10 @@ mod macos {
         view.into()
     }
 
+    fn blank_window_notice(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_standing(claude_not_signed_in(), window, cx).into()
+    }
+
     fn blank_window_settings_keys(window: &mut Window, cx: &mut App) -> AnyView {
         blank_window_standing_keys(claude_ready(), window, cx)
     }
@@ -2213,6 +2217,18 @@ mod macos {
                 name: "window-could-not-open",
                 size: (1440.0, 900.0),
                 build: blank_window_could_not_open,
+                hover: None,
+            },
+            Scene {
+                name: "window-notice",
+                size: (1440.0, 900.0),
+                build: blank_window_notice,
+                hover: Some((1350.0, 22.0)),
+            },
+            Scene {
+                name: "window-notice-small",
+                size: (640.0, 420.0),
+                build: blank_window_notice,
                 hover: None,
             },
             Scene {

@@ -7,7 +7,7 @@ use blank_core::{
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    HeaderScope, Mark, MarkKind, TextStyles, TopBar, TopBarMark, UI_FONT, ViewHeader,
+    HeaderScope, Mark, MarkKind, TextStyles, TopBar, TopBarMark, TopBarNotice, UI_FONT, ViewHeader,
     ui_font_features,
 };
 use gpui::{
@@ -222,6 +222,21 @@ impl BlankWindow {
         self.standing = Some(standing);
         self.refresh_settings(cx);
         cx.notify();
+    }
+
+    /// Whether the top bar should say that the AI is not connected.
+    fn notice_needed(&self, cx: &App) -> bool {
+        let state = if let Some(store) = &self.store {
+            let store = store.read(cx);
+            if matches!(store.phase(), Phase::Failed(_)) {
+                None
+            } else {
+                store.ai().map(|standing| standing.state)
+            }
+        } else {
+            self.standing.as_ref().map(|standing| standing.state)
+        };
+        matches!(state, Some(AiState::NotSignedIn | AiState::NotInstalled))
     }
 
     /// What Settings shows: whether Blank is connected, how the AI stands, and whether a
@@ -1020,6 +1035,12 @@ impl Render for BlankWindow {
                 None => mark,
             };
             top_bar = top_bar.mark(mark);
+        }
+        if self.settings.is_none() && self.notice_needed(cx) {
+            top_bar = top_bar.notice(
+                TopBarNotice::new("top-bar-notice", "Connect your AI")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+            );
         }
 
         let chosen_scope = self.current_scope();
