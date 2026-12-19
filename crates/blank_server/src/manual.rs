@@ -1,0 +1,33 @@
+//! The manual an AI reads before it works in a workspace. The `guide` tool gives it: where
+//! it begins, and one topic at a time.
+
+/// Where the manual begins: what a workspace is, the tools, and how to work.
+const START: &str = include_str!("../manual/start.md");
+
+/// The manual's topics, by name.
+const TOPICS: [(&str, &str); 6] = [
+    ("lists", include_str!("../manual/lists.md")),
+    ("sheets", include_str!("../manual/sheets.md")),
+    ("facts", include_str!("../manual/facts.md")),
+    ("changes", include_str!("../manual/changes.md")),
+    ("rows", include_str!("../manual/rows.md")),
+    ("cards", include_str!("../manual/cards.md")),
+];
+
+/// Where the manual begins.
+pub(crate) fn start() -> &'static str {
+    START
+}
+
+/// One topic of the manual. `None` when it has no topic with this name.
+pub(crate) fn topic(name: &str) -> Option<&'static str> {
+    TOPICS
+        .iter()
+        .find(|(topic, _)| topic.eq_ignore_ascii_case(name))
+        .map(|(_, text)| *text)
+}
+
+/// The names of the topics, as a sentence lists them.
+pub(crate) fn topics() -> String {
+    TOPICS.map(|(name, _)| name).join(", ")
+}

@@ -32,6 +32,12 @@ const INVALID_PARAMS: i64 = -32602;
 /// What a tool says when the session that calls it works on no turn.
 const CLOSED: &str = "No request is under way, so Blank's tools are closed.";
 
+/// What an AI's program is told about Blank's tools before it uses one.
+const INSTRUCTIONS: &str = "These are the tools of a Blank workspace: one business's own \
+    database, used by people who are not technical. Call guide first: it says how to work \
+    here. Nothing you do changes the workspace directly: what you prepare waits on Today \
+    until a person approves it.";
+
 /// Answers one message from an AI's program.
 pub(crate) async fn answer(
     State(shared): State<Arc<Shared>>,
@@ -91,8 +97,8 @@ pub(crate) async fn answer(
     say(StatusCode::OK, reply)
 }
 
-/// What an AI's program is told when it says hello: the version to speak, and that there
-/// are tools.
+/// What an AI's program is told when it says hello: the version to speak, that there are
+/// tools, and where to begin.
 fn hello(params: &Value) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = asked
@@ -102,6 +108,7 @@ fn hello(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": "blank", "version": env!("CARGO_PKG_VERSION") },
+        "instructions": INSTRUCTIONS,
     })
 }
 

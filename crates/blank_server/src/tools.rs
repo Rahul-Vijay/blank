@@ -4,6 +4,8 @@ use blank_db::Database;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::manual;
+
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
 const MOST_SAID: usize = 80_000;
 
@@ -42,15 +44,26 @@ struct Tool {
 }
 
 /// The tools, in the order an AI is told of them.
-const TOOLS: &[Tool] = &[Tool {
-    name: "workspace",
-    description: "Reads what the workspace has. Without arguments it gives the map: every \
-                  table with its columns and rules, the lists in the order of the top bar, \
-                  the sheets, the facts the workspace handles, and its other views and \
-                  functions. With show it gives one thing in full, as the SQL statements \
-                  that make it. Call it before you read rows or prepare a change.",
-    takes: workspace_takes,
-}];
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "guide",
+        description: "The manual for working in this workspace. Call it first, without \
+                      arguments: it says what a workspace is, what a person sees, and how \
+                      to work here. With about it gives one topic in full: lists, sheets, \
+                      facts, changes, rows or cards. Read a topic before you write what it \
+                      covers.",
+        takes: guide_takes,
+    },
+    Tool {
+        name: "workspace",
+        description: "Reads what the workspace has. Without arguments it gives the map: every \
+                      table with its columns and rules, the lists in the order of the top bar, \
+                      the sheets, the facts the workspace handles, and its other views and \
+                      functions. With show it gives one thing in full, as the SQL statements \
+                      that make it. Call it before you read rows or prepare a change.",
+        takes: workspace_takes,
+    },
+];
 
 /// The tools, as an AI's program is told of them.
 pub(crate) fn list() -> Value {
@@ -74,6 +87,7 @@ pub(crate) fn has(name: &str) -> bool {
 /// Runs the tool named `name` with what it was called with.
 pub(crate) async fn call(db: &Database, name: &str, given: Value) -> Said {
     match name {
+        "guide" => guide(given),
         "workspace" => workspace(db, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
@@ -145,5 +159,46 @@ async fn workspace(db: &Database, given: Value) -> Said {
         Ok(Some(item)) => Said::yes(item),
         Ok(None) => Said::yes(format!("The workspace has nothing named {name}.")),
         Err(error) => broke(error),
+    }
+}
+
+/// What the `guide` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuideAsked {
+    #[serde(default)]
+    about: Option<String>,
+}
+
+fn guide_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "about": {
+                "type": "string",
+                "description": "One topic: lists, sheets, facts, changes, rows or cards. \
+                                Leave it out for where the manual begins.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// Gives the manual: where it begins, or one of its topics.
+fn guide(given: Value) -> Said {
+    let asked: GuideAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let about = asked.about.as_deref().map(str::trim).unwrap_or_default();
+    if about.is_empty() {
+        return Said::yes(manual::start());
+    }
+    match manual::topic(about) {
+        Some(text) => Said::yes(text),
+        None => Said::no(format!(
+            "The guide has no topic named {about}. Its topics are {}.",
+            manual::topics()
+        )),
     }
 }

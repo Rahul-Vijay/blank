@@ -13,6 +13,7 @@ use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{Turn, TurnFailure, TurnState};
 use blank_protocol::{Ask, Nothing, Notice, Status, WorkspacePhase, call};
+use serde_json::{Value, json};
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
 const OPEN_WAIT: Duration = Duration::from_secs(180);
@@ -108,7 +109,7 @@ async fn use_tools(
     println!("the tools: {}", words(&listed));
     checks.record(
         "the AI is told which tools there are",
-        listed.state == TurnState::Completed && words(&listed) == "workspace",
+        listed.state == TurnState::Completed && words(&listed) == "guide, workspace",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:
@@ -176,6 +177,34 @@ async fn use_tools(
             && unknown.failure == Some(TurnFailure::Agent)
             && unknown.error.as_deref()
                 == Some("The tools refused: Blank has no tool named no_such_tool."),
+    );
+    use_guide(link, notices, checks).await
+}
+
+/// Has the stand-in read the manual.
+async fn use_guide(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let begins = tool(link, notices, "tools-guide-begins", "guide", json!({})).await?;
+    checks.record(
+        "the AI reads where the manual begins",
+        begins.starts_with("# Working in a Blank workspace\n"),
+    );
+    let asked = json!({"about": "Cards"});
+    let topic = tool(link, notices, "tools-guide-topic", "guide", asked).await?;
+    checks.record(
+        "the AI reads one topic of the manual",
+        topic.starts_with("# Cards\n"),
+    );
+    let asked = json!({"about": "prices"});
+    let absent = tool(link, notices, "tools-guide-absent", "guide", asked).await?;
+    checks.record(
+        "a topic the manual does not have is refused",
+        absent
+            == "The tool said no: The guide has no topic named prices. Its topics are lists, \
+                sheets, facts, changes, rows, cards.",
     );
     Ok(())
 }
@@ -256,6 +285,20 @@ async fn ask(
 ) -> anyhow::Result<Turn> {
     let asked = link.call::<call::Say>(request(id, text, thread)).await?;
     reach(link, notices, asked.turn, is_over).await
+}
+
+/// Has the stand-in use one tool, in a conversation of its own, and gives the turn's last
+/// words: what the tool said.
+async fn tool(
+    link: &Connection,
+    notices: &mut Notices,
+    id: &str,
+    name: &str,
+    arguments: Value,
+) -> anyhow::Result<String> {
+    let text = format!("stand-in: tool {name} {arguments}");
+    let turn = ask(link, notices, id, &text, None).await?;
+    Ok(words(&turn).to_string())
 }
 
 /// A request with these words and nothing in view.
