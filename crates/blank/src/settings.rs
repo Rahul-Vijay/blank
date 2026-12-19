@@ -13,6 +13,8 @@ pub enum SettingsEvent {
     Back,
     /// `Check again` was clicked.
     CheckAgain,
+    /// `Open the setup page` was clicked. Carries the address.
+    OpenSetupPage(String),
 }
 
 /// The values the Settings view shows, given again whenever the store changes.
@@ -37,6 +39,13 @@ pub struct AiDetails {
     pub state: AiState,
     /// The line a person types to sign in, when there is one.
     pub sign_in: Option<String>,
+    /// The address of its setup page, when there is one.
+    pub setup_url: Option<String>,
+}
+
+/// The setup address, only when it begins with `https://`. Anything else counts as none.
+fn setup_address(address: Option<&str>) -> Option<&str> {
+    address.filter(|raw| raw.starts_with("https://"))
 }
 
 /// Settings: how the AI on this computer stands and what to do about it.
@@ -87,6 +96,14 @@ impl SettingsView {
             button = button.text();
         }
         button
+    }
+
+    /// The button that opens the AI's setup page.
+    fn open_setup_page(&self, address: &str, cx: &mut Context<Self>) -> Button {
+        let address = address.to_string();
+        Button::new("settings-open-setup-page", "Open the setup page").on_click(
+            cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::OpenSetupPage(address.clone()))),
+        )
     }
 
     /// Help under the second line: a sentence, then a line to type in its own box when there is
@@ -165,9 +182,10 @@ impl SettingsView {
         };
 
         let name = ai.name.as_str();
-        let version = ai.version.as_deref().filter(|version| !version.is_empty());
-        let (kind, line, line_colour, help, button): (
+        let known_version = ai.version.as_deref().filter(|version| !version.is_empty());
+        let (kind, version, line, line_colour, help, button): (
             MarkKind,
+            Option<&str>,
             String,
             Hsla,
             Option<Div>,
@@ -175,6 +193,7 @@ impl SettingsView {
         ) = match ai.state {
             AiState::Ready => (
                 MarkKind::Check,
+                known_version,
                 "Connected and ready.".to_string(),
                 colors.ink,
                 None,
@@ -196,14 +215,43 @@ impl SettingsView {
                 };
                 (
                     MarkKind::Look,
+                    known_version,
                     "Not signed in.".to_string(),
                     colors.amber,
                     Some(help),
                     Some(self.check_again(false, cx)),
                 )
             }
-            AiState::NotInstalled | AiState::Unknown => (
+            AiState::NotInstalled => {
+                let address = setup_address(ai.setup_url.as_deref());
+                let (help, button) = match address {
+                    Some(address) => (
+                        self.help(
+                            &format!(
+                                "{name} is a program that runs in the terminal. Its setup page shows how to install it."
+                            ),
+                            None,
+                            cx,
+                        ),
+                        self.open_setup_page(address, cx),
+                    ),
+                    None => (
+                        self.help(&format!("Install {name} on this computer."), None, cx),
+                        self.check_again(false, cx),
+                    ),
+                };
+                (
+                    MarkKind::Look,
+                    None,
+                    "Not installed on this computer.".to_string(),
+                    colors.amber,
+                    Some(help),
+                    Some(button),
+                )
+            }
+            AiState::Unknown => (
                 MarkKind::Look,
+                known_version,
                 format!("Blank could not tell whether {name} is ready."),
                 colors.amber,
                 None,
@@ -324,5 +372,22 @@ impl Render for SettingsView {
             .child(back)
             .child(head)
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::setup_address;
+
+    #[test]
+    fn only_an_https_address_counts_as_one() {
+        assert_eq!(
+            setup_address(Some("https://code.claude.com/docs/en/setup")),
+            Some("https://code.claude.com/docs/en/setup")
+        );
+        assert_eq!(setup_address(Some("http://example.com/setup")), None);
+        assert_eq!(setup_address(Some("code.claude.com")), None);
+        assert_eq!(setup_address(Some("")), None);
+        assert_eq!(setup_address(None), None);
     }
 }

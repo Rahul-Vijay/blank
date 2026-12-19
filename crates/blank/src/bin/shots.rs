@@ -1310,6 +1310,7 @@ mod macos {
         name: &str,
         version: Option<&str>,
         sign_in: Option<&str>,
+        setup_url: Option<&str>,
         checking: bool,
     ) -> SettingsValues {
         SettingsValues {
@@ -1319,6 +1320,7 @@ mod macos {
                 version: version.map(str::to_string),
                 state,
                 sign_in: sign_in.map(str::to_string),
+                setup_url: setup_url.map(str::to_string),
             }),
             checking,
         }
@@ -1362,7 +1364,14 @@ mod macos {
     fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
         settings_scene(
             cx,
-            connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), None, false),
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
         )
     }
 
@@ -1374,6 +1383,21 @@ mod macos {
                 "Claude Code",
                 Some("2.1.348"),
                 Some("claude auth login"),
+                None,
+                false,
+            ),
+        )
+    }
+
+    fn settings_not_installed(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_scene(
+            cx,
+            connected_ai(
+                AiState::NotInstalled,
+                "Claude Code",
+                None,
+                None,
+                Some("https://code.claude.com/docs/en/setup"),
                 false,
             ),
         )
@@ -1425,15 +1449,29 @@ mod macos {
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), None, false),
+                connected_ai(
+                    AiState::Ready,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    None,
+                    None,
+                    false,
+                ),
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Ready, "Stand-in", None, None, false),
+                connected_ai(AiState::Ready, "Stand-in", None, None, None, false),
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), None, true),
+                connected_ai(
+                    AiState::Ready,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    None,
+                    None,
+                    true,
+                ),
             ),
             settings_view(
                 cx,
@@ -1442,6 +1480,7 @@ mod macos {
                     "Claude Code",
                     Some("2.1.348"),
                     Some("claude auth login"),
+                    None,
                     false,
                 ),
             ),
@@ -1451,6 +1490,7 @@ mod macos {
                     AiState::NotSignedIn,
                     "Claude Code",
                     Some("2.1.348"),
+                    None,
                     None,
                     false,
                 ),
@@ -1462,7 +1502,41 @@ mod macos {
                     "Claude Code",
                     Some("2.1.348"),
                     Some("claude auth login"),
+                    None,
                     true,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::NotInstalled,
+                    "Claude Code",
+                    None,
+                    None,
+                    Some("https://code.claude.com/docs/en/setup"),
+                    false,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::NotInstalled,
+                    "Claude Code",
+                    None,
+                    None,
+                    None,
+                    false,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::NotInstalled,
+                    "Claude Code",
+                    None,
+                    None,
+                    Some("http://example.com/setup"),
+                    false,
                 ),
             ),
             settings_view(
@@ -1472,12 +1546,20 @@ mod macos {
                     "Claude Code",
                     Some("2.1.348"),
                     None,
+                    None,
                     false,
                 ),
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Unknown, "Claude Code", Some("2.1.348"), None, true),
+                connected_ai(
+                    AiState::Unknown,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    None,
+                    None,
+                    true,
+                ),
             ),
         ];
         cx.new(|_| SettingsStates { rows }).into()
@@ -2114,8 +2196,14 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "settings-not-installed",
+                size: (1440.0, 400.0),
+                build: settings_not_installed,
+                hover: None,
+            },
+            Scene {
                 name: "settings-states",
-                size: (960.0, 928.0),
+                size: (960.0, 1291.0),
                 build: settings_states,
                 hover: None,
             },
