@@ -32,8 +32,23 @@ const STOPPED: &str = "Claude Code stopped before it finished.";
 /// The words a failed request says when the program gave no line back in time.
 const NO_ANSWER: &str = "Claude Code did not answer.";
 
+/// The words a failed request says when the program is not installed.
+const NOT_INSTALLED: &str = "Claude Code is not installed on this computer.";
+
 /// The words a failed request says when the program could not be started.
 const NOT_STARTED: &str = "Claude Code could not be started.";
+
+/// The words a failed request says when the program did not get through its start.
+const DID_NOT_START: &str = "Claude Code did not start.";
+
+/// The words a failed request say when nobody is signed in at the start.
+const NOT_SIGNED_IN: &str = "Claude Code is not signed in on this computer.";
+
+/// The words a failed request says when the tools cannot be reached.
+const TOOLS_UNREACHABLE: &str = "Claude Code could not reach Blank's tools.";
+
+/// The words a failed request says when the program gave no words of its own.
+const COULD_NOT_DO: &str = "Claude Code could not do this.";
 
 /// The variables of an enclosing Claude Code session, which must not reach the program.
 const STRIPPED: &[&str] = &[
@@ -56,8 +71,8 @@ const STRIPPED: &[&str] = &[
 
 /// How the program is doing with a control request.
 enum Reply {
-    /// It answered with success.
-    Success,
+    /// It answered with success and this object.
+    Success(Value),
     /// It answered with an error.
     Error,
     /// It gave no answer in time, or ended.
@@ -70,6 +85,10 @@ enum Reply {
 enum Greet {
     /// It answered like a signed-in program with its tools set.
     Ready,
+    /// Nobody is signed in.
+    NotSignedIn,
+    /// Its tools could not be reached.
+    ToolsUnreachable,
     /// It did not get through its start.
     Failed,
     /// Whoever held the session let go of it.
@@ -253,7 +272,7 @@ impl Adapter {
                             resume = None;
                             continue;
                         }
-                        return Underway::Ended(failed_closed(TurnFailure::Agent, NOT_STARTED));
+                        return Underway::Ended(failed_closed(TurnFailure::Agent, DID_NOT_START));
                     }
                 }
             }
@@ -281,7 +300,7 @@ impl Adapter {
     ) -> StartResult {
         self.known_name = resume.clone();
         let Some(path) = find_program(self.start.program.as_deref()) else {
-            return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
+            return StartResult::Failed(failed_closed(TurnFailure::NotInstalled, NOT_INSTALLED));
         };
         if let Some(folder) = &self.start.folder
             && std::fs::create_dir_all(folder).is_err()
@@ -314,6 +333,14 @@ impl Adapter {
             Greet::Ready => {
                 self.program = Some(program);
                 StartResult::Ready
+            }
+            Greet::NotSignedIn => {
+                shutdown(program).await;
+                StartResult::Failed(failed_closed(TurnFailure::NotSignedIn, NOT_SIGNED_IN))
+            }
+            Greet::ToolsUnreachable => {
+                shutdown(program).await;
+                StartResult::Failed(failed_closed(TurnFailure::Agent, TOOLS_UNREACHABLE))
             }
             Greet::Failed => {
                 shutdown(program).await;
@@ -363,6 +390,8 @@ impl Adapter {
         let mut answered = false;
         let mut stop_asked = false;
         let mut interrupt_written = false;
+        let mut authentication_failed = false;
+        let mut rate_limit = false;
         loop {
             if program.gone {
                 return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED));
@@ -391,7 +420,13 @@ impl Adapter {
                     None => return Attempt::Ended(failed_closed(TurnFailure::Agent, STOPPED)),
                     Some(line) => {
                         answered = true;
-                        if let Some(ending) = self.hear(&line, &uuid, stop_asked) {
+                        if let Some(ending) = self.hear(
+                            &line,
+                            &uuid,
+                            stop_asked,
+                            &mut authentication_failed,
+                            &mut rate_limit,
+                        ) {
                             return Attempt::Ended(ending);
                         }
                     }
@@ -404,7 +439,14 @@ impl Adapter {
     }
 
     /// Reads one line from the program, keeping what the session must be told.
-    fn hear(&mut self, line: &str, request_uuid: &str, stop_asked: bool) -> Option<Ending> {
+    fn hear(
+        &mut self,
+        line: &str,
+        request_uuid: &str,
+        stop_asked: bool,
+        authentication_failed: &mut bool,
+        rate_limit: &mut bool,
+    ) -> Option<Ending> {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return None;
         };
@@ -416,6 +458,11 @@ impl Adapter {
             "user" => {
                 let _ = self.events.send(Event::Activity("think".to_string()));
             }
+            "assistant" => match value.get("error").and_then(Value::as_str) {
+                Some("authentication_failed") => *authentication_failed = true,
+                Some("rate_limit") => *rate_limit = true,
+                _ => {}
+            },
             "result" => {
                 if value.get("user_message_uuid").and_then(Value::as_str) != Some(request_uuid) {
                     return None;
@@ -423,7 +470,12 @@ impl Adapter {
                 if let Some(name) = value.get("session_id").and_then(Value::as_str) {
                     self.name(name);
                 }
-                return Some(result_ending(&value, stop_asked));
+                return Some(result_ending(
+                    &value,
+                    stop_asked,
+                    *authentication_failed,
+                    *rate_limit,
+                ));
             }
             _ => {}
         }
@@ -467,7 +519,15 @@ async fn greet(
         return Greet::Failed;
     }
     match await_control(program, &id, commands).await {
-        Reply::Success => {}
+        Reply::Success(response) => {
+            if response
+                .pointer("/account/tokenSource")
+                .and_then(Value::as_str)
+                == Some("none")
+            {
+                return Greet::NotSignedIn;
+            }
+        }
         Reply::Error | Reply::Failed => return Greet::Failed,
         Reply::Gone => return Greet::Gone,
     }
@@ -491,7 +551,19 @@ async fn greet(
             return Greet::Failed;
         }
         match await_control(program, &id, commands).await {
-            Reply::Success => {}
+            Reply::Success(response) => {
+                let added = response
+                    .get("added")
+                    .and_then(Value::as_array)
+                    .is_some_and(|added| added.iter().any(|name| name.as_str() == Some("blank")));
+                let error = response
+                    .get("errors")
+                    .and_then(Value::as_object)
+                    .is_some_and(|errors| errors.contains_key("blank"));
+                if !added || error {
+                    return Greet::ToolsUnreachable;
+                }
+            }
             Reply::Error | Reply::Failed => return Greet::Failed,
             Reply::Gone => return Greet::Gone,
         }
@@ -543,14 +615,21 @@ fn read_control(line: &str, id: &str) -> Option<Reply> {
         return None;
     }
     match response.get("subtype").and_then(Value::as_str) {
-        Some("success") => Some(Reply::Success),
+        Some("success") => Some(Reply::Success(
+            response.get("response").cloned().unwrap_or(Value::Null),
+        )),
         Some("error") => Some(Reply::Error),
         _ => None,
     }
 }
 
 /// How a request ended from the `result` line about it.
-fn result_ending(value: &Value, stop_asked: bool) -> Ending {
+fn result_ending(
+    value: &Value,
+    stop_asked: bool,
+    authentication_failed: bool,
+    rate_limit: bool,
+) -> Ending {
     let is_error = value
         .get("is_error")
         .and_then(Value::as_bool)
@@ -574,8 +653,28 @@ fn result_ending(value: &Value, stop_asked: bool) -> Ending {
             reusable: true,
         };
     }
+    let status = value.get("api_error_status").and_then(Value::as_i64);
+    let lowered = text.to_lowercase();
+    if authentication_failed || lowered.contains("not logged in") || status == Some(401) {
+        return Ending {
+            how: How::Failed(TurnFailure::NotSignedIn),
+            words: Some(text),
+            reusable: false,
+        };
+    }
+    if rate_limit
+        || status == Some(429)
+        || lowered.contains("usage limit")
+        || lowered.contains("rate limit")
+    {
+        return Ending {
+            how: How::Failed(TurnFailure::Limit),
+            words: Some(text),
+            reusable: true,
+        };
+    }
     let words = if text.is_empty() {
-        "Claude Code could not do this.".to_string()
+        COULD_NOT_DO.to_string()
     } else {
         text
     };
@@ -825,7 +924,6 @@ impl Drop for Program {
 /// Ends a program: closes its input, waits for it, kills it when it lingers, and joins its
 /// threads.
 async fn shutdown(mut program: Program) {
-    program.cleaned = true;
     program.text_in.take();
     if !program.gone {
         match tokio::time::timeout(END_WAIT, program.exited.recv()).await {
@@ -851,5 +949,77 @@ async fn shutdown(mut program: Program) {
     .flatten()
     {
         let _ = handle.join();
+    }
+    program.cleaned = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_result_line_says_how_the_request_ended() {
+        let done = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "All done.",
+        });
+        let ending = result_ending(&done, false, false, false);
+        assert_eq!(ending.how, How::Completed);
+        assert_eq!(ending.words.as_deref(), Some("All done."));
+        assert!(ending.reusable);
+
+        let stopped = json!({
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": true,
+            "result": "",
+        });
+        let ending = result_ending(&stopped, true, false, false);
+        assert_eq!(ending.how, How::Stopped);
+        assert_eq!(ending.words, None);
+        assert!(ending.reusable);
+
+        let not_signed_in = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": true,
+            "result": "Not logged in · Please run /login",
+        });
+        let ending = result_ending(&not_signed_in, false, true, false);
+        assert_eq!(ending.how, How::Failed(TurnFailure::NotSignedIn));
+        assert_eq!(
+            ending.words.as_deref(),
+            Some("Not logged in · Please run /login")
+        );
+        assert!(!ending.reusable);
+
+        let limited = json!({
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": true,
+            "api_error_status": 429,
+            "result": "Slow down.",
+        });
+        let ending = result_ending(&limited, false, false, true);
+        assert_eq!(ending.how, How::Failed(TurnFailure::Limit));
+        assert_eq!(ending.words.as_deref(), Some("Slow down."));
+        assert!(ending.reusable);
+
+        let empty = json!({
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": true,
+            "result": "",
+        });
+        let ending = result_ending(&empty, false, false, false);
+        assert_eq!(ending.how, How::Failed(TurnFailure::Agent));
+        assert_eq!(
+            ending.words.as_deref(),
+            Some("Claude Code could not do this.")
+        );
+        assert!(ending.reusable);
     }
 }

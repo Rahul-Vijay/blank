@@ -242,6 +242,42 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         check_14(stand_in, folder),
     )
     .await;
+    attempt(
+        checks,
+        "15: a program that is not there: not_installed",
+        check_15(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "16: nobody signed in, found at the start: not_signed_in",
+        check_16(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "17: nobody signed in, found during a request: not_signed_in, with the program's words",
+        check_17(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "18: out of allowance: limit, with the program's words, and the session takes another request",
+        check_18(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "19: any other failure: agent, with the program's words",
+        check_19(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "20: tools that cannot be reached: failed, with the sentence from the table",
+        check_20(stand_in, folder),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     attempt(
         checks,
@@ -671,6 +707,84 @@ async fn check_14(stand_in: &Path, folder: &Path) -> Checked<bool> {
         && told.len() == 1
         && !told[0].is_empty()
         && told[0] != "silent-session")
+}
+
+async fn check_15(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut start = launch(stand_in, folder, "");
+    start.program = Some(folder.join("no-such-claude-program"));
+    let mut session = opened(start)?;
+    let events = turn_events(&mut session, "Hello", "").await?;
+    let ending = only_ending(&events)?;
+    Ok(ending.how == How::Failed(TurnFailure::NotInstalled)
+        && ending.words.as_deref() == Some("Claude Code is not installed on this computer.")
+        && !ending.reusable
+        && !session.is_open())
+}
+
+async fn check_16(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut session = opened(launch(stand_in, folder, "stand-in: not-signed-in"))?;
+    let events = turn_events(&mut session, "Hello", "").await?;
+    let ending = only_ending(&events)?;
+    Ok(ending.how == How::Failed(TurnFailure::NotSignedIn)
+        && ending.words.as_deref() == Some("Claude Code is not signed in on this computer.")
+        && !ending.reusable
+        && !session.is_open())
+}
+
+async fn check_17(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut session = opened(launch(stand_in, folder, ""))?;
+    let events = turn_events(&mut session, "stand-in: auth-fail", "").await?;
+    let ending = only_ending(&events)?;
+    Ok(ending.how == How::Failed(TurnFailure::NotSignedIn)
+        && ending.words.as_deref() == Some("Not logged in · Please run /login")
+        && !ending.reusable
+        && !session.is_open())
+}
+
+async fn check_18(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut session = opened(launch(stand_in, folder, ""))?;
+    let events = turn_events(&mut session, "stand-in: rate-limit", "").await?;
+    let ending = only_ending(&events)?;
+    if ending.how != How::Failed(TurnFailure::Limit)
+        || ending.words.as_deref() != Some("You've hit your limit · resets 3pm (UTC)")
+        || !ending.reusable
+        || !session.is_open()
+    {
+        return Ok(false);
+    }
+    let next = turn_events(&mut session, "Now it works", "").await?;
+    let next_ending = only_ending(&next)?;
+    Ok(next_ending.how == How::Completed
+        && next_ending.words.as_deref() == Some("Now it works")
+        && next_ending.reusable)
+}
+
+async fn check_19(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut session = opened(launch(stand_in, folder, ""))?;
+    let events = turn_events(&mut session, "stand-in: agent-fail", "").await?;
+    let ending = only_ending(&events)?;
+    if ending.how != How::Failed(TurnFailure::Agent)
+        || ending.words.as_deref() != Some("Something broke.")
+        || !ending.reusable
+        || !session.is_open()
+    {
+        return Ok(false);
+    }
+    let empty = turn_events(&mut session, "stand-in: agent-fail-empty", "").await?;
+    let empty_ending = only_ending(&empty)?;
+    Ok(empty_ending.how == How::Failed(TurnFailure::Agent)
+        && empty_ending.words.as_deref() == Some("Claude Code could not do this.")
+        && empty_ending.reusable)
+}
+
+async fn check_20(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let mut session = opened(launch(stand_in, folder, "stand-in: tools-unreachable"))?;
+    let events = turn_events(&mut session, "Hello", "").await?;
+    let ending = only_ending(&events)?;
+    Ok(ending.how == How::Failed(TurnFailure::Agent)
+        && ending.words.as_deref() == Some("Claude Code could not reach Blank's tools.")
+        && !ending.reusable
+        && !session.is_open())
 }
 
 async fn check_21(stand_in: &Path) -> Checked<bool> {
