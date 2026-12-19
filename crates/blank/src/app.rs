@@ -388,7 +388,12 @@ impl BlankWindow {
                 }
             }
             FirstRunEvent::OpenSettings => self.open_settings(cx),
-            FirstRunEvent::Approve => {}
+            FirstRunEvent::Approve => {
+                tracing::info!("approving what the first run prepared");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.approve_all(cx));
+                }
+            }
         }
         self.refresh_first_run(window, cx);
     }
@@ -440,10 +445,41 @@ impl BlankWindow {
                 }
                 FirstRunScreen::Build { rows }
             }
-            FirstRunStep::Ready => FirstRunScreen::Ready {
-                rows: Vec::new(),
-                approving: false,
-            },
+            FirstRunStep::Ready => {
+                let mut rows = Vec::new();
+                let mut asking: Vec<&TodayItem> =
+                    store.today().iter().filter(|item| item.asks()).collect();
+                asking.sort_by_key(|item| item.id);
+                for item in asking {
+                    match item.proof.as_ref().filter(|proof| !proof.lines.is_empty()) {
+                        Some(proof) => {
+                            for line in &proof.lines {
+                                rows.push(FirstRunRow {
+                                    state: FirstRunRowState::Prepared,
+                                    words: line.name.clone(),
+                                    beside: line.detail.clone(),
+                                });
+                            }
+                        }
+                        None => rows.push(FirstRunRow {
+                            state: FirstRunRowState::Prepared,
+                            words: item.name.clone(),
+                            beside: item.meta.clone(),
+                        }),
+                    }
+                }
+                for ask in &self.held {
+                    rows.push(FirstRunRow {
+                        state: FirstRunRowState::Later,
+                        words: ask.clone(),
+                        beside: "After you approve".to_string(),
+                    });
+                }
+                FirstRunScreen::Ready {
+                    rows,
+                    approving: store.is_approving_all(),
+                }
+            }
         };
         Some(screen)
     }
