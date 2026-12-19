@@ -1309,6 +1309,7 @@ mod macos {
         state: AiState,
         name: &str,
         version: Option<&str>,
+        sign_in: Option<&str>,
         checking: bool,
     ) -> SettingsValues {
         SettingsValues {
@@ -1317,6 +1318,7 @@ mod macos {
                 name: name.to_string(),
                 version: version.map(str::to_string),
                 state,
+                sign_in: sign_in.map(str::to_string),
             }),
             checking,
         }
@@ -1360,7 +1362,20 @@ mod macos {
     fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
         settings_scene(
             cx,
-            connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), false),
+            connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), None, false),
+        )
+    }
+
+    fn settings_not_signed_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_scene(
+            cx,
+            connected_ai(
+                AiState::NotSignedIn,
+                "Claude Code",
+                Some("2.1.348"),
+                Some("claude auth login"),
+                false,
+            ),
         )
     }
 
@@ -1410,20 +1425,59 @@ mod macos {
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), false),
-            ),
-            settings_view(cx, connected_ai(AiState::Ready, "Stand-in", None, false)),
-            settings_view(
-                cx,
-                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), true),
+                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), None, false),
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Unknown, "Claude Code", Some("2.1.348"), false),
+                connected_ai(AiState::Ready, "Stand-in", None, None, false),
             ),
             settings_view(
                 cx,
-                connected_ai(AiState::Unknown, "Claude Code", Some("2.1.348"), true),
+                connected_ai(AiState::Ready, "Claude Code", Some("2.1.348"), None, true),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::NotSignedIn,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    Some("claude auth login"),
+                    false,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::NotSignedIn,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    None,
+                    false,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::NotSignedIn,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    Some("claude auth login"),
+                    true,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(
+                    AiState::Unknown,
+                    "Claude Code",
+                    Some("2.1.348"),
+                    None,
+                    false,
+                ),
+            ),
+            settings_view(
+                cx,
+                connected_ai(AiState::Unknown, "Claude Code", Some("2.1.348"), None, true),
             ),
         ];
         cx.new(|_| SettingsStates { rows }).into()
@@ -2054,8 +2108,14 @@ mod macos {
                 hover: Some((1380.0, 160.0)),
             },
             Scene {
+                name: "settings-not-signed-in",
+                size: (1440.0, 400.0),
+                build: settings_not_signed_in,
+                hover: None,
+            },
+            Scene {
                 name: "settings-states",
-                size: (960.0, 481.0),
+                size: (960.0, 928.0),
                 build: settings_states,
                 hover: None,
             },

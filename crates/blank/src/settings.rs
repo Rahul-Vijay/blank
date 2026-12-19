@@ -35,6 +35,8 @@ pub struct AiDetails {
     pub version: Option<String>,
     /// How it stands.
     pub state: AiState,
+    /// The line a person types to sign in, when there is one.
+    pub sign_in: Option<String>,
 }
 
 /// Settings: how the AI on this computer stands and what to do about it.
@@ -85,6 +87,44 @@ impl SettingsView {
             button = button.text();
         }
         button
+    }
+
+    /// Help under the second line: a sentence, then a line to type in its own box when there is
+    /// one, then the note about coming back.
+    fn help(&self, sentence: &str, line: Option<&str>, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let mut help = div()
+            .flex()
+            .flex_col()
+            .mt(px(8.0))
+            .max_w(px(560.0))
+            .text_body()
+            .text_color(colors.ink_2)
+            .child(sentence.to_string());
+        if let Some(line) = line {
+            help = help.child(
+                div()
+                    .self_start()
+                    .mt(px(8.0))
+                    .py(px(6.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(colors.hairline)
+                    .bg(colors.raised)
+                    .whitespace_nowrap()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(line.to_string()),
+            );
+        }
+        help.child(
+            div()
+                .mt(px(8.0))
+                .text_meta()
+                .text_color(colors.ink_3)
+                .child("Blank checks again when you come back to this window."),
+        )
     }
 
     /// The AI's row. The view shows it under the group head; the picture tool stacks rows of
@@ -140,7 +180,29 @@ impl SettingsView {
                 None,
                 Some(self.check_again(true, cx)),
             ),
-            AiState::NotSignedIn | AiState::NotInstalled | AiState::Unknown => (
+            AiState::NotSignedIn => {
+                let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
+                let help = match sign_in {
+                    Some(line) => self.help(
+                        "Open the Terminal app, type the line below and press Return. Then follow what it says.",
+                        Some(line),
+                        cx,
+                    ),
+                    None => self.help(
+                        &format!("Sign in to {name} on this computer."),
+                        None,
+                        cx,
+                    ),
+                };
+                (
+                    MarkKind::Look,
+                    "Not signed in.".to_string(),
+                    colors.amber,
+                    Some(help),
+                    Some(self.check_again(false, cx)),
+                )
+            }
+            AiState::NotInstalled | AiState::Unknown => (
                 MarkKind::Look,
                 format!("Blank could not tell whether {name} is ready."),
                 colors.amber,
