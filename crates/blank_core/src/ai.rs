@@ -48,3 +48,72 @@ pub struct AiStanding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_page: Option<String>,
 }
+
+/// The part of setting an AI up that is under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStep {
+    /// Blank is installing the AI's program.
+    Installing,
+    /// The AI's own sign-in is open and waits for the person.
+    SigningIn,
+}
+
+impl SetupStep {
+    /// The step as a fixed word, for logs and the wire.
+    pub fn code(self) -> &'static str {
+        match self {
+            SetupStep::Installing => "installing",
+            SetupStep::SigningIn => "signing_in",
+        }
+    }
+}
+
+/// Why a part of setting an AI up did not get through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupFailure {
+    /// It could not be started at all.
+    NotStarted,
+    /// It ended and the AI still stands as before.
+    Failed,
+    /// It was stopped because it took too long.
+    TookTooLong,
+}
+
+impl SetupFailure {
+    /// The failure as a fixed word, for logs and the wire.
+    pub fn code(self) -> &'static str {
+        match self {
+            SetupFailure::NotStarted => "not_started",
+            SetupFailure::Failed => "failed",
+            SetupFailure::TookTooLong => "took_too_long",
+        }
+    }
+}
+
+/// The part of a set-up that did not get through and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedSetup {
+    /// The part that did not get through.
+    pub step: SetupStep,
+    /// Why it did not get through.
+    pub why: SetupFailure,
+}
+
+/// How setting the AI up stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSetup {
+    /// Whether Blank can install this AI by itself on this computer.
+    pub can_install: bool,
+    /// Whether Blank can start this AI's sign-in by itself.
+    pub can_sign_in: bool,
+    /// The part that is under way now. `None` when no set-up is under way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<SetupStep>,
+    /// What the last set-up did not get through. `None` when the last one got through, was
+    /// stopped by the person, or there was none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<FailedSetup>,
+}
