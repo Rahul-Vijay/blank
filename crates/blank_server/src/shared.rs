@@ -454,6 +454,7 @@ impl Shared {
 
     /// Ends the set-up with `failed` as what did not get through, and tells the app.
     fn finish_setup(&self, failed: Option<FailedSetup>) {
+        let failed = if self.ai_ready() { None } else { failed };
         {
             let mut setup = self.setup.lock().unwrap();
             setup.step = None;
@@ -572,7 +573,9 @@ impl Shared {
     }
 
     /// Keeps how the AI stands, logs one line about it and tells the app when it changed.
+    /// A look that finds the AI ready clears what the last set-up did not get through.
     pub(crate) fn found(&self, standing: AiStanding) {
+        let ready = standing.state == AiState::Ready;
         tracing::info!(
             agent = %standing.adapter,
             state = standing.state.code(),
@@ -582,7 +585,13 @@ impl Shared {
         let changed = ai.as_ref() != Some(&standing);
         *ai = Some(standing);
         drop(ai);
-        if changed {
+        let cleared = if ready {
+            let mut setup = self.setup.lock().unwrap();
+            setup.failed.take().is_some()
+        } else {
+            false
+        };
+        if changed || cleared {
             self.tell_status();
         }
     }
@@ -814,5 +823,33 @@ mod tests {
         shared.close_tools(&first);
         assert!(!shared.opens_tools(&first) && shared.opens_tools(&second));
         assert_eq!(shared.turn_of_tools(&first), None);
+    }
+
+    #[test]
+    fn a_look_that_finds_the_ai_ready_forgets_a_failed_set_up() {
+        let (nudges, _nudged) = mpsc::unbounded_channel();
+        let shared = Shared::new(
+            "the-apps-own-secret".to_string(),
+            blank_agent::SCRIPTED.to_string(),
+            nudges,
+        );
+        let failed = FailedSetup {
+            step: SetupStep::SigningIn,
+            why: SetupFailure::Failed,
+        };
+        shared.setup.lock().unwrap().failed = Some(failed);
+        let mut standing = AiStanding {
+            adapter: blank_agent::SCRIPTED.to_string(),
+            name: "Stand-in".to_string(),
+            state: AiState::NotSignedIn,
+            version: None,
+            sign_in: None,
+            setup_page: None,
+        };
+        shared.found(standing.clone());
+        assert_eq!(shared.status().setup.failed, Some(failed));
+        standing.state = AiState::Ready;
+        shared.found(standing);
+        assert_eq!(shared.status().setup.failed, None);
     }
 }
