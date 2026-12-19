@@ -24,6 +24,9 @@ use crate::{
     session::{Command, Ending, Event, How, Session, Start, Tools, Wires},
 };
 
+/// The stand-in's name as a person knows it.
+pub(crate) const NAME: &str = "Stand-in";
+
 /// What the stand-in spends on each step of a request.
 const STEP: Duration = Duration::from_millis(40);
 

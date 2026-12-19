@@ -3,6 +3,7 @@
 //! Keep non-UI models, persistence, and business rules here so they stay decoupled
 //! from GPUI and compile quickly during iteration.
 
+mod ai;
 mod list;
 mod sheet;
 mod today;
@@ -10,6 +11,7 @@ mod turn;
 
 use serde::{Deserialize, Serialize};
 
+pub use ai::{AiStanding, AiState};
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
 pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};

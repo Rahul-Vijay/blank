@@ -1,6 +1,10 @@
 //! Running an AI for Blank. Every AI has an adapter here that knows how to start it, hand
 //! it a request and tell how the request goes. The rest of Blank sees only a [`Session`].
 
+use std::path::Path;
+
+use blank_core::{AiStanding, AiState};
+
 mod claude;
 mod http;
 mod scripted;
@@ -13,6 +17,22 @@ pub const SCRIPTED: &str = "scripted";
 
 /// The name of Claude Code, run as an AI on this computer.
 pub const CLAUDE: &str = "claude";
+
+/// Says how the AI named `agent` stands on this computer, without opening a session or
+/// asking an AI model anything. `None` for an AI this copy of Blank cannot run. When
+/// `program` is given, the adapter looks at that program instead of the one it would
+/// normally find. Blocks, so it is not for a runtime's own threads.
+pub fn standing(agent: &str, _program: Option<&Path>) -> Option<AiStanding> {
+    match agent {
+        SCRIPTED => Some(AiStanding {
+            adapter: SCRIPTED.to_string(),
+            name: scripted::NAME.to_string(),
+            state: AiState::Ready,
+            version: None,
+        }),
+        _ => None,
+    }
+}
 
 /// Opens a session with the AI named `agent`. `None` for an AI this copy of Blank cannot
 /// run. The session works on a task of its own, so this must be called on a Tokio runtime.
