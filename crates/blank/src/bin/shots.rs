@@ -1443,6 +1443,7 @@ mod macos {
         typing: Entity<Bar>,
         working: Entity<Bar>,
         done: Entity<Bar>,
+        failed: Entity<Bar>,
     }
 
     impl Render for BarGallery {
@@ -1463,6 +1464,7 @@ mod macos {
                 .child(self.typing.clone())
                 .child(self.working.clone())
                 .child(self.done.clone())
+                .child(self.failed.clone())
         }
     }
 
@@ -1479,6 +1481,14 @@ mod macos {
         done.update(cx, |bar, cx| {
             bar.set_done("Showing 3 of 84 leads: signed, over $5,000", window, cx);
         });
+        let failed = cx.new(|cx| Bar::new(window, cx));
+        failed.update(cx, |bar, cx| {
+            bar.set_failed(
+                "The AI has reached its limit for now. Try again later.",
+                window,
+                cx,
+            );
+        });
         typing.update(cx, |bar, cx| bar.focus_field(window, cx));
 
         cx.new(|_| BarGallery {
@@ -1486,6 +1496,7 @@ mod macos {
             typing,
             working,
             done,
+            failed,
         })
         .into()
     }
@@ -1704,7 +1715,7 @@ mod macos {
             },
             Scene {
                 name: "bar",
-                size: (720.0, 224.0),
+                size: (720.0, 280.0),
                 build: bar_gallery,
                 hover: None,
             },

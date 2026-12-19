@@ -25,6 +25,8 @@ enum BarState {
     },
     Done {
         summary: SharedString,
+        /// The text to put back in the field when dismissed; `None` brings the empty field.
+        restore: Option<String>,
     },
 }
 
@@ -124,6 +126,24 @@ impl Bar {
     ) {
         self.state = BarState::Done {
             summary: summary.into(),
+            restore: None,
+        };
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Shows one sentence that says why the work could not be done, and keeps the text so
+    /// that dismissing brings it back.
+    pub fn set_failed(
+        &mut self,
+        summary: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = self.field.read(cx).text().to_owned();
+        self.state = BarState::Done {
+            summary: summary.into(),
+            restore: Some(sent),
         };
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -152,12 +172,17 @@ impl Bar {
         matches!(self.state, BarState::Done { .. })
     }
 
-    /// Brings the empty field back and puts the caret in it. Does nothing unless the bar is done.
+    /// Brings the field back, empty after work that was done or with the text that was sent
+    /// after work that failed, its caret at the end. Does nothing unless the bar is done.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, BarState::Done { .. }) {
-            return;
+        let restore = match &self.state {
+            BarState::Done { restore, .. } => restore.clone(),
+            _ => return,
+        };
+        match restore {
+            Some(sent) => self.field.update(cx, |field, cx| field.set_text(sent, cx)),
+            None => self.field.update(cx, |field, cx| field.clear(cx)),
         }
-        self.field.update(cx, |field, cx| field.clear(cx));
         self.state = BarState::Ready;
         self.focus_field(window, cx);
         cx.notify();
@@ -219,7 +244,7 @@ impl Render for Bar {
                     )
                     .into_any_element()
             }
-            BarState::Done { summary } => {
+            BarState::Done { summary, .. } => {
                 let summary = summary.clone();
                 field_box(cx)
                     .flex_1()

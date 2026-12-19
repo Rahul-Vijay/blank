@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    APP_ID, APP_NAME, Place, SheetRef, TodayItem, Turn, TurnState, Workspace, WorkspaceSession,
+    APP_ID, APP_NAME, Place, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
+    WorkspaceSession,
 };
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
@@ -200,7 +201,7 @@ impl BlankWindow {
             .update(cx, |bar, cx| bar.set_working("Working", window, cx));
         let Some(store) = self.store.clone() else {
             self.bar.update(cx, |bar, cx| {
-                bar.set_done(NOT_CONNECTED, window, cx);
+                bar.set_failed(NOT_CONNECTED, window, cx);
             });
             return;
         };
@@ -210,7 +211,7 @@ impl BlankWindow {
             Err(reason) => {
                 self.request = None;
                 self.bar
-                    .update(cx, |bar, cx| bar.set_done(reason, window, cx));
+                    .update(cx, |bar, cx| bar.set_failed(reason, window, cx));
             }
         }
     }
@@ -252,7 +253,7 @@ impl BlankWindow {
                 }
                 self.request = None;
                 self.bar
-                    .update(cx, |bar, cx| bar.set_done(reason.clone(), window, cx));
+                    .update(cx, |bar, cx| bar.set_failed(reason.clone(), window, cx));
             }
             StoreEvent::Turn { request, turn } => {
                 if self.request.as_deref() != Some(request.as_str()) {
@@ -294,9 +295,9 @@ impl BlankWindow {
             }
             TurnState::Failed => {
                 self.request = None;
-                self.bar.update(cx, |bar, cx| {
-                    bar.set_done("The AI could not do this.", window, cx);
-                });
+                let summary = failure_sentence(turn);
+                self.bar
+                    .update(cx, |bar, cx| bar.set_failed(summary, window, cx));
             }
         }
     }
@@ -736,6 +737,24 @@ fn status_words(turn: &Turn) -> &'static str {
             _ => "Working",
         },
         _ => "Working",
+    }
+}
+
+/// The sentence the bar shows when a turn failed.
+fn failure_sentence(turn: &Turn) -> String {
+    match turn.failure {
+        Some(TurnFailure::NotInstalled) => "The AI is not installed on this computer.".to_string(),
+        Some(TurnFailure::NotSignedIn) => "The AI is not signed in on this computer.".to_string(),
+        Some(TurnFailure::Limit) => {
+            "The AI has reached its limit for now. Try again later.".to_string()
+        }
+        Some(TurnFailure::Restarted) => "Blank was closed before this was finished.".to_string(),
+        Some(TurnFailure::Agent) | None => turn
+            .error
+            .as_deref()
+            .map(one_line)
+            .filter(|words| !words.trim().is_empty())
+            .unwrap_or_else(|| "The AI could not do this.".to_string()),
     }
 }
 
