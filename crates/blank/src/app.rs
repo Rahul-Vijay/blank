@@ -283,7 +283,7 @@ impl BlankWindow {
                 can_sign_in,
                 setup: step,
                 failure,
-                starting: false,
+                starting: connected && store.is_setting_up(),
                 cancelling: false,
             }
         } else {
@@ -382,7 +382,12 @@ impl BlankWindow {
                     cx.open_url(address);
                 }
             }
-            SettingsEvent::SetUp => {}
+            SettingsEvent::SetUp => {
+                tracing::info!("asking to set the AI up");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.set_up(cx));
+                }
+            }
             SettingsEvent::Cancel => {}
         }
     }
