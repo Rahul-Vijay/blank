@@ -156,14 +156,17 @@ impl Store {
         }
     }
 
-    /// Takes where the server stands.
+    /// Takes where the server stands. The workspace is read once when it opens, and after
+    /// that only when the server says that something changed.
     fn status(&mut self, status: Status, cx: &mut Context<Self>) {
         match status.workspace {
             WorkspacePhase::Opening => {}
             WorkspacePhase::Open => {
-                tracing::info!("the workspace is open");
-                self.ready = true;
-                self.read(cx);
+                if !self.ready {
+                    tracing::info!("the workspace is open");
+                    self.ready = true;
+                    self.read(cx);
+                }
             }
             WorkspacePhase::Failed { reason } => {
                 tracing::error!(%reason, "the workspace could not be opened");
