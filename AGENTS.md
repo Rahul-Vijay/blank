@@ -33,7 +33,7 @@ Builds are large. Keep them from multiplying:
   - `cargo run -q -p blank_server --example serve` starts the Blank server on a throwaway data folder and checks what it answers.
   - `cargo run -q -p blank_server --example serve -- <folder>` does the same on a sample workspace folder, and keeps the folder. It approves the first waiting row and undoes it again.
   - `cargo run -q -p blank_server --example ask` starts the Blank server with a stand-in for an AI on a throwaway data folder, asks it for things and checks how the turns go.
-  - `cargo run -q -p blank_server --example say -- <agent> <folder> <words>` asks the named AI for one thing on a workspace folder, keeps the folder, and prints how the turn goes and what waits on Today.
+  - `cargo run -q -p blank_server --example say -- <agent> <folder> <words>` asks the named AI for one thing on a workspace folder, keeps the folder, and prints how the AI stands, how the turn goes and what waits on Today.
   - `cargo run -q -p blank_server --example tools` starts the Blank server with a stand-in for an AI on a throwaway data folder, has it use Blank's tools and checks what they say.
   - `cargo run -q -p blank_agent --example claude` runs Blank's adapter for Claude Code on a stand-in program and checks how requests go; it takes about half a minute.
   - `BLANK_STATE_DIR=<folder> cargo run` opens the app on that folder instead of the normal one.

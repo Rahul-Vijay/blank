@@ -1,5 +1,5 @@
-//! Asks a named AI for one thing on a workspace folder, follows the turn and prints how it
-//! went and what waits on Today.
+//! Asks a named AI for one thing on a workspace folder, follows the turn and prints how the
+//! AI stands, how it went and what waits on Today.
 
 use std::{
     path::PathBuf,
@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{Turn, TurnState};
+use blank_core::{AiStanding, AiState, Turn, TurnState};
 use blank_protocol::{Ask, Halt, Nothing, Notice, Status, WorkspacePhase, call};
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
@@ -136,11 +136,20 @@ async fn one_turn(
     notices: &mut Notices,
     invocation: &Invocation,
 ) -> anyhow::Result<bool> {
-    tokio::time::timeout(OPEN_WAIT, opened(link, notices))
+    let status = tokio::time::timeout(OPEN_WAIT, opened(link, notices))
         .await
         .context("the workspace did not open in time")??;
     // What the server said while the workspace opened is not about a turn.
     while notices.try_recv().is_ok() {}
+    let ai = match status.ai {
+        Some(ai) => ai,
+        None => link
+            .call::<call::Look>(Nothing {})
+            .await?
+            .ai
+            .context("the server did not say how the AI stands")?,
+    };
+    println!("ai: {}", standing_line(&ai));
 
     let asked = link
         .call::<call::Say>(Ask {
@@ -195,6 +204,21 @@ async fn one_turn(
         }
     }
     Ok(turn.state == TurnState::Completed)
+}
+
+/// How the AI stands as one line says it: `Claude Code: ready, version 2.1.348`, or the
+/// state in words, without a version when there is none.
+fn standing_line(ai: &AiStanding) -> String {
+    let state = match ai.state {
+        AiState::Ready => "ready",
+        AiState::NotSignedIn => "not signed in",
+        AiState::NotInstalled => "not installed",
+        AiState::Unknown => "unknown",
+    };
+    match ai.version.as_deref() {
+        Some(version) if !version.is_empty() => format!("{}: {state}, version {version}", ai.name),
+        _ => format!("{}: {state}", ai.name),
+    }
 }
 
 /// A new id for this request, so asking again does not give an earlier turn back.
