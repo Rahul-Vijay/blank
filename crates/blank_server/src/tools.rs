@@ -1,6 +1,6 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_db::{Database, MOST_READ_ROWS, ReadOutcome};
+use blank_db::{ChangeKind, Database, DryRun, MOST_READ_ROWS, ReadOutcome};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -14,6 +14,9 @@ const USUAL_ROWS: u32 = 100;
 
 /// The longest SQL text or list of row changes a tool takes, in bytes.
 const MOST_WRITTEN: usize = 64 * 1024;
+
+/// How many things a trial names one by one. The rest are counted.
+const MOST_NAMED: usize = 40;
 
 /// What a tool says back to the AI.
 pub(crate) struct Said {
@@ -79,6 +82,16 @@ const TOOLS: &[Tool] = &[
                       never more than 500.",
         takes: read_takes,
     },
+    Tool {
+        name: "try_change",
+        description: "Tries a change to the workspace's structure and keeps nothing. up is the \
+                      SQL script that makes the change and down the script that undoes it. \
+                      Blank runs up and then down inside a transaction that is rolled back, \
+                      and says what the change would add, remove or alter, or why it cannot \
+                      be used. Read the guide on changes first. Call this until the change \
+                      passes, then call propose_change.",
+        takes: try_change_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -106,6 +119,7 @@ pub(crate) async fn call(db: &Database, name: &str, given: Value) -> Said {
         "guide" => guide(given),
         "workspace" => workspace(db, given).await,
         "read" => read(db, given).await,
+        "try_change" => try_change(db, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -297,5 +311,88 @@ async fn read(db: &Database, given: Value) -> Said {
         }
         Ok(ReadOutcome::Refused(why)) => Said::no(format!("The query was refused: {why}")),
         Err(error) => broke(error),
+    }
+}
+
+/// The two scripts of a change to the structure.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeAsked {
+    up: String,
+    down: String,
+}
+
+fn try_change_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "up": {
+                "type": "string",
+                "description": "The SQL script that makes the change.",
+            },
+            "down": {
+                "type": "string",
+                "description": "The SQL script that undoes it and leaves the workspace \
+                                exactly as it was.",
+            },
+        },
+        "required": ["up", "down"],
+        "additionalProperties": false,
+    })
+}
+
+/// Tries a change to the structure and its undo, and says what the change would do.
+async fn try_change(db: &Database, given: Value) -> Said {
+    let asked: ChangeAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    if let Err(said) = scripts(&asked.up, &asked.down) {
+        return said;
+    }
+    match db.dry_run(asked.up, asked.down).await {
+        Ok(trial) => match trial.problem() {
+            Some(problem) => Said::no(refused_change(&problem, &trial)),
+            None => Said::yes(format!(
+                "The change works, and its undo puts everything back.\n{}",
+                would(&trial)
+            )),
+        },
+        Err(error) => broke(error),
+    }
+}
+
+/// Checks the two scripts of a change before Blank tries them.
+fn scripts(up: &str, down: &str) -> Result<(), Said> {
+    written("The up script", up, MOST_WRITTEN)?;
+    written("The down script", down, MOST_WRITTEN)
+}
+
+/// What a change would do to the structure, one thing on a line.
+fn would(trial: &DryRun) -> String {
+    if trial.changes.is_empty() {
+        return "It would change nothing in the workspace's structure.".to_string();
+    }
+    let mut lines = vec!["It would:".to_string()];
+    for change in trial.changes.iter().take(MOST_NAMED) {
+        let verb = match change.change {
+            ChangeKind::Added => "add",
+            ChangeKind::Removed => "remove",
+            ChangeKind::Altered => "alter",
+        };
+        lines.push(format!("- {verb} {} {}", change.kind, change.name));
+    }
+    if trial.changes.len() > MOST_NAMED {
+        lines.push(format!("- and {} more", trial.changes.len() - MOST_NAMED));
+    }
+    lines.join("\n")
+}
+
+/// Why a change cannot be used, with what it would have done when the trial got that far.
+fn refused_change(problem: &str, trial: &DryRun) -> String {
+    if trial.changes.is_empty() {
+        problem.to_string()
+    } else {
+        format!("{problem}\n{}", would(trial))
     }
 }

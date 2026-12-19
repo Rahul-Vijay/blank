@@ -24,6 +24,20 @@ const TURN_WAIT: Duration = Duration::from_secs(30);
 /// How long the tools' door may take to answer a knock.
 const KNOCK_WAIT: Duration = Duration::from_secs(10);
 
+/// A table of pets and the list that shows it, as an AI would write them.
+const PETS_UP: &str = r#"CREATE TABLE org.pets (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name text NOT NULL,
+    owner text);
+CREATE VIEW org.pet_list AS
+SELECT p.name AS "Pet", p.owner AS "Owner", p.id AS pet_id
+  FROM org.pets p
+ ORDER BY p.name;
+COMMENT ON VIEW org.pet_list IS '{"list": {"name": "Pets", "order": 1}}';"#;
+
+/// What undoes it.
+const PETS_DOWN: &str = "DROP VIEW org.pet_list;\nDROP TABLE org.pets;";
+
 #[derive(Default)]
 struct Checks {
     failed: bool,
@@ -109,7 +123,8 @@ async fn use_tools(
     println!("the tools: {}", words(&listed));
     checks.record(
         "the AI is told which tools there are",
-        listed.state == TurnState::Completed && words(&listed) == "guide, workspace, read",
+        listed.state == TurnState::Completed
+            && words(&listed) == "guide, workspace, read, try_change",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:
@@ -179,7 +194,8 @@ async fn use_tools(
                 == Some("The tools refused: Blank has no tool named no_such_tool."),
     );
     use_guide(link, notices, checks).await?;
-    use_read(link, notices, checks).await
+    use_read(link, notices, checks).await?;
+    use_try_change(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -245,6 +261,46 @@ async fn use_read(
     let asked = json!({"sql": "SELECT 1 AS waited FROM pg_sleep(1.2)"});
     let slow = tool(link, notices, "tools-read-slow", "read", asked).await?;
     checks.record("a read may take its time", slow == "{\"waited\":1}");
+    Ok(())
+}
+
+/// Has the stand-in try changes to the structure. None of them is kept.
+async fn use_try_change(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let asked = json!({"up": PETS_UP, "down": PETS_DOWN});
+    let works = tool(link, notices, "tools-try-works", "try_change", asked).await?;
+    checks.record(
+        "a change is tried, and the AI is told what it would do",
+        works.starts_with("The change works, and its undo puts everything back.\nIt would:\n- ")
+            && works.contains("\n- add table pets")
+            && works.contains("\n- add column pets.owner")
+            && works.contains("\n- add view pet_list"),
+    );
+    let asked = json!({"up": PETS_UP, "down": "DROP VIEW org.pet_list;"});
+    let left = tool(link, notices, "tools-try-left", "try_change", asked).await?;
+    checks.record(
+        "a change whose undo leaves something behind is refused",
+        left.starts_with("The tool said no: Undoing this change would not put everything back: ")
+            && left.contains("table pets"),
+    );
+    let asked = json!({
+        "up": "CREATE TABLE org.pets (id bigint PRIMARY KEY); SELEC 1;",
+        "down": "DROP TABLE org.pets;",
+    });
+    let broken = tool(link, notices, "tools-try-broken", "try_change", asked).await?;
+    checks.record(
+        "a change that cannot run is refused",
+        broken.starts_with("The tool said no: The change could not run: "),
+    );
+    let asked = json!({"show": "pets"});
+    let kept = tool(link, notices, "tools-try-kept", "workspace", asked).await?;
+    checks.record(
+        "a trial keeps nothing",
+        kept == "The workspace has nothing named pets.",
+    );
     Ok(())
 }
 
