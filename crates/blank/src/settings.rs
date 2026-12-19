@@ -93,6 +93,40 @@ fn setup_address(address: Option<&str>) -> Option<&str> {
     address.filter(|raw| raw.starts_with("https://"))
 }
 
+/// The first line Settings shows for the AI standing in `state`.
+pub(crate) fn state_line(name: &str, state: AiState) -> String {
+    match state {
+        AiState::Ready => "Connected and ready.".to_string(),
+        AiState::NotSignedIn => "Not signed in.".to_string(),
+        AiState::NotInstalled => "Not installed on this computer.".to_string(),
+        AiState::Unknown => format!("Blank could not tell whether {name} is ready."),
+    }
+}
+
+/// The line Settings shows when setting the AI up failed in `step` for `reason`.
+pub(crate) fn failure_line(name: &str, step: SetupStep, reason: SetupFailureReason) -> String {
+    match (step, reason) {
+        (SetupStep::Installing, SetupFailureReason::CouldNotStart) => {
+            "Blank could not start the installer.".to_string()
+        }
+        (SetupStep::Installing, SetupFailureReason::Failed) => {
+            format!("Blank could not install {name}.")
+        }
+        (SetupStep::Installing, SetupFailureReason::TookTooLong) => {
+            format!("Installing {name} took too long and was stopped.")
+        }
+        (SetupStep::SigningIn, SetupFailureReason::CouldNotStart) => {
+            "Blank could not start the sign-in.".to_string()
+        }
+        (SetupStep::SigningIn, SetupFailureReason::Failed) => {
+            "The sign-in did not finish.".to_string()
+        }
+        (SetupStep::SigningIn, SetupFailureReason::TookTooLong) => {
+            "The sign-in took too long and was stopped.".to_string()
+        }
+    }
+}
+
 /// The mark at the left of the AI's row.
 enum RowMark {
     /// One of the still shapes.
@@ -329,7 +363,7 @@ impl SettingsView {
                 AiState::Ready => (
                     RowMark::Still(MarkKind::Check),
                     known_version,
-                    "Connected and ready.".to_string(),
+                    state_line(name, AiState::Ready),
                     colors.ink,
                     None,
                     Some(self.check_again(true, cx)),
@@ -342,17 +376,8 @@ impl SettingsView {
                             .failure
                             .filter(|failure| failure.step == SetupStep::SigningIn);
                         if let Some(failure) = sign_in_failure {
-                            let line = match failure.reason {
-                                SetupFailureReason::CouldNotStart => {
-                                    "Blank could not start the sign-in.".to_string()
-                                }
-                                SetupFailureReason::Failed => {
-                                    "The sign-in did not finish.".to_string()
-                                }
-                                SetupFailureReason::TookTooLong => {
-                                    "The sign-in took too long and was stopped.".to_string()
-                                }
-                            };
+                            let line =
+                                failure_line(name, SetupStep::SigningIn, failure.reason);
                             let help = match sign_in {
                                 Some(sign_in) => self.help(
                                     "Try again. If it keeps happening, open the Terminal app, type the line below and press Return.",
@@ -384,7 +409,7 @@ impl SettingsView {
                             (
                                 RowMark::Still(MarkKind::Look),
                                 known_version,
-                                "Not signed in.".to_string(),
+                                state_line(name, AiState::NotSignedIn),
                                 colors.amber,
                                 Some(help),
                                 Some(self.set_up("Sign in", cx)),
@@ -408,7 +433,7 @@ impl SettingsView {
                         (
                             RowMark::Still(MarkKind::Look),
                             known_version,
-                            "Not signed in.".to_string(),
+                            state_line(name, AiState::NotSignedIn),
                             colors.amber,
                             Some(help),
                             Some(self.check_again(false, cx)),
@@ -422,17 +447,8 @@ impl SettingsView {
                             .failure
                             .filter(|failure| failure.step == SetupStep::Installing);
                         if let Some(failure) = install_failure {
-                            let line = match failure.reason {
-                                SetupFailureReason::CouldNotStart => {
-                                    "Blank could not start the installer.".to_string()
-                                }
-                                SetupFailureReason::Failed => {
-                                    format!("Blank could not install {name}.")
-                                }
-                                SetupFailureReason::TookTooLong => {
-                                    format!("Installing {name} took too long and was stopped.")
-                                }
-                            };
+                            let line =
+                                failure_line(name, SetupStep::Installing, failure.reason);
                             let help = self.help(
                                 "Check your internet connection and try again.",
                                 None,
@@ -459,7 +475,7 @@ impl SettingsView {
                             (
                                 RowMark::Still(MarkKind::Look),
                                 None,
-                                "Not installed on this computer.".to_string(),
+                                state_line(name, AiState::NotInstalled),
                                 colors.amber,
                                 Some(help),
                                 Some(self.set_up("Set up", cx)),
@@ -492,7 +508,7 @@ impl SettingsView {
                         (
                             RowMark::Still(MarkKind::Look),
                             None,
-                            "Not installed on this computer.".to_string(),
+                            state_line(name, AiState::NotInstalled),
                             colors.amber,
                             Some(help),
                             Some(button),
@@ -502,7 +518,7 @@ impl SettingsView {
                 AiState::Unknown => (
                     RowMark::Still(MarkKind::Look),
                     known_version,
-                    format!("Blank could not tell whether {name} is ready."),
+                    state_line(name, AiState::Unknown),
                     colors.amber,
                     None,
                     Some(self.check_again(false, cx)),

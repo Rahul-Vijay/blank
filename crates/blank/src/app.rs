@@ -1,15 +1,15 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, Place,
+    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, ItemState, Place,
     SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
     TurnFailure, TurnState, Workspace, WorkspaceSession,
 };
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    HeaderScope, Mark, MarkKind, TextStyles, TopBar, TopBarMark, TopBarNotice, UI_FONT, ViewHeader,
-    WorkingRing, WorkingRingSize, ui_font_features,
+    HeaderScope, Mark, MarkKind, StepState, TextStyles, TopBar, TopBarMark, TopBarNotice,
+    TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
@@ -23,13 +23,14 @@ use crate::{
         NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
     },
     bar::{Bar, BarEvent},
+    first_run::{ConnectState, FirstRunScreen, FirstRunView},
     list::{ListEvent, ListView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
-        SetupStep,
+        SetupStep, failure_line, state_line,
     },
     sheet::{SheetEvent, SheetView},
-    store::{LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
+    store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
 };
 
@@ -82,6 +83,11 @@ pub struct BlankWindow {
     today: Entity<Today>,
     _today_subscription: Subscription,
     _today_decisions: Subscription,
+    /// The first-run screen shown in place of Today and the lists while a workspace is on its
+    /// first run.
+    first_run: Entity<FirstRunView>,
+    /// The first-run step the picture tool put a window without a store on.
+    first_run_preview: Option<FirstRunStep>,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
     /// The read of the rows after the ones the open list shows. Dropping it stops waiting
@@ -133,6 +139,7 @@ impl BlankWindow {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
         });
+        let first_run = cx.new(|_| FirstRunView::new());
         Self {
             workspace,
             place: Place::Today,
@@ -142,6 +149,8 @@ impl BlankWindow {
             today,
             _today_subscription: today_subscription,
             _today_decisions: today_decisions,
+            first_run,
+            first_run_preview: None,
             list,
             list_load: None,
             list_more: None,
@@ -180,14 +189,17 @@ impl BlankWindow {
     pub fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
         this.copy_from(&store, cx);
-        this._store_subscription = Some(cx.observe(&store, |this, store, cx| {
-            this.copy_from(&store, cx);
-            this.refresh_settings(cx);
-            this.load_list(cx);
-            this.load_sheet(cx);
-            cx.notify();
-        }));
+        this._store_subscription =
+            Some(cx.observe_in(&store, window, |this, store, window, cx| {
+                this.copy_from(&store, cx);
+                this.refresh_settings(cx);
+                this.load_list(cx);
+                this.load_sheet(cx);
+                this.refresh_first_run(window, cx);
+                cx.notify();
+            }));
         this.store = Some(store.clone());
+        this.refresh_first_run(window, cx);
         this._store_events =
             Some(
                 cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| {
@@ -237,6 +249,62 @@ impl BlankWindow {
         self.setup = setup;
         self.refresh_settings(cx);
         cx.notify();
+    }
+
+    /// Puts a window without a store on `step` of a first run, showing `screen`. The picture
+    /// tool uses this.
+    pub fn set_first_run(
+        &mut self,
+        step: FirstRunStep,
+        screen: FirstRunScreen,
+        cx: &mut Context<Self>,
+    ) {
+        self.first_run_preview = Some(step);
+        self.first_run.update(cx, |view, cx| view.show(screen, cx));
+        cx.notify();
+    }
+
+    /// Which step of the first run the window is on, or `None` when it shows Today.
+    fn first_run_step(&self, cx: &App) -> Option<FirstRunStep> {
+        if let Some(step) = self.first_run_preview {
+            return Some(step);
+        }
+        self.store
+            .as_ref()
+            .and_then(|store| store.read(cx).first_run())
+    }
+
+    /// Shows the first-run screen for how the store stands now.
+    fn refresh_first_run(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(step) = self.first_run_step(cx)
+            && let Some(screen) = self.first_run_screen(step, cx)
+        {
+            let differs = self.first_run.read(cx).screen() != &screen;
+            if differs {
+                self.first_run.update(cx, |view, cx| view.show(screen, cx));
+            }
+        }
+    }
+
+    /// The screen the first run shows for `step`, or `None` when the window has no store.
+    fn first_run_screen(&self, step: FirstRunStep, cx: &App) -> Option<FirstRunScreen> {
+        let store = self.store.as_ref()?.read(cx);
+        let screen = match step {
+            FirstRunStep::Connect => FirstRunScreen::Connect(connect_state(
+                store.ai(),
+                store.setup(),
+                store.is_setting_up(),
+            )),
+            FirstRunStep::Describe => FirstRunScreen::Describe {
+                note: describe_note(store.today(), store.turns()),
+            },
+            FirstRunStep::Build => FirstRunScreen::Build { rows: Vec::new() },
+            FirstRunStep::Ready => FirstRunScreen::Ready {
+                rows: Vec::new(),
+                approving: false,
+            },
+        };
+        Some(screen)
     }
 
     /// Whether the top bar should say that the AI is not connected.
@@ -1000,6 +1068,74 @@ fn setup_failure(failed: FailedSetup) -> SetupFailure {
     }
 }
 
+/// How connecting the AI stands, by how the AI and its set-up stand.
+fn connect_state(ai: Option<&AiStanding>, setup: &AiSetup, setting_up: bool) -> ConnectState {
+    let Some(ai) = ai else {
+        return ConnectState::Checking;
+    };
+    if setting_up && setup.step.is_none() {
+        return ConnectState::Checking;
+    }
+    let name = ai.name.clone();
+    if let Some(step) = setup.step {
+        return match step {
+            CoreSetupStep::Installing => ConnectState::Installing { name },
+            CoreSetupStep::SigningIn => ConnectState::SigningIn { name },
+        };
+    }
+    if let Some(failed) = setup.failed {
+        let SetupFailure { step, reason } = setup_failure(failed);
+        return ConnectState::Failed {
+            sentence: failure_line(&ai.name, step, reason),
+        };
+    }
+    match ai.state {
+        AiState::NotInstalled if setup.can_install => ConnectState::Offer {
+            name,
+            sign_in_only: false,
+        },
+        AiState::NotSignedIn if setup.can_sign_in => ConnectState::Offer {
+            name,
+            sign_in_only: true,
+        },
+        state => ConnectState::Other {
+            sentence: state_line(&ai.name, state),
+        },
+    }
+}
+
+/// The note the Describe screen shows: the first that applies of what a failed Today row says
+/// went wrong, then the answer or failure of the newest work asked of the AI once it is over.
+fn describe_note(today: &[TodayItem], turns: &[Turn]) -> Option<String> {
+    let failed = today
+        .iter()
+        .filter(|item| item.state == ItemState::Failed)
+        .max_by_key(|item| item.id);
+    if let Some(failed) = failed {
+        let words = failed.plan.trim();
+        if !words.is_empty() {
+            return Some(words.to_string());
+        }
+    }
+    let turn = turns.last()?;
+    if !turn.state.is_over() {
+        return None;
+    }
+    match turn.state {
+        TurnState::Completed => {
+            let answer = turn
+                .summary
+                .as_deref()
+                .map(reply_text)
+                .filter(|words| !words.is_empty())
+                .unwrap_or_else(|| "Done.".to_string());
+            Some(answer)
+        }
+        TurnState::Failed => Some(failure_sentence(turn)),
+        TurnState::Stopped | TurnState::Queued | TurnState::Running => None,
+    }
+}
+
 /// The few words at the right of the working bar for a turn that is not over.
 fn status_words(turn: &Turn) -> &'static str {
     match turn.state {
@@ -1100,34 +1236,51 @@ impl Render for BlankWindow {
             .store
             .as_ref()
             .map(|store| store.read(cx).phase().clone());
-        let today = TopBarMark::new("top-bar-today", "Today")
-            .active(active_list.is_none())
-            .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
-        let today = if waiting > 0 {
-            today.count(waiting.to_string()).pencil_count()
-        } else {
-            today
-        };
-        let mut top_bar = TopBar::new().mark(today);
-        for (index, list) in self.workspace.lists.iter().enumerate() {
-            let list_id = list.id.clone();
-            let active = matches!(&place, Place::List(open) if open == &list.id);
-            let mark = TopBarMark::new(("top-bar-list", index), list.name.clone())
-                .active(active)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.go_to(Place::List(list_id.clone()), cx)),
-                );
-            let mark = match list.count {
-                Some(count) => mark.count(grouped(count)),
-                None => mark,
+        let first_run_step = self.first_run_step(cx);
+        let first_run_showing = first_run_step.is_some();
+        let mut top_bar = TopBar::new();
+        if let Some(step) = first_run_step {
+            let states = match step {
+                FirstRunStep::Connect => [StepState::Now, StepState::Later, StepState::Later],
+                FirstRunStep::Describe => [StepState::Done, StepState::Now, StepState::Later],
+                FirstRunStep::Build | FirstRunStep::Ready => {
+                    [StepState::Done, StepState::Done, StepState::Now]
+                }
             };
-            top_bar = top_bar.mark(mark);
-        }
-        if self.settings.is_none() && self.notice_needed(cx) {
-            top_bar = top_bar.notice(
-                TopBarNotice::new("top-bar-notice", "Connect your AI")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
-            );
+            let words = ["Connect", "Describe", "Build"];
+            for (word, state) in words.into_iter().zip(states) {
+                top_bar = top_bar.step(TopBarStep::new(word).state(state));
+            }
+        } else {
+            let today = TopBarMark::new("top-bar-today", "Today")
+                .active(active_list.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
+            let today = if waiting > 0 {
+                today.count(waiting.to_string()).pencil_count()
+            } else {
+                today
+            };
+            top_bar = top_bar.mark(today);
+            for (index, list) in self.workspace.lists.iter().enumerate() {
+                let list_id = list.id.clone();
+                let active = matches!(&place, Place::List(open) if open == &list.id);
+                let mark = TopBarMark::new(("top-bar-list", index), list.name.clone())
+                    .active(active)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.go_to(Place::List(list_id.clone()), cx)
+                    }));
+                let mark = match list.count {
+                    Some(count) => mark.count(grouped(count)),
+                    None => mark,
+                };
+                top_bar = top_bar.mark(mark);
+            }
+            if self.settings.is_none() && self.notice_needed(cx) {
+                top_bar = top_bar.notice(
+                    TopBarNotice::new("top-bar-notice", "Connect your AI")
+                        .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                );
+            }
         }
 
         let chosen_scope = self.current_scope();
@@ -1193,93 +1346,102 @@ impl Render for BlankWindow {
                     .min_h_0()
                     .when_some(settings, |this, view| this.child(view))
                     .when(!settings_open, |this| {
-                        this.when_some(self.sheets.last(), |this, open| {
-                            this.child(open.view.clone())
-                        })
-                        .when(self.sheets.is_empty(), |this| {
-                            this.child(header)
-                            .when(active_list.is_none(), |this| match &phase {
-                                Some(Phase::Opening) => this.child(
-                                    div()
-                                        .flex()
-                                        .gap(px(12.0))
-                                        .pt(px(14.0))
-                                        .pr(px(140.0))
-                                        .pb(px(18.0))
-                                        .pl(px(24.0))
-                                        .border_t_1()
-                                        .border_color(colors.hairline)
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .mt(px(4.0))
-                                                .child(WorkingRing::new(WorkingRingSize::Small)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_body()
-                                                .text_color(colors.ink_3)
-                                                .child("Opening your workspace."),
-                                        ),
-                                ),
-                                Some(Phase::Failed(reason)) => this.child(
-                                    div()
-                                        .flex()
-                                        .gap(px(12.0))
-                                        .pt(px(14.0))
-                                        .px(px(24.0))
-                                        .pb(px(18.0))
-                                        .border_t_1()
-                                        .border_color(colors.hairline)
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .mt(px(4.0))
-                                                .child(Mark::new(MarkKind::Fail)),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .text_body()
-                                                        .text_color(colors.red)
-                                                        .child(
-                                                            "Blank could not open your workspace.",
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .mt(px(2.0))
-                                                        .text_meta()
-                                                        .text_color(colors.ink_3)
-                                                        .child(reason.clone()),
-                                                ),
-                                        ),
-                                ),
-                                _ if today_empty => this.child(
-                                    div()
-                                        .pt(px(14.0))
-                                        .pr(px(140.0))
-                                        .pb(px(18.0))
-                                        .pl(px(48.0))
-                                        .border_t_1()
-                                        .border_color(colors.hairline)
-                                        .text_body()
-                                        .text_color(colors.ink_3)
-                                        .child(
-                                            "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
-                                        ),
-                                ),
-                                _ => this.child(self.today.clone()),
+                        if first_run_showing {
+                            this.child(self.first_run.clone())
+                        } else {
+                            this.when_some(self.sheets.last(), |this, open| {
+                                this.child(open.view.clone())
                             })
-                            .when(active_list.is_some(), |this| this.child(self.list.clone()))
-                        })
+                            .when(self.sheets.is_empty(), |this| {
+                                this.child(header)
+                                .when(active_list.is_none(), |this| match &phase {
+                                    Some(Phase::Opening) => this.child(
+                                        div()
+                                            .flex()
+                                            .gap(px(12.0))
+                                            .pt(px(14.0))
+                                            .pr(px(140.0))
+                                            .pb(px(18.0))
+                                            .pl(px(24.0))
+                                            .border_t_1()
+                                            .border_color(colors.hairline)
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .mt(px(4.0))
+                                                    .child(WorkingRing::new(
+                                                        WorkingRingSize::Small,
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_body()
+                                                    .text_color(colors.ink_3)
+                                                    .child("Opening your workspace."),
+                                            ),
+                                    ),
+                                    Some(Phase::Failed(reason)) => this.child(
+                                        div()
+                                            .flex()
+                                            .gap(px(12.0))
+                                            .pt(px(14.0))
+                                            .px(px(24.0))
+                                            .pb(px(18.0))
+                                            .border_t_1()
+                                            .border_color(colors.hairline)
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .mt(px(4.0))
+                                                    .child(Mark::new(MarkKind::Fail)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .text_body()
+                                                            .text_color(colors.red)
+                                                            .child(
+                                                                "Blank could not open your workspace.",
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .mt(px(2.0))
+                                                            .text_meta()
+                                                            .text_color(colors.ink_3)
+                                                            .child(reason.clone()),
+                                                    ),
+                                            ),
+                                    ),
+                                    _ if today_empty => this.child(
+                                        div()
+                                            .pt(px(14.0))
+                                            .pr(px(140.0))
+                                            .pb(px(18.0))
+                                            .pl(px(48.0))
+                                            .border_t_1()
+                                            .border_color(colors.hairline)
+                                            .text_body()
+                                            .text_color(colors.ink_3)
+                                            .child(
+                                                "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                            ),
+                                    ),
+                                    _ => this.child(self.today.clone()),
+                                })
+                                .when(active_list.is_some(), |this| this.child(self.list.clone()))
+                            })
+                        }
                     }),
             )
-            .child(self.bar.clone())
+            .when(
+                first_run_step != Some(FirstRunStep::Connect),
+                |this| this.child(self.bar.clone()),
+            )
     }
 }
 
