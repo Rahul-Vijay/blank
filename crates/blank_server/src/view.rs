@@ -344,15 +344,15 @@ fn flat(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
             }
-            out.push(' ');
-        } else if c == '\n' {
-            out.push(' ');
-        } else {
-            out.push(c);
+            '\n' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}' => out.push(' '),
+            _ => out.push(c),
         }
     }
     out
@@ -547,6 +547,19 @@ mod tests {
         assert_eq!(
             line(&broken),
             "- They had marked this row of the list \"Leads list\": A B: one two."
+        );
+        let all_breaks = Found::ListRow {
+            list: "leads".to_string(),
+            name: Some("Leads".to_string()),
+            cells: vec![cell(
+                "A",
+                "a\u{000B}b\u{000C}c\u{0085}d\u{2028}e\u{2029}f\r\ng",
+            )],
+            opens: None,
+        };
+        assert_eq!(
+            line(&all_breaks),
+            "- They had marked this row of the list \"Leads\": A: a b c d e f g."
         );
 
         // A cell longer than 200 characters is cut after 200 and ends in `...`.
