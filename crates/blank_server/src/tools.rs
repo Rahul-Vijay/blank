@@ -1,6 +1,6 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_db::Database;
+use blank_db::{Database, MOST_READ_ROWS, ReadOutcome};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -8,6 +8,12 @@ use crate::manual;
 
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
 const MOST_SAID: usize = 80_000;
+
+/// How many rows a read gives when the AI does not say.
+const USUAL_ROWS: u32 = 100;
+
+/// The longest SQL text or list of row changes a tool takes, in bytes.
+const MOST_WRITTEN: usize = 64 * 1024;
 
 /// What a tool says back to the AI.
 pub(crate) struct Said {
@@ -63,6 +69,16 @@ const TOOLS: &[Tool] = &[
                       that make it. Call it before you read rows or prepare a change.",
         takes: workspace_takes,
     },
+    Tool {
+        name: "read",
+        description: "Runs one SQL query that reads the workspace and gives its rows, each as \
+                      one JSON object on a line of its own. The query runs inside a read-only \
+                      transaction as the workspace's own role: it sees everything in the \
+                      schema org and can change nothing. Write every name with its schema, as \
+                      in org.customers. It gives 100 rows unless limit says otherwise, and \
+                      never more than 500.",
+        takes: read_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -89,6 +105,7 @@ pub(crate) async fn call(db: &Database, name: &str, given: Value) -> Said {
     match name {
         "guide" => guide(given),
         "workspace" => workspace(db, given).await,
+        "read" => read(db, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -114,6 +131,25 @@ fn clip(mut text: String) -> String {
         text.push_str("\n(The rest was cut: it is too long to give whole.)");
     }
     text
+}
+
+/// Checks a text an AI wrote before Blank takes it: it must say something, be no longer
+/// than `most` bytes, and hold no character the database cannot keep.
+fn written(what: &str, text: &str, most: usize) -> Result<(), Said> {
+    if text.trim().is_empty() {
+        return Err(Said::no(format!("{what} is empty.")));
+    }
+    if text.len() > most {
+        return Err(Said::no(format!(
+            "{what} is too long. Blank takes up to {most} bytes."
+        )));
+    }
+    if text.contains('\0') {
+        return Err(Said::no(format!(
+            "{what} holds a character that cannot be kept."
+        )));
+    }
+    Ok(())
 }
 
 /// What the `workspace` tool takes.
@@ -200,5 +236,66 @@ fn guide(given: Value) -> Said {
             "The guide has no topic named {about}. Its topics are {}.",
             manual::topics()
         )),
+    }
+}
+
+/// What the `read` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadAsked {
+    sql: String,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+fn read_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "sql": {
+                "type": "string",
+                "description": "One query that gives rows: a SELECT, or a WITH that ends in one.",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": MOST_READ_ROWS,
+                "description": "The most rows to give. 100 when left out.",
+            },
+        },
+        "required": ["sql"],
+        "additionalProperties": false,
+    })
+}
+
+/// Runs one query that reads the workspace, and gives its rows.
+async fn read(db: &Database, given: Value) -> Said {
+    let asked: ReadAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    if let Err(said) = written("The query", &asked.sql, MOST_WRITTEN) {
+        return said;
+    }
+    let limit = asked.limit.unwrap_or(USUAL_ROWS).clamp(1, MOST_READ_ROWS);
+    match db.read_rows(asked.sql, limit).await {
+        Ok(ReadOutcome::Rows(read)) => {
+            if read.rows.is_empty() {
+                return Said::yes("(no rows)");
+            }
+            let mut text = read.rows.join("\n");
+            if read.more {
+                text.push_str(&format!(
+                    "\n(There are more rows. These are the first {}.)",
+                    read.rows.len()
+                ));
+            }
+            if read.cut {
+                text.push_str("\n(A row was too long and was cut, so it is not whole JSON.)");
+            }
+            Said::yes(text)
+        }
+        Ok(ReadOutcome::Refused(why)) => Said::no(format!("The query was refused: {why}")),
+        Err(error) => broke(error),
     }
 }

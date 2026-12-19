@@ -109,7 +109,7 @@ async fn use_tools(
     println!("the tools: {}", words(&listed));
     checks.record(
         "the AI is told which tools there are",
-        listed.state == TurnState::Completed && words(&listed) == "guide, workspace",
+        listed.state == TurnState::Completed && words(&listed) == "guide, workspace, read",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:
@@ -178,7 +178,8 @@ async fn use_tools(
             && unknown.error.as_deref()
                 == Some("The tools refused: Blank has no tool named no_such_tool."),
     );
-    use_guide(link, notices, checks).await
+    use_guide(link, notices, checks).await?;
+    use_read(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -206,6 +207,44 @@ async fn use_guide(
             == "The tool said no: The guide has no topic named prices. Its topics are lists, \
                 sheets, facts, changes, rows, cards.",
     );
+    Ok(())
+}
+
+/// Has the stand-in read rows.
+async fn use_read(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let asked = json!({
+        "sql": "SELECT n, n * 2 AS twice FROM generate_series(1, 5) AS n ORDER BY n",
+        "limit": 2,
+    });
+    let rows = tool(link, notices, "tools-read-rows", "read", asked).await?;
+    checks.record(
+        "the AI reads rows, and is told when there are more",
+        rows == "{\"n\":1,\"twice\":2}\n{\"n\":2,\"twice\":4}\n\
+                 (There are more rows. These are the first 2.)",
+    );
+    let asked = json!({"sql": "SELECT 1 AS one WHERE false"});
+    let none = tool(link, notices, "tools-read-none", "read", asked).await?;
+    checks.record("a read that finds nothing says so", none == "(no rows)");
+
+    let asked = json!({"sql": "SELECT blank.run('CREATE TABLE org.sneaky (id integer)')"});
+    let refused = tool(link, notices, "tools-read-write", "read", asked).await?;
+    let asked = json!({"show": "sneaky"});
+    let made = tool(link, notices, "tools-read-made", "workspace", asked).await?;
+    checks.record(
+        "a read cannot change the workspace",
+        refused.starts_with("The tool said no: The query was refused: ")
+            && made == "The workspace has nothing named sneaky.",
+    );
+
+    // A query that takes more than a second is answered like any other. The database
+    // library would log such a statement with its text, if commit 0 had not turned that off.
+    let asked = json!({"sql": "SELECT 1 AS waited FROM pg_sleep(1.2)"});
+    let slow = tool(link, notices, "tools-read-slow", "read", asked).await?;
+    checks.record("a read may take its time", slow == "{\"waited\":1}");
     Ok(())
 }
 
