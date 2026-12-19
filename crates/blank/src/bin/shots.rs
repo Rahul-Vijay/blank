@@ -7,6 +7,9 @@ mod macos {
     use blank::actions::bind_default_keys;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
+    use blank::first_run::{
+        ConnectState, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
+    };
     use blank::settings::{
         AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason, SetupStep,
     };
@@ -1643,6 +1646,230 @@ mod macos {
         settings_scene(cx, values)
     }
 
+    /// The AI name used in the first-run pictures.
+    const FIRST_RUN_AI: &str = "Stand-in";
+
+    /// A FirstRunView holding `screen`.
+    fn first_run_view(cx: &mut App, screen: FirstRunScreen) -> Entity<FirstRunView> {
+        let view = cx.new(|_| FirstRunView::new());
+        view.update(cx, |view, cx| view.show(screen, cx));
+        view
+    }
+
+    /// The first-run view alone in the room the window gives it.
+    struct FirstRunScene {
+        view: Entity<FirstRunView>,
+    }
+
+    impl Render for FirstRunScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.view.clone())
+        }
+    }
+
+    /// A first-run view alone holding `screen`.
+    fn first_run_scene(cx: &mut App, screen: FirstRunScreen) -> AnyView {
+        let view = first_run_view(cx, screen);
+        cx.new(|_| FirstRunScene { view }).into()
+    }
+
+    /// A row in a first-run list.
+    fn first_run_row(state: FirstRunRowState, words: &str, beside: &str) -> FirstRunRow {
+        FirstRunRow {
+            state,
+            words: words.to_string(),
+            beside: beside.to_string(),
+        }
+    }
+
+    /// The four prepared rows shown in most of the ready pictures.
+    fn first_run_prepared_rows() -> Vec<FirstRunRow> {
+        vec![
+            first_run_row(FirstRunRowState::Prepared, "Leads", "HubSpot"),
+            first_run_row(FirstRunRowState::Prepared, "Invoices", "QuickBooks"),
+            first_run_row(FirstRunRowState::Prepared, "Jobs", "Google Sheet"),
+            first_run_row(
+                FirstRunRowState::Prepared,
+                "Take a 40% deposit on jobs over $15,000",
+                "Your rule",
+            ),
+        ]
+    }
+
+    fn first_run_connect_checking(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(cx, FirstRunScreen::Connect(ConnectState::Checking))
+    }
+
+    fn first_run_connect_offer(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Offer {
+                name: FIRST_RUN_AI.to_string(),
+                sign_in_only: false,
+            }),
+        )
+    }
+
+    fn first_run_connect_offer_sign_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Offer {
+                name: FIRST_RUN_AI.to_string(),
+                sign_in_only: true,
+            }),
+        )
+    }
+
+    fn first_run_connect_installing(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Installing {
+                name: FIRST_RUN_AI.to_string(),
+            }),
+        )
+    }
+
+    fn first_run_connect_signing_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::SigningIn {
+                name: FIRST_RUN_AI.to_string(),
+            }),
+        )
+    }
+
+    fn first_run_connect_failed(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Failed {
+                sentence: format!(
+                    "Blank could not connect to {FIRST_RUN_AI}. Check that it is installed, then try again."
+                ),
+            }),
+        )
+    }
+
+    fn first_run_connect_other(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Other {
+                sentence: format!(
+                    "{FIRST_RUN_AI} needs a setting that only you can change. Open Settings to check it."
+                ),
+            }),
+        )
+    }
+
+    fn first_run_describe(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(cx, FirstRunScreen::Describe { note: None })
+    }
+
+    fn first_run_describe_note(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Describe {
+                note: Some(
+                    "We are Hillside Roofing, six people. We use HubSpot for leads, QuickBooks for invoices and a shared Google Sheet for jobs, and we quote most repairs within a day."
+                        .to_string(),
+                ),
+            },
+        )
+    }
+
+    fn first_run_build(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Build {
+                rows: vec![
+                    first_run_row(FirstRunRowState::Working, "Invoices", "QuickBooks"),
+                    first_run_row(FirstRunRowState::Later, "Jobs", "Google Sheet"),
+                    first_run_row(
+                        FirstRunRowState::Later,
+                        "Take a 40% deposit on jobs over $15,000",
+                        "Your rule",
+                    ),
+                ],
+            },
+        )
+    }
+
+    fn first_run_build_states(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Build {
+                rows: vec![
+                    first_run_row(FirstRunRowState::Prepared, "Leads", "HubSpot"),
+                    first_run_row(FirstRunRowState::Working, "Invoices", "QuickBooks"),
+                    first_run_row(FirstRunRowState::Later, "Jobs", "Google Sheet"),
+                    first_run_row(FirstRunRowState::Failed, "Payments", "QuickBooks"),
+                ],
+            },
+        )
+    }
+
+    fn first_run_ready(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Ready {
+                rows: first_run_prepared_rows(),
+                approving: false,
+            },
+        )
+    }
+
+    fn first_run_ready_eight(_window: &mut Window, cx: &mut App) -> AnyView {
+        let mut rows = first_run_prepared_rows();
+        rows.extend([
+            first_run_row(FirstRunRowState::Prepared, "Customers", "HubSpot"),
+            first_run_row(FirstRunRowState::Prepared, "Quotes", "Google Sheet"),
+            first_run_row(FirstRunRowState::Prepared, "Payments", "QuickBooks"),
+            first_run_row(
+                FirstRunRowState::Prepared,
+                "Remind you 3 days before an invoice is due",
+                "Your rule",
+            ),
+        ]);
+        first_run_scene(
+            cx,
+            FirstRunScreen::Ready {
+                rows,
+                approving: false,
+            },
+        )
+    }
+
+    fn first_run_ready_approving(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Ready {
+                rows: first_run_prepared_rows(),
+                approving: true,
+            },
+        )
+    }
+
+    fn first_run_ready_small(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Ready {
+                rows: first_run_prepared_rows(),
+                approving: false,
+            },
+        )
+    }
+
     struct SettingsStates {
         rows: Vec<Entity<SettingsView>>,
     }
@@ -2794,6 +3021,96 @@ mod macos {
                 name: "bar-reply",
                 size: (720.0, 280.0),
                 build: bar_reply_scene,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-checking",
+                size: (1440.0, 900.0),
+                build: first_run_connect_checking,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-offer",
+                size: (1440.0, 900.0),
+                build: first_run_connect_offer,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-offer-sign-in",
+                size: (1440.0, 900.0),
+                build: first_run_connect_offer_sign_in,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-installing",
+                size: (1440.0, 900.0),
+                build: first_run_connect_installing,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-signing-in",
+                size: (1440.0, 900.0),
+                build: first_run_connect_signing_in,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-failed",
+                size: (1440.0, 900.0),
+                build: first_run_connect_failed,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-connect-other",
+                size: (1440.0, 900.0),
+                build: first_run_connect_other,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-describe",
+                size: (1440.0, 900.0),
+                build: first_run_describe,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-describe-note",
+                size: (1440.0, 900.0),
+                build: first_run_describe_note,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-build",
+                size: (1440.0, 900.0),
+                build: first_run_build,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-build-states",
+                size: (1440.0, 900.0),
+                build: first_run_build_states,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-ready",
+                size: (1440.0, 900.0),
+                build: first_run_ready,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-ready-eight",
+                size: (1440.0, 900.0),
+                build: first_run_ready_eight,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-ready-approving",
+                size: (1440.0, 900.0),
+                build: first_run_ready_approving,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-ready-small",
+                size: (640.0, 320.0),
+                build: first_run_ready_small,
                 hover: None,
             },
         ]
