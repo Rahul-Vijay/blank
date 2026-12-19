@@ -678,6 +678,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_agent"
+version = "0.1.0"
+dependencies = [
+ "blank_core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "blank_client"
 version = "0.1.0"
 dependencies = [
