@@ -89,10 +89,10 @@ impl BlankWindow {
     pub fn new(
         workspace: Workspace,
         items: Vec<TodayItem>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bar = cx.new(Bar::new);
+        let bar = cx.new(|cx| Bar::new(window, cx));
         let bar_subscription = cx.subscribe(&bar, |_this, _, event, _cx| match event {
             BarEvent::Sent(text) => {
                 tracing::info!(characters = text.chars().count(), "bar sent text");

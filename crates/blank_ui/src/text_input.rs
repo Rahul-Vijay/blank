@@ -1,12 +1,12 @@
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, size,
+    ShapedLine, SharedString, Style, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle,
+    Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -41,7 +41,11 @@ pub enum TextInputEvent {
     Submitted(String),
 }
 
-/// A single-line text field. A GPUI entity: create it with `cx.new(|cx| TextInput::new(cx))`.
+/// How long the caret stays on, and then off, while a field has the keyboard.
+const CARET_BLINK: Duration = Duration::from_millis(500);
+
+/// A single-line text field. A GPUI entity: create it with
+/// `cx.new(|cx| TextInput::new(window, cx))`.
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -53,13 +57,28 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     scroll_offset: Pixels,
+    /// Whether the caret is drawn right now. It goes on and off while the field has the
+    /// keyboard.
+    caret_on: bool,
+    /// The blinking. There is none while the keyboard is somewhere else.
+    blink: Option<Task<()>>,
+    _focus: [Subscription; 2],
 }
 
 impl TextInput {
     /// Creates an empty field.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        let focus = [
+            cx.on_focus(&focus_handle, window, |this, _window, cx| {
+                this.start_blink(cx)
+            }),
+            cx.on_blur(&focus_handle, window, |this, _window, cx| {
+                this.stop_blink(cx)
+            }),
+        ];
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             content: "".into(),
             placeholder: "".into(),
             selected_range: 0..0,
@@ -69,6 +88,9 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             scroll_offset: px(0.0),
+            caret_on: true,
+            blink: None,
+            _focus: focus,
         }
     }
 
@@ -85,6 +107,7 @@ impl TextInput {
 
     /// Replaces the text and puts the caret at the end.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.keep_caret_on(cx);
         let text = text.into();
         let changed = self.content.as_str() != text;
         self.content = text.into();
@@ -113,6 +136,38 @@ impl TextInput {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
         cx.notify();
+    }
+
+    /// Shows the caret and starts its blinking from the beginning.
+    fn start_blink(&mut self, cx: &mut Context<Self>) {
+        self.caret_on = true;
+        self.blink = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CARET_BLINK).await;
+                let still_here = this.update(cx, |this, cx| {
+                    this.caret_on = !this.caret_on;
+                    cx.notify();
+                });
+                if still_here.is_err() {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    /// Stops the blinking and leaves the caret on, for when the keyboard comes back.
+    fn stop_blink(&mut self, cx: &mut Context<Self>) {
+        self.blink = None;
+        self.caret_on = true;
+        cx.notify();
+    }
+
+    /// Keeps the caret on while it is moved or typed at: the blinking starts over.
+    fn keep_caret_on(&mut self, cx: &mut Context<Self>) {
+        if self.blink.is_some() {
+            self.start_blink(cx);
+        }
     }
 
     /// Types text where the caret is, in place of what is selected.
@@ -271,6 +326,7 @@ impl TextInput {
     }
 
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.keep_caret_on(cx);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -298,6 +354,7 @@ impl TextInput {
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.keep_caret_on(cx);
         if self.selection_reversed {
             self.selected_range.start = offset
         } else {
@@ -418,6 +475,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keep_caret_on(cx);
         self.selected_range = self.range_from_utf16(&range_utf16);
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -455,6 +513,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keep_caret_on(cx);
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -483,6 +542,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keep_caret_on(cx);
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -738,14 +798,17 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let focus_handle = self.input.read(cx).focus_handle.clone();
+        let (focus_handle, caret_on) = {
+            let input = self.input.read(cx);
+            (input.focus_handle.clone(), input.caret_on)
+        };
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
         let selection = prepaint.selection.take();
-        let cursor = if focus_handle.is_focused(window) {
+        let cursor = if caret_on && focus_handle.is_focused(window) {
             prepaint.cursor.take()
         } else {
             None

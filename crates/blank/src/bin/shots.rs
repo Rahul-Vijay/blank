@@ -1414,17 +1414,17 @@ mod macos {
 
     fn field_gallery(window: &mut Window, cx: &mut App) -> AnyView {
         let placeholder = cx.new(|cx| {
-            TextInput::new(cx)
+            TextInput::new(window, cx)
                 .with_placeholder("Type what you want changed, or paste an email, a note or a CSV")
         });
-        let focused = cx.new(TextInput::new);
+        let focused = cx.new(|cx| TextInput::new(window, cx));
         focused.update(cx, |field, cx| {
             field.set_text("Change payment terms to net 30", cx)
         });
         focused.focus_handle(cx).focus(window, cx);
-        let long = cx.new(TextInput::new);
+        let long = cx.new(|cx| TextInput::new(window, cx));
         long.update(cx, |field, cx| field.set_text(LONG_SENTENCE, cx));
-        let selected = cx.new(TextInput::new);
+        let selected = cx.new(|cx| TextInput::new(window, cx));
         selected.update(cx, |field, cx| {
             field.set_text("Change payment terms to net 30", cx)
         });
@@ -1468,15 +1468,15 @@ mod macos {
     }
 
     fn bar_gallery(window: &mut Window, cx: &mut App) -> AnyView {
-        let resting = cx.new(Bar::new);
-        let typing = cx.new(Bar::new);
+        let resting = cx.new(|cx| Bar::new(window, cx));
+        let typing = cx.new(|cx| Bar::new(window, cx));
         typing.update(cx, |bar, cx| bar.set_text("signed over $5,000", cx));
-        let working = cx.new(Bar::new);
+        let working = cx.new(|cx| Bar::new(window, cx));
         working.update(cx, |bar, cx| {
             bar.set_text("signed over $5,000", cx);
             bar.set_working("Reading 84 leads", window, cx);
         });
-        let done = cx.new(Bar::new);
+        let done = cx.new(|cx| Bar::new(window, cx));
         done.update(cx, |bar, cx| {
             bar.set_done("Showing 3 of 84 leads: signed, over $5,000", window, cx);
         });

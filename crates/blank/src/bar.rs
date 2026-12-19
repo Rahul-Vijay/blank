@@ -37,8 +37,8 @@ pub struct Bar {
 }
 
 impl Bar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextInput::new(cx).with_placeholder(PLACEHOLDER));
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let field = cx.new(|cx| TextInput::new(window, cx).with_placeholder(PLACEHOLDER));
         let subscription = cx.subscribe(&field, |_this, _, event, cx| match event {
             TextInputEvent::Changed => cx.notify(),
             TextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
