@@ -14,11 +14,108 @@ const TOP_BAR_HEIGHT: f32 = 44.0;
 /// Horizontal inset reserved for macOS traffic lights.
 const MACOS_INSET: f32 = 88.0;
 
-/// The top bar: a draggable strip holding the workspace's view marks and at most one
-/// notice at its right end.
+/// How far apart the steps of a [`TopBarStep`] row sit.
+const STEP_GAP: f32 = 28.0;
+
+/// How far a step's number or check sits from its word.
+const STEP_MARK_GAP: f32 = 7.0;
+
+/// Where one step of a [`TopBarStep`] row stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepState {
+    /// Still ahead.
+    #[default]
+    Later,
+    /// The step under way.
+    Now,
+    /// Finished.
+    Done,
+}
+
+/// One step in a row of steps in the [`TopBar`].
+#[derive(IntoElement)]
+pub struct TopBarStep {
+    word: SharedString,
+    state: StepState,
+    number: usize,
+}
+
+impl TopBarStep {
+    /// Creates a new step with its word, still ahead.
+    pub fn new(word: impl Into<SharedString>) -> Self {
+        Self {
+            word: word.into(),
+            state: StepState::Later,
+            number: 1,
+        }
+    }
+
+    /// Sets where the step stands.
+    pub fn state(mut self, state: StepState) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Sets the number shown before the word.
+    fn number(mut self, number: usize) -> Self {
+        self.number = number;
+        self
+    }
+}
+
+impl RenderOnce for TopBarStep {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let TopBarStep {
+            word,
+            state,
+            number,
+        } = self;
+        let text_color = match state {
+            StepState::Later => colors.ink_3,
+            StepState::Now => colors.ink,
+            StepState::Done => colors.ink_2,
+        };
+
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(STEP_MARK_GAP))
+            .h_full()
+            .text_strong()
+            .text_color(text_color)
+            .whitespace_nowrap()
+            .child(match state {
+                StepState::Done => Mark::new(MarkKind::Check).into_any_element(),
+                StepState::Later | StepState::Now => div()
+                    .text_body()
+                    .text_color(text_color)
+                    .child(number.to_string())
+                    .into_any_element(),
+            })
+            .child(word)
+            .when(state == StepState::Now, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(-1.0))
+                        .h(px(2.0))
+                        .bg(colors.ink),
+                )
+            })
+    }
+}
+
+/// The top bar: a draggable strip holding either the workspace's view marks and at
+/// most one notice at its right end, or a centred row of steps.
 #[derive(IntoElement, Default)]
 pub struct TopBar {
     marks: Vec<TopBarMark>,
+    steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
 }
 
@@ -31,6 +128,12 @@ impl TopBar {
     /// Appends a clickable mark to the bar.
     pub fn mark(mut self, mark: TopBarMark) -> Self {
         self.marks.push(mark);
+        self
+    }
+
+    /// Appends one step to the bar's row of steps.
+    pub fn step(mut self, step: TopBarStep) -> Self {
+        self.steps.push(step);
         self
     }
 
@@ -49,10 +152,18 @@ impl RenderOnce for TopBar {
         } else {
             px(16.0)
         };
-        let TopBar { marks, notice } = self;
+        let TopBar {
+            marks,
+            steps,
+            notice,
+        } = self;
+        let has_steps = !steps.is_empty();
+        let notice = if has_steps { None } else { notice };
         let has_notice = notice.is_some();
+        let marks = if has_steps { Vec::new() } else { marks };
 
         div()
+            .relative()
             .flex()
             .flex_row()
             .items_stretch()
@@ -76,6 +187,28 @@ impl RenderOnce for TopBar {
                     .children(marks),
             )
             .when_some(notice, |this, notice| this.child(notice))
+            .when(has_steps, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .flex()
+                        .flex_row()
+                        .items_stretch()
+                        .justify_center()
+                        .gap(px(STEP_GAP))
+                        .overflow_hidden()
+                        .children(
+                            steps
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, step)| step.number(index + 1)),
+                        ),
+                )
+            })
     }
 }
 
