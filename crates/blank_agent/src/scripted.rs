@@ -4,6 +4,9 @@
 //! - `stand-in: wait` works until it is interrupted;
 //! - `stand-in: fail` fails;
 //! - `stand-in: gone` goes away without a word, as an AI that broke down does;
+//! - `stand-in: tools` asks Blank's tools which there are, and says their names;
+//! - `stand-in: tool <name> <arguments as JSON>` uses one of Blank's tools, and says what
+//!   the tool said;
 //! - anything else is read, written about and completed.
 
 use std::{
@@ -12,9 +15,13 @@ use std::{
 };
 
 use blank_core::TurnFailure;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::session::{Command, Ending, Event, How, Session, Start, Wires};
+use crate::{
+    http,
+    session::{Command, Ending, Event, How, Session, Start, Tools, Wires},
+};
 
 /// What the stand-in spends on each step of a request.
 const STEP: Duration = Duration::from_millis(40);
@@ -45,10 +52,10 @@ async fn run(start: Start, wires: Wires) {
         mut commands,
         events,
     } = wires;
+    let Start { session, tools } = start;
     // A conversation that is picked up again keeps its name, and a new one gets the next.
-    let picked_up = start.session.is_some();
-    let name = start
-        .session
+    let picked_up = session.is_some();
+    let name = session
         .unwrap_or_else(|| format!("stand-in-{}", NAMED.fetch_add(1, Ordering::Relaxed) + 1));
     let closing = if picked_up { ", picked up again" } else { "" };
     let mut turn = 0u32;
@@ -66,7 +73,8 @@ async fn run(start: Start, wires: Wires) {
             input.said.chars().count(),
             things(&input.context),
         );
-        let Some(ending) = work(&input.said, done, &mut commands, &events).await else {
+        let ending = work(&input.said, done, tools.as_ref(), &mut commands, &events).await;
+        let Some(ending) = ending else {
             return;
         };
         if events.send(Event::Ended(ending)).is_err() {
@@ -80,18 +88,19 @@ async fn run(start: Start, wires: Wires) {
 async fn work(
     said: &str,
     done: String,
+    tools: Option<&Tools>,
     commands: &mut mpsc::UnboundedReceiver<Command>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Ending> {
+    // A request about the tools is read first: its arguments may hold any words at all.
+    if let Some(message) = tool_message(said) {
+        return ask_tools(message, tools, commands).await;
+    }
     if said.contains("stand-in: gone") {
         return None;
     }
     if said.contains("stand-in: fail") {
-        return Some(Ending {
-            how: How::Failed(TurnFailure::Agent),
-            words: Some("The stand-in was told to fail.".to_string()),
-            reusable: true,
-        });
+        return Some(failed("The stand-in was told to fail."));
     }
     if said.contains("stand-in: wait") {
         events.send(Event::Activity("think".to_string())).ok();
@@ -112,11 +121,102 @@ async fn work(
             Paused::Gone => return None,
         }
     }
-    Some(Ending {
-        how: How::Completed,
-        words: Some(done),
-        reusable: true,
+    Some(completed(done))
+}
+
+/// The message for Blank's tools that a request stands for. `None` when the request is not
+/// about the tools, and an error when its arguments are not JSON.
+fn tool_message(said: &str) -> Option<Result<Value, serde_json::Error>> {
+    let said = said.trim();
+    if said == "stand-in: tools" {
+        return Some(Ok(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        ));
+    }
+    let script = said.strip_prefix("stand-in: tool ")?.trim_start();
+    let (name, arguments) = match script.split_once(char::is_whitespace) {
+        Some((name, arguments)) if !arguments.trim().is_empty() => (name, arguments),
+        Some((name, _)) => (name, "{}"),
+        None => (script, "{}"),
+    };
+    Some(serde_json::from_str::<Value>(arguments).map(|arguments| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        })
+    }))
+}
+
+/// Sends Blank's tools one message, and ends the request with what they answer. The
+/// request can be interrupted while the answer is waited for.
+async fn ask_tools(
+    message: Result<Value, serde_json::Error>,
+    tools: Option<&Tools>,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+) -> Option<Ending> {
+    let Ok(message) = message else {
+        return Some(failed("The stand-in could not read the tool's arguments."));
+    };
+    let Some(tools) = tools else {
+        return Some(failed("The stand-in was given no tools."));
+    };
+    let (url, secret, body) = (tools.url.clone(), tools.secret.clone(), message.to_string());
+    // Asking blocks, so it happens off the runtime's own threads.
+    let mut asking = tokio::task::spawn_blocking(move || http::post(&url, &secret, &body));
+    let answer = loop {
+        tokio::select! {
+            answer = &mut asking => break answer,
+            command = commands.recv() => match command {
+                Some(Command::Interrupt) => return Some(stopped()),
+                // One request at a time: another that arrives early is passed over.
+                Some(Command::Turn(_)) => {}
+                None => return None,
+            },
+        }
+    };
+    Some(match answer {
+        Ok(Ok((200, body))) => told_by_tools(&body),
+        Ok(Ok((status, _))) => failed(format!("The tools answered with status {status}.")),
+        Ok(Err(_)) | Err(_) => failed("The stand-in could not reach the tools."),
     })
+}
+
+/// What Blank's tools answered, as the ending of the request.
+fn told_by_tools(body: &str) -> Ending {
+    let Ok(answer) = serde_json::from_str::<Value>(body) else {
+        return failed("The tools answered something the stand-in cannot read.");
+    };
+    if let Some(error) = answer.get("error") {
+        let why = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("no reason given");
+        return failed(format!("The tools refused: {why}"));
+    }
+    let result = &answer["result"];
+    // A list of tools is told by their names.
+    if let Some(tools) = result.get("tools").and_then(Value::as_array) {
+        let names: Vec<&str> = tools
+            .iter()
+            .filter_map(|tool| tool.get("name")?.as_str())
+            .collect();
+        return completed(names.join(", "));
+    }
+    let said: Vec<&str> = result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part.get("text")?.as_str())
+        .collect();
+    let said = said.join("\n");
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        completed(format!("The tool said no: {said}"))
+    } else {
+        completed(said)
+    }
 }
 
 /// Takes one step's time, unless the request is interrupted first.
@@ -136,6 +236,24 @@ async fn pause(commands: &mut mpsc::UnboundedReceiver<Command>) -> Paused {
     }
 }
 
+/// The ending of a request the stand-in completed, with its last words.
+fn completed(words: String) -> Ending {
+    Ending {
+        how: How::Completed,
+        words: Some(words),
+        reusable: true,
+    }
+}
+
+/// The ending of a request the stand-in could not do, with why. It can take another.
+fn failed(why: impl Into<String>) -> Ending {
+    Ending {
+        how: How::Failed(TurnFailure::Agent),
+        words: Some(why.into()),
+        reusable: true,
+    }
+}
+
 /// The ending of a request that was interrupted. The stand-in can take another.
 fn stopped() -> Ending {
     Ending {
@@ -147,7 +265,7 @@ fn stopped() -> Ending {
 
 /// How many things the request says the person was looking at.
 fn things(context: &str) -> usize {
-    serde_json::from_str::<Vec<serde_json::Value>>(context).map_or(0, |things| things.len())
+    serde_json::from_str::<Vec<Value>>(context).map_or(0, |things| things.len())
 }
 
 #[cfg(test)]
@@ -175,14 +293,6 @@ mod tests {
         events
     }
 
-    fn completed(words: &str) -> Event {
-        Event::Ended(Ending {
-            how: How::Completed,
-            words: Some(words.to_string()),
-            reusable: true,
-        })
-    }
-
     #[tokio::test]
     async fn the_stand_in_follows_its_script() {
         let mut first = open(Start::default());
@@ -193,9 +303,10 @@ mod tests {
                 Event::Named("stand-in-1".to_string()),
                 Event::Activity("read".to_string()),
                 Event::Activity("write".to_string()),
-                completed(
+                Event::Ended(completed(
                     "The stand-in heard 14 characters. Things in view: 2. Turn 1 of stand-in-1."
-                ),
+                        .to_string()
+                )),
             ]
         );
 
@@ -211,11 +322,14 @@ mod tests {
         assert!(first.turn(ask("stand-in: fail")));
         assert_eq!(
             told(&mut first).await,
-            vec![Event::Ended(Ending {
-                how: How::Failed(TurnFailure::Agent),
-                words: Some("The stand-in was told to fail.".to_string()),
-                reusable: true,
-            })]
+            vec![Event::Ended(failed("The stand-in was told to fail."))]
+        );
+
+        // It was given no tools, and says so when it is told to use one.
+        assert!(first.turn(ask(r#"stand-in: tool workspace {"show": "jobs"}"#)));
+        assert_eq!(
+            told(&mut first).await,
+            vec![Event::Ended(failed("The stand-in was given no tools."))]
         );
 
         // An AI that goes away tells nothing more and takes no further request.
@@ -234,9 +348,10 @@ mod tests {
             vec![
                 Event::Activity("read".to_string()),
                 Event::Activity("write".to_string()),
-                completed(
+                Event::Ended(completed(
                     "The stand-in heard 5 characters. Things in view: 2. Turn 1 of stand-in-1, picked up again."
-                ),
+                        .to_string()
+                )),
             ]
         );
     }

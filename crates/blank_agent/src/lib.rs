@@ -1,6 +1,7 @@
 //! Running an AI for Blank. Every AI has an adapter here that knows how to start it, hand
 //! it a request and tell how the request goes. The rest of Blank sees only a [`Session`].
 
+mod http;
 mod scripted;
 mod session;
 
