@@ -36,8 +36,15 @@ mod macos {
     /// installed, signed in and ready.
     const LIVE_FRESH_AI: &str = "scripted-fresh";
 
+    /// The stand-in AI for the set-up session that is stopped: not installed at first, then
+    /// its sign-in waits until it is told to stop.
+    const LIVE_SIGN_IN_WAITS_AI: &str = "scripted-fresh:sign-in-waits";
+
     /// Where the button `Set up` sits in the 1440 × 900 Settings window.
     const SET_UP_CLICK: (f32, f32) = (1383.0, 210.0);
+
+    /// Where the link `Cancel` sits in the 1440 × 900 Settings window.
+    const CANCEL_CLICK: (f32, f32) = (1394.0, 204.0);
 
     /// The four-line reply shown in the bar pictures.
     const REPLY_LINES: &str = concat!(
@@ -3807,6 +3814,111 @@ mod macos {
         Ok(SetupOutcome { saved, ai })
     }
 
+    /// Sets a fresh stand-in AI up through Settings while its sign-in waits, then stops the
+    /// set-up with Cancel and checks that it did not fail.
+    fn live_set_up_cancel(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+        output_dir: &Path,
+    ) -> Result<SetupOutcome> {
+        let (window, view) = open_live_window(cx, store)?;
+        let mut saved = Vec::new();
+
+        wait_for_live_workspace(cx, store)?;
+        check_fresh_stand_in(cx, store)?;
+
+        open_live_settings(cx, window, &view)?;
+        settle(cx);
+
+        cx.simulate_click(
+            window,
+            point(px(SET_UP_CLICK.0), px(SET_UP_CLICK.1)),
+            Modifiers::default(),
+        );
+        let started = cx.read(|cx| {
+            let store = store.read(cx);
+            store.is_setting_up() || store.setup().step.is_some()
+        });
+        if !started {
+            anyhow::bail!("the click on Set up did not start a set-up");
+        }
+        wait_for_setup(
+            cx,
+            "signing in being under way in Settings with no ask to start under way",
+            |cx| {
+                view.read(cx).settings().is_some_and(|settings| {
+                    let values = settings.read(cx).values();
+                    values.setup == Some(SetupStep::SigningIn)
+                        && !values.starting
+                        && !store.read(cx).is_setting_up()
+                })
+            },
+        )?;
+        let ai = cx.read(|cx| store.read(cx).ai().cloned()).ok_or_else(|| {
+            anyhow::anyhow!("the store says nothing about how the AI stands while signing in")
+        })?;
+        if ai.state != AiState::NotSignedIn {
+            anyhow::bail!(
+                "the stand-in AI does not stand as not signed in once its sign-in starts"
+            );
+        }
+        settle(cx);
+        save_live_picture(
+            cx,
+            window,
+            output_dir,
+            "live-set-up-signing-in-light.png",
+            &mut saved,
+        )?;
+
+        cx.simulate_click(
+            window,
+            point(px(CANCEL_CLICK.0), px(CANCEL_CLICK.1)),
+            Modifiers::default(),
+        );
+        let stopping = cx.read(|cx| {
+            let store = store.read(cx);
+            store.is_stopping_set_up() || store.setup().step.is_none()
+        });
+        if !stopping {
+            anyhow::bail!("the click on Cancel did not ask to stop the set-up");
+        }
+        wait_for_setup(
+            cx,
+            "the stopped set-up ending with the stand-in AI not signed in and nothing failed",
+            |cx| {
+                let store = store.read(cx);
+                let not_signed_in = store
+                    .ai()
+                    .is_some_and(|ai| ai.state == AiState::NotSignedIn);
+                let setup = store.setup();
+                not_signed_in
+                    && setup.step.is_none()
+                    && setup.failed.is_none()
+                    && !store.is_setting_up()
+                    && !store.is_stopping_set_up()
+            },
+        )?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window,
+            output_dir,
+            "live-set-up-cancelled-light.png",
+            &mut saved,
+        )?;
+
+        cx.simulate_keystrokes(window, "escape");
+        wait_for_setup(cx, "closing Settings with Escape", |cx| {
+            view.read(cx).settings().is_none()
+        })?;
+        settle(cx);
+        cx.update_window(window, |_, window, _| window.remove_window())?;
+
+        let ai = store_ai_line(cx, store)?;
+        Ok(SetupOutcome { saved, ai })
+    }
+
     /// How the AI stands now, as one line says it from `ai_line` and what the store says.
     fn store_ai_line(cx: &VisualTestAppContext, store: &Entity<Store>) -> Result<String> {
         let ai = cx
@@ -3889,10 +4001,28 @@ mod macos {
             ai: through_ai,
         } = through;
 
+        let store = cx.update(|cx| {
+            Store::open_with_agent(
+                Some(folder.clone()),
+                Some(LIVE_SIGN_IN_WAITS_AI.to_string()),
+                cx,
+            )
+        });
+        let cancel = live_set_up_cancel(&mut cx, &store, &output_dir);
+        cx.update(|cx| store.update(cx, |store, _| store.close()));
+        let cancel = cancel?;
+        let SetupOutcome {
+            saved: cancel_saved,
+            ai: cancel_ai,
+        } = cancel;
+
         for (path, width, height) in saved {
             println!("{} {}x{}", path.display(), width, height);
         }
         for (path, width, height) in through_saved {
+            println!("{} {}x{}", path.display(), width, height);
+        }
+        for (path, width, height) in cancel_saved {
             println!("{} {}x{}", path.display(), width, height);
         }
         if let Some(name) = decided {
@@ -3923,6 +4053,7 @@ mod macos {
         println!("settings: {settings}");
         println!("settings: {settings_closed}");
         println!("set-up: went through: {through_ai}");
+        println!("set-up: cancelled while waiting for the sign-in: {cancel_ai}");
 
         Ok(())
     }
