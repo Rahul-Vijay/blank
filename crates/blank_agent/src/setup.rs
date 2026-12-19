@@ -145,8 +145,8 @@ fn claude_install(_installer: Option<&Path>, _stop: &LookStop) -> SetupEnd {
 
 /// Starts Claude Code's own sign-in.
 #[cfg(unix)]
-fn claude_sign_in(_program: Option<&Path>, _stop: &LookStop) -> SetupEnd {
-    SetupEnd::NotStarted
+fn claude_sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    crate::claude_setup::sign_in(program, stop)
 }
 
 /// Starts Claude Code's own sign-in.

@@ -968,7 +968,7 @@ fn arguments(start: &Start, resume: Option<&str>) -> Vec<OsString> {
 }
 
 /// Finds the program to start: the given one, or Claude Code on this computer.
-fn find_program(program: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn find_program(program: Option<&Path>) -> Option<PathBuf> {
     if let Some(program) = program {
         return program.is_file().then(|| program.to_path_buf());
     }

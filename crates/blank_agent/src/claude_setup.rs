@@ -17,6 +17,9 @@ const INSTALL_LINE: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 /// How long Claude Code's installer may take.
 const INSTALL_WAIT: Duration = Duration::from_secs(15 * 60);
 
+/// How long Claude Code's own sign-in may take.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(10 * 60);
+
 /// How long a process group gets to end after it is asked politely.
 const GROUP_PATIENCE: Duration = Duration::from_secs(3);
 
@@ -44,6 +47,49 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
             false,
         ),
     }
+}
+
+/// Starts Claude Code's own sign-in in a new empty folder of its own, and removes that
+/// folder when the run is over however it ended. Blocks.
+pub(crate) fn sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let Some(path) = crate::claude::find_program(program) else {
+        return SetupEnd::NotStarted;
+    };
+    let Some(folder) = new_run_folder() else {
+        return SetupEnd::NotStarted;
+    };
+    let ended = run(
+        &path,
+        &["auth", "login"],
+        Some(&folder),
+        SIGN_IN_WAIT,
+        stop,
+        true,
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    ended
+}
+
+/// Makes a new empty folder for one sign-in run under the system's folder for temporary
+/// files. `None` when it cannot.
+fn new_run_folder() -> Option<PathBuf> {
+    let base = std::env::temp_dir();
+    for _ in 0..16 {
+        let folder = base.join(format!(
+            "blank-claude-sign-in-{}-{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Some(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Starts `program` with `args` in `folder`, in a process group of its own, with Blank's

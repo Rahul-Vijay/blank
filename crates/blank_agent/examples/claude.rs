@@ -71,6 +71,12 @@ const INSTALL_HANG_PID: &str = "stand-in-install-hang-pid";
 /// itself.
 const INSTALL_HANG_CHILD_PID: &str = "stand-in-install-hang-child-pid";
 
+/// The file the sign-in stand-in that hangs writes its own process id to, next to itself.
+const SIGN_IN_HANG_PID: &str = "stand-in-sign-in-hang-pid";
+
+/// The file the sign-in stand-in that hangs writes its child's process id to, next to itself.
+const SIGN_IN_HANG_CHILD_PID: &str = "stand-in-sign-in-hang-child-pid";
+
 /// How long the child that keeps the stand-in's output open stays alive.
 const HOLD_OPEN: Duration = Duration::from_millis(1500);
 
@@ -157,6 +163,12 @@ fn main() -> ExitCode {
     // A stand-in installer is this same program under a name of its own, with no arguments.
     if started_name().is_some_and(|name| name.starts_with("claude-install-")) {
         return install_stand_in_main();
+    }
+    // A stand-in sign-in is this same program under a name of its own with `auth login`.
+    if args_os().nth(1).is_some_and(|argument| argument == "auth")
+        && args_os().nth(2).is_some_and(|argument| argument == "login")
+    {
+        return sign_in_stand_in_main();
     }
     // The adapter asks this same program how Claude Code stands with Claude Code's commands.
     if args_os()
@@ -495,6 +507,36 @@ async fn run_all(
         checks,
         "40: a stop told before the install starts ends as stopped and the installer never ran",
         check_40(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "41: a sign-in that ends cleanly: done, exactly auth and login, input open, in a new empty folder that is gone afterwards",
+        check_41(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "42: a sign-in that ends with code 1: failed",
+        check_42(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "43: a sign-in path that is no program: not started",
+        check_43(folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "44: a sign-in that starts a child and hangs, told to give up, ends as stopped within a second, leaves neither program, and its folder is gone",
+        check_44(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "45: a sign-in that prints far more than a pipe holds on both outputs still ends cleanly: done",
+        check_45(stand_in, folder),
     )
     .await;
     Ok(())
@@ -1453,6 +1495,52 @@ fn install_stand_in_main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The stand-in Claude Code program for its own sign-in. It is started under another name in
+/// the throwaway folder to choose how it behaves.
+fn sign_in_stand_in_main() -> ExitCode {
+    let Some(program) = args_os().next().map(PathBuf::from) else {
+        return ExitCode::FAILURE;
+    };
+    let name = program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    if name.contains("loud") {
+        print_loud();
+        return ExitCode::SUCCESS;
+    }
+    if name.contains("fails") {
+        return ExitCode::FAILURE;
+    }
+    if name.contains("hang-child") {
+        let _ = write_report(&program, json!({}));
+        return hang_with_child(&program, SIGN_IN_HANG_PID, SIGN_IN_HANG_CHILD_PID);
+    }
+    let cwd_empty = std::fs::read_dir(".")
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false);
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut byte = [0u8; 1];
+        let read = std::io::stdin()
+            .read(&mut byte)
+            .map(|read| read == 0)
+            .unwrap_or(false);
+        let _ = said.send(read);
+    });
+    println!("Open this made-up link: https://sign-in.invalid/made-up");
+    println!("Then paste the code the page shows.");
+    println!("Waiting for the browser to finish.");
+    std::thread::sleep(Duration::from_millis(150));
+    let input_open = heard.try_recv().is_err();
+    let _ = write_report(
+        &program,
+        json!({"cwd_empty": cwd_empty, "input_open": input_open}),
+    );
+    ExitCode::SUCCESS
+}
+
 /// An installer that ends cleanly is done, really ran, and got no input.
 async fn check_35(stand_in: &Path, folder: &Path) -> Checked<bool> {
     let installer = linked(stand_in, folder, "claude-install-ok")?;
@@ -1532,6 +1620,108 @@ async fn check_40(stand_in: &Path, folder: &Path) -> Checked<bool> {
     stop.stop();
     let ended = blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop);
     Ok(ended == blank_agent::SetupEnd::Stopped && stand_in_report(&installer)?.is_none())
+}
+
+/// A sign-in that ends cleanly is done, given exactly `auth` and `login`, with its input still
+/// open, in a new empty folder of its own that is gone afterwards.
+async fn check_41(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-sign-in-ok")?;
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&program), &stop);
+    let Some(report) = stand_in_report(&program)? else {
+        return Ok(false);
+    };
+    let args = reported_args(&report)?;
+    let cwd = PathBuf::from(
+        report
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    let own = std::env::current_dir()?;
+    let canonical =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Ok(ended == blank_agent::SetupEnd::Done
+        && args.len() == 2
+        && args[0] == "auth"
+        && args[1] == "login"
+        && report.get("input_open").and_then(Value::as_bool) == Some(true)
+        && report.get("cwd_empty").and_then(Value::as_bool) == Some(true)
+        && !cwd.as_os_str().is_empty()
+        && canonical(&cwd) != canonical(folder)
+        && canonical(&cwd) != canonical(&own)
+        && !cwd.exists())
+}
+
+/// A sign-in that ends with code 1 fails.
+async fn check_42(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-sign-in-fails")?;
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&program), &stop);
+    Ok(ended == blank_agent::SetupEnd::Failed)
+}
+
+/// A sign-in path that is no program is not started.
+async fn check_43(folder: &Path) -> Checked<bool> {
+    let program = folder.join("no-such-sign-in-program");
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&program), &stop);
+    Ok(ended == blank_agent::SetupEnd::NotStarted)
+}
+
+/// A sign-in that starts a child and hangs, told to give up, stops within a second, leaves
+/// neither program, and its folder is gone.
+async fn check_44(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-sign-in-hang-child")?;
+    let stop = blank_agent::LookStop::new();
+    let told = stop.clone();
+    let started = program.clone();
+    let sign_in = std::thread::spawn(move || {
+        blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&started), &told)
+    });
+    let pid_file = folder.join(SIGN_IN_HANG_PID);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !pid_file.is_file() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let pid = read_pid(&pid_file);
+    let child = read_pid(&folder.join(SIGN_IN_HANG_CHILD_PID));
+    let (Some(pid), Some(child)) = (pid, child) else {
+        stop.stop();
+        let _ = sign_in.join();
+        return Ok(false);
+    };
+    let Some(report) = stand_in_report(&program)? else {
+        stop.stop();
+        let _ = sign_in.join();
+        return Ok(false);
+    };
+    let cwd = PathBuf::from(
+        report
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    let at = Instant::now();
+    stop.stop();
+    let ended = sign_in
+        .join()
+        .map_err(|_| Problem("the sign-in that hangs broke down".to_string()))?;
+    let elapsed = at.elapsed();
+    Ok(ended == blank_agent::SetupEnd::Stopped
+        && elapsed < Duration::from_secs(1)
+        && !process_alive(pid)?
+        && !process_alive(child)?
+        && !cwd.as_os_str().is_empty()
+        && !cwd.exists())
+}
+
+/// A sign-in that prints far more than a pipe holds on both outputs still ends cleanly.
+async fn check_45(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-sign-in-loud")?;
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&program), &stop);
+    Ok(ended == blank_agent::SetupEnd::Done)
 }
 
 /// Keeps the stand-in's output open for a while, then ends by itself. It prints nothing.
@@ -1684,6 +1874,18 @@ async fn env_child_work(stand_in: &Path, folder: &Path) -> Checked<bool> {
         return Ok(false);
     };
     if reported_env(&install_report)? != expected {
+        return Ok(false);
+    }
+    let sign_in_program = linked(stand_in, folder, "claude-sign-in-env")?;
+    if blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&sign_in_program), &stop)
+        != blank_agent::SetupEnd::Done
+    {
+        return Ok(false);
+    }
+    let Some(sign_in_report) = stand_in_report(&sign_in_program)? else {
+        return Ok(false);
+    };
+    if reported_env(&sign_in_report)? != expected {
         return Ok(false);
     }
     let mut session = opened(launch(stand_in, folder, ""))?;
