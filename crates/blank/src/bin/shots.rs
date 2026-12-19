@@ -21,8 +21,8 @@ mod macos {
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
-        BackLink, Button, HeaderScope, TextInput, TopBar, TopBarMark, TopBarNotice, UI_FONT,
-        ViewHeader, field_box, ui_font_features,
+        BackLink, Button, HeaderScope, StepState, TextInput, TopBar, TopBarMark, TopBarNotice,
+        TopBarStep, UI_FONT, ViewHeader, field_box, ui_font_features,
     };
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
@@ -2182,6 +2182,64 @@ mod macos {
         cx.new(|_| TopBarSmallGallery).into()
     }
 
+    /// The words of the steps shown in the pictures of a top bar with steps.
+    const TOP_BAR_STEPS: [&str; 3] = ["Connect", "Describe", "Build"];
+
+    /// The steps shown in the first picture: step 1 is now.
+    const TOP_BAR_STEPS_ONE: [StepState; 3] = [StepState::Now, StepState::Later, StepState::Later];
+
+    /// The steps shown in the second picture: step 1 is done and step 2 is now.
+    const TOP_BAR_STEPS_TWO: [StepState; 3] = [StepState::Done, StepState::Now, StepState::Later];
+
+    /// The steps shown in the third picture: steps 1 and 2 are done and step 3 is now.
+    const TOP_BAR_STEPS_THREE: [StepState; 3] = [StepState::Done, StepState::Done, StepState::Now];
+
+    /// One bar showing a row of steps.
+    struct TopBarStepsGallery {
+        states: [StepState; 3],
+    }
+
+    impl Render for TopBarStepsGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            let bar = TOP_BAR_STEPS
+                .iter()
+                .zip(self.states)
+                .fold(TopBar::new(), |bar, (word, state)| {
+                    bar.step(TopBarStep::new(*word).state(state))
+                });
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(bar)
+        }
+    }
+
+    /// A bar showing the steps in `states`.
+    fn top_bar_steps_gallery(cx: &mut App, states: [StepState; 3]) -> AnyView {
+        cx.new(|_| TopBarStepsGallery { states }).into()
+    }
+
+    fn top_bar_steps_1(_window: &mut Window, cx: &mut App) -> AnyView {
+        top_bar_steps_gallery(cx, TOP_BAR_STEPS_ONE)
+    }
+
+    fn top_bar_steps_2(_window: &mut Window, cx: &mut App) -> AnyView {
+        top_bar_steps_gallery(cx, TOP_BAR_STEPS_TWO)
+    }
+
+    fn top_bar_steps_3(_window: &mut Window, cx: &mut App) -> AnyView {
+        top_bar_steps_gallery(cx, TOP_BAR_STEPS_THREE)
+    }
+
     struct FieldGallery {
         placeholder: Entity<TextInput>,
         focused: Entity<TextInput>,
@@ -2582,6 +2640,30 @@ mod macos {
                 name: "top-bar-small",
                 size: (640.0, 44.0),
                 build: top_bar_small_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "top-bar-steps-1",
+                size: (960.0, 44.0),
+                build: top_bar_steps_1,
+                hover: None,
+            },
+            Scene {
+                name: "top-bar-steps-2",
+                size: (960.0, 44.0),
+                build: top_bar_steps_2,
+                hover: None,
+            },
+            Scene {
+                name: "top-bar-steps-3",
+                size: (960.0, 44.0),
+                build: top_bar_steps_3,
+                hover: None,
+            },
+            Scene {
+                name: "top-bar-steps-small",
+                size: (640.0, 44.0),
+                build: top_bar_steps_2,
                 hover: None,
             },
             Scene {
