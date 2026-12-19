@@ -1,6 +1,6 @@
 //! The workspace as the windows see it.
 
-use std::time::Duration;
+use std::{sync::mpsc, time::Duration};
 
 use blank_core::{APP_ID, ListPage, ListSummary, Sheet, SheetRef, TodayItem};
 use blank_db::{Database, DbConfig, Outcome};
@@ -15,6 +15,9 @@ const OWNER: &str = "owner";
 /// How often the store looks whether a new day has begun.
 const DAY_CHECK: Duration = Duration::from_secs(60);
 
+/// How long quitting waits for a workspace that is still opening.
+const OPENING_WAIT: Duration = Duration::from_secs(5);
+
 /// Where opening the workspace stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -27,6 +30,8 @@ pub enum Phase {
 /// The workspace's database and what the windows show from it.
 pub struct Store {
     db: Option<Database>,
+    /// Where the database arrives while the workspace is still opening.
+    starting: Option<mpsc::Receiver<anyhow::Result<Database>>>,
     phase: Phase,
     lists: Vec<ListSummary>,
     today: Vec<TodayItem>,
@@ -49,15 +54,22 @@ impl Store {
     /// Starts opening the workspace that `config` describes and returns at once.
     pub fn open(config: DbConfig, cx: &mut App) -> Entity<Store> {
         cx.new(|cx| {
-            let start = cx.background_spawn(async move { Database::start(config) });
+            // The database is handed over through `starting`, so that quitting can wait for
+            // one that is still on its way and stop it.
+            let (started, starting) = mpsc::channel();
+            let start = cx.background_spawn(async move {
+                // With nobody left to take it, the database is dropped here and stops itself.
+                started.send(Database::start(config)).ok();
+            });
             cx.spawn(async move |this, cx| {
-                let result = start.await;
-                this.update(cx, |store: &mut Store, cx| store.opened(result, cx))
+                start.await;
+                this.update(cx, |store: &mut Store, cx| store.opened(cx))
                     .ok();
             })
             .detach();
             Store {
                 db: None,
+                starting: Some(starting),
                 phase: Phase::Opening,
                 lists: Vec::new(),
                 today: Vec::new(),
@@ -73,6 +85,7 @@ impl Store {
     pub fn failed(reason: impl Into<String>) -> Store {
         Store {
             db: None,
+            starting: None,
             phase: Phase::Failed(reason.into()),
             lists: Vec::new(),
             today: Vec::new(),
@@ -83,7 +96,15 @@ impl Store {
         }
     }
 
-    fn opened(&mut self, result: anyhow::Result<Database>, cx: &mut Context<Self>) {
+    fn opened(&mut self, cx: &mut Context<Self>) {
+        // Quitting may have taken the database already.
+        let Some(result) = self
+            .starting
+            .take()
+            .and_then(|starting| starting.try_recv().ok())
+        else {
+            return;
+        };
         match result {
             Ok(db) => {
                 tracing::info!("the workspace is open");
@@ -272,10 +293,16 @@ impl Store {
         &self.phase
     }
 
-    /// Stops the database. Blocks for about a second.
+    /// Stops the database. Blocks for about a second, and for a few more when the workspace
+    /// is still opening: its database is waited for, so that it is not left running.
     pub fn close(&mut self) {
         self.reading = None;
         self._day_watch = None;
+        if let Some(starting) = self.starting.take()
+            && let Ok(Ok(db)) = starting.recv_timeout(OPENING_WAIT)
+        {
+            self.db = Some(db);
+        }
         if let Some(db) = self.db.take() {
             match db.stop() {
                 Ok(()) => tracing::info!("the workspace is closed"),
