@@ -5,7 +5,9 @@ use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{AiSetup, AiStanding, ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
+use blank_core::{
+    APP_ID, AiSetup, AiStanding, ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn,
+};
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
     Status, TodayRows, WorkspacePhase, call,
@@ -86,6 +88,8 @@ pub struct Store {
     starting: Option<mpsc::Receiver<anyhow::Result<Started>>>,
     /// Whether the server has the workspace open, so that it can be asked about it.
     ready: bool,
+    /// Whether the workspace folder held no database before this start of the app.
+    fresh: bool,
     phase: Phase,
     lists: Vec<ListSummary>,
     today: Vec<TodayItem>,
@@ -136,6 +140,7 @@ impl Store {
         agent: Option<String>,
         cx: &mut App,
     ) -> Entity<Store> {
+        let fresh = workspace_is_new(state_dir.as_ref());
         cx.new(|cx| {
             // The server is handed over through `starting`, so that quitting can wait for
             // one that is still on its way and stop it.
@@ -152,6 +157,7 @@ impl Store {
             .detach();
             Store {
                 starting: Some(starting),
+                fresh,
                 ..Store::empty(Phase::Opening)
             }
         })
@@ -169,6 +175,7 @@ impl Store {
             link: None,
             starting: None,
             ready: false,
+            fresh: false,
             phase,
             lists: Vec::new(),
             today: Vec::new(),
@@ -433,6 +440,13 @@ impl Store {
             Err(_) => tracing::warn!("an ask to stop setting the AI up could not be carried out"),
         }
         cx.notify();
+    }
+
+    /// Whether the workspace folder held no database before this start of the app. Known from
+    /// the moment the store is made and never changes. A store for a failed workspace is not
+    /// fresh.
+    pub fn is_fresh(&self) -> bool {
+        self.fresh
     }
 
     /// The workspace's lists, in the order the top bar shows them.
@@ -728,6 +742,48 @@ impl Store {
         cx.try_global::<SharedStore>()
             .map(|shared| shared.0.clone())
     }
+}
+
+/// Whether the workspace had no database before this start of the app. A workspace keeps its
+/// database in `<workspace folder>/data`.
+fn workspace_is_new(state_dir: Option<&PathBuf>) -> bool {
+    let folder = match state_dir {
+        Some(folder) => Some(folder.clone()),
+        None => default_workspace_folder(),
+    };
+    folder.is_some_and(|folder| !folder.join("data").exists())
+}
+
+/// The workspace folder the server uses when the app was given none: Blank's data folder
+/// under the computer's app data, then `workspace`.
+fn default_workspace_folder() -> Option<PathBuf> {
+    data_folder().map(|folder| folder.join(APP_ID).join("workspace"))
+}
+
+/// The computer's folder for app data. This follows the rule in `blank_db::DbConfig::for_app`,
+/// which `blank` cannot call because it does not depend on `blank_db` and `blank_server` does
+/// not give it out.
+fn data_folder() -> Option<PathBuf> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        non_empty_var("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        non_empty_var("APPDATA").map(PathBuf::from)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
+    {
+        let xdg = non_empty_var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute());
+        xdg.or_else(|| non_empty_var("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    }
+}
+
+/// An environment variable's value when it is set and not empty.
+fn non_empty_var(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|value| !value.is_empty())
 }
 
 /// Makes an id for a request: random letters and digits, so it will not repeat.
