@@ -2088,6 +2088,7 @@ mod macos {
         Vec<String>,
         BarOutcome,
         String,
+        String,
     );
 
     fn live_session(
@@ -2655,6 +2656,27 @@ mod macos {
         })?;
         let ai = standing_line(&ai);
 
+        cx.update(|cx| {
+            store.update(cx, |store, cx| store.look_again(cx));
+        });
+        if !cx.read(|cx| store.read(cx).is_looking()) {
+            anyhow::bail!(
+                "the store did not say a look at how the AI stands was under way right after asking"
+            );
+        }
+        wait_until(cx, "the look at how the AI stands", |cx| {
+            !store.read(cx).is_looking()
+        })?;
+        if cx.read(|cx| store.read(cx).is_looking()) {
+            anyhow::bail!(
+                "the store still said a look at how the AI stands was under way after it ended"
+            );
+        }
+        let looked = cx.read(|cx| store.read(cx).ai().cloned()).ok_or_else(|| {
+            anyhow::anyhow!("the store holds nothing about how the AI stands after looking again")
+        })?;
+        let looked = standing_line(&looked);
+
         Ok((
             saved,
             decided,
@@ -2669,6 +2691,7 @@ mod macos {
                 told,
             },
             ai,
+            looked,
         ))
     }
 
@@ -2709,7 +2732,7 @@ mod macos {
 
         let result = live_session(&mut cx, &store, &output_dir);
         cx.update(|cx| store.update(cx, |store, _| store.close()));
-        let (saved, decided, sheets, process, keys, more, asides, bar, ai) = result?;
+        let (saved, decided, sheets, process, keys, more, asides, bar, ai, looked_again) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
         if let Phase::Failed(reason) = phase {
@@ -2743,6 +2766,7 @@ mod macos {
             None => println!("bar: no row to mark"),
         }
         println!("ai: {ai}");
+        println!("ai: looked again: {looked_again}");
 
         Ok(())
     }

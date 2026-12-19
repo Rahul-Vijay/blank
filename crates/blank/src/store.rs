@@ -95,6 +95,9 @@ pub struct Store {
     ai: Option<AiStanding>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
+    /// The look at how the AI stands that is under way. Dropping it stops waiting for its
+    /// answer.
+    looking: Option<Task<()>>,
     /// How many decisions are being carried out.
     writes: usize,
     /// The turns the server last told of, oldest first.
@@ -165,6 +168,7 @@ impl Store {
             day: None,
             ai: None,
             reading: None,
+            looking: None,
             writes: 0,
             turns: Vec::new(),
             following: Vec::new(),
@@ -264,6 +268,7 @@ impl Store {
         self.link = None;
         self.ready = false;
         self.reading = None;
+        self.looking = None;
         self.phase = Phase::Failed(SERVER_GONE.to_string());
         let following = std::mem::take(&mut self.following);
         for follow in following {
@@ -319,6 +324,35 @@ impl Store {
                 tracing::error!(%reason, "the workspace could not be read");
                 self.phase = Phase::Failed(reason);
             }
+        }
+        cx.notify();
+    }
+
+    /// Asks the server to look again at how the AI stands. Does nothing while a look is
+    /// already under way or while there is no connection to the server.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.looking.is_some() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let asked = link.call::<call::Look>(Nothing {});
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store: &mut Store, cx| store.look_done(result, cx))
+                .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Takes the server's answer to a look at how the AI stands, and says that no look is
+    /// under way any more.
+    fn look_done(&mut self, result: anyhow::Result<Status>, cx: &mut Context<Self>) {
+        self.looking = None;
+        match result {
+            Ok(status) => self.status(status, cx),
+            Err(_) => tracing::warn!("a look at how the AI stands could not be carried out"),
         }
         cx.notify();
     }
@@ -559,6 +593,11 @@ impl Store {
         self.reading.is_some() || self.writes > 0
     }
 
+    /// Whether the server is looking again at how the AI stands.
+    pub fn is_looking(&self) -> bool {
+        self.looking.is_some()
+    }
+
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
@@ -568,6 +607,7 @@ impl Store {
     /// left running.
     pub fn close(&mut self) {
         self.reading = None;
+        self.looking = None;
         self.following.clear();
         self._hearing = None;
         self.link = None;
