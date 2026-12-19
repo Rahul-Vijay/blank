@@ -26,6 +26,10 @@ const ANSWER_WAIT: Duration = Duration::from_secs(15);
 /// How long the program may take to end by itself once its input is closed.
 const END_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the thread that waits for a program to end rests between checks, so it wakes no
+/// more than five times a second.
+const WATCH_WAIT: Duration = Duration::from_millis(200);
+
 /// The words a failed request says when the program ended before its result.
 const STOPPED: &str = "Claude Code stopped before it finished.";
 
@@ -879,7 +883,7 @@ impl Program {
                             let _ = exit_tx.send(());
                             break;
                         }
-                        Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                        Ok(None) => std::thread::sleep(WATCH_WAIT),
                         Err(_) => {
                             let _ = exit_tx.send(());
                             break;
