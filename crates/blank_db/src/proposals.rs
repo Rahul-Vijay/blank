@@ -338,6 +338,51 @@ impl Database {
         })
     }
 
+    /// Tries a list of row changes the way approving would apply them, and keeps none.
+    /// `None` when they can be applied as the workspace stands, otherwise why they cannot.
+    pub fn try_rows(
+        &self,
+        changes: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let changes = changes.into();
+        let db = self.clone();
+        self.run(async move {
+            // Nothing else writes to the workspace meanwhile: the trial gives back the
+            // numbers its sequences handed out.
+            let _guard = db.inner.org_writes.lock().await;
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<Option<String>> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the trial transaction")?;
+                sqlx::query("SET LOCAL statement_timeout = '30s'")
+                    .execute(&mut *tx)
+                    .await
+                    .context("set the trial statement timeout")?;
+                let tried: Result<Option<String>, sqlx::Error> =
+                    sqlx::query_scalar("SELECT blank.try_changes($1::jsonb)")
+                        .bind(&changes)
+                        .fetch_one(&mut *tx)
+                        .await;
+                let rollback = tx
+                    .rollback()
+                    .await
+                    .context("roll back the trial transaction");
+                match (tried, rollback) {
+                    (Ok(why), Ok(())) => Ok(why),
+                    (Err(sqlx::Error::Database(database)), Ok(())) => {
+                        Ok(Some(dry_run::refusal_message(database.as_ref())))
+                    }
+                    (Err(error), _) => Err(error).context("try the row changes"),
+                    (Ok(_), Err(error)) => Err(error),
+                }
+            }
+            .await;
+            crate::close_quietly(conn).await;
+            result
+        })
+    }
+
     /// Every proposal, newest first.
     pub fn proposals(
         &self,
