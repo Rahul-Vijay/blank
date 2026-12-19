@@ -1,0 +1,193 @@
+//! Setting up Claude Code: running Anthropic's own installer and Claude Code's own sign-in.
+
+use std::{
+    io::Read,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use crate::{LookStop, SetupEnd};
+
+/// The line Anthropic publishes to install Claude Code. Nothing from outside the code is
+/// ever put into it.
+const INSTALL_LINE: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+
+/// How long Claude Code's installer may take.
+const INSTALL_WAIT: Duration = Duration::from_secs(15 * 60);
+
+/// How long a process group gets to end after it is asked politely.
+const GROUP_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How often a started program is checked for having ended.
+const STEP: Duration = Duration::from_millis(10);
+
+/// How often a process group is checked for having ended.
+const GROUP_STEP: Duration = Duration::from_millis(25);
+
+/// Installs Claude Code with Anthropic's own installer, or with `installer` when it is
+/// given. Blocks.
+pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match installer {
+        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
+        None => run(
+            Path::new("/bin/sh"),
+            &["-c", INSTALL_LINE],
+            home.as_deref(),
+            INSTALL_WAIT,
+            stop,
+            false,
+        ),
+    }
+}
+
+/// Starts `program` with `args` in `folder`, in a process group of its own, with Blank's
+/// environment without the names in `STRIPPED`. Both outputs are read and thrown away. It
+/// gets no input unless `keep_input_open` is true, and then an input pipe stays open with
+/// nothing ever written to it. Blocks until the program ends, the group is ended, `wait` is
+/// up, or `stop` says to give up.
+fn run(
+    program: &Path,
+    args: &[&str],
+    folder: Option<&Path>,
+    wait: Duration,
+    stop: &LookStop,
+    keep_input_open: bool,
+) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let mut command = Command::new(program);
+    command.args(args);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    for name in crate::claude::STRIPPED {
+        command.env_remove(name);
+    }
+    if keep_input_open {
+        command.stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.process_group(0);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => return SetupEnd::NotStarted,
+    };
+    let group = child.id() as i32;
+    let held = if keep_input_open {
+        child.stdin.take()
+    } else {
+        None
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    if (keep_input_open && held.is_none()) || stdout.is_none() || stderr.is_none() {
+        end_group(&mut child, group);
+        return SetupEnd::NotStarted;
+    }
+    let _held = held;
+    if let Some(stdout) = stdout {
+        discard(stdout);
+    }
+    if let Some(stderr) = stderr {
+        discard(stderr);
+    }
+    let deadline = Instant::now() + wait;
+    loop {
+        if stop.stopped() {
+            end_group(&mut child, group);
+            return SetupEnd::Stopped;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    SetupEnd::Done
+                } else {
+                    SetupEnd::Failed
+                };
+            }
+            Ok(None) => {}
+            Err(_) => {
+                end_group(&mut child, group);
+                return SetupEnd::Failed;
+            }
+        }
+        if Instant::now() >= deadline {
+            end_group(&mut child, group);
+            return SetupEnd::TookTooLong;
+        }
+        std::thread::sleep(STEP);
+    }
+}
+
+/// Reads `stream` to its end and throws away what it says. The thread that reads is left to
+/// end by itself when the stream closes, so nothing waits on it without an end.
+fn discard(mut stream: impl Read + Send + 'static) {
+    drop(std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }));
+}
+
+/// Ends a program together with everything it started in its process group: asks politely
+/// with TERM, ends the group for good with KILL when it is still there after 3 seconds, and
+/// takes the program's exit status so no dead program is left listed. If `/bin/kill` cannot
+/// be started, the program itself is killed instead.
+fn end_group(child: &mut Child, group: i32) {
+    let _ = kill_group(group, "-TERM");
+    let deadline = Instant::now() + GROUP_PATIENCE;
+    let mut reaped = false;
+    loop {
+        if !reaped {
+            match child.try_wait() {
+                Ok(Some(_)) => reaped = true,
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    reaped = true;
+                }
+            }
+        }
+        if reaped && kill_group(group, "-0") == Some(false) {
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = kill_group(group, "-KILL");
+            if !reaped {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return;
+        }
+        std::thread::sleep(GROUP_STEP);
+    }
+}
+
+/// Tells the process group `group` to end with `signal`, or with `-0` asks whether it is
+/// still there. `/bin/kill` gets no input, its outputs go nowhere, and it is waited for.
+/// `None` when `/bin/kill` could not be started.
+fn kill_group(group: i32, signal: &str) -> Option<bool> {
+    Command::new("/bin/kill")
+        .arg(signal)
+        .arg(format!("-{group}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .map(|status| status.success())
+}

@@ -79,7 +79,7 @@ const TOOLS_UNREACHABLE: &str = "Claude Code could not reach Blank's tools.";
 const COULD_NOT_DO: &str = "Claude Code could not do this.";
 
 /// The variables of an enclosing Claude Code session, which must not reach the program.
-const STRIPPED: &[&str] = &[
+pub(crate) const STRIPPED: &[&str] = &[
     "CLAUDECODE",
     "CLAUDE_AGENT_SDK_VERSION",
     "CLAUDE_CODE_CHILD_NOTES_DIR",

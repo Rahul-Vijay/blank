@@ -12,6 +12,8 @@ use std::{
 use blank_core::{AiStanding, AiState};
 
 mod claude;
+#[cfg(unix)]
+mod claude_setup;
 mod http;
 mod scripted;
 mod session;

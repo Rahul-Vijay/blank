@@ -133,8 +133,8 @@ pub fn sign_in_until(agent: &str, program: Option<&Path>, stop: &LookStop) -> Se
 
 /// Installs Claude Code with its maker's own installer.
 #[cfg(unix)]
-fn claude_install(_installer: Option<&Path>, _stop: &LookStop) -> SetupEnd {
-    SetupEnd::NotStarted
+fn claude_install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    crate::claude_setup::install(installer, stop)
 }
 
 /// Installs Claude Code with its maker's own installer.

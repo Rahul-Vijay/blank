@@ -8,7 +8,7 @@ use std::{
     ffi::OsString,
     fmt::{self, Display},
     future::Future,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -63,6 +63,13 @@ const GIVE_UP_CHILD_FOLDER: &str = "give-up-child";
 
 /// The file the stand-in that starts a child writes the child's process id to, next to itself.
 const HANG_CHILD_PID: &str = "stand-in-hang-child-pid";
+
+/// The file the installer stand-in that hangs writes its own process id to, next to itself.
+const INSTALL_HANG_PID: &str = "stand-in-install-hang-pid";
+
+/// The file the installer stand-in that hangs writes its child's process id to, next to
+/// itself.
+const INSTALL_HANG_CHILD_PID: &str = "stand-in-install-hang-child-pid";
 
 /// How long the child that keeps the stand-in's output open stays alive.
 const HOLD_OPEN: Duration = Duration::from_millis(1500);
@@ -126,6 +133,13 @@ fn main() -> ExitCode {
     if args_os().nth(1).is_some_and(|argument| argument == "-p") {
         return stand_in_main();
     }
+    // A program that hangs is this same program started to sleep until it is ended.
+    if args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--hang")
+    {
+        return hang_main();
+    }
     // A check of the inherited environment starts this program again with marked variables.
     if args_os()
         .nth(1)
@@ -139,6 +153,10 @@ fn main() -> ExitCode {
         .is_some_and(|argument| argument == "--hold-open")
     {
         return hold_open_main();
+    }
+    // A stand-in installer is this same program under a name of its own, with no arguments.
+    if started_name().is_some_and(|name| name.starts_with("claude-install-")) {
+        return install_stand_in_main();
     }
     // The adapter asks this same program how Claude Code stands with Claude Code's commands.
     if args_os()
@@ -441,6 +459,42 @@ async fn run_all(
         checks,
         "34: a look at a program that starts a child keeping its output open, told to give up a moment after it began, ends well within a second and leaves the program gone",
         check_34(stand_in, folder, child_checked),
+    )
+    .await;
+    attempt(
+        checks,
+        "35: an installer that ends cleanly: done, it ran, and it got no input",
+        check_35(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "36: an installer that ends with an error: failed",
+        check_36(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "37: an installer path that is no program: not started",
+        check_37(folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "38: an installer that prints far more than a pipe holds on both outputs still ends cleanly: done",
+        check_38(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "39: an installer that starts a child and hangs, told to give up, ends as stopped within a second and leaves neither program",
+        check_39(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "40: a stop told before the install starts ends as stopped and the installer never ran",
+        check_40(stand_in, folder),
     )
     .await;
     Ok(())
@@ -1255,6 +1309,231 @@ async fn check_34(stand_in: &Path, folder: &Path, ran: &mut bool) -> Checked<boo
         && process_alive(child)?)
 }
 
+/// The file a stand-in writes its report to, next to itself.
+fn sidecar(program: &Path) -> PathBuf {
+    let mut name = program.as_os_str().to_os_string();
+    name.push(".report");
+    PathBuf::from(name)
+}
+
+/// The report a stand-in wrote next to itself, or `None` when it wrote none.
+fn stand_in_report(program: &Path) -> Checked<Option<Value>> {
+    match std::fs::read_to_string(sidecar(program)) {
+        Ok(text) => Ok(Some(serde_json::from_str::<Value>(&text)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Reads a process id a stand-in wrote to this file.
+fn read_pid(file: &Path) -> Option<u32> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+}
+
+/// The name this program was started by, when it is text.
+fn started_name() -> Option<String> {
+    args_os().next().map(PathBuf::from).and_then(|program| {
+        program
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+    })
+}
+
+/// Writes a JSON report next to `program` with its arguments, folder, environment and the
+/// extra fields given, for a check to read.
+fn write_report(program: &Path, extra: Value) -> std::io::Result<()> {
+    let args: Vec<String> = args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    let mut env = serde_json::Map::new();
+    for (name, value) in std::env::vars_os() {
+        env.insert(
+            name.to_string_lossy().into_owned(),
+            Value::String(value.to_string_lossy().into_owned()),
+        );
+    }
+    let cwd = std::env::current_dir()
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut report = json!({
+        "args": &args,
+        "cwd": cwd,
+        "env": Value::Object(env),
+        "pid": std::process::id(),
+    });
+    if let (Some(fields), Some(extra)) = (report.as_object_mut(), extra.as_object()) {
+        for (name, value) in extra {
+            fields.insert(name.clone(), value.clone());
+        }
+    }
+    std::fs::write(sidecar(program), report.to_string())
+}
+
+/// Prints about a megabyte on both outputs and says nothing else.
+fn print_loud() {
+    let block = vec![b'x'; 1024];
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for _ in 0..1024 {
+        let _ = out.write_all(&block);
+    }
+    let _ = out.flush();
+    let stderr = std::io::stderr();
+    let mut err = stderr.lock();
+    for _ in 0..1024 {
+        let _ = err.write_all(&block);
+    }
+    let _ = err.flush();
+}
+
+/// Whether this program's input is already at its end. Waits at most half a second so a
+/// stand-in run with an open input pipe still ends.
+fn stdin_is_at_end() -> bool {
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut byte = [0u8; 1];
+        let read = std::io::stdin()
+            .read(&mut byte)
+            .map(|read| read == 0)
+            .unwrap_or(false);
+        let _ = said.send(read);
+    });
+    heard
+        .recv_timeout(Duration::from_millis(500))
+        .unwrap_or(false)
+}
+
+/// Writes the child's process id and its own next to `program`, then hangs with the child
+/// until the group is ended.
+fn hang_with_child(program: &Path, own_file: &str, child_file: &str) -> ExitCode {
+    let folder = program.parent().unwrap_or_else(|| Path::new("."));
+    if let Ok(child) = std::process::Command::new(program).arg("--hang").spawn() {
+        let _ = std::fs::write(folder.join(child_file), child.id().to_string());
+    }
+    let _ = std::fs::write(folder.join(own_file), std::process::id().to_string());
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// Sleeps until it is ended, like a program that hangs.
+fn hang_main() -> ExitCode {
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// The stand-in installer program. It is started under another name in the throwaway folder
+/// with no arguments to choose how it behaves.
+fn install_stand_in_main() -> ExitCode {
+    let Some(program) = args_os().next().map(PathBuf::from) else {
+        return ExitCode::FAILURE;
+    };
+    let name = program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    if name.contains("loud") {
+        print_loud();
+        return ExitCode::SUCCESS;
+    }
+    if name.contains("fails") {
+        return ExitCode::FAILURE;
+    }
+    if name.contains("hang-child") {
+        return hang_with_child(&program, INSTALL_HANG_PID, INSTALL_HANG_CHILD_PID);
+    }
+    let at_end = stdin_is_at_end();
+    let _ = write_report(&program, json!({"stdin_end": at_end}));
+    ExitCode::SUCCESS
+}
+
+/// An installer that ends cleanly is done, really ran, and got no input.
+async fn check_35(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let installer = linked(stand_in, folder, "claude-install-ok")?;
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop);
+    let Some(report) = stand_in_report(&installer)? else {
+        return Ok(false);
+    };
+    let args = reported_args(&report)?;
+    Ok(ended == blank_agent::SetupEnd::Done
+        && args.is_empty()
+        && report.get("stdin_end").and_then(Value::as_bool) == Some(true))
+}
+
+/// An installer that ends with an error fails.
+async fn check_36(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let installer = linked(stand_in, folder, "claude-install-fails")?;
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop);
+    Ok(ended == blank_agent::SetupEnd::Failed)
+}
+
+/// An installer path that is no program is not started.
+async fn check_37(folder: &Path) -> Checked<bool> {
+    let installer = folder.join("no-such-installer-program");
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop);
+    Ok(ended == blank_agent::SetupEnd::NotStarted)
+}
+
+/// An installer that prints far more than a pipe holds on both outputs still ends cleanly.
+async fn check_38(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let installer = linked(stand_in, folder, "claude-install-loud")?;
+    let stop = blank_agent::LookStop::new();
+    let ended = blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop);
+    Ok(ended == blank_agent::SetupEnd::Done)
+}
+
+/// An installer that starts a child and hangs, told to give up, stops within a second and
+/// leaves neither program.
+async fn check_39(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let installer = linked(stand_in, folder, "claude-install-hang-child")?;
+    let stop = blank_agent::LookStop::new();
+    let told = stop.clone();
+    let program = installer.clone();
+    let install = std::thread::spawn(move || {
+        blank_agent::install_until(blank_agent::CLAUDE, Some(&program), &told)
+    });
+    let pid_file = folder.join(INSTALL_HANG_PID);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !pid_file.is_file() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let pid = read_pid(&pid_file);
+    let child = read_pid(&folder.join(INSTALL_HANG_CHILD_PID));
+    let (Some(pid), Some(child)) = (pid, child) else {
+        stop.stop();
+        let _ = install.join();
+        return Ok(false);
+    };
+    let at = Instant::now();
+    stop.stop();
+    let ended = install
+        .join()
+        .map_err(|_| Problem("the install that hangs broke down".to_string()))?;
+    let elapsed = at.elapsed();
+    Ok(ended == blank_agent::SetupEnd::Stopped
+        && elapsed < Duration::from_secs(1)
+        && !process_alive(pid)?
+        && !process_alive(child)?)
+}
+
+/// A stop told before the install starts ends as stopped and the installer never ran.
+async fn check_40(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let installer = linked(stand_in, folder, "claude-install-never")?;
+    let stop = blank_agent::LookStop::new();
+    stop.stop();
+    let ended = blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop);
+    Ok(ended == blank_agent::SetupEnd::Stopped && stand_in_report(&installer)?.is_none())
+}
+
 /// Keeps the stand-in's output open for a while, then ends by itself. It prints nothing.
 fn hold_open_main() -> ExitCode {
     std::thread::sleep(HOLD_OPEN);
@@ -1392,6 +1671,20 @@ async fn env_child_work(stand_in: &Path, folder: &Path) -> Checked<bool> {
     }
     for name in REMOVED {
         expected.remove(*name);
+    }
+    std::fs::create_dir_all(folder)?;
+    let installer = linked(stand_in, folder, "claude-install-env")?;
+    let stop = blank_agent::LookStop::new();
+    if blank_agent::install_until(blank_agent::CLAUDE, Some(&installer), &stop)
+        != blank_agent::SetupEnd::Done
+    {
+        return Ok(false);
+    }
+    let Some(install_report) = stand_in_report(&installer)? else {
+        return Ok(false);
+    };
+    if reported_env(&install_report)? != expected {
+        return Ok(false);
     }
     let mut session = opened(launch(stand_in, folder, ""))?;
     let events = turn_events(&mut session, "stand-in: report", "").await?;
