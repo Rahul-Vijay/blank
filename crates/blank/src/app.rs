@@ -596,6 +596,12 @@ impl BlankWindow {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).is_working() {
+            if let (Some(request), Some(store)) = (self.request.clone(), self.store.clone()) {
+                store.update(cx, |store, cx| store.stop(&request, cx));
+            }
+            return;
+        }
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
         } else if !self.sheets.is_empty() {

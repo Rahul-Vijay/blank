@@ -7,8 +7,8 @@ use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{ListPage, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use blank_protocol::{
-    Ask, Asked, ContextItem, Decided, Decision, Failure, Lists, Nothing, Notice, RowsOf, Status,
-    TodayRows, WorkspacePhase, call,
+    Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
+    Status, TodayRows, WorkspacePhase, call,
 };
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use rand::{RngExt, distr::Alphanumeric};
@@ -72,6 +72,8 @@ struct Follow {
     turn: Option<i64>,
     /// The last state of that turn already told to the window.
     told: Option<Turn>,
+    /// Whether the window asked for the turn to be stopped.
+    asked_to_stop: bool,
 }
 
 /// What the windows show of the workspace, and the server it is read from.
@@ -365,6 +367,7 @@ impl Store {
             request: request.clone(),
             turn: None,
             told: None,
+            asked_to_stop: false,
         });
         let named = request.clone();
         cx.spawn(async move |this, cx| {
@@ -374,6 +377,41 @@ impl Store {
         })
         .detach();
         Ok(request)
+    }
+
+    /// Asks the server to stop the turn this window's request became. The bar keeps its
+    /// working look until the server says the turn is over.
+    pub fn stop(&mut self, request: &str, cx: &mut Context<Self>) {
+        let Some(follow) = self
+            .following
+            .iter_mut()
+            .find(|follow| follow.request == request)
+        else {
+            return;
+        };
+        if follow.asked_to_stop {
+            return;
+        }
+        follow.asked_to_stop = true;
+        let turn = follow.turn;
+        if let Some(turn) = turn {
+            self.send_stop(turn, cx);
+        }
+    }
+
+    /// Asks the server to stop a turn. The server's next status says when the turn is over.
+    fn send_stop(&mut self, turn: i64, cx: &mut Context<Self>) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        tracing::info!(turn, "asking the server to stop a turn");
+        let asked = link.call::<call::Stop>(Halt { turn });
+        cx.spawn(async move |_this, _cx| {
+            if asked.await.is_err() {
+                tracing::warn!(turn, "a stop could not be carried out");
+            }
+        })
+        .detach();
     }
 
     /// Takes the server's answer to a request: the turn it became, or why it was not taken.
@@ -389,6 +427,9 @@ impl Store {
             Ok(asked) => {
                 self.following[at].turn = Some(asked.turn);
                 tracing::info!(turn = asked.turn, "a request became a turn");
+                if self.following[at].asked_to_stop {
+                    self.send_stop(asked.turn, cx);
+                }
                 self.tell_follows(cx);
             }
             Err(error) if error.downcast_ref::<Failure>().is_some() => {
