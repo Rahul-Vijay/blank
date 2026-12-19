@@ -35,7 +35,7 @@ Builds are large. Keep them from multiplying:
   - `cargo run -q -p blank_server --example ask` starts the Blank server with a stand-in for an AI on a throwaway data folder, asks it for things and checks how the turns go.
   - `cargo run -q -p blank_server --example say -- <agent> <folder> <words>` asks the named AI for one thing on a workspace folder, keeps the folder, and prints how the AI stands, how the turn goes and what waits on Today.
   - `cargo run -q -p blank_server --example tools` starts the Blank server with a stand-in for an AI on a throwaway data folder, has it use Blank's tools and checks what they say.
-  - `cargo run -q -p blank_agent --example claude` runs Blank's adapter for Claude Code on a stand-in program and checks how requests go; it takes about half a minute.
+  - `cargo run -q -p blank_agent --example claude` runs Blank's adapter for Claude Code on stand-in programs and checks how requests go, how Claude Code stands, and its installer and sign-in; it takes about half a minute.
   - `BLANK_STATE_DIR=<folder> cargo run` opens the app on that folder instead of the normal one.
   - `cargo run -p blank --features shots --bin blank-shots` saves pictures of the UI in `target/shots` without opening a window (macOS only).
   - `cargo run -p blank --features shots --bin blank-shots -- --workspace <folder>` saves pictures of the window on a real workspace folder in `target/shots/live`. It approves the first waiting row and undoes it again, and asks a stand-in for an AI for a few things through the bar, so give it a sample folder.
