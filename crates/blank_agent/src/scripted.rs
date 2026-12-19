@@ -7,6 +7,7 @@
 //! - `stand-in: tools` asks Blank's tools which there are, and says their names;
 //! - `stand-in: tool <name> <arguments as JSON>` uses one of Blank's tools, and says what
 //!   the tool said;
+//! - `stand-in: told` says back the folder, the briefing and the view it was told;
 //! - anything else is read, written about and completed.
 
 use std::{
@@ -52,7 +53,13 @@ async fn run(start: Start, wires: Wires) {
         mut commands,
         events,
     } = wires;
-    let Start { session, tools, .. } = start;
+    let Start {
+        session,
+        tools,
+        folder,
+        briefing,
+        ..
+    } = start;
     // A conversation that is picked up again keeps its name, and a new one gets the next.
     let picked_up = session.is_some();
     let name = session
@@ -73,7 +80,17 @@ async fn run(start: Start, wires: Wires) {
             input.said.chars().count(),
             things(&input.context),
         );
-        let ending = work(&input.said, done, tools.as_ref(), &mut commands, &events).await;
+        let told = (input.said.trim() == "stand-in: told")
+            .then(|| told_lines(folder.as_deref(), briefing.chars().count(), &input.view));
+        let ending = work(
+            &input.said,
+            done,
+            told.as_deref(),
+            tools.as_ref(),
+            &mut commands,
+            &events,
+        )
+        .await;
         let Some(ending) = ending else {
             return;
         };
@@ -83,11 +100,25 @@ async fn run(start: Start, wires: Wires) {
     }
 }
 
-/// Works on one request as its words say. `done` is what it says when it completes. `None`
-/// when the session ends without a word.
+/// What the stand-in says back when asked with `stand-in: told`: the folder it was given,
+/// how many characters its briefing has, and the view of the request.
+fn told_lines(folder: Option<&std::path::Path>, briefing: usize, view: &str) -> String {
+    let folder = folder.map_or_else(|| "none".to_string(), |folder| folder.display().to_string());
+    let mut told = format!("folder: {folder}\nbriefing: {briefing}\nview:");
+    if !view.is_empty() {
+        told.push('\n');
+        told.push_str(view);
+    }
+    told
+}
+
+/// Works on one request as its words say. `done` is what it says when it completes, and
+/// `told` is what it says back to `stand-in: told`. `None` when the session ends without a
+/// word.
 async fn work(
     said: &str,
     done: String,
+    told: Option<&str>,
     tools: Option<&Tools>,
     commands: &mut mpsc::UnboundedReceiver<Command>,
     events: &mpsc::UnboundedSender<Event>,
@@ -95,6 +126,9 @@ async fn work(
     // A request about the tools is read first: its arguments may hold any words at all.
     if let Some(message) = tool_message(said) {
         return ask_tools(message, tools, commands).await;
+    }
+    if let Some(told) = told {
+        return Some(completed(told.to_string()));
     }
     if said.contains("stand-in: gone") {
         return None;
@@ -352,6 +386,40 @@ mod tests {
                 Event::Activity("write".to_string()),
                 Event::Ended(completed(
                     "The stand-in heard 5 characters. Things in view: 2. Turn 1 of stand-in-1, picked up again."
+                        .to_string()
+                )),
+            ]
+        );
+
+        // Told to say what it was told, it says so, and nothing else.
+        assert!(again.turn(TurnInput {
+            said: "stand-in: told".to_string(),
+            context: String::new(),
+            view: String::new(),
+        }));
+        assert_eq!(
+            told(&mut again).await,
+            vec![Event::Ended(completed(
+                "folder: none\nbriefing: 0\nview:".to_string()
+            ))]
+        );
+        let mut given = open(Start {
+            folder: Some(std::path::PathBuf::from("/work/agents/scripted")),
+            briefing: "You work in Blank.".to_string(),
+            ..Start::default()
+        });
+        assert!(given.turn(TurnInput {
+            said: "stand-in: told".to_string(),
+            context: String::new(),
+            view: "What the person was looking at.\n- They were on Today.".to_string(),
+        }));
+        assert_eq!(
+            told(&mut given).await,
+            vec![
+                Event::Named("stand-in-2".to_string()),
+                Event::Ended(completed(
+                    "folder: /work/agents/scripted\nbriefing: 18\nview:\n\
+                     What the person was looking at.\n- They were on Today."
                         .to_string()
                 )),
             ]
