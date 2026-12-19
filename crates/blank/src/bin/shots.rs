@@ -7,7 +7,7 @@ mod macos {
     use blank::actions::bind_default_keys;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
-    use blank::settings::{AiDetails, SettingsValues, SettingsView};
+    use blank::settings::{AiDetails, SettingsValues, SettingsView, SetupStep};
     use blank::sheet::SheetView;
     use blank::store::{LIST_ROWS, Phase, Store};
     use blank::today::Today;
@@ -1538,6 +1538,12 @@ mod macos {
         )
     }
 
+    fn settings_installing(_window: &mut Window, cx: &mut App) -> AnyView {
+        let mut values = setup_ai(AiState::NotInstalled, "Claude Code", None, None);
+        values.setup = Some(SetupStep::Installing);
+        settings_scene(cx, values)
+    }
+
     fn settings_sign_in(_window: &mut Window, cx: &mut App) -> AnyView {
         settings_scene(
             cx,
@@ -1548,6 +1554,17 @@ mod macos {
                 Some("claude auth login"),
             ),
         )
+    }
+
+    fn settings_signing_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        let mut values = setup_ai(
+            AiState::NotSignedIn,
+            "Claude Code",
+            Some("2.1.348"),
+            Some("claude auth login"),
+        );
+        values.setup = Some(SetupStep::SigningIn);
+        settings_scene(cx, values)
     }
 
     struct SettingsStates {
@@ -1735,12 +1752,42 @@ mod macos {
         let mut row = setup_ai(AiState::NotInstalled, name, None, None);
         row.starting = true;
         values.push(row);
+        // 3. Installing is under way.
+        let mut row = setup_ai(AiState::NotInstalled, name, None, None);
+        row.setup = Some(SetupStep::Installing);
+        values.push(row);
+        // 4. The same while an ask to stop is under way.
+        let mut row = setup_ai(AiState::NotInstalled, name, None, None);
+        row.setup = Some(SetupStep::Installing);
+        row.cancelling = true;
+        values.push(row);
         // 8. Not signed in, Blank can start the sign-in.
         values.push(setup_ai(AiState::NotSignedIn, name, installed, line));
         // 9. The same while an ask to start is under way.
         let mut row = setup_ai(AiState::NotSignedIn, name, installed, line);
         row.starting = true;
         values.push(row);
+        // 10. Signing in is under way.
+        let mut row = setup_ai(AiState::NotSignedIn, name, installed, line);
+        row.setup = Some(SetupStep::SigningIn);
+        values.push(row);
+        // 11. The same while an ask to stop is under way.
+        let mut row = setup_ai(AiState::NotSignedIn, name, installed, line);
+        row.setup = Some(SetupStep::SigningIn);
+        row.cancelling = true;
+        values.push(row);
+        // 20. Signing in is under way and nothing is known about the AI.
+        values.push(SettingsValues {
+            connected: true,
+            ai: None,
+            checking: false,
+            can_install: false,
+            can_sign_in: false,
+            setup: Some(SetupStep::SigningIn),
+            failure: None,
+            starting: false,
+            cancelling: false,
+        });
         let rows = values
             .into_iter()
             .map(|values| settings_view(cx, values))
@@ -2415,14 +2462,26 @@ mod macos {
                 hover: Some((1380.0, 160.0)),
             },
             Scene {
+                name: "settings-installing",
+                size: (1440.0, 400.0),
+                build: settings_installing,
+                hover: None,
+            },
+            Scene {
                 name: "settings-sign-in",
                 size: (1440.0, 400.0),
                 build: settings_sign_in,
                 hover: None,
             },
             Scene {
+                name: "settings-signing-in",
+                size: (1440.0, 400.0),
+                build: settings_signing_in,
+                hover: None,
+            },
+            Scene {
                 name: "settings-setup-states",
-                size: (960.0, 436.0),
+                size: (960.0, 980.0),
                 build: settings_setup_states,
                 hover: None,
             },

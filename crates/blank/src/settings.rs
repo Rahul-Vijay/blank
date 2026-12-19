@@ -177,6 +177,22 @@ impl SettingsView {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SetUp)))
     }
 
+    /// The `Cancel` button, the quiet text style. While an ask to stop is under way it reads
+    /// `Cancelling` and is disabled.
+    fn cancel(&self, cx: &mut Context<Self>) -> Button {
+        Button::new(
+            "settings-cancel",
+            if self.values.cancelling {
+                "Cancelling"
+            } else {
+                "Cancel"
+            },
+        )
+        .text()
+        .disabled(self.values.cancelling)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Cancel)))
+    }
+
     /// Help under the second line: a sentence, then a line to type in its own box when there is
     /// one, then a note when there is one.
     fn help(
@@ -270,119 +286,144 @@ impl SettingsView {
             Hsla,
             Option<Div>,
             Option<Button>,
-        ) = match ai.state {
-            AiState::Ready => (
-                MarkKind::Check,
+        ) = match self.values.setup {
+            Some(SetupStep::Installing) => (
+                MarkKind::Ring,
                 known_version,
-                "Connected and ready.".to_string(),
+                format!("Installing {name}."),
                 colors.ink,
-                None,
-                Some(self.check_again(true, cx)),
+                Some(self.help("This can take a few minutes.", None, None, cx)),
+                Some(self.cancel(cx)),
             ),
-            AiState::NotSignedIn => {
-                let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
-                if self.values.can_sign_in {
-                    let help = self.help(
-                        &format!(
-                            "Blank opens the sign-in page for {name} in your browser. Sign in there to connect it."
-                        ),
-                        None,
-                        Some("Blank never sees your password."),
-                        cx,
-                    );
-                    (
-                        MarkKind::Look,
-                        known_version,
-                        "Not signed in.".to_string(),
-                        colors.amber,
-                        Some(help),
-                        Some(self.set_up("Sign in", cx)),
-                    )
-                } else {
-                    let help = match sign_in {
-                        Some(line) => self.help(
-                            "Open the Terminal app, type the line below and press Return. Then follow what it says.",
-                            Some(line),
-                            Some("Blank checks again when you come back to this window."),
-                            cx,
-                        ),
-                        None => self.help(
-                            &format!("Sign in to {name} on this computer."),
-                            None,
-                            Some("Blank checks again when you come back to this window."),
-                            cx,
-                        ),
-                    };
-                    (
-                        MarkKind::Look,
-                        known_version,
-                        "Not signed in.".to_string(),
-                        colors.amber,
-                        Some(help),
-                        Some(self.check_again(false, cx)),
-                    )
-                }
-            }
-            AiState::NotInstalled => {
-                if self.values.can_install {
-                    let help = self.help(
-                        &format!(
-                            "Blank can install {name} for you. Then your browser opens so you can sign in."
-                        ),
-                        None,
-                        None,
-                        cx,
-                    );
-                    (
-                        MarkKind::Look,
-                        None,
-                        "Not installed on this computer.".to_string(),
-                        colors.amber,
-                        Some(help),
-                        Some(self.set_up("Set up", cx)),
-                    )
-                } else {
-                    let address = setup_address(ai.setup_url.as_deref());
-                    let (help, button) = match address {
-                        Some(address) => (
-                            self.help(
-                                &format!(
-                                    "{name} is a program that runs in the terminal. Its setup page shows how to install it."
-                                ),
-                                None,
-                                Some("Blank checks again when you come back to this window."),
-                                cx,
-                            ),
-                            self.open_setup_page(address, cx),
-                        ),
-                        None => (
-                            self.help(
-                                &format!("Install {name} on this computer."),
-                                None,
-                                Some("Blank checks again when you come back to this window."),
-                                cx,
-                            ),
-                            self.check_again(false, cx),
-                        ),
-                    };
-                    (
-                        MarkKind::Look,
-                        None,
-                        "Not installed on this computer.".to_string(),
-                        colors.amber,
-                        Some(help),
-                        Some(button),
-                    )
-                }
-            }
-            AiState::Unknown => (
-                MarkKind::Look,
+            Some(SetupStep::SigningIn) => (
+                MarkKind::Ring,
                 known_version,
-                format!("Blank could not tell whether {name} is ready."),
-                colors.amber,
-                None,
-                Some(self.check_again(false, cx)),
+                "Waiting for you to sign in.".to_string(),
+                colors.ink,
+                Some(self.help(
+                    &format!(
+                        "Your browser has opened the sign-in page for {name}. Sign in there, then come back to this window."
+                    ),
+                    None,
+                    Some("Blank never sees your password."),
+                    cx,
+                )),
+                Some(self.cancel(cx)),
             ),
+            None => match ai.state {
+                AiState::Ready => (
+                    MarkKind::Check,
+                    known_version,
+                    "Connected and ready.".to_string(),
+                    colors.ink,
+                    None,
+                    Some(self.check_again(true, cx)),
+                ),
+                AiState::NotSignedIn => {
+                    let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
+                    if self.values.can_sign_in {
+                        let help = self.help(
+                            &format!(
+                                "Blank opens the sign-in page for {name} in your browser. Sign in there to connect it."
+                            ),
+                            None,
+                            Some("Blank never sees your password."),
+                            cx,
+                        );
+                        (
+                            MarkKind::Look,
+                            known_version,
+                            "Not signed in.".to_string(),
+                            colors.amber,
+                            Some(help),
+                            Some(self.set_up("Sign in", cx)),
+                        )
+                    } else {
+                        let help = match sign_in {
+                            Some(line) => self.help(
+                                "Open the Terminal app, type the line below and press Return. Then follow what it says.",
+                                Some(line),
+                                Some("Blank checks again when you come back to this window."),
+                                cx,
+                            ),
+                            None => self.help(
+                                &format!("Sign in to {name} on this computer."),
+                                None,
+                                Some("Blank checks again when you come back to this window."),
+                                cx,
+                            ),
+                        };
+                        (
+                            MarkKind::Look,
+                            known_version,
+                            "Not signed in.".to_string(),
+                            colors.amber,
+                            Some(help),
+                            Some(self.check_again(false, cx)),
+                        )
+                    }
+                }
+                AiState::NotInstalled => {
+                    if self.values.can_install {
+                        let help = self.help(
+                            &format!(
+                                "Blank can install {name} for you. Then your browser opens so you can sign in."
+                            ),
+                            None,
+                            None,
+                            cx,
+                        );
+                        (
+                            MarkKind::Look,
+                            None,
+                            "Not installed on this computer.".to_string(),
+                            colors.amber,
+                            Some(help),
+                            Some(self.set_up("Set up", cx)),
+                        )
+                    } else {
+                        let address = setup_address(ai.setup_url.as_deref());
+                        let (help, button) = match address {
+                            Some(address) => (
+                                self.help(
+                                    &format!(
+                                        "{name} is a program that runs in the terminal. Its setup page shows how to install it."
+                                    ),
+                                    None,
+                                    Some("Blank checks again when you come back to this window."),
+                                    cx,
+                                ),
+                                self.open_setup_page(address, cx),
+                            ),
+                            None => (
+                                self.help(
+                                    &format!("Install {name} on this computer."),
+                                    None,
+                                    Some("Blank checks again when you come back to this window."),
+                                    cx,
+                                ),
+                                self.check_again(false, cx),
+                            ),
+                        };
+                        (
+                            MarkKind::Look,
+                            None,
+                            "Not installed on this computer.".to_string(),
+                            colors.amber,
+                            Some(help),
+                            Some(button),
+                        )
+                    }
+                }
+                AiState::Unknown => (
+                    MarkKind::Look,
+                    known_version,
+                    format!("Blank could not tell whether {name} is ready."),
+                    colors.amber,
+                    None,
+                    Some(self.check_again(false, cx)),
+                ),
+            },
         };
 
         let mut line1 = div()
