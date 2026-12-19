@@ -1,0 +1,497 @@
+//! Starts the Blank server with a stand-in for an AI on a throwaway workspace, asks it for
+//! things and checks how the turns go.
+
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::Context;
+use blank_client::{Connection, LocalServer, Notices, Setup};
+use blank_core::{SheetRef, Turn, TurnFailure, TurnState};
+use blank_protocol::{
+    Ask, ContextItem, Failure, Halt, Nothing, Notice, Status, WorkspacePhase, call, code,
+};
+
+/// How long the workspace may take to open. The first run on a computer downloads Postgres.
+const OPEN_WAIT: Duration = Duration::from_secs(180);
+
+/// How long a turn may take to get where a check waits for it. The stand-in takes a moment.
+const TURN_WAIT: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct Checks {
+    failed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: &str, ok: bool) {
+        if ok {
+            println!("PASS {name}");
+        } else {
+            println!("FAIL {name}");
+            self.failed = true;
+        }
+    }
+}
+
+/// What the first server leaves for the second one to find.
+struct Left {
+    /// The turn that still ran when the server stopped.
+    running: i64,
+    /// The first turn that was asked for.
+    first: i64,
+    /// The first conversation.
+    thread: i64,
+}
+
+fn main() -> ExitCode {
+    // The check starts this same program again as the server.
+    if let Some(ended) = blank_server::run_if_asked() {
+        return ended;
+    }
+
+    let state_dir = throwaway_state_dir();
+    let mut checks = Checks::default();
+    if let Err(error) = run(&state_dir, &mut checks) {
+        println!("FAIL ask: {error:#}");
+        checks.failed = true;
+    }
+    if state_dir.exists() {
+        match std::fs::remove_dir_all(&state_dir) {
+            Ok(()) => checks.record("remove throwaway state directory", true),
+            Err(error) => {
+                println!("  error: {error:#}");
+                checks.record("remove throwaway state directory", false);
+            }
+        }
+    }
+    if checks.failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run(state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
+    let program = std::env::current_exe().context("find this program")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .context("start a runtime to wait on")?;
+
+    let mut server = LocalServer::start(&program, setup(state_dir))?;
+    let (link, mut notices) = server.connect()?;
+    let asked = runtime.block_on(ask(&link, &mut notices, checks));
+    drop(link);
+    // The first server is stopped while a turn still runs.
+    checks.record("the server stops while a turn runs", server.stop());
+    let left = asked?;
+
+    // A second server on the same workspace finds what the first one left.
+    let mut server = LocalServer::start(&program, setup(state_dir))?;
+    let (link, mut notices) = server.connect()?;
+    let after = runtime.block_on(afterwards(&link, &mut notices, left, checks));
+    drop(link);
+    checks.record("the server stops when the app leaves", server.stop());
+    checks.record(
+        "the database stopped with it",
+        !state_dir.join("data").join("postmaster.pid").exists(),
+    );
+    after
+}
+
+/// Everything that is asked of the first server. It leaves one turn running.
+async fn ask(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<Left> {
+    let status = tokio::time::timeout(OPEN_WAIT, opened(link, notices))
+        .await
+        .context("the workspace did not open in time")??;
+    checks.record(
+        "the workspace opens with no work asked",
+        status.workspace == WorkspacePhase::Open && status.turns.is_empty(),
+    );
+    // Whatever the server said so far is not about a turn.
+    while notices.try_recv().is_ok() {}
+
+    // A first request, with two things in view.
+    let first = link
+        .call::<call::Say>(request("ask-0001-first", "Add a due date", None))
+        .await?;
+    let told = follow(notices, first.turn, is_over).await?;
+    let steps: Vec<String> = told.iter().map(step).collect();
+    println!("the first turn: {}", steps.join(", "));
+    checks.record(
+        "a turn is told as it waits, runs and ends",
+        steps
+            == [
+                "queued",
+                "running",
+                "running read",
+                "running write",
+                "completed",
+            ],
+    );
+    checks.record(
+        "the AI was given the words and what was in view, and its last words are kept",
+        told.last().is_some_and(|turn| {
+            turn.summary.as_deref()
+                == Some(
+                    "The stand-in heard 14 characters. Things in view: 2. Turn 1 of stand-in-1.",
+                )
+                && turn.failure.is_none()
+                && turn.error.is_none()
+        }),
+    );
+    let read_again = tokio::time::timeout(Duration::from_secs(5), changed(notices)).await;
+    checks.record(
+        "the app is told to read again when a turn is over",
+        matches!(read_again, Ok(true)),
+    );
+
+    // The same request once more: the same turn, and no new one.
+    let again = link
+        .call::<call::Say>(request("ask-0001-first", "Something else entirely", None))
+        .await?;
+    let known = link.call::<call::Status>(Nothing {}).await?.turns;
+    checks.record(
+        "the same request again gives the same turn and adds none",
+        again == first && known.len() == 1,
+    );
+
+    // The conversation goes on, and then another one starts.
+    let second = link
+        .call::<call::Say>(request(
+            "ask-0002-second",
+            "And one for the owner",
+            Some(first.thread),
+        ))
+        .await?;
+    let second_end = reach(link, notices, second.turn, is_over).await?;
+    checks.record(
+        "a later request goes on in the same conversation",
+        second.thread == first.thread && ended_saying(&second_end, "Turn 2 of stand-in-1."),
+    );
+    let third = link
+        .call::<call::Say>(request("ask-0003-third", "Start something new", None))
+        .await?;
+    let third_end = reach(link, notices, third.turn, is_over).await?;
+    checks.record(
+        "a request without a conversation starts a new one",
+        third.thread != first.thread && ended_saying(&third_end, "Turn 1 of stand-in-2."),
+    );
+
+    // One turn runs and another waits behind it. The one that waits is stopped first.
+    let waits = link
+        .call::<call::Say>(request("ask-0004-waits", "stand-in: wait", None))
+        .await?;
+    reach(link, notices, waits.turn, |turn| {
+        turn.activity.as_deref() == Some("think")
+    })
+    .await?;
+    let queued = link
+        .call::<call::Say>(request("ask-0005-queued", "This one never runs", None))
+        .await?;
+    link.call::<call::Stop>(Halt { turn: queued.turn }).await?;
+    let queued_end = reach(link, notices, queued.turn, is_over).await?;
+    let still = turn_now(link, waits.turn).await?;
+    checks.record(
+        "a turn that waits is stopped before it runs",
+        queued_end.state == TurnState::Stopped
+            && queued_end.failure.is_none()
+            && queued_end.summary.is_none()
+            && still.is_some_and(|turn| turn.state == TurnState::Running),
+    );
+    link.call::<call::Stop>(Halt { turn: waits.turn }).await?;
+    let waits_end = reach(link, notices, waits.turn, is_over).await?;
+    checks.record(
+        "a turn that runs is stopped",
+        waits_end.state == TurnState::Stopped && waits_end.failure.is_none(),
+    );
+
+    let over = link.call::<call::Stop>(Halt { turn: first.turn }).await;
+    let absent = link.call::<call::Stop>(Halt { turn: 999_999 }).await;
+    let first_now = turn_now(link, first.turn).await?;
+    checks.record(
+        "stopping a turn that is over, or that is not there, does nothing",
+        over.is_ok()
+            && absent.is_ok()
+            && first_now.is_some_and(|turn| turn.state == TurnState::Completed),
+    );
+
+    let fails = link
+        .call::<call::Say>(request("ask-0006-fails", "stand-in: fail", None))
+        .await?;
+    let fails_end = reach(link, notices, fails.turn, is_over).await?;
+    checks.record(
+        "a turn the AI fails says why",
+        fails_end.state == TurnState::Failed
+            && fails_end.failure == Some(TurnFailure::Agent)
+            && fails_end.error.as_deref() == Some("The stand-in was told to fail.")
+            && fails_end.summary.is_none(),
+    );
+
+    // An AI that breaks down in the middle of a turn, and the next request in that
+    // conversation.
+    let gone = link
+        .call::<call::Say>(request("ask-0007-gone", "stand-in: gone", None))
+        .await?;
+    let gone_end = reach(link, notices, gone.turn, is_over).await?;
+    checks.record(
+        "an AI that goes away fails its turn",
+        gone_end.state == TurnState::Failed
+            && gone_end.failure == Some(TurnFailure::Agent)
+            && gone_end.error.as_deref() == Some("The AI stopped before it finished."),
+    );
+    let back = link
+        .call::<call::Say>(request("ask-0008-back", "Are you there", Some(gone.thread)))
+        .await?;
+    let back_end = reach(link, notices, back.turn, is_over).await?;
+    println!(
+        "after it went away: {}",
+        back_end.summary.as_deref().unwrap_or("no words")
+    );
+    checks.record(
+        "the next request picks the conversation up again",
+        back.thread == gone.thread
+            && ended_saying(&back_end, "Turn 1 of stand-in-5, picked up again."),
+    );
+
+    // Requests that cannot be taken.
+    let no_words = link
+        .call::<call::Say>(request("ask-0009-empty", "   ", None))
+        .await;
+    let no_id = link.call::<call::Say>(request("no", "Hello", None)).await;
+    let no_thread = link
+        .call::<call::Say>(request("ask-0010-nowhere", "Hello", Some(999_999)))
+        .await;
+    let known = link.call::<call::Status>(Nothing {}).await?.turns;
+    checks.record(
+        "a request that cannot be taken is refused and keeps nothing",
+        refused_with(no_words, code::INVALID_PARAMS)
+            && refused_with(no_id, code::INVALID_PARAMS)
+            && refused_with(no_thread, code::FAILED)
+            && known.iter().map(|turn| turn.id).max() == Some(back.turn),
+    );
+
+    // One more, which still runs when the server is stopped.
+    let left = link
+        .call::<call::Say>(request("ask-0011-left", "stand-in: wait", None))
+        .await?;
+    reach(link, notices, left.turn, |turn| {
+        turn.state == TurnState::Running
+    })
+    .await?;
+    let known = link.call::<call::Status>(Nothing {}).await?.turns;
+    checks.record(
+        "the app is told of every turn that is not over and of the last that are, oldest first",
+        known.len() == 9
+            && known.windows(2).all(|pair| pair[0].id < pair[1].id)
+            && known
+                .last()
+                .is_some_and(|turn| turn.id == left.turn && turn.state == TurnState::Running)
+            && known.iter().filter(|turn| turn.state.is_over()).count() == 8,
+    );
+    Ok(Left {
+        running: left.turn,
+        first: first.turn,
+        thread: first.thread,
+    })
+}
+
+/// What the second server is asked, on the workspace the first one left.
+async fn afterwards(
+    link: &Connection,
+    notices: &mut Notices,
+    left: Left,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let status = tokio::time::timeout(OPEN_WAIT, opened(link, notices))
+        .await
+        .context("the workspace did not open again in time")??;
+    checks.record(
+        "a turn the server left running is ended when the workspace opens again",
+        status.turns.iter().all(|turn| turn.state.is_over())
+            && status.turns.iter().any(|turn| {
+                turn.id == left.running
+                    && turn.state == TurnState::Stopped
+                    && turn.failure == Some(TurnFailure::Restarted)
+            }),
+    );
+    checks.record(
+        "of the turns that are over only the last are told",
+        status.turns.len() == 8 && status.turns.iter().all(|turn| turn.id != left.first),
+    );
+
+    let again = link
+        .call::<call::Say>(request(
+            "ask-0012-again",
+            "Where were we",
+            Some(left.thread),
+        ))
+        .await?;
+    let again_end = reach(link, notices, again.turn, is_over).await?;
+    println!(
+        "after the server started anew: {}",
+        again_end.summary.as_deref().unwrap_or("no words")
+    );
+    checks.record(
+        "a conversation is picked up again after the server started anew",
+        again.thread == left.thread
+            && ended_saying(&again_end, "Turn 1 of stand-in-1, picked up again."),
+    );
+    Ok(())
+}
+
+/// A request with these words and two things in view, in a new conversation or in the one
+/// given.
+fn request(id: &str, text: &str, thread: Option<i64>) -> Ask {
+    Ask {
+        request: id.to_string(),
+        text: text.to_string(),
+        context: vec![
+            ContextItem::Today,
+            ContextItem::Sheet {
+                at: SheetRef {
+                    kind: "customer".to_string(),
+                    key: "7".to_string(),
+                },
+            },
+        ],
+        thread,
+    }
+}
+
+/// A turn's state, with what it is doing when it says so: `running read`.
+fn step(turn: &Turn) -> String {
+    match &turn.activity {
+        Some(activity) => format!("{} {activity}", turn.state.code()),
+        None => turn.state.code().to_string(),
+    }
+}
+
+/// Whether a turn is over.
+fn is_over(turn: &Turn) -> bool {
+    turn.state.is_over()
+}
+
+/// Whether a turn completed with last words that end in `words`.
+fn ended_saying(turn: &Turn, words: &str) -> bool {
+    turn.state == TurnState::Completed
+        && turn
+            .summary
+            .as_deref()
+            .is_some_and(|summary| summary.ends_with(words))
+}
+
+/// How the server tells of a turn right now. `None` when it does not tell of it.
+async fn turn_now(link: &Connection, turn: i64) -> anyhow::Result<Option<Turn>> {
+    let status = link.call::<call::Status>(Nothing {}).await?;
+    Ok(status.turns.into_iter().find(|known| known.id == turn))
+}
+
+/// Reads what the server says until the turn is told as `there` wants it. Gives every way
+/// the turn was told on the way, the last one included.
+async fn follow(
+    notices: &mut Notices,
+    turn: i64,
+    there: impl Fn(&Turn) -> bool,
+) -> anyhow::Result<Vec<Turn>> {
+    let mut told: Vec<Turn> = Vec::new();
+    let followed = tokio::time::timeout(TURN_WAIT, async {
+        loop {
+            match notices.recv().await {
+                Some(Notice::Status(status)) => {
+                    let now = status.turns.into_iter().find(|known| known.id == turn);
+                    let Some(now) = now else {
+                        continue;
+                    };
+                    let arrived = there(&now);
+                    if told.last() != Some(&now) {
+                        told.push(now);
+                    }
+                    if arrived {
+                        return true;
+                    }
+                }
+                Some(Notice::Changed) => {}
+                None => return false,
+            }
+        }
+    })
+    .await
+    .context("a turn did not get where it was waited for")?;
+    anyhow::ensure!(followed, "the connection closed while a turn was followed");
+    Ok(told)
+}
+
+/// Waits until the turn is told as `there` wants it, and gives it as it was told then.
+async fn reach(
+    link: &Connection,
+    notices: &mut Notices,
+    turn: i64,
+    there: impl Fn(&Turn) -> bool,
+) -> anyhow::Result<Turn> {
+    // It may be there already.
+    if let Some(now) = turn_now(link, turn).await?.filter(&there) {
+        return Ok(now);
+    }
+    let mut told = follow(notices, turn, there).await?;
+    told.pop()
+        .context("a turn that was followed was never told")
+}
+
+/// Asks where the server stands, and waits while it says the workspace is still opening.
+async fn opened(link: &Connection, notices: &mut Notices) -> anyhow::Result<Status> {
+    let mut status = link.call::<call::Status>(Nothing {}).await?;
+    while status.workspace == WorkspacePhase::Opening {
+        match notices.recv().await {
+            Some(Notice::Status(next)) => status = next,
+            Some(Notice::Changed) => {}
+            None => anyhow::bail!("the connection closed while the workspace was opening"),
+        }
+    }
+    Ok(status)
+}
+
+/// Whether a call was refused with that code.
+fn refused_with<T>(answer: anyhow::Result<T>, code: i64) -> bool {
+    answer.is_err_and(|error| {
+        error
+            .downcast_ref::<Failure>()
+            .is_some_and(|failure| failure.code == code)
+    })
+}
+
+/// Waits for the server to say that the workspace changed. False when the connection closes
+/// first.
+async fn changed(notices: &mut Notices) -> bool {
+    loop {
+        match notices.recv().await {
+            Some(Notice::Changed) => return true,
+            Some(_) => {}
+            None => return false,
+        }
+    }
+}
+
+/// What a server is started with: the workspace in `state_dir`, and the stand-in for an AI.
+fn setup(state_dir: &Path) -> Setup {
+    Setup {
+        state_dir: Some(state_dir.to_path_buf()),
+        agent: Some(blank_agent::SCRIPTED.to_string()),
+        ..Setup::default()
+    }
+}
+
+fn throwaway_state_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("blank_server_ask_{}_{}", std::process::id(), nanos))
+}
