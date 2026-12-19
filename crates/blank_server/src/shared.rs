@@ -18,6 +18,8 @@ pub(crate) const KEPT_TURNS: u32 = 8;
 pub(crate) enum Nudge {
     /// A turn waits to be run.
     Work,
+    /// The turn with this id is to be stopped, if it is the one that runs.
+    Stop(i64),
 }
 
 /// Where the workspace stands.

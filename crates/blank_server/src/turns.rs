@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use blank_agent::{Ending, Event, How, Session, Start, TurnInput};
 use blank_core::{Turn, TurnFailure, TurnState};
 use blank_db::{Database, NewTurn, TurnEnd, TurnWork};
-use blank_protocol::{Ask, Asked, Failure, Notice, code};
+use blank_protocol::{Ask, Asked, Failure, Nothing, Notice, code};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::shared::{Nudge, Shared};
@@ -36,6 +36,9 @@ const MOST_ACTIVITY: usize = 64;
 
 /// What a turn says went wrong when its AI went away without a word.
 const AI_GONE: &str = "The AI stopped before it finished.";
+
+/// How long an AI that was told to stop may take over it.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// A session that is kept open for the next turn of its conversation.
 struct Kept {
@@ -115,6 +118,25 @@ fn refused(why: &str) -> Failure {
     Failure::new(code::INVALID_PARAMS, why)
 }
 
+/// Stops a turn: one that waits is taken out of the queue, and one that runs is
+/// interrupted. Does nothing to a turn that is over or that is not there.
+pub(crate) async fn stop(shared: &Shared, db: &Database, id: i64) -> Result<Nothing, Failure> {
+    let dropped = db
+        .drop_turn(id)
+        .await
+        .map_err(|error| Failure::new(code::FAILED, format!("{error:#}")))?;
+    match dropped {
+        Some(turn) => {
+            tracing::info!(turn = id, "a turn that waited is stopped");
+            shared.keep(turn);
+            shared.tell_status();
+        }
+        // It does not wait. If it runs, the worker that runs it is told.
+        None => shared.nudge(Nudge::Stop(id)),
+    }
+    Ok(Nothing {})
+}
+
 /// Runs the turns that wait, one at a time, for as long as the server runs.
 pub(crate) async fn work(shared: Arc<Shared>, mut nudges: mpsc::UnboundedReceiver<Nudge>) {
     // The sessions that are kept open, by thread.
@@ -123,7 +145,7 @@ pub(crate) async fn work(shared: Arc<Shared>, mut nudges: mpsc::UnboundedReceive
         // Everything that waits is run before the worker rests.
         while let Some(db) = shared.database() {
             match db.claim_turn().await {
-                Ok(Some(next)) => run(&shared, &db, &mut sessions, next).await,
+                Ok(Some(next)) => run(&shared, &db, &mut sessions, &mut nudges, next).await,
                 Ok(None) => break,
                 Err(error) => {
                     tracing::error!(reason = %format!("{error:#}"), "the next turn could not be taken");
@@ -142,7 +164,13 @@ pub(crate) async fn work(shared: Arc<Shared>, mut nudges: mpsc::UnboundedReceive
 }
 
 /// Runs one turn on its conversation's AI, and keeps how it went.
-async fn run(shared: &Shared, db: &Database, sessions: &mut HashMap<i64, Kept>, next: TurnWork) {
+async fn run(
+    shared: &Shared,
+    db: &Database,
+    sessions: &mut HashMap<i64, Kept>,
+    nudges: &mut mpsc::UnboundedReceiver<Nudge>,
+    next: TurnWork,
+) {
     let TurnWork {
         turn,
         agent,
@@ -167,7 +195,7 @@ async fn run(shared: &Shared, db: &Database, sessions: &mut HashMap<i64, Kept>, 
         return;
     };
     let ending = if session.turn(TurnInput { said, context }) {
-        follow(shared, db, &mut session, turn.id, thread).await
+        follow(shared, db, &mut session, nudges, turn.id, thread).await
     } else {
         // The session went away before it could be handed the request.
         None
@@ -179,19 +207,47 @@ async fn run(shared: &Shared, db: &Database, sessions: &mut HashMap<i64, Kept>, 
     }
 }
 
-/// Follows a turn until it is over, and keeps what the AI says it is doing. `None` when
-/// the session went away before it said how the turn ended.
+/// Follows a turn until it is over, and keeps what the AI says it is doing. A stop that is
+/// asked for meanwhile interrupts the AI. `None` when the session went away before it said
+/// how the turn ended.
 async fn follow(
     shared: &Shared,
     db: &Database,
     session: &mut Session,
+    nudges: &mut mpsc::UnboundedReceiver<Nudge>,
     id: i64,
     thread: i64,
 ) -> Option<Ending> {
+    // Once a stop was asked for: when the AI must have stopped by.
+    let mut stop_by: Option<Instant> = None;
     loop {
-        let event = session.next().await?;
-        if let Some(ending) = heard(shared, db, id, thread, event).await {
-            return Some(ending);
+        tokio::select! {
+            event = session.next() => {
+                if let Some(ending) = heard(shared, db, id, thread, event?).await {
+                    return Some(ending);
+                }
+            }
+            nudge = nudges.recv(), if stop_by.is_none() => match nudge {
+                Some(Nudge::Stop(turn)) if turn == id => {
+                    tracing::info!(turn = id, "a turn that runs is told to stop");
+                    session.interrupt();
+                    stop_by = Some(Instant::now() + STOP_WAIT);
+                }
+                // Another turn waits, or the stop is for a turn that does not run. The
+                // worker looks for work again anyway once this turn is over.
+                Some(_) => {}
+                None => return None,
+            },
+            _ = tokio::time::sleep_until(stop_by.unwrap_or_else(Instant::now)), if stop_by.is_some() => {
+                // The AI did not stop in time. The turn ends as stopped, and the session
+                // is not used again.
+                tracing::warn!(turn = id, "the AI did not stop in time");
+                return Some(Ending {
+                    how: How::Stopped,
+                    words: None,
+                    reusable: false,
+                });
+            }
         }
     }
 }

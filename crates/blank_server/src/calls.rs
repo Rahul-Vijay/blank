@@ -3,8 +3,8 @@
 use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
-    Ask, Decided, Decision, Failure, Lists, Method, Nothing, Notice, RowsOf, SheetFound, TodayRows,
-    call, code,
+    Ask, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice, RowsOf, SheetFound,
+    TodayRows, call, code,
 };
 use serde_json::Value;
 
@@ -81,6 +81,12 @@ pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Resu
         name if name == call::Say::NAME => {
             reply::<call::Say, _, _>(params, |ask: Ask| async move {
                 turns::say(shared, &open(shared)?, ask).await
+            })
+            .await
+        }
+        name if name == call::Stop::NAME => {
+            reply::<call::Stop, _, _>(params, |halt: Halt| async move {
+                turns::stop(shared, &open(shared)?, halt.turn).await
             })
             .await
         }
