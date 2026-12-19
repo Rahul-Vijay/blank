@@ -1487,6 +1487,44 @@ mod macos {
         cx.new(|_| TopBarGallery).into()
     }
 
+    /// One narrow bar whose marks run out of room before its notice.
+    struct TopBarSmallGallery;
+
+    impl Render for TopBarSmallGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(
+                    top_bar_marks(0)
+                        .mark(
+                            TopBarMark::new(("top-bar-materials", 0usize), "Materials")
+                                .count("1,200"),
+                        )
+                        .mark(
+                            TopBarMark::new(("top-bar-suppliers", 0usize), "Suppliers").count("12"),
+                        )
+                        .notice(TopBarNotice::new(
+                            ("top-bar-small-notice", 0usize),
+                            "Connect your AI",
+                        )),
+                )
+        }
+    }
+
+    fn top_bar_small_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| TopBarSmallGallery).into()
+    }
+
     struct FieldGallery {
         placeholder: Entity<TextInput>,
         focused: Entity<TextInput>,
@@ -1870,6 +1908,12 @@ mod macos {
                 size: (960.0, 96.0),
                 build: top_bar_gallery,
                 hover: Some((884.0, 74.0)),
+            },
+            Scene {
+                name: "top-bar-small",
+                size: (640.0, 44.0),
+                build: top_bar_small_gallery,
+                hover: None,
             },
             Scene {
                 name: "sheet",

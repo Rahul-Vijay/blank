@@ -72,7 +72,7 @@ impl RenderOnce for TopBar {
                     .items_stretch()
                     .gap(px(4.0))
                     .h_full()
-                    .when(has_notice, |this| this.flex_1())
+                    .when(has_notice, |this| this.flex_1().min_w_0().overflow_hidden())
                     .children(marks),
             )
             .when_some(notice, |this, notice| this.child(notice))
@@ -212,6 +212,7 @@ impl RenderOnce for TopBarMark {
             .id(id)
             .relative()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(6.0))
             .px(px(10.0))
