@@ -20,6 +20,12 @@ use crate::session::{Command as Job, Ending, Event, How, Session, Start, TurnInp
 /// Claude Code's name as a person knows it.
 pub(crate) const NAME: &str = "Claude Code";
 
+/// The line a person types in a terminal to sign in to Claude Code.
+const SIGN_IN: &str = "claude auth login";
+
+/// The address of the web page that tells how to install Claude Code.
+const SETUP_PAGE: &str = "https://code.claude.com/docs/en/setup";
+
 /// How long a command that tells how Claude Code stands may take.
 const LOOK_WAIT: Duration = Duration::from_secs(10);
 
@@ -178,6 +184,8 @@ fn standing_of(state: AiState, version: Option<String>) -> AiStanding {
         name: NAME.to_string(),
         state,
         version,
+        sign_in: Some(SIGN_IN.to_string()),
+        setup_page: Some(SETUP_PAGE.to_string()),
     }
 }
 

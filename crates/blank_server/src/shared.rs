@@ -189,6 +189,8 @@ impl Shared {
             name: agent,
             state: AiState::Unknown,
             version: None,
+            sign_in: None,
+            setup_page: None,
         });
         self.finished(found);
     }
@@ -357,6 +359,8 @@ pub(crate) fn probe(agent: &str) -> AiStanding {
         name: agent.to_string(),
         state: AiState::Unknown,
         version: None,
+        sign_in: None,
+        setup_page: None,
     })
 }
 

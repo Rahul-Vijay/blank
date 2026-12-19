@@ -140,6 +140,8 @@ async fn ask(
             name: "Stand-in".to_string(),
             state: AiState::Ready,
             version: None,
+            sign_in: None,
+            setup_page: None,
         },
     );
     // Whatever the server said so far is not about a turn.

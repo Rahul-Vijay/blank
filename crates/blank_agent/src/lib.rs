@@ -29,6 +29,8 @@ pub fn standing(agent: &str, program: Option<&Path>) -> Option<AiStanding> {
             name: scripted::NAME.to_string(),
             state: AiState::Ready,
             version: None,
+            sign_in: None,
+            setup_page: None,
         }),
         CLAUDE => Some(claude::standing(program)),
         _ => None,

@@ -383,6 +383,12 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         check_31(stand_in),
     )
     .await;
+    attempt(
+        checks,
+        "32: Claude Code's standing says the line to sign in and its setup page in more than one state, and the stand-in says neither",
+        check_32(stand_in, folder),
+    )
+    .await;
     Ok(())
 }
 
@@ -981,6 +987,8 @@ async fn check_24() -> Checked<bool> {
             name: "Stand-in".to_string(),
             state: AiState::Ready,
             version: None,
+            sign_in: None,
+            setup_page: None,
         })
         && unknown.is_none())
 }
@@ -993,6 +1001,8 @@ async fn check_25(stand_in: &Path) -> Checked<bool> {
             name: "Claude Code".to_string(),
             state: AiState::Ready,
             version: Some("2.1.348".to_string()),
+            sign_in: Some("claude auth login".to_string()),
+            setup_page: Some("https://code.claude.com/docs/en/setup".to_string()),
         }))
 }
 
@@ -1005,6 +1015,8 @@ async fn check_26(stand_in: &Path, folder: &Path) -> Checked<bool> {
             name: "Claude Code".to_string(),
             state: AiState::NotSignedIn,
             version: Some("2.1.348".to_string()),
+            sign_in: Some("claude auth login".to_string()),
+            setup_page: Some("https://code.claude.com/docs/en/setup".to_string()),
         }))
 }
 
@@ -1017,6 +1029,8 @@ async fn check_27(folder: &Path) -> Checked<bool> {
             name: "Claude Code".to_string(),
             state: AiState::NotInstalled,
             version: None,
+            sign_in: Some("claude auth login".to_string()),
+            setup_page: Some("https://code.claude.com/docs/en/setup".to_string()),
         }))
 }
 
@@ -1029,6 +1043,8 @@ async fn check_28(stand_in: &Path, folder: &Path) -> Checked<bool> {
             name: "Claude Code".to_string(),
             state: AiState::Unknown,
             version: Some("2.1.348".to_string()),
+            sign_in: Some("claude auth login".to_string()),
+            setup_page: Some("https://code.claude.com/docs/en/setup".to_string()),
         }))
 }
 
@@ -1041,6 +1057,8 @@ async fn check_29(stand_in: &Path, folder: &Path) -> Checked<bool> {
             name: "Claude Code".to_string(),
             state: AiState::Ready,
             version: None,
+            sign_in: Some("claude auth login".to_string()),
+            setup_page: Some("https://code.claude.com/docs/en/setup".to_string()),
         }))
 }
 
@@ -1074,6 +1092,8 @@ async fn check_30(
             name: "Claude Code".to_string(),
             state: AiState::Unknown,
             version: Some("2.1.348".to_string()),
+            sign_in: Some("claude auth login".to_string()),
+            setup_page: Some("https://code.claude.com/docs/en/setup".to_string()),
         })
         && !process_alive(pid)?)
 }
@@ -1085,6 +1105,28 @@ async fn check_31(stand_in: &Path) -> Checked<bool> {
     let printed = format!("{standing:?}");
     Ok(standing.version.as_deref() == Some("2.1.348")
         && !MADE_UP_VALUES.iter().any(|value| printed.contains(value)))
+}
+
+async fn check_32(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let ready = blank_agent::standing(blank_agent::CLAUDE, Some(stand_in));
+    let program = linked(stand_in, folder, "claude-stand-in-not-signed-in-again")?;
+    let signed_out = blank_agent::standing(blank_agent::CLAUDE, Some(&program));
+    let missing = blank_agent::standing(
+        blank_agent::CLAUDE,
+        Some(&folder.join("no-such-claude-program")),
+    );
+    let scripted = blank_agent::standing(blank_agent::SCRIPTED, None);
+    let told = |standing: &Option<AiStanding>| {
+        standing.as_ref().is_some_and(|standing| {
+            standing.sign_in.as_deref() == Some("claude auth login")
+                && standing.setup_page.as_deref() == Some("https://code.claude.com/docs/en/setup")
+        })
+    };
+    Ok(told(&ready)
+        && told(&signed_out)
+        && told(&missing)
+        && scripted
+            .is_some_and(|standing| standing.sign_in.is_none() && standing.setup_page.is_none()))
 }
 
 /// The stand-in's answers to the commands that tell how Claude Code stands. It is started

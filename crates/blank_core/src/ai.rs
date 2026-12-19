@@ -41,4 +41,10 @@ pub struct AiStanding {
     /// Its program's version, when it is installed and says one.
     #[serde(default)]
     pub version: Option<String>,
+    /// The line a person types in a terminal to sign in, when the adapter names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<String>,
+    /// The address of the web page that tells how to install it, when the adapter names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_page: Option<String>,
 }
