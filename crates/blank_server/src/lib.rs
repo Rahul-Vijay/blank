@@ -9,6 +9,7 @@ mod mcp;
 mod shared;
 mod tools;
 mod turns;
+mod view;
 mod ws;
 
 use std::{

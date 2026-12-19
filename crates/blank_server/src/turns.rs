@@ -17,6 +17,7 @@ use tokio::{sync::mpsc, time::Instant};
 use crate::{
     manual,
     shared::{Nudge, Shared},
+    view,
 };
 
 /// How much a person can ask at once, in bytes.
@@ -272,10 +273,11 @@ async fn run(
         end(shared, db, turn, failed(TurnFailure::Agent, Some(error))).await;
         return;
     };
+    let view = view::write(db, &context, turn.id).await;
     let ending = if session.turn(TurnInput {
         said,
         context,
-        view: String::new(),
+        view,
     }) {
         follow(shared, db, &mut session, nudges, turn.id, thread).await
     } else {

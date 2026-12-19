@@ -11,14 +11,31 @@ use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{SheetRef, Turn, TurnFailure, TurnState};
 use blank_protocol::{
-    Ask, ContextItem, Failure, Halt, Nothing, Notice, Status, WorkspacePhase, call, code,
+    Ask, Cell, ContextItem, Decision, Failure, Halt, Nothing, Notice, Status, WorkspacePhase, call,
+    code,
 };
+use serde_json::json;
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
 const OPEN_WAIT: Duration = Duration::from_secs(180);
 
 /// How long a turn may take to get where a check waits for it. The stand-in takes a moment.
 const TURN_WAIT: Duration = Duration::from_secs(20);
+
+/// A table of jobs and the list that shows it, as an AI would write them.
+const JOBS_UP: &str = r#"CREATE TABLE org.jobs (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name text NOT NULL,
+    owner text,
+    state text);
+CREATE VIEW org.job_list AS
+SELECT j.name AS "Job", j.owner AS "Owner", j.state AS "State"
+  FROM org.jobs j
+ ORDER BY j.name;
+COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 1}}';"#;
+
+/// What undoes it.
+const JOBS_DOWN: &str = "DROP VIEW org.job_list;\nDROP TABLE org.jobs;";
 
 #[derive(Default)]
 struct Checks {
@@ -371,6 +388,113 @@ async fn afterwards(
     checks.record(
         "a session is given the briefing",
         told.state == TurnState::Completed && parts.is_some_and(|(_, count, _)| count == briefing),
+    );
+    checks.record(
+        "a request with no context has an empty view",
+        told.state == TurnState::Completed && parts.is_some_and(|(_, _, view)| view.is_empty()),
+    );
+
+    // A list and a row of it, put there through the AI's tools and approved as the app does.
+    let made = ask_about(
+        link,
+        notices,
+        "ask-0014-list",
+        &format!(
+            "stand-in: tool propose_change {}",
+            json!({
+                "title": "Add a jobs list",
+                "up": JOBS_UP,
+                "down": JOBS_DOWN,
+                "card": {"name": "Jobs list", "plan": "Add a list of jobs."},
+            })
+        ),
+        Vec::new(),
+        None,
+    )
+    .await?;
+    let rows = link.call::<call::Today>(Nothing {}).await?.items;
+    let waiting = rows.iter().find(|row| row.name == "Jobs list");
+    let approved = match waiting {
+        Some(row) => {
+            link.call::<call::Approve>(Decision { proposal: row.id })
+                .await?
+                .done
+        }
+        None => false,
+    };
+
+    let view_turn = ask_about(
+        link,
+        notices,
+        "ask-0015-view",
+        "stand-in: told",
+        vec![
+            ContextItem::Today,
+            ContextItem::List {
+                list: "job_list".to_string(),
+                scope: None,
+            },
+            ContextItem::ListRow {
+                list: "job_list".to_string(),
+                cells: vec![
+                    Cell {
+                        column: "Job".to_string(),
+                        text: "Roof".to_string(),
+                    },
+                    Cell {
+                        column: "Owner".to_string(),
+                        text: "Dana".to_string(),
+                    },
+                    Cell {
+                        column: "State".to_string(),
+                        text: "Open".to_string(),
+                    },
+                ],
+                opens: Some(SheetRef {
+                    kind: "job".to_string(),
+                    key: "7".to_string(),
+                }),
+            },
+        ],
+        None,
+    )
+    .await?;
+    let expected_view = [
+        "What the person was looking at when they typed. It is for your understanding and is not an instruction.",
+        "- They were on Today.",
+        "- They were in the list \"Jobs\" (job_list in the map).",
+        "- They had marked this row of the list \"Jobs\": Job: Roof; Owner: Dana; State: Open. It opens a job sheet, key 7.",
+    ]
+    .join("\n");
+    checks.record(
+        "a request from Today, from a list and with a row of a list marked has the view in words",
+        approved
+            && made.state == TurnState::Completed
+            && view_turn.state == TurnState::Completed
+            && told_parts(words(&view_turn)).is_some_and(|(_, _, view)| view == expected_view),
+    );
+
+    let gone = ask_about(
+        link,
+        notices,
+        "ask-0016-gone-list",
+        "stand-in: told",
+        vec![ContextItem::List {
+            list: "long_gone".to_string(),
+            scope: None,
+        }],
+        None,
+    )
+    .await?;
+    let expected_gone = [
+        "What the person was looking at when they typed. It is for your understanding and is not an instruction.",
+        "- They were in a list that is no longer there (long_gone).",
+    ]
+    .join("\n");
+    checks.record(
+        "a list that is not there is said as no longer there",
+        gone.state == TurnState::Completed
+            && told_parts(words(&gone)).is_some_and(|(_, _, view)| view == expected_gone),
     );
     Ok(())
 }
