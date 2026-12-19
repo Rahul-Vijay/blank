@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, RwLock};
 
-use blank_core::Turn;
+use blank_core::{Turn, TurnState};
 use blank_db::Database;
 use blank_protocol::{Notice, Status, WorkspacePhase};
 use tokio::sync::broadcast;
@@ -27,6 +27,8 @@ enum Workspace {
 pub(crate) struct Shared {
     /// What the app shows to be let in.
     secret: String,
+    /// The AI that what people ask for runs on, by the name of its adapter.
+    agent: String,
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
@@ -37,10 +39,11 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub(crate) fn new(secret: String) -> Shared {
+    pub(crate) fn new(secret: String, agent: String) -> Shared {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         Shared {
             secret,
+            agent,
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
@@ -51,6 +54,11 @@ impl Shared {
     /// Whether `shown` is the secret the app was given.
     pub(crate) fn lets_in(&self, shown: &str) -> bool {
         same(shown.as_bytes(), self.secret.as_bytes())
+    }
+
+    /// The AI that what people ask for runs on, by the name of its adapter.
+    pub(crate) fn agent(&self) -> &str {
+        &self.agent
     }
 
     /// Takes the database that was started and the turns it holds, or the reason the
@@ -69,7 +77,7 @@ impl Shared {
             }
         };
         *self.workspace.write().unwrap() = workspace;
-        self.tell(Notice::Status(self.status()));
+        self.tell_status();
     }
 
     /// Where the server stands.
@@ -96,6 +104,35 @@ impl Shared {
             Workspace::Open(db) => Some(db.clone()),
             _ => None,
         }
+    }
+
+    /// Keeps a turn as it stands now, for the app to be told. A turn never goes back: news
+    /// that is older than what is known is passed over. Of the turns that are over only the
+    /// last few are kept.
+    pub(crate) fn keep(&self, turn: Turn) {
+        let mut turns = self.turns.lock().unwrap();
+        match turns.iter().position(|known| known.id >= turn.id) {
+            Some(at) if turns[at].id == turn.id => {
+                if rank(turn.state) >= rank(turns[at].state) {
+                    turns[at] = turn;
+                }
+            }
+            Some(at) => turns.insert(at, turn),
+            None => turns.push(turn),
+        }
+        let mut over = turns.iter().filter(|turn| turn.state.is_over()).count();
+        turns.retain(|turn| {
+            let goes = turn.state.is_over() && over > KEPT_TURNS as usize;
+            if goes {
+                over -= 1;
+            }
+            !goes
+        });
+    }
+
+    /// Tells the app where the server stands now.
+    pub(crate) fn tell_status(&self) {
+        self.tell(Notice::Status(self.status()));
     }
 
     /// Remembers the day the app is told, so that a later one can be noticed.
@@ -134,6 +171,15 @@ impl Shared {
                 }
             }
         }
+    }
+}
+
+/// How far along a turn is: it waits, it runs, it is over.
+fn rank(state: TurnState) -> u8 {
+    match state {
+        TurnState::Queued => 0,
+        TurnState::Running => 1,
+        TurnState::Completed | TurnState::Stopped | TurnState::Failed => 2,
     }
 }
 

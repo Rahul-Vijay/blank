@@ -3,12 +3,12 @@
 use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
-    Decided, Decision, Failure, Lists, Method, Nothing, Notice, RowsOf, SheetFound, TodayRows,
+    Ask, Decided, Decision, Failure, Lists, Method, Nothing, Notice, RowsOf, SheetFound, TodayRows,
     call, code,
 };
 use serde_json::Value;
 
-use crate::shared::Shared;
+use crate::{shared::Shared, turns};
 
 /// The name the audit log gives to the person using the app.
 const OWNER: &str = "owner";
@@ -75,6 +75,12 @@ pub(crate) async fn answer(shared: &Shared, method: &str, params: Value) -> Resu
                 let id = decision.proposal;
                 let outcome = open(shared)?.undo_proposal(id, OWNER).await;
                 decided(shared, "undo", id, outcome)
+            })
+            .await
+        }
+        name if name == call::Say::NAME => {
+            reply::<call::Say, _, _>(params, |ask: Ask| async move {
+                turns::say(shared, &open(shared)?, ask).await
             })
             .await
         }

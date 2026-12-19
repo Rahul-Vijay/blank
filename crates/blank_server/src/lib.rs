@@ -5,6 +5,7 @@
 mod boot;
 mod calls;
 mod shared;
+mod turns;
 mod ws;
 
 use std::{future::IntoFuture, net::Ipv4Addr, process::ExitCode, sync::Arc, time::Duration};
@@ -24,6 +25,9 @@ const WIND_DOWN: Duration = Duration::from_secs(1);
 
 /// How often the server looks whether a new day has begun.
 const DAY_CHECK: Duration = Duration::from_secs(60);
+
+/// The AI that what people ask for runs on, unless the app names another.
+const DEFAULT_AGENT: &str = "claude";
 
 /// Runs the server when the program was started with `--server`, and says how it ended.
 /// `None` when it was not: the program goes on as itself.
@@ -51,7 +55,11 @@ fn run() -> anyhow::Result<()> {
         .init();
 
     let boot = boot::read()?;
-    let shared = Arc::new(Shared::new(boot.secret.clone()));
+    let agent = boot
+        .agent
+        .clone()
+        .unwrap_or_else(|| DEFAULT_AGENT.to_string());
+    let shared = Arc::new(Shared::new(boot.secret.clone(), agent));
     let app_gone = boot::watch_for_the_end()?;
 
     // Starting the database blocks, and must not happen on the runtime's own threads.
