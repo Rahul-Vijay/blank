@@ -3,19 +3,34 @@
 
 use std::{
     ffi::OsString,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use blank_core::TurnFailure;
+use blank_core::{AiStanding, AiState, TurnFailure};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires};
+
+/// Claude Code's name as a person knows it.
+pub(crate) const NAME: &str = "Claude Code";
+
+/// How long a command that tells how Claude Code stands may take.
+const LOOK_WAIT: Duration = Duration::from_secs(10);
+
+/// How much of such a command's output is read at most, in bytes.
+const LOOK_OUTPUT: usize = 16 * 1024;
+
+/// How often the adapter checks whether such a command has ended.
+const LOOK_STEP: Duration = Duration::from_millis(5);
+
+/// How long the reader of such a command gets to see its end after the program was killed.
+const LOOK_GRACE: Duration = Duration::from_millis(500);
 
 /// How long the program may take to answer a control request.
 const CONTROL_WAIT: Duration = Duration::from_secs(60);
@@ -143,6 +158,162 @@ enum Attempt {
     NoLine,
     /// Whoever held the session let go of it.
     Gone,
+}
+
+/// Says how Claude Code stands on this computer, without opening a session or asking an AI
+/// model anything. `program` names the program to look at instead of the real one. Blocks.
+pub(crate) fn standing(program: Option<&Path>) -> AiStanding {
+    let Some(path) = find_program(program) else {
+        return standing_of(AiState::NotInstalled, None);
+    };
+    let version = version_of(&path);
+    let state = sign_in_of(&path);
+    standing_of(state, version)
+}
+
+/// The standing of Claude Code with this state and version.
+fn standing_of(state: AiState, version: Option<String>) -> AiStanding {
+    AiStanding {
+        adapter: crate::CLAUDE.to_string(),
+        name: NAME.to_string(),
+        state,
+        version,
+    }
+}
+
+/// The version Claude Code's program says, when it says one and ends cleanly.
+fn version_of(path: &Path) -> Option<String> {
+    let answer = ask(path, &["--version"], LOOK_WAIT)?;
+    if !answer.success {
+        return None;
+    }
+    answer.output.split_whitespace().next().map(str::to_string)
+}
+
+/// How the sign-in stands from what Claude Code prints for `auth status --json`. Only
+/// `loggedIn` is read, whatever the exit code was, and nothing else is kept.
+fn sign_in_of(path: &Path) -> AiState {
+    let Some(answer) = ask(path, &["auth", "status", "--json"], LOOK_WAIT) else {
+        return AiState::Unknown;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(answer.output.trim()) else {
+        return AiState::Unknown;
+    };
+    match value.get("loggedIn").and_then(Value::as_bool) {
+        Some(true) => AiState::Ready,
+        Some(false) => AiState::NotSignedIn,
+        None => AiState::Unknown,
+    }
+}
+
+/// What a command that tells how Claude Code stands said: whether it ended cleanly, and
+/// what it printed on standard output, read up to a small fixed amount.
+struct Answer {
+    success: bool,
+    output: String,
+}
+
+/// Runs one command that tells how Claude Code stands, with the environment Claude Code
+/// is started with, and gives what it said when it ended within `wait`. Kills and reaps
+/// the program when it takes too long or prints too much. Blocks.
+fn ask(path: &Path, args: &[&str], wait: Duration) -> Option<Answer> {
+    let mut command = Command::new(path);
+    command.args(args);
+    for name in STRIPPED {
+        command.env_remove(name);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let (said, heard) = std::sync::mpsc::channel::<Option<String>>();
+    let reader = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 1024];
+        let read = loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break Some(String::from_utf8_lossy(&kept).into_owned()),
+                Ok(n) => {
+                    if kept.len() + n > LOOK_OUTPUT {
+                        break None;
+                    }
+                    kept.extend_from_slice(&chunk[..n]);
+                }
+                Err(_) => break None,
+            }
+        };
+        let _ = said.send(read);
+    });
+
+    let deadline = Instant::now() + wait;
+    let mut status = None;
+    let mut output: Option<Option<String>> = None;
+    let mut over_limit = false;
+    loop {
+        if output.is_none() {
+            match heard.try_recv() {
+                Ok(read) => {
+                    over_limit = read.is_none();
+                    output = Some(read);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    over_limit = true;
+                    output = Some(None);
+                }
+            }
+        }
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(Some(done)) => status = Some(done),
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+            }
+        }
+        if over_limit {
+            if status.is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = reader.join();
+            return None;
+        }
+        if status.is_some() && output.is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(LOOK_STEP);
+    }
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if output.is_none()
+        && let Ok(read) = heard.recv_timeout(LOOK_GRACE)
+    {
+        output = Some(read);
+    }
+    if output.is_some() {
+        let _ = reader.join();
+    }
+    let status = status?;
+    let output = output.flatten()?;
+    Some(Answer {
+        success: status.success(),
+        output,
+    })
 }
 
 /// Opens a session with Claude Code.

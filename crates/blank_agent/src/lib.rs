@@ -22,7 +22,7 @@ pub const CLAUDE: &str = "claude";
 /// asking an AI model anything. `None` for an AI this copy of Blank cannot run. When
 /// `program` is given, the adapter looks at that program instead of the one it would
 /// normally find. Blocks, so it is not for a runtime's own threads.
-pub fn standing(agent: &str, _program: Option<&Path>) -> Option<AiStanding> {
+pub fn standing(agent: &str, program: Option<&Path>) -> Option<AiStanding> {
     match agent {
         SCRIPTED => Some(AiStanding {
             adapter: SCRIPTED.to_string(),
@@ -30,6 +30,7 @@ pub fn standing(agent: &str, _program: Option<&Path>) -> Option<AiStanding> {
             state: AiState::Ready,
             version: None,
         }),
+        CLAUDE => Some(claude::standing(program)),
         _ => None,
     }
 }

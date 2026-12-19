@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     env::args_os,
+    ffi::OsString,
     fmt::{self, Display},
     future::Future,
     io::{BufRead, BufReader, Write},
@@ -14,7 +15,7 @@ use std::{
 };
 
 use blank_agent::{Ending, Event, How, Session, Start, Tools, TurnInput};
-use blank_core::TurnFailure;
+use blank_core::{AiStanding, AiState, TurnFailure};
 use serde_json::{Value, json};
 
 /// The variables an enclosing Claude Code session sets, which the program must not inherit.
@@ -53,6 +54,20 @@ const SLOW_START_REQUEST: &str = "stand-in-slow-start-request";
 
 /// How long the stand-in takes to answer its start when asked to be slow.
 const SLOW_START: Duration = Duration::from_secs(5);
+
+/// The file the stand-in hangs on `auth status` writes its process id to, next to itself.
+const HANG_AUTH_PID: &str = "stand-in-hang-auth-pid";
+
+/// The made-up values the stand-in prints about the account besides `loggedIn`, which must
+/// never come back out of the adapter.
+const MADE_UP_VALUES: &[&str] = &[
+    "person@example.com",
+    "Example Org",
+    "org-example",
+    "max",
+    "/Users/person/example-project",
+    "oauth_token",
+];
 
 /// The error a failed check reports, without the person's or the program's words.
 #[derive(Debug)]
@@ -108,6 +123,13 @@ fn main() -> ExitCode {
         .is_some_and(|argument| argument == "--env-check")
     {
         return env_child_main();
+    }
+    // The adapter asks this same program how Claude Code stands with Claude Code's commands.
+    if args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--version" || argument == "auth")
+    {
+        return probe_main();
     }
 
     let stand_in = match std::env::current_exe() {
@@ -167,6 +189,12 @@ where
 
 /// Runs every check in the order the brief lists them.
 async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked<()> {
+    // A look at a program that hangs on its sign-in check starts now, so that its wait
+    // passes while the other checks run.
+    let hang_path = linked(stand_in, folder, "claude-stand-in-hang")?;
+    let mut hang_look = Some(std::thread::spawn(move || {
+        blank_agent::standing(blank_agent::CLAUDE, Some(&hang_path))
+    }));
     attempt(
         checks,
         "1: a request completes with the program's last words, and the conversation's name is told once",
@@ -307,7 +335,63 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         check_23(stand_in),
     )
     .await;
+    attempt(
+        checks,
+        "24: the stand-in is ready with no version, and an adapter this copy cannot run has nothing to say",
+        check_24(),
+    )
+    .await;
+    attempt(
+        checks,
+        "25: Claude Code stands ready with its version",
+        check_25(stand_in),
+    )
+    .await;
+    attempt(
+        checks,
+        "26: nobody signed in: not_signed_in, with its version, though the program exits with 1",
+        check_26(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "27: a program that is not there: not_installed",
+        check_27(folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "28: an answer about the sign-in that cannot be read: unknown",
+        check_28(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "29: a program whose version cannot be read is still installed, with no version",
+        check_29(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "30: a program that does not end in time: unknown, and nothing is left running",
+        check_30(folder, &mut hang_look),
+    )
+    .await;
+    attempt(
+        checks,
+        "31: none of the other values Claude Code prints about the account comes out of the adapter",
+        check_31(stand_in),
+    )
+    .await;
     Ok(())
+}
+
+/// Makes another name for the stand-in program in the throwaway folder, so that a check
+/// can start it in a different way.
+fn linked(stand_in: &Path, folder: &Path, name: &str) -> Checked<PathBuf> {
+    let path = folder.join(name);
+    std::fs::hard_link(stand_in, &path)?;
+    Ok(path)
 }
 
 /// What a stop while the program was starting left for the next check to look at.
@@ -886,6 +970,188 @@ async fn check_23(stand_in: &Path) -> Checked<bool> {
         .lines()
         .any(|line| line.contains(program.as_ref()) && line.contains(" -p "));
     Ok(!live)
+}
+
+async fn check_24() -> Checked<bool> {
+    let scripted = blank_agent::standing(blank_agent::SCRIPTED, None);
+    let unknown = blank_agent::standing("not-an-adapter-blank-knows", None);
+    Ok(scripted
+        == Some(AiStanding {
+            adapter: "scripted".to_string(),
+            name: "Stand-in".to_string(),
+            state: AiState::Ready,
+            version: None,
+        })
+        && unknown.is_none())
+}
+
+async fn check_25(stand_in: &Path) -> Checked<bool> {
+    let standing = blank_agent::standing(blank_agent::CLAUDE, Some(stand_in));
+    Ok(standing
+        == Some(AiStanding {
+            adapter: "claude".to_string(),
+            name: "Claude Code".to_string(),
+            state: AiState::Ready,
+            version: Some("2.1.348".to_string()),
+        }))
+}
+
+async fn check_26(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-stand-in-not-signed-in")?;
+    let standing = blank_agent::standing(blank_agent::CLAUDE, Some(&program));
+    Ok(standing
+        == Some(AiStanding {
+            adapter: "claude".to_string(),
+            name: "Claude Code".to_string(),
+            state: AiState::NotSignedIn,
+            version: Some("2.1.348".to_string()),
+        }))
+}
+
+async fn check_27(folder: &Path) -> Checked<bool> {
+    let program = folder.join("no-such-claude-program");
+    let standing = blank_agent::standing(blank_agent::CLAUDE, Some(&program));
+    Ok(standing
+        == Some(AiStanding {
+            adapter: "claude".to_string(),
+            name: "Claude Code".to_string(),
+            state: AiState::NotInstalled,
+            version: None,
+        }))
+}
+
+async fn check_28(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-stand-in-garbled")?;
+    let standing = blank_agent::standing(blank_agent::CLAUDE, Some(&program));
+    Ok(standing
+        == Some(AiStanding {
+            adapter: "claude".to_string(),
+            name: "Claude Code".to_string(),
+            state: AiState::Unknown,
+            version: Some("2.1.348".to_string()),
+        }))
+}
+
+async fn check_29(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let program = linked(stand_in, folder, "claude-stand-in-no-version")?;
+    let standing = blank_agent::standing(blank_agent::CLAUDE, Some(&program));
+    Ok(standing
+        == Some(AiStanding {
+            adapter: "claude".to_string(),
+            name: "Claude Code".to_string(),
+            state: AiState::Ready,
+            version: None,
+        }))
+}
+
+async fn check_30(
+    folder: &Path,
+    hang_look: &mut Option<std::thread::JoinHandle<Option<AiStanding>>>,
+) -> Checked<bool> {
+    let Some(handle) = hang_look.take() else {
+        return Ok(false);
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    while !handle.is_finished() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    if !handle.is_finished() {
+        *hang_look = Some(handle);
+        return Ok(false);
+    }
+    let standing = handle
+        .join()
+        .map_err(|_| Problem("the look at the hanging program broke down".to_string()))?;
+    let Some(pid) = std::fs::read_to_string(folder.join(HANG_AUTH_PID))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    else {
+        return Ok(false);
+    };
+    Ok(standing
+        == Some(AiStanding {
+            adapter: "claude".to_string(),
+            name: "Claude Code".to_string(),
+            state: AiState::Unknown,
+            version: Some("2.1.348".to_string()),
+        })
+        && !process_alive(pid)?)
+}
+
+async fn check_31(stand_in: &Path) -> Checked<bool> {
+    let Some(standing) = blank_agent::standing(blank_agent::CLAUDE, Some(stand_in)) else {
+        return Ok(false);
+    };
+    let printed = format!("{standing:?}");
+    Ok(standing.version.as_deref() == Some("2.1.348")
+        && !MADE_UP_VALUES.iter().any(|value| printed.contains(value)))
+}
+
+/// The stand-in's answers to the commands that tell how Claude Code stands. It is started
+/// under another name in the throwaway folder to choose how it answers.
+fn probe_main() -> ExitCode {
+    let argv: Vec<OsString> = args_os().collect();
+    let argv0 = argv.first().map(PathBuf::from);
+    let name = argv0
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let command = argv
+        .get(1)
+        .and_then(|argument| argument.to_str())
+        .unwrap_or_default();
+    let not_signed_in = name.contains("not-signed-in");
+    let garbled = name.contains("garbled");
+    let hang = name.contains("hang");
+    let no_version = name.contains("no-version");
+    match command {
+        "--version" => {
+            if no_version {
+                return ExitCode::FAILURE;
+            }
+            println!("2.1.348 (Claude Code)");
+            ExitCode::SUCCESS
+        }
+        "auth" => {
+            if hang {
+                if let Some(folder) = argv0.as_deref().and_then(Path::parent) {
+                    let _ =
+                        std::fs::write(folder.join(HANG_AUTH_PID), std::process::id().to_string());
+                }
+                loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+            }
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            if garbled {
+                let _ = writeln!(out, "not JSON at all");
+                let _ = out.flush();
+                return ExitCode::SUCCESS;
+            }
+            let logged_in = !not_signed_in;
+            let answer = json!({
+                "loggedIn": logged_in,
+                "authMethod": "oauth_token",
+                "apiProvider": "firstParty",
+                "email": "person@example.com",
+                "orgId": "org-example",
+                "orgName": "Example Org",
+                "subscriptionType": "max",
+                "cwd": "/Users/person/example-project",
+            });
+            let _ = writeln!(out, "{answer}");
+            let _ = out.flush();
+            if logged_in {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        _ => ExitCode::FAILURE,
+    }
 }
 
 /// Runs a small check of the inherited environment in a child started with marked variables.
