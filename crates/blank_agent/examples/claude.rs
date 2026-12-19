@@ -11,7 +11,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use blank_agent::{Ending, Event, How, Session, Start, Tools, TurnInput};
@@ -387,6 +387,12 @@ async fn run_all(stand_in: &Path, folder: &Path, checks: &mut Checks) -> Checked
         checks,
         "32: Claude Code's standing says the line to sign in and its setup page in more than one state, and the stand-in says neither",
         check_32(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "33: a look at the program that hangs, told to give up a moment after it began, ends well within a second and leaves nothing running",
+        check_33(stand_in, folder),
     )
     .await;
     Ok(())
@@ -1127,6 +1133,37 @@ async fn check_32(stand_in: &Path, folder: &Path) -> Checked<bool> {
         && told(&missing)
         && scripted
             .is_some_and(|standing| standing.sign_in.is_none() && standing.setup_page.is_none()))
+}
+
+async fn check_33(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let give_up_folder = folder.join("give-up");
+    std::fs::create_dir_all(&give_up_folder)?;
+    let program = linked(stand_in, &give_up_folder, "claude-stand-in-hang")?;
+    let stop = blank_agent::LookStop::new();
+    let told = stop.clone();
+    let look = std::thread::spawn(move || {
+        blank_agent::standing_until(blank_agent::CLAUDE, Some(&program), &told)
+    });
+    let pid_file = give_up_folder.join(HANG_AUTH_PID);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !pid_file.is_file() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let Some(pid) = std::fs::read_to_string(&pid_file)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    else {
+        stop.stop();
+        let _ = look.join();
+        return Ok(false);
+    };
+    let at = Instant::now();
+    stop.stop();
+    let ended = look
+        .join()
+        .map_err(|_| Problem("the look at the hanging program broke down".to_string()))?;
+    let elapsed = at.elapsed();
+    Ok(ended.is_none() && elapsed < Duration::from_secs(1) && !process_alive(pid)?)
 }
 
 /// The stand-in's answers to the commands that tell how Claude Code stands. It is started

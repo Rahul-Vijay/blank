@@ -15,7 +15,10 @@ use blank_core::{AiStanding, AiState, TurnFailure};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires};
+use crate::{
+    LookStop,
+    session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires},
+};
 
 /// Claude Code's name as a person knows it.
 pub(crate) const NAME: &str = "Claude Code";
@@ -167,14 +170,24 @@ enum Attempt {
 }
 
 /// Says how Claude Code stands on this computer, without opening a session or asking an AI
-/// model anything. `program` names the program to look at instead of the real one. Blocks.
-pub(crate) fn standing(program: Option<&Path>) -> AiStanding {
+/// model anything. `program` names the program to look at instead of the real one. Gives
+/// `None` when `stop` tells it to give up. Blocks.
+pub(crate) fn standing(program: Option<&Path>, stop: &LookStop) -> Option<AiStanding> {
+    if stop.stopped() {
+        return None;
+    }
     let Some(path) = find_program(program) else {
-        return standing_of(AiState::NotInstalled, None);
+        return Some(standing_of(AiState::NotInstalled, None));
     };
-    let version = version_of(&path);
-    let state = sign_in_of(&path);
-    standing_of(state, version)
+    let version = version_of(&path, stop);
+    if stop.stopped() {
+        return None;
+    }
+    let state = sign_in_of(&path, stop);
+    if stop.stopped() {
+        return None;
+    }
+    Some(standing_of(state, version))
 }
 
 /// The standing of Claude Code with this state and version.
@@ -190,8 +203,8 @@ fn standing_of(state: AiState, version: Option<String>) -> AiStanding {
 }
 
 /// The version Claude Code's program says, when it says one and ends cleanly.
-fn version_of(path: &Path) -> Option<String> {
-    let answer = ask(path, &["--version"], LOOK_WAIT)?;
+fn version_of(path: &Path, stop: &LookStop) -> Option<String> {
+    let answer = ask(path, &["--version"], LOOK_WAIT, stop)?;
     if !answer.success {
         return None;
     }
@@ -200,8 +213,8 @@ fn version_of(path: &Path) -> Option<String> {
 
 /// How the sign-in stands from what Claude Code prints for `auth status --json`. Only
 /// `loggedIn` is read, whatever the exit code was, and nothing else is kept.
-fn sign_in_of(path: &Path) -> AiState {
-    let Some(answer) = ask(path, &["auth", "status", "--json"], LOOK_WAIT) else {
+fn sign_in_of(path: &Path, stop: &LookStop) -> AiState {
+    let Some(answer) = ask(path, &["auth", "status", "--json"], LOOK_WAIT, stop) else {
         return AiState::Unknown;
     };
     let Ok(value) = serde_json::from_str::<Value>(answer.output.trim()) else {
@@ -223,8 +236,12 @@ struct Answer {
 
 /// Runs one command that tells how Claude Code stands, with the environment Claude Code
 /// is started with, and gives what it said when it ended within `wait`. Kills and reaps
-/// the program when it takes too long or prints too much. Blocks.
-fn ask(path: &Path, args: &[&str], wait: Duration) -> Option<Answer> {
+/// the program when it takes too long, prints too much, or `stop` tells it to give up.
+/// Blocks.
+fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<Answer> {
+    if stop.stopped() {
+        return None;
+    }
     let mut command = Command::new(path);
     command.args(args);
     for name in STRIPPED {
@@ -264,6 +281,14 @@ fn ask(path: &Path, args: &[&str], wait: Duration) -> Option<Answer> {
     let mut output: Option<Option<String>> = None;
     let mut over_limit = false;
     loop {
+        if stop.stopped() {
+            if status.is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = reader.join();
+            return None;
+        }
         if output.is_none() {
             match heard.try_recv() {
                 Ok(read) => {
@@ -307,6 +332,10 @@ fn ask(path: &Path, args: &[&str], wait: Duration) -> Option<Answer> {
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
+    }
+    if stop.stopped() {
+        let _ = reader.join();
+        return None;
     }
     if output.is_none()
         && let Ok(read) = heard.recv_timeout(LOOK_GRACE)
