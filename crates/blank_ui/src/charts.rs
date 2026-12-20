@@ -154,12 +154,12 @@ impl ChartSeries {
     }
 }
 
-/// Writes a figure with digit grouping, words before and after, and `decimals` places.
+/// Writes a figure with digit grouping, words before and after, and up to four `decimals`.
 pub(crate) fn format_figure_with(value: f64, format: &FigureFormat, decimals: u8) -> String {
     if !value.is_finite() {
         return String::new();
     }
-    let decimals = decimals.min(2) as usize;
+    let decimals = decimals.min(4) as usize;
     let abs_text = format!("{:.*}", decimals, value.abs());
     let nonzero = abs_text.chars().any(|ch| ch.is_ascii_digit() && ch != '0');
     let mut out = String::new();
@@ -202,7 +202,7 @@ pub(crate) struct Scale {
     pub max: f64,
     /// The round values of the lines in order.
     pub lines: Vec<f64>,
-    /// The decimal places needed to tell the lines apart.
+    /// The decimal places needed to tell the lines apart, up to four.
     pub step_decimals: u8,
 }
 
@@ -234,18 +234,18 @@ fn snap_ceil(x: f64) -> Option<i64> {
     Some(value as i64)
 }
 
-/// How many decimal places a round step needs, between 0 and 2.
+/// How many decimal places a round step needs, between 0 and 4.
 fn decimals_for_step(step: f64) -> u8 {
     if !step.is_finite() || step <= 0.0 {
         return 0;
     }
-    for decimals in 0..=2u8 {
+    for decimals in 0..=4u8 {
         let scaled = step * 10f64.powi(i32::from(decimals));
         if (scaled - scaled.round()).abs() < 1e-6 {
             return decimals;
         }
     }
-    2
+    4
 }
 
 /// Chooses at most five round scale lines, of 1, 2 or 5 times a power of ten, that cover
@@ -788,6 +788,27 @@ mod tests {
         assert_eq!(fitting_labels(10, 5.5, 1.0), 5..10);
         assert_eq!(fitting_labels(10, 0.5, 1.0), 10..10);
         assert_eq!(fitting_labels(10, f32::NAN, 1.0), 10..10);
+    }
+
+    /// Small steps use enough decimals to tell the scale's lines apart, up to four.
+    #[test]
+    fn small_scale_steps_use_enough_decimals() {
+        let format = FigureFormat::new();
+        let small = build_scale(0.0, 0.004, true);
+        assert_eq!(small.step_decimals, 3);
+        let labels: Vec<String> = small
+            .lines
+            .iter()
+            .map(|value| format_figure_with(*value, &format, small.step_decimals))
+            .collect();
+        let unique: std::collections::BTreeSet<&String> = labels.iter().collect();
+        assert_eq!(unique.len(), labels.len());
+
+        let tiny = build_scale(0.0, 0.0004, true);
+        assert_eq!(tiny.step_decimals, 4);
+        assert_eq!(format_figure_with(0.0001, &format, 4), "0.0001");
+        assert_eq!(format_figure_with(-0.0002, &format, 4), "-0.0002");
+        assert_eq!(build_scale(0.0, 0.000004, true).step_decimals, 4);
     }
 
     /// Scale lines are round values, cover the range and never number more than five.
