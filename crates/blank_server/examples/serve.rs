@@ -539,6 +539,7 @@ fn rows_of(list: &str, scope: Option<&str>) -> RowsOf {
         offset: 0,
         sort: None,
         search: None,
+        filters: Vec::new(),
     }
 }
 

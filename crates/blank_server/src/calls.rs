@@ -67,18 +67,24 @@ pub(crate) async fn answer(
         }
         name if name == call::Rows::NAME => {
             reply::<call::Rows, _, _>(params, |asked: RowsOf| async move {
-                open(shared)?
-                    .find_list_page(blank_db::ListFind {
+                let db = open(shared)?;
+                if asked.sort.is_none() && asked.search.is_none() && asked.filters.is_empty() {
+                    db.list_page(asked.list, asked.scope, asked.limit, asked.offset)
+                        .await
+                        .map_err(failed)
+                } else {
+                    db.find_list_page(blank_db::ListFind {
                         list: asked.list,
                         scope: asked.scope,
                         limit: asked.limit,
                         offset: asked.offset,
                         sort: asked.sort,
                         search: asked.search,
-                        filters: Vec::new(),
+                        filters: asked.filters,
                     })
                     .await
                     .map_err(find_failed)
+                }
             })
             .await
         }

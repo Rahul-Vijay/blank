@@ -1,7 +1,7 @@
 //! What calls are asked with, what they answer, and what the server says unasked.
 
-use blank_core::SortBy;
 use blank_core::{AiSetup, AiStanding, ListSummary, Sheet, SheetRef, TodayItem, Turn};
+use blank_core::{Filter, SortBy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -74,6 +74,9 @@ pub struct RowsOf {
     /// Words a person typed. Only the first 200 characters count.
     #[serde(default)]
     pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
 }
 
 /// One thing's sheet. `None` when there is no such thing.

@@ -648,6 +648,7 @@ impl Store {
             offset,
             sort: None,
             search: None,
+            filters: Vec::new(),
         };
         let page = self.open_link()?.call::<call::Rows>(asked);
         Some(cx.background_spawn(page))
