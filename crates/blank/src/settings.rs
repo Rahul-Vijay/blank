@@ -1,4 +1,4 @@
-use blank_core::{AiChoice, AiState, Named, Settings};
+use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeMode};
 use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
@@ -65,6 +65,8 @@ pub struct SettingsChoices {
     pub model: Option<String>,
     /// The chosen effort's id, or `None` for the AI's own choice.
     pub effort: Option<String>,
+    /// The server's own version. `None` shows the app's own version.
+    pub version: Option<String>,
 }
 
 impl SettingsChoices {
@@ -75,6 +77,7 @@ impl SettingsChoices {
             efforts: settings.ai.efforts,
             model: settings.ai.model,
             effort: settings.ai.effort,
+            version: Some(settings.version),
         }
     }
 }
@@ -644,6 +647,24 @@ impl SettingsView {
             .child(choices)
     }
 
+    /// The `Blank` row: the version of Blank this window is talking to.
+    fn about_row(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let version = self
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.version.as_deref())
+            .unwrap_or(APP_VERSION);
+        self.choice_row_base(cx)
+            .child(self.choice_row_label("Blank", cx))
+            .child(
+                div()
+                    .text_body()
+                    .text_color(colors.ink_2)
+                    .child(format!("Version {version}")),
+            )
+    }
+
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
     /// quiet line that says what effort costs.
     fn effort_row(&self, cx: &mut Context<Self>) -> Div {
@@ -1170,7 +1191,13 @@ impl Render for SettingsView {
         }
         let look_heading = self.part_heading("Look", cx);
         let look_row = self.look_row(cx);
-        body = body.child(look_heading).child(look_row);
+        let about_heading = self.part_heading("About", cx);
+        let about_row = self.about_row(cx);
+        body = body
+            .child(look_heading)
+            .child(look_row)
+            .child(about_heading)
+            .child(about_row);
 
         div()
             .flex()
