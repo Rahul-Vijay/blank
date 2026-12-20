@@ -2,10 +2,10 @@
 
 use blank_core::{Block, CalendarItem};
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Button, TextStyles};
 use gpui::{
     App, Context, FocusHandle, Focusable, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px,
+    prelude::*, px, svg,
 };
 
 /// The weekdays as short names, Monday first.
@@ -29,6 +29,12 @@ const MONTH_NAMES: [&str; 12] = [
 
 /// The least height of one week's row of cells.
 const MIN_WEEK_HEIGHT: f32 = 96.0;
+
+/// The chevron for the button that turns to the month before.
+const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+/// The chevron for the button that turns to the month after.
+const CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// A day of the calendar's own arithmetic: a real date in the Gregorian calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +95,19 @@ fn days_from_civil(day: Day) -> i64 {
         (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day.day) - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
+}
+
+/// The day `delta` months away, keeping its number or taking the month's last day when the
+/// month has fewer.
+fn shift_month(day: Day, delta: i32) -> Day {
+    let total = i64::from(day.year) * 12 + i64::from(day.month) - 1 + i64::from(delta);
+    let year = total.div_euclid(12) as i32;
+    let month = (total.rem_euclid(12) + 1) as u8;
+    Day {
+        year,
+        month,
+        day: day.day.min(month_len(year, month)),
+    }
 }
 
 /// The weekday of `day`, from 0 for Monday to 6 for Sunday.
@@ -177,6 +196,29 @@ impl CalendarView {
             cx.notify();
         }
     }
+
+    /// Turns to the month `delta` months away, keeping the keys on the same day number or
+    /// on the month's last day when it has fewer.
+    fn turn_month(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let moved = shift_month(self.selected, delta);
+        if (moved.year, moved.month) != (self.selected.year, self.selected.month) {
+            self.selected = moved;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows today's month and puts the keys on today.
+    fn go_today(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(today) = self.today else {
+            return;
+        };
+        if today != self.selected {
+            self.selected = today;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
 }
 
 impl Focusable for CalendarView {
@@ -202,17 +244,79 @@ impl Render for CalendarView {
             .text_color(colors.ink)
             .child(self.title.clone());
 
+        let today_button = Button::new("calendar-today", "Today")
+            .text()
+            .on_click(cx.listener(|this, _, window, cx| this.go_today(window, cx)));
+        let previous_button = div()
+            .id("calendar-previous-month")
+            .group("calendar-previous-month")
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.raised))
+            .on_click(cx.listener(|this, _, window, cx| this.turn_month(-1, window, cx)))
+            .child(
+                svg()
+                    .data(CHEVRON_LEFT)
+                    .flex_none()
+                    .size(px(12.0))
+                    .text_color(colors.ink_3)
+                    .group_hover("calendar-previous-month", move |style| {
+                        style.text_color(colors.ink)
+                    }),
+            );
+        let next_button = div()
+            .id("calendar-next-month")
+            .group("calendar-next-month")
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.raised))
+            .on_click(cx.listener(|this, _, window, cx| this.turn_month(1, window, cx)))
+            .child(
+                svg()
+                    .data(CHEVRON_RIGHT)
+                    .flex_none()
+                    .size(px(12.0))
+                    .text_color(colors.ink_3)
+                    .group_hover("calendar-next-month", move |style| {
+                        style.text_color(colors.ink)
+                    }),
+            );
+
         let month_line = div()
             .flex_none()
             .mt(px(8.0))
             .h(px(32.0))
             .flex()
             .items_center()
-            .child(div().text_strong().text_color(colors.ink).child(format!(
-                "{} {}",
-                MONTH_NAMES[usize::from(month - 1)],
-                year
-            )));
+            .justify_between()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(format!("{} {}", MONTH_NAMES[usize::from(month - 1)], year)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(today_button)
+                    .child(previous_button)
+                    .child(next_button),
+            );
 
         let weekday_line = div()
             .flex_none()
