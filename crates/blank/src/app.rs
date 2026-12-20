@@ -1656,7 +1656,7 @@ impl BlankWindow {
             self.close_settings(cx);
         } else if !self.sheets.is_empty() {
             self.back(cx);
-        } else {
+        } else if !self.list.update(cx, |list, cx| list.dismiss(cx)) {
             self.list.update(cx, |list, cx| list.clear_cursor(cx));
             self.today.update(cx, |today, cx| today.clear_cursor(cx));
         }

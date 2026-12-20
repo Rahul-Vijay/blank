@@ -718,6 +718,21 @@ impl ListView {
         fields
     }
 
+    /// Esc gives way to the nearest thing first: the form, then the ticked rows.
+    /// Returns whether anything was closed or cleared.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.form.is_some() {
+            self.close_form();
+            cx.notify();
+            return true;
+        }
+        if !self.selected.is_empty() {
+            self.clear_selection(cx);
+            return true;
+        }
+        false
+    }
+
     /// Drops the ticked rows and the line above the column names.
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selected.clear();
@@ -1011,6 +1026,9 @@ impl Render for ListView {
                             this.set_selected_value(column.clone(), value.clone(), cx);
                         }
                         SelectionEvent::Delete => this.delete_selected(cx),
+                        SelectionEvent::Dismiss => {
+                            this.dismiss(cx);
+                        }
                     });
                 self.selection_bar = Some(bar);
                 self.selection_events = Some(events);

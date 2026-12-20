@@ -26,6 +26,8 @@ pub enum SelectionEvent {
     Set { column: String, value: Json },
     /// The person asked to delete every ticked row.
     Delete,
+    /// Esc was pressed in a closed pick-list, so the nearest thing gives way.
+    Dismiss,
 }
 
 impl EventEmitter<SelectionEvent> for SelectionBar {}
@@ -154,6 +156,17 @@ impl SelectionBar {
     /// How many rows the line says are ticked.
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    /// Esc in a closed pick-list is passed up to the list, which clears the selection.
+    fn on_closed_pick_escape(
+        &mut self,
+        _: &blank_ui::pick_list::PickListEscape,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(SelectionEvent::Dismiss);
+        cx.stop_propagation();
     }
 
     /// Shows a new count of ticked rows.
@@ -387,6 +400,7 @@ impl Render for SelectionBar {
             .px(px(24.0))
             .bg(colors.raised)
             .text_body()
+            .on_action(cx.listener(Self::on_closed_pick_escape))
             .child(
                 div()
                     .flex()

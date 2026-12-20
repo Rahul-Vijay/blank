@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use crate::{
-    actions::{FormActivate, FormNext, FormPrev},
+    actions::{Dismiss, FormActivate, FormNext, FormPrev},
     store::Store,
 };
 
@@ -638,6 +638,27 @@ impl NewRowForm {
         }
     }
 
+    /// Esc closes the form and keeps nothing.
+    fn on_dismiss(&mut self, _: &Dismiss, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.saving {
+            self.cancel(cx);
+        }
+        cx.stop_propagation();
+    }
+
+    /// Esc in a closed pick-list is passed up to the form, which closes.
+    fn on_closed_pick_escape(
+        &mut self,
+        _: &blank_ui::pick_list::PickListEscape,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.saving {
+            self.cancel(cx);
+        }
+        cx.stop_propagation();
+    }
+
     /// Draws one field's label and control.
     fn render_field(&self, field: &FormField, window: &Window, cx: &App) -> Div {
         let colors = cx.theme().colors;
@@ -1035,7 +1056,7 @@ fn subscribe_control(
                 {
                     LongTextInputEvent::Changed => this.value_changed(index, cx),
                     LongTextInputEvent::Submitted(_) => this.submit(window, cx),
-                    LongTextInputEvent::Cancelled => {}
+                    LongTextInputEvent::Cancelled => this.cancel(cx),
                 },
             ));
         }
@@ -1046,7 +1067,7 @@ fn subscribe_control(
                 move |this: &mut NewRowForm, _, event: &NumberFieldEvent, window, cx| match event {
                     NumberFieldEvent::Changed => this.value_changed(index, cx),
                     NumberFieldEvent::Submitted(_) => this.submit(window, cx),
-                    NumberFieldEvent::Cancelled => {}
+                    NumberFieldEvent::Cancelled => this.cancel(cx),
                 },
             ));
         }
@@ -1231,6 +1252,8 @@ impl Render for NewRowForm {
             .on_action(cx.listener(Self::on_prev_focus))
             .on_action(cx.listener(Self::on_activate))
             .on_action(cx.listener(Self::on_text_enter))
+            .on_action(cx.listener(Self::on_dismiss))
+            .on_action(cx.listener(Self::on_closed_pick_escape))
             .child(fields)
             .child(footer)
     }
