@@ -4070,9 +4070,9 @@ mod macos {
                     "step 2 (answer): expected the bar to show the stand-in's words, but it showed nothing"
                 )
             })?;
-        if !answered
-            .starts_with("The stand-in heard 22 characters. Things in view: 1. Turn 1 of stand-in-")
-        {
+        if !answered.starts_with(
+            "The stand-in heard 22 characters. Things in view: 1. Turn 2 of stand-in-1.",
+        ) {
             anyhow::bail!(
                 "step 2 (answer): expected the bar to show the stand-in's words, but it showed \"{answered}\""
             );
