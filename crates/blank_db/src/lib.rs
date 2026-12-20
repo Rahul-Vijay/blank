@@ -28,6 +28,7 @@ mod sheets;
 mod turns;
 mod workspace;
 
+pub use acts::ActChanged;
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
 pub use edits::{HandChanged, LinkChoice, LinkOptions};

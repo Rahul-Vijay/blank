@@ -141,6 +141,15 @@ impl Method for UndoChange {
     type Answer = crate::Changed;
 }
 
+/// Runs an action a sheet or a page offers.
+pub struct Act;
+
+impl Method for Act {
+    const NAME: &'static str = "act";
+    type Params = crate::Act;
+    type Answer = crate::Changed;
+}
+
 /// Asks the AI for something. The answer says which turn the request became.
 pub struct Say;
 

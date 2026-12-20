@@ -6,6 +6,7 @@
 //! it answers.
 
 pub mod call;
+mod find;
 mod frame;
 mod hand;
 mod start;
@@ -15,6 +16,7 @@ mod pages;
 mod types;
 
 pub use call::Method;
+pub use find::Act;
 pub use frame::{Failure, Frame, Message, code};
 pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};
 pub use start::{Boot, Ready, SERVER_FLAG};

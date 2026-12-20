@@ -15,6 +15,7 @@ use blank_protocol::{
 };
 
 use crate::{shared::Shared, turns};
+use blank_protocol::Act;
 use blank_protocol::{PageFound, PageRef, Pages};
 
 /// The name the audit log gives to the person using the app.
@@ -205,6 +206,34 @@ pub(crate) async fn answer(
                     refusal: result.refusal,
                     change: result.change,
                     said: None,
+                })
+            })
+            .await
+        }
+        name if name == call::Act::NAME => {
+            reply::<call::Act, _, _>(params, |asked: Act| async move {
+                let outcome = open(shared)?.act(asked.from, asked.act, asked.input).await;
+                let result = match outcome {
+                    Ok(result) => result,
+                    Err(error) => {
+                        tracing::error!(call = "act", "an action could not be carried out");
+                        return Err(failed(error));
+                    }
+                };
+                if result.done {
+                    shared.tell(Notice::Changed);
+                } else {
+                    tracing::warn!(
+                        call = "act",
+                        kind = result.kind,
+                        "the workspace refused an action"
+                    );
+                }
+                Ok(Changed {
+                    done: result.done,
+                    refusal: result.refusal,
+                    change: result.change,
+                    said: result.said,
                 })
             })
             .await
