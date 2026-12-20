@@ -753,7 +753,11 @@ async fn column_spec(
     else {
         return Ok(None);
     };
-    let required = not_null && identity.is_empty() && generated.is_empty() && !has_default;
+    // A column Postgres fills itself cannot be changed by hand.
+    if !generated.is_empty() || identity == "a" {
+        return Ok(None);
+    }
+    let required = not_null && identity.is_empty() && !has_default;
 
     let linked: Option<(String, String)> = sqlx::query_as(
         "SELECT c2.relname::text, a2.attname::text \
@@ -815,7 +819,8 @@ async fn column_spec(
                 .context("read the enum's values")?;
                 (FieldKind::Choice, labels)
             }
-            _ => (FieldKind::Text, Vec::new()),
+            // A type with no kind a person edits by hand.
+            _ => return Ok(None),
         }
     };
     Ok(Some(FieldSpec {
