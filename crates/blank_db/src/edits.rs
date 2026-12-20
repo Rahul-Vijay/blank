@@ -2,7 +2,8 @@
 
 use anyhow::Context;
 use blank_core::{
-    EditDecl, FieldKind, FieldSpec, Json, ListColumn, ListEdit, Origin, RowRef, Sheet, parse_json,
+    EditDecl, FieldKind, FieldSpec, Json, ListColumn, ListEdit, Origin, RowRef, Sheet, SheetRef,
+    parse_json,
 };
 use sqlx::PgConnection;
 
@@ -57,6 +58,94 @@ fn refusal_from_database(_database: &(dyn sqlx::error::DatabaseError + 'static))
     }
 }
 
+/// The refusal for a change the origin does not declare.
+fn cannot_by_hand() -> HandRefusal {
+    HandRefusal {
+        sentence: "That cannot be changed by hand.".to_string(),
+        kind: "not_declared",
+    }
+}
+
+/// Holds a list of changes to what the origin declares: only its table, only columns its
+/// edit declarations name, and only the kinds of change it allows.
+fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<HandRefusal> {
+    let declared = |column: &str| {
+        decl.columns
+            .iter()
+            .any(|declared| declared.table_column == column)
+    };
+    match from {
+        Origin::Sheet { .. } => {
+            if changes.len() != 1 {
+                return Some(cannot_by_hand());
+            }
+            let Some(change) = changes[0].as_object() else {
+                return Some(cannot_by_hand());
+            };
+            if change.get("op").and_then(Json::as_str) != Some("update")
+                || change.get("table").and_then(Json::as_str) != Some(decl.table.as_str())
+            {
+                return Some(cannot_by_hand());
+            }
+            let Some(sheet_key) = decl.sheet_row_key.as_ref() else {
+                return Some(cannot_by_hand());
+            };
+            match change.get("key") {
+                Some(Json::Object(key)) if Json::Object(key.clone()) == *sheet_key => {}
+                _ => return Some(cannot_by_hand()),
+            }
+            let Some(Json::Object(set)) = change.get("set") else {
+                return Some(cannot_by_hand());
+            };
+            if set.keys().any(|column| !declared(column)) {
+                return Some(cannot_by_hand());
+            }
+            None
+        }
+        Origin::List { .. } => {
+            for change in changes {
+                let Some(change) = change.as_object() else {
+                    return Some(cannot_by_hand());
+                };
+                if change.get("table").and_then(Json::as_str) != Some(decl.table.as_str()) {
+                    return Some(cannot_by_hand());
+                }
+                match change.get("op").and_then(Json::as_str) {
+                    Some("insert") => {
+                        if !decl.can_add {
+                            return Some(cannot_by_hand());
+                        }
+                        let Some(Json::Object(row)) = change.get("row") else {
+                            return Some(cannot_by_hand());
+                        };
+                        if row.keys().any(|column| !declared(column)) {
+                            return Some(cannot_by_hand());
+                        }
+                    }
+                    Some("update") => {
+                        if !matches!(change.get("key"), Some(Json::Object(_))) {
+                            return Some(cannot_by_hand());
+                        }
+                        let Some(Json::Object(set)) = change.get("set") else {
+                            return Some(cannot_by_hand());
+                        };
+                        if set.keys().any(|column| !declared(column)) {
+                            return Some(cannot_by_hand());
+                        }
+                    }
+                    Some("delete") => {
+                        if !decl.can_delete || !matches!(change.get("key"), Some(Json::Object(_))) {
+                            return Some(cannot_by_hand());
+                        }
+                    }
+                    _ => return Some(cannot_by_hand()),
+                }
+            }
+            None
+        }
+    }
+}
+
 /// Removes a pending hand change record after its transaction was rolled back.
 async fn clear_pending(db: &Database, id: i64) {
     let cleared = sqlx::query("DELETE FROM blank_core.hand_changes WHERE id = $1 AND NOT applied")
@@ -74,12 +163,23 @@ impl Database {
     /// org, records them with the list that undoes them, and gives back what happened.
     pub fn change(
         &self,
-        _from: Origin,
+        from: Origin,
         changes: Vec<Json>,
     ) -> impl Future<Output = anyhow::Result<HandChanged>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
+            let declaration = crate::lists::read_only(&db, async |conn| {
+                origin_declaration(&mut *conn, &from).await
+            })
+            .await
+            .context("read what the origin lets a person change")?;
+            let Some(declaration) = declaration else {
+                return Ok(HandChanged::refused(cannot_by_hand()));
+            };
+            if let Some(refusal) = check_changes(&declaration, &from, &changes) {
+                return Ok(HandChanged::refused(refusal));
+            }
             let count = i32::try_from(changes.len()).unwrap_or(i32::MAX);
             let changes_json = Json::Array(changes).to_string();
             let (id, token): (i64, String) = sqlx::query_as(
@@ -169,23 +269,111 @@ impl Database {
     }
 }
 
-/// One column a list declares a person may edit.
+/// One column a list or sheet declares a person may edit.
 #[derive(Clone, Debug)]
 pub(crate) struct HandColumn {
+    /// The column of the table the edit writes.
+    pub table_column: String,
     /// What the window needs to edit it.
     pub spec: FieldSpec,
     /// The view column that edits it, for a list.
     pub view_column: Option<String>,
 }
 
-/// What a list lets a person change by hand, already checked against the workspace's
-/// tables.
+/// What a list or sheet lets a person change by hand, already checked against the
+/// workspace's tables.
 #[derive(Clone, Debug)]
 pub(crate) struct HandDecl {
     pub table: String,
     pub columns: Vec<HandColumn>,
     pub can_add: bool,
     pub can_delete: bool,
+    /// For a sheet, the one row its "row" declaration names.
+    pub sheet_row_key: Option<Json>,
+}
+
+/// Where a person was in the window, read again from the list's comment or the sheet's
+/// own function for that key. `None` when it declares nothing valid by hand.
+pub(crate) async fn origin_declaration(
+    conn: &mut PgConnection,
+    origin: &Origin,
+) -> anyhow::Result<Option<HandDecl>> {
+    match origin {
+        Origin::List { list } => list_declaration(conn, list).await,
+        Origin::Sheet { at } => sheet_declaration(conn, at).await,
+    }
+}
+
+/// Reads a sheet's "row" and field "edit" declarations from the function for its key,
+/// checking them against the table named by "row".
+pub(crate) async fn sheet_declaration(
+    conn: &mut PgConnection,
+    at: &SheetRef,
+) -> anyhow::Result<Option<HandDecl>> {
+    let has: bool = sqlx::query_scalar("SELECT blank.has_sheet($1)")
+        .bind(&at.kind)
+        .fetch_one(&mut *conn)
+        .await
+        .context("check for the sheet")?;
+    if !has {
+        return Ok(None);
+    }
+    let built: Option<String> = sqlx::query_scalar("SELECT blank.sheet($1, $2)::text")
+        .bind(&at.kind)
+        .bind(&at.key)
+        .fetch_one(&mut *conn)
+        .await
+        .context("read the sheet's declaration")?;
+    let Some(built) = built else {
+        return Ok(None);
+    };
+    let Some(Json::Object(built)) = parse_json(&built) else {
+        return Ok(None);
+    };
+    let Some(Json::Object(row_object)) = built.get("row") else {
+        return Ok(None);
+    };
+    let table = match row_object.get("table") {
+        Some(Json::String(table)) if !table.is_empty() => table.clone(),
+        _ => return Ok(None),
+    };
+    let key = match row_object.get("key") {
+        Some(Json::Object(key)) => Json::Object(key.clone()),
+        _ => return Ok(None),
+    };
+    let raw = RowRef { table, key };
+    let Some(row) = check_row_ref(conn, raw).await? else {
+        return Ok(None);
+    };
+    let mut columns = Vec::new();
+    if let Some(Json::Array(items)) = built.get("fields") {
+        for item in items {
+            let Some(item) = item.as_object() else {
+                continue;
+            };
+            if json_text(item.get("label")).is_none() {
+                continue;
+            }
+            let Some(decl) = EditDecl::read(item.get("edit")) else {
+                continue;
+            };
+            let Some(spec) = column_spec(conn, &row.table, &decl).await? else {
+                continue;
+            };
+            columns.push(HandColumn {
+                table_column: decl.column,
+                spec,
+                view_column: None,
+            });
+        }
+    }
+    Ok(Some(HandDecl {
+        table: row.table,
+        columns,
+        can_add: false,
+        can_delete: false,
+        sheet_row_key: Some(row.key),
+    }))
 }
 
 /// Reads a list's "rows", "edit", "add" and "delete" declarations, checking them against
@@ -255,6 +443,7 @@ pub(crate) async fn list_declaration(
                 continue;
             };
             columns.push(HandColumn {
+                table_column: decl.column,
                 spec,
                 view_column: Some(view_name.clone()),
             });
@@ -267,6 +456,7 @@ pub(crate) async fn list_declaration(
         columns,
         can_add,
         can_delete,
+        sheet_row_key: None,
     }))
 }
 
