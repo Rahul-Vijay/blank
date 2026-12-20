@@ -1,3 +1,5 @@
+DROP FUNCTION org.page_overview();
+DROP FUNCTION org.act_mark_paid(text, jsonb);
 DROP FUNCTION org.sheet_invoice(text);
 DROP FUNCTION org.sheet_job(text);
 DROP FUNCTION org.sheet_customer(text);

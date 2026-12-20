@@ -75,7 +75,15 @@ SELECT j.title AS "Job", c.name AS "Customer", j.owner AS "Owner", j.starts_on A
 COMMENT ON VIEW org.job_list IS
     '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"},
                "links": {"Job": {"sheet": "job", "key": "job_id"},
-                         "Customer": {"sheet": "customer", "key": "customer_id"}}}}';
+                         "Customer": {"sheet": "customer", "key": "customer_id"}},
+               "rows": {"table": "jobs", "key": {"id": "job_id"}},
+               "edit": {"Job": "title",
+                        "Customer": {"column": "customer_id", "label": "name"},
+                        "Owner": {"column": "owner", "choices": ["Sarah", "Dev"]},
+                        "Starts": "starts_on",
+                        "Finished": "finished_on",
+                        "Price": {"column": "price", "as": "money"}},
+               "add": true, "delete": true}}';
 
 CREATE VIEW org.invoice_list AS
 SELECT i.number::text AS "Invoice", c.name AS "Customer", i.status AS "Status", i.due AS "Due",
@@ -411,16 +419,25 @@ BEGIN
         'sub', CASE WHEN j.finished_on IS NOT NULL THEN 'Job, finished ' || org.day(j.finished_on)
                     WHEN j.starts_on IS NOT NULL THEN 'Job, starts ' || org.day(j.starts_on)
                     ELSE 'Job, not scheduled' END,
-        'fields', jsonb_build_array(jsonb_build_object(
-                      'label', 'Customer', 'value', c.name, 'sheet', 'customer', 'key', c.id::text))
-                  || (SELECT coalesce(jsonb_agg(jsonb_build_object('label', f.label, 'value', f.value)
+        'row', jsonb_build_object('table', 'jobs', 'key', jsonb_build_object('id', j.id)),
+        'fields', jsonb_build_array(
+                      jsonb_build_object('label', 'Customer', 'value', c.name,
+                                         'sheet', 'customer', 'key', c.id::text,
+                                         'edit', jsonb_build_object('column', 'customer_id', 'label', 'name')),
+                      jsonb_build_object('label', 'Job', 'value', j.title, 'edit', 'title'))
+                  || (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                                                'label', f.label, 'value', f.value, 'edit', f.edit)
                                                 ORDER BY f.place), '[]'::jsonb)
-                        FROM (VALUES (1, 'Owner', j.owner),
-                                     (2, 'Starts', org.day(j.starts_on)),
-                                     (3, 'Finished', org.day(j.finished_on)),
-                                     (4, 'Price', org.money(j.price)),
-                                     (5, 'Promised', nullif(array_to_string(j.promised, ', '), ''))
-                             ) AS f(place, label, value)
+                        FROM (VALUES (1, 'Owner', j.owner,
+                                      jsonb_build_object('column', 'owner',
+                                                         'choices', jsonb_build_array('Sarah', 'Dev'))),
+                                     (2, 'Starts', org.day(j.starts_on), to_jsonb('starts_on'::text)),
+                                     (3, 'Finished', org.day(j.finished_on), to_jsonb('finished_on'::text)),
+                                     (4, 'Price', org.money(j.price),
+                                      jsonb_build_object('column', 'price', 'as', 'money')),
+                                     (5, 'Promised', nullif(array_to_string(j.promised, ', '), ''),
+                                      null::jsonb)
+                             ) AS f(place, label, value, edit)
                        WHERE f.value IS NOT NULL),
         'groups', jsonb_build_array(
             jsonb_build_object('name', 'Invoices', 'rows', coalesce(bills, '[]'::jsonb))));
@@ -458,3 +475,85 @@ BEGIN
                        WHERE f.value IS NOT NULL),
         'groups', '[]'::jsonb);
 END $f$;
+
+-- An action a page offers: mark the first invoice still sent as paid.
+CREATE FUNCTION org.act_mark_paid(key text, input jsonb) RETURNS jsonb
+LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    inv org.invoices;
+BEGIN
+    SELECT * INTO inv FROM org.invoices i
+     WHERE i.status = 'Sent'
+     ORDER BY i.number
+     LIMIT 1;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('refused', 'There is no unpaid invoice.');
+    END IF;
+    RETURN jsonb_build_object(
+        'changes', jsonb_build_array(jsonb_build_object(
+            'op', 'update', 'table', 'invoices', 'key', jsonb_build_object('id', inv.id),
+            'set', jsonb_build_object('status', 'Paid', 'paid_on', current_date))),
+        'said', format('Invoice %s marked as paid.', inv.number));
+END $f$;
+
+-- The Overview page: what needs doing, as figures, a board, a calendar and an action.
+CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object('rows', jsonb_build_array(
+        jsonb_build_array(
+            jsonb_build_object('kind', 'action',
+                               'label', 'Mark a sent invoice paid', 'act', 'mark_paid'),
+            jsonb_build_object('kind', 'number', 'label', 'Open invoices',
+                               'value', (SELECT count(*)::text FROM org.invoices WHERE status = 'Sent'),
+                               'note', 'waiting for payment'),
+            jsonb_build_object('kind', 'chart', 'shape', 'bar', 'title', 'Invoices by status',
+                               'labels', jsonb_build_array('Sent', 'Paid'),
+                               'series', jsonb_build_array(jsonb_build_object(
+                                   'name', 'Invoices',
+                                   'values', jsonb_build_array(
+                                       (SELECT count(*) FROM org.invoices WHERE status = 'Sent'),
+                                       (SELECT count(*) FROM org.invoices WHERE status = 'Paid')))))),
+        jsonb_build_array(
+            jsonb_build_object('kind', 'board', 'title', 'Invoices by status',
+                'columns', jsonb_build_array(
+                    jsonb_build_object('name', 'Sent', 'value', 'Sent', 'cards',
+                        coalesce((SELECT jsonb_agg(jsonb_build_object(
+                                         'name', 'Invoice ' || i.number, 'detail', c.name,
+                                         'amount', org.money(i.amount), 'sheet', 'invoice',
+                                         'key', i.id::text, 'row', jsonb_build_object('id', i.id))
+                                         ORDER BY i.number)
+                                    FROM (SELECT * FROM org.invoices
+                                           WHERE status = 'Sent' ORDER BY number LIMIT 4) i
+                                    JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb)),
+                    jsonb_build_object('name', 'Paid', 'value', 'Paid', 'cards',
+                        coalesce((SELECT jsonb_agg(jsonb_build_object(
+                                         'name', 'Invoice ' || i.number, 'detail', c.name,
+                                         'amount', org.money(i.amount), 'sheet', 'invoice',
+                                         'key', i.id::text, 'row', jsonb_build_object('id', i.id))
+                                         ORDER BY i.number)
+                                    FROM (SELECT * FROM org.invoices
+                                           WHERE status = 'Paid' ORDER BY number LIMIT 4) i
+                                    JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb))),
+                'move', jsonb_build_object('table', 'invoices', 'column', 'status')),
+            jsonb_build_object('kind', 'rows', 'title', 'Due soon', 'rows',
+                coalesce((SELECT jsonb_agg(jsonb_build_object(
+                                 'name', 'Invoice ' || i.number, 'detail', c.name,
+                                 'amount', org.money(i.amount), 'sheet', 'invoice',
+                                 'key', i.id::text) ORDER BY i.due, i.number)
+                            FROM (SELECT * FROM org.invoices
+                                   WHERE status = 'Sent' AND due IS NOT NULL
+                                   ORDER BY due, number LIMIT 4) i
+                            JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb))),
+        jsonb_build_array(
+            jsonb_build_object('kind', 'calendar', 'title', 'Due dates', 'items',
+                coalesce((SELECT jsonb_agg(jsonb_build_object(
+                                 'day', i.due::text, 'name', 'Invoice ' || i.number,
+                                 'detail', c.name || ', ' || org.money(i.amount),
+                                 'sheet', 'invoice', 'key', i.id::text)
+                                 ORDER BY i.due, i.number)
+                            FROM (SELECT * FROM org.invoices
+                                   WHERE due IS NOT NULL ORDER BY due, number LIMIT 8) i
+                            JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb)))
+    ))
+$f$;
+
+COMMENT ON FUNCTION org.page_overview() IS '{"page": {"name": "Overview", "order": 1}}';
