@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use blank_core::{ColumnKind, Filter, ListQuery, SortBy};
+use blank_core::{ColumnKind, Filter, ListQuery, SavedView, SortBy};
 
 /// What a person chose in one list while the window is open. It has no `Debug`, so that a
 /// search text or a filter's values are never printed by accident.
@@ -60,6 +60,11 @@ fn grouped(number: u64) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+/// Whether what the person chose in the list differs from the view's own filters and sort.
+pub fn view_changed(view: &SavedView, choices: &ListChoices) -> bool {
+    choices.filters != view.filters || choices.sort != view.sort
 }
 
 /// A day written as the app writes days, such as `Dec 1`, from `YYYY-MM-DD`.
@@ -133,8 +138,8 @@ pub fn matching_words(matching: u64, total: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{filter_words, matching_words};
-    use blank_core::{ColumnKind, Filter};
+    use super::{ListChoices, filter_words, matching_words, view_changed};
+    use blank_core::{ColumnKind, Filter, SavedView, SortBy};
 
     #[test]
     fn how_many_rows_match_is_said_in_three_ways() {
@@ -206,5 +211,39 @@ mod tests {
             filter_words(&amount, ColumnKind::Number),
             "Amount: 100 to 500"
         );
+    }
+
+    #[test]
+    fn a_chosen_view_is_changed_only_when_the_filters_or_sort_differ() {
+        let filter = Filter {
+            column: "Priority".to_string(),
+            keep: vec!["High".to_string()],
+            from: None,
+            to: None,
+        };
+        let view = SavedView {
+            name: "High first".to_string(),
+            filters: vec![filter.clone()],
+            sort: Some(SortBy {
+                column: "Due".to_string(),
+                descending: false,
+            }),
+        };
+        let mut choices = ListChoices {
+            sort: view.sort.clone(),
+            filters: view.filters.clone(),
+            ..ListChoices::default()
+        };
+        assert!(!view_changed(&view, &choices));
+        choices.sort = Some(SortBy {
+            column: "Due".to_string(),
+            descending: true,
+        });
+        assert!(view_changed(&view, &choices));
+        choices.sort = view.sort.clone();
+        choices.filters.clear();
+        assert!(view_changed(&view, &choices));
+        choices.filters = vec![filter];
+        assert!(!view_changed(&view, &choices));
     }
 }

@@ -30,7 +30,7 @@ use crate::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
     list::{ListEvent, ListNotice, ListView},
-    list_choices::{FindBook, ListChoices, MatchingCell, matching_words},
+    list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -2229,26 +2229,31 @@ impl Render for BlankWindow {
             }
         }
         if let Some(list) = active_list {
-            let chosen_view = self
+            let choices = self
                 .chosen_finds
                 .borrow()
                 .get(&list.id)
-                .and_then(|choices| choices.view.clone());
+                .cloned()
+                .unwrap_or_default();
             for (index, view) in list.views.iter().enumerate() {
-                let chosen = chosen_view.as_deref() == Some(view.name.as_str());
+                let chosen = choices.view.as_deref() == Some(view.name.as_str());
+                let changed = chosen && view_changed(view, &choices);
                 let apply = view.clone();
-                header = header.view(
-                    HeaderScope::new(("view", index), view.name.clone())
-                        .chosen(chosen)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if chosen {
-                                this.list.update(cx, |list, cx| list.leave_view(cx));
-                            } else {
-                                this.list
-                                    .update(cx, |list, cx| list.apply_view(apply.clone(), cx));
-                            }
-                        })),
-                );
+                let scope = HeaderScope::new(("view", index), view.name.clone())
+                    .chosen(chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if chosen && !changed {
+                            this.list.update(cx, |list, cx| list.leave_view(cx));
+                        } else {
+                            this.list
+                                .update(cx, |list, cx| list.apply_view(apply.clone(), cx));
+                        }
+                    }));
+                header = header.view(if changed {
+                    scope.note("changed")
+                } else {
+                    scope
+                });
             }
         }
         if active_list.is_some() {

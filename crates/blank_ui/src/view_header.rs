@@ -187,6 +187,7 @@ pub struct HeaderScope {
     id: ElementId,
     label: SharedString,
     count: Option<SharedString>,
+    note: Option<SharedString>,
     chosen: bool,
     on_click: Option<ClickHandler>,
 }
@@ -198,6 +199,7 @@ impl HeaderScope {
             id: id.into(),
             label: label.into(),
             count: None,
+            note: None,
             chosen: false,
             on_click: None,
         }
@@ -206,6 +208,12 @@ impl HeaderScope {
     /// The small number after the name.
     pub fn count(mut self, count: impl Into<SharedString>) -> Self {
         self.count = Some(count.into());
+        self
+    }
+
+    /// A quiet word after the name, such as `changed`.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
         self
     }
 
@@ -232,6 +240,7 @@ impl RenderOnce for HeaderScope {
             id,
             label,
             count,
+            note,
             chosen,
             on_click,
         } = self;
@@ -256,6 +265,15 @@ impl RenderOnce for HeaderScope {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .child(name)
+            .when_some(note, |this, note| {
+                this.child(
+                    div()
+                        .pb(px(COUNT_LIFT))
+                        .text_meta()
+                        .text_color(colors.ink_3)
+                        .child(note),
+                )
+            })
             .when_some(count, |this, count| {
                 this.child(
                     div()
