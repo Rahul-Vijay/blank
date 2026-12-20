@@ -4168,6 +4168,319 @@ mod macos {
         )
     }
 
+    /// One sample card's name, one quiet line and a short text at the right.
+    type SampleCard = (String, String, String);
+
+    /// One sample card written as plain words.
+    type SampleTextCard<'a> = (&'a str, &'a str, &'a str);
+
+    /// One sample column's name, its value and its cards.
+    type SampleColumn<'a> = (&'a str, &'a str, &'a [SampleTextCard<'a>]);
+
+    /// Builds a sample board block whose every card opens the `job` sheet and has a row key
+    /// so that it can be moved.
+    fn board_block(
+        title: &str,
+        columns: &[SampleColumn<'_>],
+        with_move: bool,
+    ) -> blank_core::Block {
+        let owned = columns
+            .iter()
+            .map(|(name, value, cards)| {
+                (
+                    (*name).to_string(),
+                    (*value).to_string(),
+                    cards
+                        .iter()
+                        .map(|(card_name, detail, amount)| {
+                            (
+                                (*card_name).to_string(),
+                                (*detail).to_string(),
+                                (*amount).to_string(),
+                            )
+                        })
+                        .collect::<Vec<SampleCard>>(),
+                )
+            })
+            .collect::<Vec<(String, String, Vec<SampleCard>)>>();
+        board_block_owned(title, &owned, with_move)
+    }
+
+    /// Builds a sample board block from owned columns of cards.
+    fn board_block_owned(
+        title: &str,
+        columns: &[(String, String, Vec<SampleCard>)],
+        with_move: bool,
+    ) -> blank_core::Block {
+        let mut column_texts = Vec::new();
+        let mut number = 0usize;
+        for (column_name, value, cards) in columns {
+            let mut card_texts = Vec::new();
+            for (name, detail, amount) in cards {
+                number += 1;
+                let row = format!(r#"{{"id": {number}}}"#);
+                let key = number.to_string();
+                card_texts.push(format!(
+                    r#"{{"name": {name:?}, "detail": {detail:?}, "amount": {amount:?}, "sheet": "job", "key": {key:?}, "row": {row}}}"#
+                ));
+            }
+            let cards = card_texts.join(", ");
+            column_texts.push(format!(
+                r#"{{"name": {column_name:?}, "value": {value:?}, "cards": [{cards}]}}"#
+            ));
+        }
+        let columns = column_texts.join(", ");
+        let move_text = if with_move {
+            r#", "move": {"table": "jobs", "column": "stage"}"#
+        } else {
+            ""
+        };
+        let json = format!(
+            r#"{{"kind": "board", "title": {title:?}, "columns": [{columns}]{move_text}}}"#
+        );
+        blank_core::Block::from_json(&json).expect("the sample board is a board block")
+    }
+
+    /// The first sample board: four columns of roofing jobs, with the move menu when
+    /// `with_move` is set.
+    fn sample_board(with_move: bool) -> blank_core::Block {
+        board_block(
+            "Jobs by stage",
+            &[
+                (
+                    "Quoted",
+                    "Quoted",
+                    &[
+                        ("Crestline Roof", "North slope replacement", "$18,600"),
+                        ("Kestrel Foods", "Flat roof coating", "$9,400"),
+                    ],
+                ),
+                (
+                    "Scheduled",
+                    "Scheduled",
+                    &[("Harbor Plumbing", "Yearly inspection", "Dec 23")],
+                ),
+                (
+                    "In progress",
+                    "In progress",
+                    &[
+                        ("Bayside Freight", "Gutter repair", "$2,150"),
+                        ("Marlow Bakery", "Skylight leak", "$1,380"),
+                        ("Redwood Solar", "Panel mounts", "$6,900"),
+                    ],
+                ),
+                (
+                    "Done",
+                    "Done",
+                    &[("Northstar Co.", "Second inspection", "$725")],
+                ),
+            ],
+            with_move,
+        )
+    }
+
+    /// The scene view that shows a board block alone on the window background with 24
+    /// around it, with the keyboard on the board when `focus` is set.
+    struct BoardScene {
+        /// The board view the scene shows.
+        board: Entity<blank::board_view::BoardView>,
+    }
+
+    impl Render for BoardScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .child(self.board.clone())
+        }
+    }
+
+    /// Puts a board block on a scene's window background with 24 around it.
+    fn board_scene(
+        block: blank_core::Block,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let board = cx.new(|cx| blank::board_view::BoardView::new(block, cx));
+        if focus {
+            board.focus_handle(cx).focus(window, cx);
+        }
+        cx.new(|_| BoardScene { board }).into()
+    }
+
+    /// The first board.
+    fn board_scene_main(_window: &mut Window, cx: &mut App) -> AnyView {
+        board_scene(sample_board(true), false, _window, cx)
+    }
+
+    /// Eight columns where one holds thirty cards, so the board scrolls sideways and that
+    /// column scrolls down.
+    fn board_many_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let cards = |names: &[&str]| -> Vec<SampleCard> {
+            names
+                .iter()
+                .map(|name| {
+                    (
+                        (*name).to_string(),
+                        "Scheduled visit".to_string(),
+                        "$1,200".to_string(),
+                    )
+                })
+                .collect()
+        };
+        let jobs = (1..=30)
+            .map(|number| {
+                (
+                    format!("Job {number}"),
+                    "Scheduled visit".to_string(),
+                    "$1,200".to_string(),
+                )
+            })
+            .collect::<Vec<SampleCard>>();
+        let columns = vec![
+            (
+                "Lead".to_string(),
+                "Lead".to_string(),
+                cards(&["Alder & Finch Dental", "Summit HVAC"]),
+            ),
+            (
+                "Quoted".to_string(),
+                "Quoted".to_string(),
+                cards(&["Crestline Roof", "Kestrel Foods"]),
+            ),
+            (
+                "Signed".to_string(),
+                "Signed".to_string(),
+                cards(&["Harbor Plumbing", "Marlow Bakery"]),
+            ),
+            (
+                "Scheduled".to_string(),
+                "Scheduled".to_string(),
+                cards(&["Northstar Co.", "Bayside Freight"]),
+            ),
+            ("In progress".to_string(), "In progress".to_string(), jobs),
+            (
+                "Inspection".to_string(),
+                "Inspection".to_string(),
+                cards(&["Redwood Solar", "Ironwood Storage"]),
+            ),
+            (
+                "Invoiced".to_string(),
+                "Invoiced".to_string(),
+                cards(&["Vanguard Cold Storage", "Harbor Plumbing"]),
+            ),
+            (
+                "Paid".to_string(),
+                "Paid".to_string(),
+                cards(&["Northstar Co.", "Kestrel Foods"]),
+            ),
+        ];
+        let block = board_block_owned("Jobs by stage", &columns, true);
+        board_scene(block, false, _window, cx)
+    }
+
+    /// Three columns with long names, one card that wraps and cuts to two lines, and one
+    /// card with a name only.
+    fn board_long_names_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let block = board_block(
+            "Jobs by stage",
+            &[
+                (
+                    "Waiting for the customer to answer the second reminder",
+                    "Waiting",
+                    &[(
+                        "Replace the whole north slope and both dormers after the storm of 14 September, including the ridge tiles",
+                        "Crestline Roof asked for the revised quote and a start date in the new year",
+                        "$18,600 plus $2,400 for access",
+                    )],
+                ),
+                ("Quoted", "Quoted", &[("Kestrel Foods", "", "")]),
+                (
+                    "Done",
+                    "Done",
+                    &[("Northstar Co.", "Second inspection", "$725")],
+                ),
+            ],
+            true,
+        );
+        board_scene(block, false, _window, cx)
+    }
+
+    /// Three columns, the middle one empty.
+    fn board_empty_column_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let block = board_block(
+            "Jobs by stage",
+            &[
+                (
+                    "Quoted",
+                    "Quoted",
+                    &[
+                        ("Crestline Roof", "North slope replacement", "$18,600"),
+                        ("Kestrel Foods", "Flat roof coating", "$9,400"),
+                    ],
+                ),
+                ("Scheduled", "Scheduled", &[]),
+                (
+                    "Done",
+                    "Done",
+                    &[("Northstar Co.", "Second inspection", "$725")],
+                ),
+            ],
+            true,
+        );
+        board_scene(block, false, _window, cx)
+    }
+
+    /// A board without `move`, so its cards have no marks.
+    fn board_no_move_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let block = board_block(
+            "Jobs by stage",
+            &[
+                (
+                    "Quoted",
+                    "Quoted",
+                    &[
+                        ("Crestline Roof", "North slope replacement", "$18,600"),
+                        ("Kestrel Foods", "Flat roof coating", "$9,400"),
+                    ],
+                ),
+                (
+                    "Scheduled",
+                    "Scheduled",
+                    &[("Harbor Plumbing", "Yearly inspection", "Dec 23")],
+                ),
+                (
+                    "Done",
+                    "Done",
+                    &[("Northstar Co.", "Second inspection", "$725")],
+                ),
+            ],
+            false,
+        );
+        board_scene(block, false, _window, cx)
+    }
+
+    /// A board with no columns.
+    fn board_no_columns_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let block = board_block("Jobs by stage", &[], true);
+        board_scene(block, false, _window, cx)
+    }
+
+    /// The first board with the keyboard on it, for the key pictures.
+    fn board_keys_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        board_scene(sample_board(true), true, window, cx)
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -4884,6 +5197,42 @@ mod macos {
                 build: first_run_build_reading,
                 hover: None,
             },
+            Scene {
+                name: "board",
+                size: (1200.0, 560.0),
+                build: board_scene_main,
+                hover: Some((160.0, 126.0)),
+            },
+            Scene {
+                name: "board-many",
+                size: (960.0, 560.0),
+                build: board_many_scene,
+                hover: None,
+            },
+            Scene {
+                name: "board-long-names",
+                size: (1200.0, 560.0),
+                build: board_long_names_scene,
+                hover: None,
+            },
+            Scene {
+                name: "board-empty-column",
+                size: (1200.0, 400.0),
+                build: board_empty_column_scene,
+                hover: None,
+            },
+            Scene {
+                name: "board-no-move",
+                size: (1200.0, 400.0),
+                build: board_no_move_scene,
+                hover: None,
+            },
+            Scene {
+                name: "board-no-columns",
+                size: (1200.0, 400.0),
+                build: board_no_columns_scene,
+                hover: None,
+            },
         ]
     }
 
@@ -5086,6 +5435,18 @@ mod macos {
                 size: (640.0, 420.0),
                 build: controls::long_text_typing_scene,
                 keys: "h e l l o enter w o r l d",
+            },
+            KeyScene {
+                name: "board-move-menu",
+                size: (1200.0, 560.0),
+                build: board_keys_scene,
+                keys: "down right right space",
+            },
+            KeyScene {
+                name: "board-keys",
+                size: (1200.0, 560.0),
+                build: board_keys_scene,
+                keys: "down right right",
             },
         ]
     }
