@@ -4481,6 +4481,208 @@ mod macos {
         board_scene(sample_board(true), true, window, cx)
     }
 
+    struct CalendarScene {
+        calendar: Entity<blank::calendar_view::CalendarView>,
+    }
+
+    impl Render for CalendarScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .p(px(24.0))
+                .child(self.calendar.clone())
+        }
+    }
+
+    /// One item of a calendar block picture: its day, name, detail and the sheet it opens.
+    fn calendar_item(day: &str, name: &str, detail: &str, key: &str) -> blank_core::CalendarItem {
+        blank_core::CalendarItem {
+            day: day.to_string(),
+            name: name.to_string(),
+            detail: detail.to_string(),
+            sheet: Some("job".to_string()),
+            key: Some(key.to_string()),
+        }
+    }
+
+    /// The items of the `Visits and due dates` calendar picture.
+    fn calendar_busy_items() -> Vec<blank_core::CalendarItem> {
+        vec![
+            calendar_item(
+                "2026-12-03",
+                "Kestrel Foods inspection",
+                "Site visit, 9:00",
+                "1",
+            ),
+            calendar_item("2026-12-14", "Marlow Bakery skylight", "Leak repair", "2"),
+            calendar_item("2026-12-14", "Invoice 1039 due", "£725", "3"),
+            calendar_item("2026-12-20", "Crew meeting", "Monday morning", "4"),
+            calendar_item(
+                "2026-12-22",
+                "Crestline Roof quote call",
+                "Call Tom at 11:00",
+                "5",
+            ),
+            calendar_item(
+                "2026-12-23",
+                "Harbor Plumbing inspection",
+                "North wing",
+                "6",
+            ),
+            calendar_item(
+                "2026-12-23",
+                "Bayside Freight gutter repair",
+                "East warehouse",
+                "7",
+            ),
+            calendar_item(
+                "2026-12-23",
+                "Northstar Co. invoice 1041 due",
+                "£2,400",
+                "8",
+            ),
+            calendar_item(
+                "2026-12-23",
+                "Redwood Solar panel mounts",
+                "Roof check",
+                "9",
+            ),
+            calendar_item("2026-12-23", "Summit HVAC site visit", "Plant room", "10"),
+            calendar_item("2026-12-23", "Ironwood Storage quote", "Follow up", "11"),
+            calendar_item(
+                "2026-12-24",
+                "Alder & Finch Dental roof check for the yearly plan, second visit",
+                "Confirm access",
+                "12",
+            ),
+            calendar_item("2026-12-31", "Year-end invoices", "Send reminders", "13"),
+        ]
+    }
+
+    /// A calendar block with `title` and `items`.
+    fn calendar_block(title: &str, items: Vec<blank_core::CalendarItem>) -> blank_core::Block {
+        blank_core::Block::Calendar {
+            title: title.to_string(),
+            items,
+        }
+    }
+
+    /// A calendar view of `block` with today written `today`, told to take the keyboard when
+    /// `focused` is true.
+    fn calendar_scene(
+        block: blank_core::Block,
+        today: &str,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let today = today.to_string();
+        let calendar =
+            cx.new(move |cx| blank::calendar_view::CalendarView::new(&block, &today, cx));
+        if focused {
+            calendar.focus_handle(cx).focus(window, cx);
+        }
+        cx.new(|_| CalendarScene { calendar }).into()
+    }
+
+    fn calendar_busy(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_day_open(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            true,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_day_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            true,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Deliveries", Vec::new()),
+            "2026-12-20",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    /// The items of the `Visits and due dates` picture when its month is November 2026.
+    fn calendar_six_weeks_items() -> Vec<blank_core::CalendarItem> {
+        let mut items = calendar_busy_items();
+        items.push(calendar_item(
+            "2026-11-05",
+            "Northgate School gutter clean",
+            "Main hall roof",
+            "14",
+        ));
+        items.push(calendar_item(
+            "2026-11-27",
+            "Bayside Freight site survey",
+            "East warehouse",
+            "15",
+        ));
+        items
+    }
+
+    fn calendar_six_weeks(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_six_weeks_items()),
+            "2026-11-15",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_next_month(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            true,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_narrow(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            false,
+            window,
+            cx,
+        )
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -5233,6 +5435,30 @@ mod macos {
                 build: board_no_columns_scene,
                 hover: None,
             },
+            Scene {
+                name: "calendar-busy",
+                size: (1200.0, 760.0),
+                build: calendar_busy,
+                hover: Some((70.0, 399.0)),
+            },
+            Scene {
+                name: "calendar-empty",
+                size: (1200.0, 760.0),
+                build: calendar_empty,
+                hover: None,
+            },
+            Scene {
+                name: "calendar-six-weeks",
+                size: (1200.0, 860.0),
+                build: calendar_six_weeks,
+                hover: None,
+            },
+            Scene {
+                name: "calendar-narrow",
+                size: (640.0, 760.0),
+                build: calendar_narrow,
+                hover: None,
+            },
         ]
     }
 
@@ -5448,6 +5674,24 @@ mod macos {
                 build: board_keys_scene,
                 keys: "down right right",
             },
+            KeyScene {
+                name: "calendar-day-open",
+                size: (1200.0, 900.0),
+                build: calendar_day_open,
+                keys: "right right right enter",
+            },
+            KeyScene {
+                name: "calendar-day-empty",
+                size: (1200.0, 900.0),
+                build: calendar_day_empty,
+                keys: "right enter",
+            },
+            KeyScene {
+                name: "calendar-next-month",
+                size: (1200.0, 760.0),
+                build: calendar_next_month,
+                keys: "pagedown",
+            },
         ]
     }
 
@@ -5465,6 +5709,7 @@ mod macos {
             blank_ui::bind_control_keys(cx);
             blank_ui::bind_field_keys(cx);
             blank::board_view::bind_board_keys(cx);
+            blank::calendar_view::bind_calendar_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 
