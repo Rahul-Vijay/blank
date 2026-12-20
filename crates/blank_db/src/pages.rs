@@ -1,7 +1,8 @@
 use crate::Database;
 use crate::lists::read_only;
+use crate::sheets::sheet_kinds;
 use anyhow::Context;
-use blank_core::PageSummary;
+use blank_core::{Page, PageSummary};
 
 impl Database {
     /// The workspace's pages, in the order the top bar shows them.
@@ -20,6 +21,56 @@ impl Database {
             })
             .await
             .context("read the pages")
+        })
+    }
+
+    /// One page of blocks. `None` when there is no such page, its function raises an
+    /// error or runs out of time, or what it returned is not an object with a list of
+    /// `"rows"`.
+    pub fn page(
+        &self,
+        id: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Option<Page>>> + Send + 'static {
+        let id = id.into();
+        let db = self.clone();
+        self.run(async move {
+            read_only(&db, async |conn| {
+                let exists: bool = sqlx::query_scalar("SELECT blank.has_page($1)")
+                    .bind(&id)
+                    .fetch_one(&mut *conn)
+                    .await?;
+                if !exists {
+                    return Ok(None);
+                }
+                let built: Option<String> = match sqlx::query_scalar("SELECT blank.page($1)::text")
+                    .bind(&id)
+                    .fetch_one(&mut *conn)
+                    .await
+                {
+                    Ok(built) => built,
+                    Err(_) => {
+                        tracing::warn!(page = %id, "a page could not be read");
+                        return Ok(None);
+                    }
+                };
+                let Some(mut page) = built.as_deref().and_then(Page::from_json) else {
+                    return Ok(None);
+                };
+                let kinds = sheet_kinds(&mut *conn).await?;
+                let lists: Vec<String> = sqlx::query_scalar(
+                    "SELECT c.relname::text \
+                       FROM pg_class c \
+                      WHERE c.relnamespace = 'org'::regnamespace \
+                        AND c.relkind IN ('r', 'p', 'v', 'm') \
+                        AND blank.list_settings(obj_description(c.oid, 'pg_class')) IS NOT NULL",
+                )
+                .fetch_all(&mut *conn)
+                .await?;
+                page.keep_links_to(&kinds, &lists);
+                Ok(Some(page))
+            })
+            .await
+            .context("read the page")
         })
     }
 }

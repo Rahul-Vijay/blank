@@ -328,6 +328,65 @@ impl Block {
         Block::from_value(&value)
     }
 
+    /// Drops every link on the block to a list that is not in `lists` or a sheet of a
+    /// kind that is not in `sheets`, so that whatever still has a link can be opened.
+    pub fn keep_links_to(&mut self, sheets: &[String], lists: &[String]) {
+        self.keep_sheet_links_to(sheets);
+        match self {
+            Block::Number { opens, .. } | Block::Rows { opens, .. } => {
+                if let Some(Open::List { list, .. }) = opens
+                    && !lists.contains(list)
+                {
+                    *opens = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Drops every link on the block to a sheet of a kind that is not in `kinds`.
+    pub(crate) fn keep_sheet_links_to(&mut self, kinds: &[String]) {
+        let known = |sheet: &str| kinds.iter().any(|kind| kind == sheet);
+        match self {
+            Block::Number { opens, .. } | Block::Rows { opens, .. } => {
+                if matches!(opens, Some(Open::Sheet { sheet, .. }) if !known(sheet)) {
+                    *opens = None;
+                }
+            }
+            _ => {}
+        }
+        match self {
+            Block::Rows { rows, .. } => {
+                for row in rows {
+                    if row.sheet.as_deref().is_some_and(|sheet| !known(sheet)) {
+                        row.sheet = None;
+                        row.key = None;
+                    }
+                }
+            }
+            Block::Board { columns, .. } => {
+                for card in columns
+                    .iter_mut()
+                    .flat_map(|column| column.cards.iter_mut())
+                {
+                    if card.sheet.as_deref().is_some_and(|sheet| !known(sheet)) {
+                        card.sheet = None;
+                        card.key = None;
+                    }
+                }
+            }
+            Block::Calendar { items, .. } => {
+                for item in items {
+                    if item.sheet.as_deref().is_some_and(|sheet| !known(sheet)) {
+                        item.sheet = None;
+                        item.key = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Reads one block from a JSON value, leaving out what its kind needs and keeps none
     /// of.
     pub(crate) fn from_value(value: &Value) -> Option<Block> {

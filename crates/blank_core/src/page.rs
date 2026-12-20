@@ -1,6 +1,14 @@
 //! The pages a workspace has: screens of blocks named in the top bar.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::Block;
+
+/// The most rows a page keeps.
+const MOST_ROWS: usize = 12;
+/// The most blocks a row of a page keeps.
+const MOST_BLOCKS: usize = 4;
 
 /// One page as the top bar shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -9,4 +17,47 @@ pub struct PageSummary {
     pub id: String,
     /// The name people see.
     pub name: String,
+}
+
+/// One page, as rows of blocks side by side.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    /// One to twelve rows of one to four blocks each. May be empty when every block
+    /// could not be read.
+    #[serde(default)]
+    pub rows: Vec<Vec<Block>>,
+}
+
+impl Page {
+    /// Builds a page from what the workspace's own function returned, read leniently. A
+    /// block that cannot be read is left out, and a row left with no block is dropped.
+    /// `None` when it is not an object with a list of `"rows"`.
+    pub fn from_json(built: &str) -> Option<Page> {
+        let built: Value = serde_json::from_str(built).ok()?;
+        let object = built.as_object()?;
+        let rows = object.get("rows")?.as_array()?;
+        let mut page_rows = Vec::new();
+        for row in rows.iter().take(MOST_ROWS) {
+            let Some(row) = row.as_array() else {
+                continue;
+            };
+            let blocks: Vec<Block> = row
+                .iter()
+                .take(MOST_BLOCKS)
+                .filter_map(Block::from_value)
+                .collect();
+            if !blocks.is_empty() {
+                page_rows.push(blocks);
+            }
+        }
+        Some(Page { rows: page_rows })
+    }
+
+    /// Drops every link on the page to a list that is not in `lists` or a sheet of a kind
+    /// that is not in `sheets`.
+    pub fn keep_links_to(&mut self, sheets: &[String], lists: &[String]) {
+        for block in self.rows.iter_mut().flatten() {
+            block.keep_links_to(sheets, lists);
+        }
+    }
 }

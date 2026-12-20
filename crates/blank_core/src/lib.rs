@@ -23,7 +23,7 @@ pub use block::{
     ActionButton, AskField, Block, BlockRow, BoardCard, BoardColumn, BoardMove, CalendarItem,
     ChartSeries, ChartShape, Open, Tone,
 };
-pub use page::PageSummary;
+pub use page::{Page, PageSummary};
 
 pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};
 pub use turn::{Turn, TurnFailure, TurnState};
