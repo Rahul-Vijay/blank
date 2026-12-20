@@ -23,6 +23,7 @@ pub mod row_menu;
 pub mod toast;
 
 pub mod number_tile;
+pub mod progress_bar;
 pub mod tooltip;
 
 pub use back_link::BackLink;
@@ -48,6 +49,7 @@ pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
 pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTone};
 
 pub use number_tile::{NumberTile, TileTone};
+pub use progress_bar::ProgressBar;
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
 
 /// Common UI imports for view crates.
@@ -63,7 +65,7 @@ pub mod prelude {
         ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
-    pub use crate::{NumberTile, TileTone};
+    pub use crate::{NumberTile, ProgressBar, TileTone};
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
     pub use crate::{TickBox, TickBoxEvent, bind_control_keys};
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
