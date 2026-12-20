@@ -110,6 +110,16 @@ pub struct Named {
     pub name: String,
 }
 
+/// The model and effort a person chose for the AI. `None` lets the AI choose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiChoice {
+    /// The model to ask the AI to use.
+    pub model: Option<String>,
+    /// The effort to ask the AI to use.
+    pub effort: Option<String>,
+}
+
 /// How setting the AI up stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

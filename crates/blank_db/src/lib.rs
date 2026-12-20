@@ -21,6 +21,7 @@ mod pages;
 
 mod own_sql;
 mod proposals;
+mod settings;
 mod sheets;
 mod turns;
 mod workspace;
