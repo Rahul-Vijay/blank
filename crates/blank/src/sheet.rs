@@ -308,6 +308,16 @@ struct SaveDone {
     new_shown: String,
 }
 
+/// What the picture tool asks a preview editing state to show.
+struct PreviewAsk {
+    index: usize,
+    stored: Json,
+    typed: Option<String>,
+    phase: Phase,
+    message: Option<String>,
+    focus: bool,
+}
+
 /// One thing's sheet: its details, what it is linked to and the words captured about it.
 pub struct SheetView {
     /// The name of the place the back link returns to.
@@ -597,6 +607,235 @@ impl SheetView {
             State::Shown(sheet) => Some(sheet.as_ref()),
             _ => None,
         }
+    }
+
+    /// Puts the keyboard on one editable field at rest. The picture tool uses this.
+    pub fn preview_focus_field(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handles) = self.field_handles.get(index) {
+            let handle = handles.value.clone();
+            window.focus(&handle, cx);
+            cx.notify();
+        }
+    }
+
+    /// Starts editing a field from a stored value without a server. The picture tool
+    /// uses this.
+    pub fn preview_edit(
+        &mut self,
+        index: usize,
+        stored: Json,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_build(
+            PreviewAsk {
+                index,
+                stored,
+                typed: None,
+                phase: Phase::Editing,
+                message: None,
+                focus: true,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Shows a field being edited with the person's typed value and a sentence under it.
+    /// The picture tool uses this.
+    pub fn preview_refused(
+        &mut self,
+        index: usize,
+        stored: Json,
+        typed: &str,
+        sentence: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_build(
+            PreviewAsk {
+                index,
+                stored,
+                typed: Some(typed.to_string()),
+                phase: Phase::Editing,
+                message: Some(sentence.to_string()),
+                focus: false,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Shows a field while its change is being saved. The picture tool uses this.
+    pub fn preview_saving(
+        &mut self,
+        index: usize,
+        stored: Json,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_build(
+            PreviewAsk {
+                index,
+                stored,
+                typed: Some(typed.to_string()),
+                phase: Phase::Saving,
+                message: None,
+                focus: false,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Builds an editing state for a preview without asking the store.
+    fn preview_build(&mut self, ask: PreviewAsk, window: &mut Window, cx: &mut Context<Self>) {
+        let PreviewAsk {
+            index,
+            stored,
+            typed,
+            phase,
+            message,
+            focus,
+        } = ask;
+        let Some(sheet) = self.shown() else {
+            return;
+        };
+        let Some(field) = sheet.fields.get(index) else {
+            return;
+        };
+        let Some(spec) = field.edit.clone() else {
+            return;
+        };
+        let shown = field.value.clone();
+        self.next_edit = self.next_edit.wrapping_add(1);
+        let id = self.next_edit;
+        let mut values = ControlValues::from_stored(spec.kind, &stored);
+        if let Some(typed) = typed {
+            match spec.kind {
+                FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
+                    values.number = Some(typed);
+                }
+                _ => values.text = typed,
+            }
+        }
+        let parts = read_moment(&stored);
+        let mut link_keys = HashMap::new();
+        let mut link_labels = HashMap::new();
+        if spec.kind == FieldKind::Link
+            && let Some(key) = values.choice.clone()
+        {
+            let label = if shown.is_empty() {
+                key.clone()
+            } else {
+                shown.clone()
+            };
+            link_keys.insert(key.clone(), stored.clone());
+            link_labels.insert(key.clone(), label.clone());
+            values.link_key = Some(stored.clone());
+            values.link_label = Some(label);
+        }
+        let built = self.build_control(
+            ControlRequest {
+                id,
+                spec: &spec,
+                values,
+                shown: &shown,
+                phase,
+            },
+            window,
+            cx,
+        );
+        self.editing = Some(Editing {
+            id,
+            index,
+            spec,
+            shown,
+            stored,
+            phase,
+            control: built.control,
+            moment_separator: parts.separator,
+            moment_tail: parts.tail,
+            link_keys,
+            link_labels,
+            link_open: false,
+            link_options_seq: 0,
+            link_search_task: None,
+            message,
+            refocus: focus,
+            subs: built.subs,
+            blurs: built.blurs,
+        });
+        if focus {
+            self.focus_editing(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the open control's list or month. The picture tool uses this.
+    pub fn preview_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        match &editing.control {
+            Control::Choice(picker) | Control::Link(picker) => {
+                let picker = picker.clone();
+                picker.update(cx, |picker, cx| picker.open(window, cx));
+            }
+            Control::Date(picker) => {
+                let picker = picker.clone();
+                picker.update(cx, |picker, cx| picker.open(window, cx));
+            }
+            Control::Moment { date, .. } => {
+                let date = date.clone();
+                date.update(cx, |date, cx| date.open(window, cx));
+            }
+            _ => {}
+        }
+    }
+
+    /// Gives a link pick-list choices and a search text without a server, and opens it.
+    /// The picture tool uses this.
+    pub fn preview_link_options(
+        &mut self,
+        options: Vec<(String, String)>,
+        search: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editing) = self.editing.as_mut() else {
+            return;
+        };
+        let mut choices = Vec::with_capacity(options.len());
+        let mut keys = Vec::with_capacity(options.len());
+        let mut labels = Vec::with_capacity(options.len());
+        for (key, label) in options {
+            keys.push((key.clone(), Json::String(key.clone())));
+            labels.push((key.clone(), label.clone()));
+            choices.push(PickChoice::new(key, label));
+        }
+        editing.link_keys.extend(keys);
+        editing.link_labels.extend(labels);
+        let picker = match &editing.control {
+            Control::Link(picker) => Some(picker.clone()),
+            _ => None,
+        };
+        if let Some(picker) = picker {
+            picker.update(cx, |picker, cx| {
+                picker.set_choices(choices, cx);
+                picker.open(window, cx);
+                if let Some(search) = search {
+                    picker.set_search_text(search, cx);
+                }
+            });
+        }
+        cx.notify();
     }
 
     /// Whether a field on the sheet being edited has the keyboard for typing.
@@ -2161,15 +2400,27 @@ impl Render for SheetView {
                                 .filter(|editing| editing.index == index)
                             {
                                 let control = self.edit_value(editing, window, cx);
-                                value_col = value_col.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .min_h(px(32.0))
-                                        .min_w_0()
-                                        .w_full()
-                                        .child(control),
-                                );
+                                let mut control_row = div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .min_h(px(32.0))
+                                    .min_w_0()
+                                    .w_full();
+                                if editing.phase == Phase::Saving {
+                                    control_row = control_row
+                                        .child(div().flex_1().min_w_0().child(control))
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_meta()
+                                                .text_color(colors.ink_3)
+                                                .child("Saving"),
+                                        );
+                                } else {
+                                    control_row = control_row.child(control);
+                                }
+                                value_col = value_col.child(control_row);
                                 if let Some(message) = &editing.message {
                                     value_col = value_col.child(
                                         div()

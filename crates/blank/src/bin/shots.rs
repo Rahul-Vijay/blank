@@ -17,10 +17,10 @@ mod macos {
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        AiSetup, AiStanding, AiState, ColumnKind, Fact, FailedSetup, ItemState, ListColumn,
-        ListPage, ListScope, ListSummary, Memory, Place, Proof, ProofLine, QuotePiece,
-        SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet, SheetField,
-        SheetGroup, SheetRef, SheetRow, TodayItem, Workspace,
+        AiSetup, AiStanding, AiState, ColumnKind, Fact, FailedSetup, FieldKind, FieldSpec,
+        ItemState, Json, ListColumn, ListPage, ListScope, ListSummary, Memory, Place, Proof,
+        ProofLine, QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
+        SheetField, SheetGroup, SheetRef, SheetRow, TodayItem, Workspace, parse_json,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
@@ -4815,6 +4815,275 @@ mod macos {
         overview_window(window, cx).into()
     }
 
+    /// A field spec for the editable order sheet's pictures.
+    fn edit_field(column: &str, kind: FieldKind, required: bool, choices: &[&str]) -> FieldSpec {
+        FieldSpec {
+            column: column.to_string(),
+            kind,
+            required,
+            choices: choices.iter().map(|choice| choice.to_string()).collect(),
+        }
+    }
+
+    /// One field of the editable order sheet's pictures.
+    fn order_field(
+        label: &str,
+        value: &str,
+        opens: Option<SheetRef>,
+        edit: Option<FieldSpec>,
+    ) -> SheetField {
+        SheetField {
+            label: label.to_string(),
+            value: value.to_string(),
+            opens,
+            edit,
+        }
+    }
+
+    /// The editable sheet of the pictures: one made-up bakery's spring order.
+    fn sample_order_sheet() -> Sheet {
+        Sheet {
+            title: "Spring menu tasting".to_string(),
+            sub: "Marlow Bakery, order for April".to_string(),
+            row: None,
+            fields: vec![
+                order_field(
+                    "Title",
+                    "Spring menu tasting",
+                    None,
+                    Some(edit_field("title", FieldKind::Text, false, &[])),
+                ),
+                order_field(
+                    "Notes",
+                    "Two tiers, lemon and raspberry. Collect Friday at ten.",
+                    None,
+                    Some(edit_field("notes", FieldKind::LongText, false, &[])),
+                ),
+                order_field(
+                    "Email",
+                    "hana@marlowbakery.example",
+                    None,
+                    Some(edit_field("email", FieldKind::Email, false, &[])),
+                ),
+                order_field(
+                    "Phone",
+                    "(512) 555-0164",
+                    None,
+                    Some(edit_field("phone", FieldKind::Phone, false, &[])),
+                ),
+                order_field(
+                    "Website",
+                    "marlowbakery.example",
+                    None,
+                    Some(edit_field("website", FieldKind::Web, false, &[])),
+                ),
+                order_field(
+                    "Estimate",
+                    "£4,200",
+                    None,
+                    Some(edit_field("estimate", FieldKind::Money, false, &[])),
+                ),
+                order_field(
+                    "Progress",
+                    "15%",
+                    None,
+                    Some(edit_field("progress", FieldKind::Percent, false, &[])),
+                ),
+                order_field(
+                    "Tables",
+                    "12",
+                    None,
+                    Some(edit_field("tables", FieldKind::Number, false, &[])),
+                ),
+                order_field(
+                    "Due",
+                    "Dec 1, 2026",
+                    None,
+                    Some(edit_field("due_on", FieldKind::Date, false, &[])),
+                ),
+                order_field(
+                    "Remind",
+                    "Dec 1, 2026, 9:30 am",
+                    None,
+                    Some(edit_field("remind_at", FieldKind::Moment, false, &[])),
+                ),
+                order_field(
+                    "Stage",
+                    "To do",
+                    None,
+                    Some(edit_field(
+                        "stage",
+                        FieldKind::Choice,
+                        false,
+                        &["To do", "In progress", "Done"],
+                    )),
+                ),
+                order_field(
+                    "Customer",
+                    "Marlow Bakery",
+                    Some(SheetRef {
+                        kind: "customer".to_string(),
+                        key: "3".to_string(),
+                    }),
+                    Some(edit_field("customer_id", FieldKind::Link, false, &[])),
+                ),
+                order_field(
+                    "Supplier",
+                    "",
+                    None,
+                    Some(edit_field("supplier", FieldKind::Text, false, &[])),
+                ),
+                order_field(
+                    "Paid",
+                    "No",
+                    None,
+                    Some(edit_field("done", FieldKind::Flag, false, &[])),
+                ),
+            ],
+            groups: Vec::new(),
+            blocks: Vec::new(),
+            actions: Vec::new(),
+            memory: Vec::new(),
+        }
+    }
+
+    /// A bare sheet of the editable order sheet, put into a state without a server.
+    fn order_sheet_scene(
+        window: &mut Window,
+        cx: &mut App,
+        setup: impl FnOnce(&mut SheetView, &mut Window, &mut Context<SheetView>),
+    ) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sample_order_sheet(), cx);
+            setup(sheet, window, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
+    fn stored(text: &str) -> Json {
+        parse_json(text).expect("the picture's own JSON reads")
+    }
+
+    fn sheet_edit_rest(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_focus_field(11, window, cx)
+        })
+    }
+
+    fn sheet_edit_text(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(0, stored("\"Spring menu tasting\""), window, cx)
+        })
+    }
+
+    fn sheet_edit_long_text(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(
+                1,
+                stored("\"Two tiers, lemon and raspberry. Collect Friday at ten.\""),
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn sheet_edit_number(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(7, stored("12"), window, cx)
+        })
+    }
+
+    fn sheet_edit_money(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(5, stored("4200"), window, cx)
+        })
+    }
+
+    fn sheet_edit_percent(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(6, stored("15"), window, cx)
+        })
+    }
+
+    fn sheet_edit_date(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(8, stored("\"2026-12-01\""), window, cx);
+            sheet.preview_open(window, cx);
+        })
+    }
+
+    fn sheet_edit_moment(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(9, stored("\"2026-12-01T09:30:00+00:00\""), window, cx)
+        })
+    }
+
+    fn sheet_edit_choice(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(10, stored("\"To do\""), window, cx);
+            sheet.preview_open(window, cx);
+        })
+    }
+
+    fn sheet_edit_link(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_edit(11, stored("3"), window, cx);
+            sheet.preview_link_options(
+                vec![
+                    ("3".to_string(), "Marlow Bakery".to_string()),
+                    ("4".to_string(), "Kestrel Foods".to_string()),
+                    ("7".to_string(), "Harbor Plumbing".to_string()),
+                ],
+                Some("mar"),
+                window,
+                cx,
+            );
+        })
+    }
+
+    fn sheet_edit_saving(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_saving(
+                0,
+                stored("\"Spring menu tasting\""),
+                "Spring tasting menu",
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn sheet_edit_refused(window: &mut Window, cx: &mut App) -> AnyView {
+        order_sheet_scene(window, cx, |sheet, window, cx| {
+            sheet.preview_refused(
+                0,
+                stored("\"Spring menu tasting\""),
+                "Wedding tasting",
+                "That value is not allowed here. Nothing was saved.",
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn window_sheet_edit_900(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "order".to_string(),
+                    key: "7".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| sheet.show(sample_order_sheet(), cx));
+            }
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -5631,6 +5900,84 @@ mod macos {
                 name: "page-opening",
                 size: (1440.0, 900.0),
                 build: page_opening,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit",
+                size: (1440.0, 560.0),
+                build: sheet_edit_rest,
+                hover: Some((200.0, 165.0)),
+            },
+            Scene {
+                name: "sheet-edit-text",
+                size: (1440.0, 560.0),
+                build: sheet_edit_text,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-long-text",
+                size: (1440.0, 560.0),
+                build: sheet_edit_long_text,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-number",
+                size: (1440.0, 560.0),
+                build: sheet_edit_number,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-money",
+                size: (1440.0, 560.0),
+                build: sheet_edit_money,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-percent",
+                size: (1440.0, 560.0),
+                build: sheet_edit_percent,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-date",
+                size: (1440.0, 560.0),
+                build: sheet_edit_date,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-moment",
+                size: (1440.0, 560.0),
+                build: sheet_edit_moment,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-choice",
+                size: (1440.0, 560.0),
+                build: sheet_edit_choice,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-link",
+                size: (1440.0, 560.0),
+                build: sheet_edit_link,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-saving",
+                size: (1440.0, 560.0),
+                build: sheet_edit_saving,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-edit-refused",
+                size: (1440.0, 560.0),
+                build: sheet_edit_refused,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet-edit-900",
+                size: (900.0, 640.0),
+                build: window_sheet_edit_900,
                 hover: None,
             },
         ]
