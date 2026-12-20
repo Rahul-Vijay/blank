@@ -1,5 +1,6 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
+use blank_core::{ItemState, TodayItem};
 use blank_db::{
     ChangeKind, Database, DryRun, FactOutcome, MOST_READ_ROWS, MigrationProposal, NewFact,
     NewProposal, ReadOutcome,
@@ -112,6 +113,16 @@ const TOOLS: &[Tool] = &[
         takes: read_takes,
     },
     Tool {
+        name: "today",
+        description: "Reads what the person's Today page holds right now: each row's number, how \
+                      it stands (waiting, needs a look, held, failed or approved), its name and \
+                      what it says it will do, and when an approved row was approved. Rows that \
+                      wait, need a look, are held or failed come first, then the rows approved \
+                      most lately, at most twenty. Read it before you build on something you \
+                      prepared earlier.",
+        takes: today_takes,
+    },
+    Tool {
         name: "try_change",
         description: "Tries a change to the workspace's structure and keeps nothing. up is the \
                       SQL script that makes the change and down the script that undoes it. \
@@ -177,6 +188,7 @@ pub(crate) async fn call(db: &Database, actor: &str, name: &str, given: Value) -
         "guide" => guide(given),
         "workspace" => workspace(db, given).await,
         "read" => read(db, given).await,
+        "today" => today(db, given).await,
         "try_change" => try_change(db, given).await,
         "propose_change" => propose_change(db, actor, given).await,
         "propose_rows" => propose_rows(db, actor, given).await,
@@ -373,6 +385,59 @@ async fn read(db: &Database, given: Value) -> Said {
         Ok(ReadOutcome::Refused(why)) => Said::no(format!("The query was refused: {why}")),
         Err(error) => broke(error),
     }
+}
+
+/// What the `today` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TodayAsked {}
+
+fn today_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+    })
+}
+
+/// Reads what the person's Today page shows right now, as plain text.
+async fn today(db: &Database, given: Value) -> Said {
+    if let Err(said) = arguments::<TodayAsked>(given) {
+        return said;
+    }
+    let items = match db.today().await {
+        Ok(items) => items,
+        Err(error) => return broke(error),
+    };
+    tracing::info!(tool = "today", rows = items.len(), "the AI read Today");
+    Said::yes(today_text(&items))
+}
+
+/// The words the `today` tool gives for the rows Today shows.
+fn today_text(items: &[TodayItem]) -> String {
+    if items.is_empty() {
+        return "Today is empty.".to_string();
+    }
+    items
+        .iter()
+        .map(|item| {
+            let state = match item.state {
+                ItemState::Waiting => "waiting",
+                ItemState::NeedsLook => "needs a look",
+                ItemState::Held => "held",
+                ItemState::Failed => "failed",
+                ItemState::Approved => "approved",
+            };
+            let mut line = format!("#{} {state}: {} — {}", item.id, item.name, item.plan);
+            if item.state == ItemState::Approved
+                && let Some(approved) = &item.approved
+            {
+                line.push_str(&format!(" (approved {approved})"));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The two scripts of a change to the structure.
