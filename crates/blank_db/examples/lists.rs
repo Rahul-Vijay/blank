@@ -1,4 +1,6 @@
-use blank_core::{Block, ColumnKind, Filter, ListColumn, ListScope, ListSummary, SheetRef, SortBy};
+use blank_core::{
+    Block, ColumnKind, Filter, ListColumn, ListLook, ListScope, ListSummary, SheetRef, SortBy,
+};
 use blank_db::{Database, DbConfig, FindError, ListFind};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1175,6 +1177,355 @@ COMMENT ON VIEW org.tile_success_list IS '{"list": {"name": "Tile success", "ord
         }),
     );
 
+    db.block_on(async { sqlx::raw_sql(LOOK_SETUP).execute(db.org()).await })?;
+
+    checks.result(
+        "a list never arranged reads as before, with its look empty",
+        db.block_on(async {
+            let page = db.list_page("look_list", None, 50, 0).await?;
+            let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
+            let labels: Vec<&str> = page.columns.iter().map(|c| c.label.as_str()).collect();
+            let fields: Vec<bool> = page
+                .edit
+                .as_ref()
+                .map(|edit| edit.fields.iter().map(Option::is_some).collect())
+                .unwrap_or_default();
+            Ok::<_, anyhow::Error>(
+                names == vec!["Title", "Secret", "Owner", "Amount", "Customer"]
+                    && labels == names
+                    && page.look.is_empty()
+                    && page.rows
+                        == vec![
+                            cells(&[
+                                Some("Roof"),
+                                Some("hidden-secret"),
+                                Some("Rahul"),
+                                Some("100"),
+                                Some("First customer"),
+                            ]),
+                            cells(&[
+                                Some("Gutter"),
+                                Some("other-secret"),
+                                Some("Dev"),
+                                Some("200"),
+                                Some("Second customer"),
+                            ]),
+                            cells(&[
+                                Some("Survey"),
+                                None,
+                                Some("Rahul"),
+                                Some("300"),
+                                Some("Third & last"),
+                            ]),
+                        ]
+                    && page.keys[0] == cells(&[None, None, None, None, Some("1")])
+                    && page.opens(0, 4)
+                        == Some(SheetRef {
+                            kind: "customer".to_string(),
+                            key: "1".to_string(),
+                        })
+                    && fields == vec![true, true, true, true, false],
+            )
+        }),
+    );
+
+    let renamed_look = ListLook {
+        order: vec![
+            "Customer".to_string(),
+            "Owner".to_string(),
+            "Title".to_string(),
+        ],
+        hidden: vec!["Secret".to_string()],
+        labels: [("Owner".to_string(), "Assigned to".to_string())]
+            .into_iter()
+            .collect(),
+    };
+
+    checks.result(
+        "a rename, a hide and a reorder show in columns, cells, keys and edit fields",
+        db.block_on(async {
+            let outcome = db
+                .arrange("look_list".to_string(), renamed_look.clone())
+                .await?;
+            let page = db.list_page("look_list", None, 50, 0).await?;
+            let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
+            let labels: Vec<&str> = page.columns.iter().map(|c| c.label.as_str()).collect();
+            let fields: Vec<Option<&str>> = page
+                .edit
+                .as_ref()
+                .map(|edit| {
+                    edit.fields
+                        .iter()
+                        .map(|field| field.as_ref().map(|spec| spec.column.as_str()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok::<_, anyhow::Error>(
+                outcome.done
+                    && outcome.refusal.is_none()
+                    && names == vec!["Customer", "Owner", "Title", "Amount"]
+                    && labels == vec!["Customer", "Assigned to", "Title", "Amount"]
+                    && page.look == renamed_look
+                    && page.rows[0]
+                        == cells(&[
+                            Some("First customer"),
+                            Some("Rahul"),
+                            Some("Roof"),
+                            Some("100"),
+                        ])
+                    && page.rows[1]
+                        == cells(&[
+                            Some("Second customer"),
+                            Some("Dev"),
+                            Some("Gutter"),
+                            Some("200"),
+                        ])
+                    && page.keys[0] == cells(&[Some("1"), None, None, None])
+                    && page.opens(0, 0)
+                        == Some(SheetRef {
+                            kind: "customer".to_string(),
+                            key: "1".to_string(),
+                        })
+                    && page.rows.iter().all(|row| {
+                        !row.iter()
+                            .any(|cell| cell.as_deref() == Some("hidden-secret"))
+                    })
+                    && fields == vec![None, Some("owner"), Some("title"), Some("amount")],
+            )
+        }),
+    );
+
+    checks.result(
+        "sort, filter and values work on a hidden column while a search does not see it",
+        db.block_on(async {
+            let sorted = db
+                .find_list_page(find_ask(
+                    "look_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Secret", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let filtered = db
+                .find_list_page(find_ask(
+                    "look_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Secret", &["hidden-secret"], None, None)],
+                ))
+                .await?;
+            let found = db
+                .find_list_page(find_ask(
+                    "look_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("hidden-secret"),
+                    Vec::new(),
+                ))
+                .await?;
+            let seen = db
+                .find_list_page(find_ask(
+                    "look_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("Roof"),
+                    Vec::new(),
+                ))
+                .await?;
+            let values = db
+                .column_values("look_list".to_string(), "Secret".to_string(), None, 10)
+                .await?;
+            let titles = |page: &blank_core::ListPage| {
+                let index = page
+                    .columns
+                    .iter()
+                    .position(|column| column.name == "Title")
+                    .unwrap_or(0);
+                page.rows
+                    .iter()
+                    .map(|row| row[index].clone().unwrap_or_default())
+                    .collect::<Vec<_>>()
+            };
+            let value_pairs: Vec<(String, u64)> = values
+                .values
+                .iter()
+                .map(|count| (count.value.clone(), count.count))
+                .collect();
+            Ok::<_, anyhow::Error>(
+                titles(&sorted) == vec!["Roof", "Gutter", "Survey"]
+                    && titles(&filtered) == vec!["Roof"]
+                    && filtered.matching == Some(1)
+                    && found.rows.is_empty()
+                    && found.matching == Some(0)
+                    && titles(&seen) == vec!["Roof"]
+                    && seen.matching == Some(1)
+                    && value_pairs
+                        == vec![
+                            ("hidden-secret".to_string(), 1),
+                            ("other-secret".to_string(), 1),
+                            ("".to_string(), 1),
+                        ],
+            )
+        }),
+    );
+
+    checks.result(
+        "a column named in a look that the view does not have is cleaned",
+        db.block_on(async {
+            let look = ListLook {
+                order: vec![
+                    "Customer".to_string(),
+                    "Gone".to_string(),
+                    "Customer".to_string(),
+                ],
+                hidden: vec!["Gone".to_string()],
+                labels: [
+                    ("Owner".to_string(), "  Assigned  ".to_string()),
+                    ("Gone".to_string(), "X".to_string()),
+                    ("Title".to_string(), "Title".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            };
+            let outcome = db.arrange("look_list".to_string(), look).await?;
+            let page = db.list_page("look_list", None, 50, 0).await?;
+            let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
+            let expected_labels =
+                std::collections::BTreeMap::from([("Owner".to_string(), "Assigned".to_string())]);
+            Ok::<_, anyhow::Error>(
+                outcome.done
+                    && page.look.order == vec!["Customer"]
+                    && page.look.hidden.is_empty()
+                    && page.look.labels == expected_labels
+                    && names == vec!["Customer", "Title", "Secret", "Owner", "Amount"]
+                    && page.columns[3].label == "Assigned",
+            )
+        }),
+    );
+
+    checks.result(
+        "hiding every column and two columns under one name are refused and the earlier look stays",
+        db.block_on(async {
+            let before = db.list_page("look_list", None, 50, 0).await?;
+            let hidden_all = ListLook {
+                hidden: vec![
+                    "Title".to_string(),
+                    "Secret".to_string(),
+                    "Owner".to_string(),
+                    "Amount".to_string(),
+                    "Customer".to_string(),
+                ],
+                ..ListLook::default()
+            };
+            let refused_all = db.arrange("look_list".to_string(), hidden_all).await?;
+            let same_name = ListLook {
+                labels: [("Owner".to_string(), "Customer".to_string())]
+                    .into_iter()
+                    .collect(),
+                ..ListLook::default()
+            };
+            let refused_name = db.arrange("look_list".to_string(), same_name).await?;
+            let after = db.list_page("look_list", None, 50, 0).await?;
+            Ok::<_, anyhow::Error>(
+                !refused_all.done
+                    && refused_all.refusal.as_deref() == Some("A list needs at least one column.")
+                    && !refused_name.done
+                    && refused_name.refusal.as_deref()
+                        == Some("Another column already has that name.")
+                    && after.columns == before.columns
+                    && after.look == before.look,
+            )
+        }),
+    );
+
+    checks.result(
+        "an empty look removes the arrangement and a column added later comes last",
+        db.block_on(async {
+            let placed = ListLook {
+                order: vec!["Owner".to_string(), "Customer".to_string()],
+                hidden: vec!["Secret".to_string()],
+                labels: [("Owner".to_string(), "Assigned to".to_string())]
+                    .into_iter()
+                    .collect(),
+            };
+            let placed_outcome = db.arrange("look_list".to_string(), placed).await?;
+            sqlx::raw_sql(
+                r#"CREATE OR REPLACE VIEW org.look_list AS
+SELECT l.id AS row_id, l.title AS "Title", l.secret AS "Secret", l.owner AS "Owner",
+       l.amount AS "Amount", c.name AS "Customer", l.customer_id AS customer_id,
+       l.title AS "Extra"
+  FROM org.look_items l JOIN org.customers c ON c.id = l.customer_id ORDER BY l.id;"#,
+            )
+            .execute(db.org())
+            .await?;
+            let with_added = db.list_page("look_list", None, 50, 0).await?;
+            let names: Vec<&str> = with_added.columns.iter().map(|c| c.name.as_str()).collect();
+            let removed = db
+                .arrange("look_list".to_string(), ListLook::default())
+                .await?;
+            let plain = db.list_page("look_list", None, 50, 0).await?;
+            let plain_names: Vec<&str> = plain.columns.iter().map(|c| c.name.as_str()).collect();
+            Ok::<_, anyhow::Error>(
+                placed_outcome.done
+                    && names == vec!["Owner", "Customer", "Title", "Amount", "Extra"]
+                    && with_added.look.order == vec!["Owner", "Customer"]
+                    && with_added.look.hidden == vec!["Secret"]
+                    && removed.done
+                    && plain.look.is_empty()
+                    && plain_names
+                        == vec!["Title", "Secret", "Owner", "Amount", "Customer", "Extra"],
+            )
+        }),
+    );
+
+    checks.result(
+        "role org cannot write a look, and a look on a list that is gone harms nothing",
+        db.block_on(async {
+            let look = ListLook {
+                order: vec!["Customer".to_string()],
+                ..ListLook::default()
+            };
+            let outcome = db.arrange("look_list".to_string(), look).await?;
+            let insert = sqlx::query(
+                "INSERT INTO blank_core.list_looks (list_id, look) VALUES ('x', '{}'::jsonb)",
+            )
+            .execute(db.org())
+            .await;
+            let update = sqlx::query(
+                "UPDATE blank_core.list_looks SET look = '{}'::jsonb WHERE list_id = 'look_list'",
+            )
+            .execute(db.org())
+            .await;
+            let delete = sqlx::query("DELETE FROM blank_core.list_looks")
+                .execute(db.org())
+                .await;
+            let kept = db.list_page("look_list", None, 50, 0).await?;
+            let gone = ListLook {
+                order: vec!["Gone".to_string()],
+                ..ListLook::default()
+            };
+            let gone_outcome = db.arrange("no_such_list".to_string(), gone).await?;
+            Ok::<_, anyhow::Error>(
+                outcome.done
+                    && insert.is_err()
+                    && update.is_err()
+                    && delete.is_err()
+                    && kept.look.order == vec!["Customer"]
+                    && !gone_outcome.done,
+            )
+        }),
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
@@ -1249,6 +1600,31 @@ INSERT INTO org.many_values (label)
 SELECT 'V' || lpad(g::text, 3, '0') FROM generate_series(1, 105) g;
 CREATE VIEW org.many_values_list AS SELECT m.label AS "Label" FROM org.many_values m;
 COMMENT ON VIEW org.many_values_list IS '{"list": {"name": "Many", "order": 11}}';
+"#;
+
+const LOOK_SETUP: &str = r#"
+CREATE TABLE org.look_items (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title text NOT NULL,
+    secret text,
+    owner text,
+    amount numeric(12,2),
+    customer_id bigint REFERENCES org.customers(id)
+);
+INSERT INTO org.look_items (title, secret, owner, amount, customer_id) VALUES
+    ('Roof', 'hidden-secret', 'Rahul', 100, 1),
+    ('Gutter', 'other-secret', 'Dev', 200, 2),
+    ('Survey', NULL, 'Rahul', 300, 3);
+CREATE VIEW org.look_list AS
+    SELECT l.id AS row_id, l.title AS "Title", l.secret AS "Secret",
+           l.owner AS "Owner", l.amount AS "Amount", c.name AS "Customer",
+           l.customer_id AS customer_id
+      FROM org.look_items l JOIN org.customers c ON c.id = l.customer_id
+     ORDER BY l.id;
+COMMENT ON VIEW org.look_list IS '{"list": {"name": "Look", "order": 20,
+    "rows": {"table": "look_items", "key": {"id": "row_id"}},
+    "edit": {"Title": "title", "Secret": "secret", "Owner": "owner", "Amount": "amount"},
+    "links": {"Customer": {"sheet": "customer", "key": "customer_id"}}}}';
 "#;
 
 fn sort_by(column: &str, descending: bool) -> Option<SortBy> {
