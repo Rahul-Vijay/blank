@@ -15,6 +15,7 @@ pub enum ProposalStatus {
     Held,
     Approved,
     Failed,
+    Withdrawn,
 }
 
 impl ProposalStatus {
@@ -24,6 +25,7 @@ impl ProposalStatus {
             "held" => Ok(Self::Held),
             "approved" => Ok(Self::Approved),
             "failed" => Ok(Self::Failed),
+            "withdrawn" => Ok(Self::Withdrawn),
             other => anyhow::bail!("unknown proposal status: {other}"),
         }
     }
@@ -76,6 +78,17 @@ pub struct NewProposal {
     pub changes: String,
     /// A held proposal is shown but cannot be approved.
     pub held: bool,
+}
+
+/// Whether the proposal with this id was withdrawn.
+async fn is_withdrawn(db: &Database, id: i64) -> anyhow::Result<bool> {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM blank_core.proposals WHERE id = $1")
+            .bind(id)
+            .fetch_optional(db.core())
+            .await
+            .context("read the proposal's status")?;
+    Ok(status.as_deref() == Some("withdrawn"))
 }
 
 async fn approve_in_tx(
@@ -411,7 +424,8 @@ impl Database {
     }
 
     /// What Today shows: every proposal that is still open, and those decided today.
-    /// Open ones come first, newest first, then approved ones, most recently approved first.
+    /// Open ones come first, newest first, then approved ones, most recently approved first,
+    /// at most twenty of those. Withdrawn ones are never shown.
     pub fn today(&self) -> impl Future<Output = anyhow::Result<Vec<TodayItem>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
@@ -423,68 +437,70 @@ impl Database {
                  decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint, \
                  error \
                  FROM blank_core.proposals \
-                 WHERE status IN ('waiting', 'held') OR decided_at::date = current_date \
+                 WHERE status <> 'withdrawn' AND (status IN ('waiting', 'held') OR decided_at::date = current_date) \
                  ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
             )
             .fetch_all(db.core())
             .await
             .context("read what Today shows")?;
-            let mut items: Vec<TodayItem> = rows
-                .into_iter()
-                .map(
-                    |(
-                        id,
-                        status,
-                        card,
-                        prepared_clock,
-                        prepared_day,
-                        prepared_today,
-                        prepared_seconds_ago,
-                        decided_clock,
-                        decided_day,
-                        decided_today,
-                        decided_seconds_ago,
-                        error,
-                    )| {
-                        let decided = match (
-                            decided_clock,
-                            decided_day,
-                            decided_today,
-                            decided_seconds_ago,
-                        ) {
-                            (Some(clock), Some(day), Some(today), Some(seconds_ago)) => {
-                                Some(Moment {
-                                    clock,
-                                    day,
-                                    today,
-                                    seconds_ago,
-                                })
-                            }
-                            _ => None,
-                        };
-                        let prepared = Moment {
-                            clock: prepared_clock,
-                            day: prepared_day,
-                            today: prepared_today,
-                            seconds_ago: prepared_seconds_ago,
-                        };
-                        let state = match ProposalStatus::from_db(&status)? {
-                            ProposalStatus::Waiting => ItemState::Waiting,
-                            ProposalStatus::Held => ItemState::Held,
-                            ProposalStatus::Approved => ItemState::Approved,
-                            ProposalStatus::Failed => ItemState::Failed,
-                        };
-                        Ok(TodayItem::from_card(
-                            id,
-                            state,
-                            &card,
-                            &prepared,
-                            decided.as_ref(),
-                            error.as_deref(),
-                        ))
-                    },
-                )
-                .collect::<anyhow::Result<Vec<_>>>()?;
+            let mut items: Vec<TodayItem> = Vec::new();
+            for (
+                id,
+                status,
+                card,
+                prepared_clock,
+                prepared_day,
+                prepared_today,
+                prepared_seconds_ago,
+                decided_clock,
+                decided_day,
+                decided_today,
+                decided_seconds_ago,
+                error,
+            ) in rows
+            {
+                let state = match ProposalStatus::from_db(&status)? {
+                    ProposalStatus::Withdrawn => continue,
+                    ProposalStatus::Waiting => ItemState::Waiting,
+                    ProposalStatus::Held => ItemState::Held,
+                    ProposalStatus::Approved => ItemState::Approved,
+                    ProposalStatus::Failed => ItemState::Failed,
+                };
+                let decided = match (decided_clock, decided_day, decided_today, decided_seconds_ago)
+                {
+                    (Some(clock), Some(day), Some(today), Some(seconds_ago)) => Some(Moment {
+                        clock,
+                        day,
+                        today,
+                        seconds_ago,
+                    }),
+                    _ => None,
+                };
+                let prepared = Moment {
+                    clock: prepared_clock,
+                    day: prepared_day,
+                    today: prepared_today,
+                    seconds_ago: prepared_seconds_ago,
+                };
+                items.push(TodayItem::from_card(
+                    id,
+                    state,
+                    &card,
+                    &prepared,
+                    decided.as_ref(),
+                    error.as_deref(),
+                ));
+            }
+            // Today shows the twenty rows approved most lately.
+            let mut approved = 0;
+            items.retain(|item| {
+                if item.state == ItemState::Approved {
+                    approved += 1;
+                    approved <= 20
+                } else {
+                    true
+                }
+            });
             if items.iter().any(|item| item.about.is_some()) {
                 // A name opens a sheet only when the workspace has that kind of sheet.
                 let kinds = match read_only(&db, async |conn| sheet_kinds(&mut *conn).await).await
@@ -521,6 +537,73 @@ impl Database {
         })
     }
 
+    /// Takes a proposal that waits, needs a look or failed off Today for good. Nothing in the
+    /// workspace changes and no scripts run. An approved row, a held row and one already
+    /// withdrawn are refused, with a plain reason and nothing changed.
+    pub fn withdraw_proposal(
+        &self,
+        id: i64,
+        actor: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+        let actor = actor.into();
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin the withdraw transaction")?;
+            let status: Option<String> = sqlx::query_scalar(
+                "SELECT status FROM blank_core.proposals WHERE id = $1 FOR UPDATE",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("read the proposal's status")?;
+            let refusal = match status.as_deref() {
+                None => Some(format!("There is no row with number {id}.")),
+                Some(text) => match ProposalStatus::from_db(text)? {
+                    ProposalStatus::Waiting | ProposalStatus::Failed => None,
+                    ProposalStatus::Approved => Some(format!(
+                        "Row {id} is approved. The person undoes approved rows themselves."
+                    )),
+                    ProposalStatus::Held => {
+                        Some(format!("Row {id} is held, so it cannot be withdrawn."))
+                    }
+                    ProposalStatus::Withdrawn => {
+                        Some(format!("Row {id} was already withdrawn."))
+                    }
+                },
+            };
+            if let Some(reason) = refusal {
+                tx.rollback()
+                    .await
+                    .context("roll back the refused withdrawal")?;
+                return Ok(Outcome::Failed(reason));
+            }
+            sqlx::query(
+                "UPDATE blank_core.proposals SET status = 'withdrawn', withdrawn_at = now(), token = NULL, token_actor = NULL WHERE id = $1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("mark the proposal withdrawn")?;
+            audit::record(
+                &mut tx,
+                &actor,
+                "proposal.withdrawn",
+                &format!("proposal:{id}"),
+                None,
+            )
+            .await?;
+            tx.commit()
+                .await
+                .context("commit the withdraw transaction")?;
+            Ok(Outcome::Done)
+        })
+    }
+
     /// Applies a waiting proposal's row changes and marks it approved, in one transaction.
     pub fn approve_proposal(
         &self,
@@ -540,6 +623,9 @@ impl Database {
             .await
             .context("issue the approve key")?;
             let Some((token, changes, migration_id)) = key else {
+                if is_withdrawn(&db, id).await? {
+                    anyhow::bail!("proposal {id} was withdrawn and can no longer be approved");
+                }
                 anyhow::bail!("proposal {id} is not waiting for approval");
             };
             let rule: Option<Rule> = match migration_id {
@@ -626,6 +712,9 @@ impl Database {
             .await
             .context("issue the undo key")?;
             let Some((token, undo, migration_id)) = key else {
+                if is_withdrawn(&db, id).await? {
+                    anyhow::bail!("proposal {id} was withdrawn and can no longer be undone");
+                }
                 anyhow::bail!("proposal {id} is not approved");
             };
             let rule: Option<Rule> = match migration_id {
