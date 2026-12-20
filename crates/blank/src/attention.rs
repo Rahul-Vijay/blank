@@ -26,6 +26,22 @@ pub fn waiting_words(count: usize) -> String {
     }
 }
 
+/// The tag every notification carries, so that a newer one takes an older one's place.
+pub const NOTIFICATION_TAG: &str = "blank-ai-turn";
+/// The title of every notification Blank posts.
+pub const NOTIFICATION_TITLE: &str = "Blank";
+/// The body of the notification when a turn failed.
+pub const FAILED_BODY: &str = "Your AI could not finish.";
+
+/// The body of the notification when a turn completed and prepared `prepared` rows.
+pub fn completed_body(prepared: usize) -> String {
+    if prepared == 0 {
+        "Your AI is done.".to_string()
+    } else {
+        format!("Your AI is done. {}", waiting_words(prepared))
+    }
+}
+
 /// What a toast's action does when it is clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastAction {

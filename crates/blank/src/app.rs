@@ -14,8 +14,8 @@ use blank_ui::{
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
-    Subscription, SystemMenuType, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    point, prelude::*, px, size,
+    Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -262,18 +262,20 @@ impl BlankWindow {
                 }),
             );
         this._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active()
-                && let Some(store) = this.store.clone()
-            {
-                store.update(cx, |store, cx| {
-                    let look_again = store
-                        .ai()
-                        .is_some_and(|standing| standing.state != AiState::Ready);
-                    store.read(cx);
-                    if look_again {
-                        store.look_again(cx);
-                    }
-                });
+            if window.is_window_active() {
+                cx.dismiss_system_notification(attention::NOTIFICATION_TAG)
+                    .detach();
+                if let Some(store) = this.store.clone() {
+                    store.update(cx, |store, cx| {
+                        let look_again = store
+                            .ai()
+                            .is_some_and(|standing| standing.state != AiState::Ready);
+                        store.read(cx);
+                        if look_again {
+                            store.look_again(cx);
+                        }
+                    });
+                }
             }
         }));
         this
@@ -1052,6 +1054,7 @@ impl BlankWindow {
                     let summary = failure_sentence(turn);
                     self.bar
                         .update(cx, |bar, cx| bar.set_failed(summary, window, cx));
+                    self.notify_if_away(attention::FAILED_BODY.to_string(), window, cx);
                 }
             }
         }
@@ -1098,6 +1101,19 @@ impl BlankWindow {
                 Some(attention::ToastAction::Show(row)),
                 cx,
             );
+        }
+        self.notify_if_away(attention::completed_body(count), window, cx);
+    }
+
+    /// Posts a notification to the computer when the window is not the active one.
+    fn notify_if_away(&self, body: String, window: &Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() {
+            cx.show_system_notification(SystemNotification {
+                tag: attention::NOTIFICATION_TAG.into(),
+                title: attention::NOTIFICATION_TITLE.into(),
+                body: body.into(),
+                actions: Vec::new(),
+            });
         }
     }
 

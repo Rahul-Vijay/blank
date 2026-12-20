@@ -23,6 +23,7 @@ use crate::{
 /// Launches the `blank` GPUI desktop application.
 pub fn run() {
     gpui_platform::application().run(|cx: &mut App| {
+        cx.set_app_identity("dev.blank.app", "Blank");
         if let Err(error) = blank_ui::load_fonts(cx) {
             tracing::error!(%error, "failed to load fonts");
         }
