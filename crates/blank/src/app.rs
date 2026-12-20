@@ -5,7 +5,7 @@ use blank_core::{
     SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
     TurnFailure, TurnState, Workspace, WorkspaceSession,
 };
-use blank_protocol::ContextItem;
+use blank_protocol::{Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
@@ -22,6 +22,7 @@ use crate::{
     actions::{
         CloseWindow, Dismiss, FocusNext, FocusPrev, MoveDown, MovePageDown, MovePageUp,
         MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
+        UndoHandChange,
     },
     attention,
     bar::{Bar, BarEvent},
@@ -1490,6 +1491,79 @@ impl BlankWindow {
         }
     }
 
+    /// Takes the last hand change this window was told about back.
+    fn undo_hand_change(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.last_hand_change.take() else {
+            return;
+        };
+        let Some(store) = self.store.clone() else {
+            self.told(
+                "Blank could not take this back.".to_string(),
+                ToastTone::Bad,
+                None,
+                cx,
+            );
+            return;
+        };
+        let Some(task) = store.read(cx).undo_change(id, cx) else {
+            self.told(
+                "Blank could not take this back.".to_string(),
+                ToastTone::Bad,
+                None,
+                cx,
+            );
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Changed { done: true, .. }) => {
+                    this.told("Undone".to_string(), ToastTone::Good, None, cx);
+                }
+                Ok(Changed {
+                    done: false,
+                    refusal,
+                    ..
+                }) => {
+                    let sentence = refusal.unwrap_or_else(|| {
+                        "This could not be taken back, and nothing was changed.".to_string()
+                    });
+                    this.told(sentence, ToastTone::Bad, None, cx);
+                }
+                Err(_) => {
+                    tracing::warn!("a hand change could not be taken back");
+                    this.told(
+                        "Blank could not take this back.".to_string(),
+                        ToastTone::Bad,
+                        None,
+                        cx,
+                    );
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Cmd+Z takes the last hand change back, unless a text field is being edited.
+    fn undo_hand_change_action(
+        &mut self,
+        _: &UndoHandChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bar.read(cx).has_keyboard(window, cx) {
+            return;
+        }
+        if self
+            .sheet()
+            .is_some_and(|sheet| sheet.read(cx).has_text_keyboard(window, cx))
+        {
+            return;
+        }
+        self.undo_hand_change(cx);
+    }
+
     /// Moves the keyboard to the next tab stop.
     fn focus_next(&mut self, _: &FocusNext, window: &mut Window, cx: &mut Context<Self>) {
         window.focus_next(cx);
@@ -2038,6 +2112,7 @@ impl Render for BlankWindow {
             .on_action(cx.listener(Self::move_to_first))
             .on_action(cx.listener(Self::move_to_last))
             .on_action(cx.listener(Self::open_row))
+            .on_action(cx.listener(Self::undo_hand_change_action))
             .on_action(cx.listener(Self::focus_next))
             .on_action(cx.listener(Self::focus_prev))
             .on_key_down(cx.listener(Self::key_down))

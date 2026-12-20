@@ -590,6 +590,19 @@ impl SheetView {
         }
     }
 
+    /// Whether a field on the sheet being edited has the keyboard for typing.
+    pub fn has_text_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let Some(editing) = self.editing.as_ref() else {
+            return false;
+        };
+        editing.phase == Phase::Editing
+            && (editing.control.search_open(cx)
+                || window
+                    .focused(cx)
+                    .as_ref()
+                    .is_some_and(|focused| editing.control.owns_handle(focused, cx)))
+    }
+
     /// Puts the keyboard on the control of the field being edited.
     fn focus_editing(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.as_ref() else {

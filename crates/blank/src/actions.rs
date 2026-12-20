@@ -21,7 +21,8 @@ actions!(
         EditSheetField,
         CancelSheetEdit,
         SheetTabNext,
-        SheetTabPrev
+        SheetTabPrev,
+        UndoHandChange
     ]
 );
 
@@ -48,6 +49,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", CancelSheetEdit, Some("SheetEdit")),
         KeyBinding::new("tab", SheetTabNext, Some("SheetText")),
         KeyBinding::new("shift-tab", SheetTabPrev, Some("SheetText")),
+        KeyBinding::new("cmd-z", UndoHandChange, Some("BlankWindow")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -71,5 +73,6 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", CancelSheetEdit, Some("SheetEdit")),
         KeyBinding::new("tab", SheetTabNext, Some("SheetText")),
         KeyBinding::new("shift-tab", SheetTabPrev, Some("SheetText")),
+        KeyBinding::new("ctrl-z", UndoHandChange, Some("BlankWindow")),
     ]);
 }
