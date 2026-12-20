@@ -430,6 +430,11 @@ async fn afterwards(
         "what the stand-in was given for a request begins with the day, the time and the time zone",
         told.state == TurnState::Completed && told_when(words(&told)).is_some_and(is_today_line),
     );
+    checks.record(
+        "with nothing waiting the second line says nothing waits on Today",
+        told.state == TurnState::Completed
+            && told_second(words(&told)) == Some("Nothing waits on Today."),
+    );
 
     // A list and a row of it, put there through the AI's tools and approved as the app does.
     let made = ask_about(
@@ -454,6 +459,23 @@ async fn afterwards(
         .iter()
         .find(|row| row.name == "Jobs list")
         .map(|row| row.id);
+    // While it waits, the next request's second line names it with its number.
+    let waiting = ask_about(
+        link,
+        notices,
+        "ask-0014-waits",
+        "stand-in: told",
+        Vec::new(),
+        None,
+    )
+    .await?;
+    checks.record(
+        "a prepared row is named on the next request's second line with its number",
+        waiting.state == TurnState::Completed
+            && jobs.is_some_and(|id| {
+                told_second(words(&waiting)) == Some(&format!("Waiting on Today: #{id} Jobs list."))
+            }),
+    );
     let approved = match jobs {
         Some(proposal) => {
             link.call::<call::Approve>(Decision { proposal })
@@ -512,6 +534,12 @@ async fn afterwards(
             && made.state == TurnState::Completed
             && view_turn.state == TurnState::Completed
             && told_parts(words(&view_turn)).is_some_and(|(_, _, view)| view == expected_view),
+    );
+    checks.record(
+        "after the row is approved the next request says nothing waits again",
+        approved
+            && view_turn.state == TurnState::Completed
+            && told_second(words(&view_turn)) == Some("Nothing waits on Today."),
     );
 
     let gone = ask_about(
@@ -691,6 +719,13 @@ fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
 fn told_when(words: &str) -> Option<&str> {
     let (_, view) = words.split_once("\nview:\n")?;
     view.lines().next()
+}
+
+/// The second line of the view a `stand-in: told` turn says it was given: what waits on
+/// Today at that moment. `None` when it says none.
+fn told_second(words: &str) -> Option<&str> {
+    let (_, view) = words.split_once("\nview:\n")?;
+    view.lines().nth(1)
 }
 
 /// Whether `line` names a day, a time and a time zone the way every request's first line
