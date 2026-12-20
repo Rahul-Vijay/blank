@@ -1,11 +1,16 @@
-use blank_core::{ColumnKind, ColumnRoom, ListPage, Origin, SheetRef, columns_that_fit};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use blank_core::{
+    ColumnKind, ColumnRoom, Json, JsonMap, ListPage, Origin, SheetRef, columns_that_fit,
+};
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
-use blank_ui::{EmptyState, Mark, MarkKind, TextStyles};
+use blank_ui::{EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle,
-    ScrollStrategy, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, relative,
-    uniform_list,
+    AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
+    IntoElement, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
+    ScrollStrategy, Subscription, UniformListScrollHandle, Window, canvas, div, prelude::*, px,
+    relative, uniform_list,
 };
 
 use crate::{
@@ -44,6 +49,12 @@ fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
     }
 }
 
+/// A row's menu and the subscription to what is taken from it.
+struct RowMenuEntry {
+    menu: Entity<RowMenu>,
+    _events: Subscription,
+}
+
 /// One list's rows under its column names.
 pub struct ListView {
     /// The id of the list this view shows, so changes name it as their origin.
@@ -58,6 +69,12 @@ pub struct ListView {
     new_row_focus: Option<FocusHandle>,
     /// Where the rows and the open form are scrolled to.
     form_scroll: ScrollHandle,
+    /// Where the rows stand on screen, for finding the row under the pointer.
+    rows_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// The row the pointer is over.
+    hovered_row: Option<usize>,
+    /// Each row's menu, made when its mark is first shown.
+    row_menus: Rc<RefCell<HashMap<usize, RowMenuEntry>>>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -85,6 +102,9 @@ impl Default for ListView {
             form_events: None,
             new_row_focus: None,
             form_scroll: ScrollHandle::new(),
+            rows_bounds: Rc::new(RefCell::new(None)),
+            hovered_row: None,
+            row_menus: Rc::new(RefCell::new(HashMap::new())),
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -128,6 +148,8 @@ impl ListView {
 
     /// Shows these columns and rows.
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
+        self.row_menus.borrow_mut().clear();
+        self.hovered_row = None;
         self.rooms = page.rooms();
         self.name_column = page.name_column();
         self.figure_column = page.figure_column();
@@ -143,6 +165,8 @@ impl ListView {
     /// Shows nothing, while another list is being read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.close_form();
+        self.row_menus.borrow_mut().clear();
+        self.hovered_row = None;
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -160,6 +184,8 @@ impl ListView {
     /// Goes back to the first row.
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
         self.close_form();
+        self.row_menus.borrow_mut().clear();
+        self.hovered_row = None;
         self.cursor = None;
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
@@ -347,6 +373,8 @@ impl ListView {
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.problem = Some(reason.into());
         self.close_form();
+        self.row_menus.borrow_mut().clear();
+        self.hovered_row = None;
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -372,6 +400,150 @@ impl ListView {
         }
     }
 
+    /// The row the pointer is over, from where the rows stand on screen.
+    fn row_under_pointer(&self, position: Point<Pixels>) -> Option<usize> {
+        let bounds = (*self.rows_bounds.borrow())?;
+        if !bounds.contains(&position) {
+            return None;
+        }
+        let offset_y = if self.form.is_some() {
+            self.form_scroll.offset().y
+        } else {
+            self.scroll.0.borrow().base_handle.offset().y
+        };
+        let from_top = position.y - bounds.top() - offset_y;
+        if from_top < px(0.0) {
+            return None;
+        }
+        let row = (f32::from(from_top) / ROW_HEIGHT).floor() as usize;
+        let page = self.page.as_ref()?;
+        (row < page.rows.len()).then_some(row)
+    }
+
+    /// Watches the pointer over the rows so that the row under it is known.
+    fn pointer_tracker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let bounds_cell = self.rows_bounds.clone();
+        let prepaint_cell = bounds_cell.clone();
+        let entity = cx.entity().downgrade();
+        let paint_entity = entity.clone();
+        canvas(
+            move |bounds, _, _| {
+                *prepaint_cell.borrow_mut() = Some(bounds);
+            },
+            move |_, _, window, _cx| {
+                let entity = paint_entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let position = event.position;
+                    entity
+                        .update(cx, |this, cx| {
+                            let row = this.row_under_pointer(position);
+                            if this.hovered_row != row {
+                                this.hovered_row = row;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                });
+                let entity = paint_entity.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    entity
+                        .update(cx, |this, cx| {
+                            if this.hovered_row.take().is_some() {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
+    }
+
+    /// The menu of a row, made the first time its mark is shown.
+    fn ensure_row_menu(&self, row_index: usize, cx: &mut Context<Self>) -> Entity<RowMenu> {
+        if let Some(entry) = self.row_menus.borrow().get(&row_index) {
+            return entry.menu.clone();
+        }
+        let menu = cx.new(|cx| RowMenu::new(vec![RowMenuItem::new("Delete").dangerous()], cx));
+        let events = cx.subscribe(&menu, move |this, _, event: &RowMenuEvent, cx| {
+            if let RowMenuEvent::Taken(0) = event {
+                this.delete_row(row_index, cx);
+            }
+        });
+        self.row_menus.borrow_mut().insert(
+            row_index,
+            RowMenuEntry {
+                menu: menu.clone(),
+                _events: events,
+            },
+        );
+        menu
+    }
+
+    /// Deletes the row at `row_index` by its key.
+    fn delete_row(&mut self, row_index: usize, cx: &mut Context<Self>) {
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        let Some(edit) = page.edit.as_ref() else {
+            return;
+        };
+        if !edit.can_delete {
+            return;
+        }
+        let Some(key) = page.row_keys.get(row_index).cloned() else {
+            return;
+        };
+        if key.is_null() {
+            return;
+        }
+        let table = edit.table.clone();
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("delete".to_string()));
+        change.insert("table".to_string(), Json::String(table));
+        change.insert("key".to_string(), key);
+        self.send_changes(vec![Json::Object(change)], cx);
+    }
+
+    /// Sends changes to the list's table as one hand change.
+    fn send_changes(&mut self, changes: Vec<Json>, cx: &mut Context<Self>) {
+        let origin = Origin::List {
+            list: self.list_id.clone().unwrap_or_default(),
+        };
+        let Some(asked) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).change(origin, changes, cx))
+        else {
+            return;
+        };
+        cx.spawn(async move |_this, _cx| {
+            let result = asked.await;
+            match result {
+                Ok(changed) if changed.done => {
+                    tracing::info!("a list change was done");
+                }
+                Ok(_) => {
+                    tracing::info!("a list change was refused");
+                }
+                Err(_) => {
+                    tracing::warn!("a list change did not go through");
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Draws one row of the list, with its cells and whatever a person may do to it.
     fn render_row(
         &self,
@@ -384,8 +556,18 @@ impl ListView {
             return div().into_any_element();
         };
         let row = &page.rows[row_index];
+        let can_delete = page.edit.as_ref().is_some_and(|edit| edit.can_delete);
+        let menu_open = self
+            .row_menus
+            .borrow()
+            .get(&row_index)
+            .is_some_and(|entry| entry.menu.read(cx).is_open());
+        let show_menu = can_delete
+            && (self.hovered_row == Some(row_index) || self.cursor == Some(row_index) || menu_open);
+        let menu = show_menu.then(|| self.ensure_row_menu(row_index, cx));
         let mut element = div()
             .id(("list-row", row_index))
+            .relative()
             .w_full()
             .flex()
             .items_center()
@@ -457,6 +639,20 @@ impl ListView {
             } else {
                 element = element.child(row_cell.child(text));
             }
+        }
+        if let Some(menu) = menu {
+            element = element.child(
+                div()
+                    .absolute()
+                    .right(px(0.0))
+                    .top(px(8.0))
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(menu),
+            );
         }
         element.into_any_element()
     }
@@ -614,6 +810,7 @@ impl Render for ListView {
                 body = body.child(self.render_row(row_index, window, cx));
             }
             body = body.child(form);
+            let tracker = self.pointer_tracker(cx);
             // The line under the column names is the first row's own top edge, and scrolls
             // away with it. A line that stays is drawn over the same place.
             return root.child(header).child(
@@ -624,6 +821,7 @@ impl Render for ListView {
                     .flex_1()
                     .min_h_0()
                     .child(body)
+                    .child(tracker)
                     .child(
                         div()
                             .absolute()
@@ -688,6 +886,7 @@ impl Render for ListView {
         .flex_1()
         .min_h_0();
 
+        let tracker = self.pointer_tracker(cx);
         // The line under the column names is the first row's own top edge, and scrolls away
         // with it. A line that stays is drawn over the same place.
         root.child(header).child(
@@ -698,6 +897,7 @@ impl Render for ListView {
                 .flex_1()
                 .min_h_0()
                 .child(rows)
+                .child(tracker)
                 .child(
                     div()
                         .absolute()
