@@ -623,6 +623,23 @@ impl Database {
         })
     }
 
+    /// The database's own day, as Today's title says it and as `YYYY-MM-DD`, read in one
+    /// query so the two can never disagree across midnight.
+    pub fn day_and_date(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<(String, String)>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT to_char(current_date, 'FMDay, FMMonth FMDD'), \
+                        to_char(current_date, 'YYYY-MM-DD')",
+            )
+            .fetch_one(db.core())
+            .await
+            .context("read the day")
+        })
+    }
+
     /// Takes a proposal that waits, needs a look or failed off Today for good. Nothing in the
     /// workspace changes and no scripts run. An approved row, a held row and one already
     /// withdrawn are refused, with a plain reason and nothing changed.

@@ -44,17 +44,17 @@ pub(crate) async fn answer(
                 let db = open(shared)?;
                 let items = db.today().await.map_err(failed)?;
                 // The day is one line of the title: Today is shown without it.
-                let day = match db.day().await {
-                    Ok(day) => {
+                let (day, date) = match db.day_and_date().await {
+                    Ok((day, date)) => {
                         shared.told_day(&day);
-                        Some(day)
+                        (Some(day), Some(date))
                     }
                     Err(error) => {
                         tracing::warn!(reason = %format!("{error:#}"), "the day could not be read");
-                        None
+                        (None, None)
                     }
                 };
-                Ok(TodayRows { day, items })
+                Ok(TodayRows { day, date, items })
             })
             .await
         }

@@ -46,6 +46,9 @@ pub struct TodayRows {
     /// The day as Today's title says it: `Friday, December 18`. `None` when it could not
     /// be read.
     pub day: Option<String>,
+    /// The day as `YYYY-MM-DD`, the database's own day. `None` when it could not be read.
+    #[serde(default)]
+    pub date: Option<String>,
     pub items: Vec<TodayItem>,
 }
 
@@ -226,6 +229,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_today_without_date_reads_as_none() {
+        let today: TodayRows = serde_json::from_value(json!({
+            "day": "Friday, December 18",
+            "items": [],
+        }))
+        .unwrap();
+        assert_eq!(today.date, None);
+    }
 
     #[test]
     fn a_status_without_setup_reads_as_the_default() {
