@@ -3297,7 +3297,7 @@ mod macos {
         cx.new(|_| ControlsPickListSingle { list }).into()
     }
 
-    use blank_ui::{NumberTile, TileTone};
+    use blank_ui::{NumberTile, ProgressBar, TileTone};
 
     /// Four number tiles side by side, the first one under the pointer.
     struct NumberTilesScene;
@@ -3341,6 +3341,34 @@ mod macos {
 
     fn number_tiles(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| NumberTilesScene).into()
+    }
+
+    /// Six progress bars, one under another.
+    struct ProgressBarsScene;
+
+    impl Render for ProgressBarsScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(8.0))
+                .child(ProgressBar::new("Reddit launch", 3.0, 8.0))
+                .child(ProgressBar::new("Website copy", 8.0, 8.0).note("Finished Dec 18"))
+                .child(ProgressBar::new("Year target", 1240.0, 5000.0))
+                .child(ProgressBar::new("Not started", 0.0, 12.0))
+                .child(ProgressBar::new("No tasks yet", 0.0, 0.0))
+                .child(ProgressBar::new("Over the plan", 14.0, 10.0))
+        }
+    }
+
+    fn progress_bars(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ProgressBarsScene).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -3914,6 +3942,12 @@ mod macos {
                 size: (960.0, 160.0),
                 build: number_tiles,
                 hover: Some((132.0, 72.0)),
+            },
+            Scene {
+                name: "progress-bars",
+                size: (480.0, 320.0),
+                build: progress_bars,
+                hover: None,
             },
         ]
     }
