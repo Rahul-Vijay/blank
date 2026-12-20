@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, parse_json};
-use blank_protocol::{Changed, RowValues};
+use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, Mark, MarkKind, NumberField,
@@ -10,14 +10,15 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, relative,
+    ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
     transparent_black,
 };
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
 use crate::quote::quoted;
 use crate::sheet_edit::{
-    money_sign, normalize_time, read_moment, shown_number, stored_text, today_utc, value_equal,
+    key_text, money_sign, normalize_time, read_moment, shown_number, stored_text, today_utc,
+    value_equal,
 };
 use crate::store::Store;
 
@@ -67,6 +68,7 @@ enum Control {
         time: Entity<TextInput>,
     },
     Choice(Entity<PickList>),
+    Link(Entity<PickList>),
 }
 
 impl Control {
@@ -77,7 +79,7 @@ impl Control {
             Control::Number(input) => input.focus_handle(cx),
             Control::Date(picker) => picker.focus_handle(cx),
             Control::Moment { date, .. } => date.focus_handle(cx),
-            Control::Choice(picker) => picker.focus_handle(cx),
+            Control::Choice(picker) | Control::Link(picker) => picker.focus_handle(cx),
         }
     }
 
@@ -90,7 +92,15 @@ impl Control {
             Control::Moment { date, time } => {
                 date.focus_handle(cx) == *handle || time.focus_handle(cx) == *handle
             }
-            Control::Choice(picker) => picker.focus_handle(cx) == *handle,
+            Control::Choice(picker) | Control::Link(picker) => picker.focus_handle(cx) == *handle,
+        }
+    }
+
+    /// Whether the link pick-list is open, with its search line holding the keyboard.
+    fn search_open(&self, cx: &App) -> bool {
+        match self {
+            Control::Link(picker) => picker.read(cx).is_open(),
+            _ => false,
         }
     }
 }
@@ -103,6 +113,8 @@ struct ControlValues {
     day: Option<String>,
     time: String,
     choice: Option<String>,
+    link_key: Option<Json>,
+    link_label: Option<String>,
 }
 
 impl ControlValues {
@@ -144,6 +156,14 @@ impl ControlValues {
                 },
                 ..Self::default()
             },
+            FieldKind::Link => match stored {
+                Json::Null => Self::default(),
+                other => Self {
+                    choice: Some(key_text(other)),
+                    link_key: Some(other.clone()),
+                    ..Self::default()
+                },
+            },
             _ => Self {
                 text: stored_text(stored),
                 ..Self::default()
@@ -171,7 +191,7 @@ impl ControlValues {
                 time: time.read(cx).text().to_string(),
                 ..Self::default()
             },
-            Control::Choice(picker) => Self {
+            Control::Choice(picker) | Control::Link(picker) => Self {
                 choice: picker.read(cx).chosen().map(str::to_string),
                 ..Self::default()
             },
@@ -219,6 +239,13 @@ struct Editing {
     /// The separator and the tail a stored moment had, so a change goes back in its shape.
     moment_separator: String,
     moment_tail: String,
+    /// The link keys and labels the options call has given, by the key's text.
+    link_keys: HashMap<String, Json>,
+    link_labels: HashMap<String, String>,
+    /// Whether the link pick-list was open when last looked at.
+    link_open: bool,
+    link_options_seq: u64,
+    link_search_task: Option<Task<()>>,
     /// The sentence shown under the control, when there is one.
     message: Option<String>,
     /// Whether the keyboard goes back on the field when a save ends.
@@ -531,7 +558,7 @@ impl SheetView {
         match &editing.control {
             Control::Text(input) => input.update(cx, |input, cx| input.select_all(cx)),
             Control::Number(input) => input.update(cx, |input, cx| input.select_all(cx)),
-            Control::Date(_) | Control::Moment { .. } | Control::Choice(_) => {}
+            Control::Date(_) | Control::Moment { .. } | Control::Choice(_) | Control::Link(_) => {}
         }
     }
 
@@ -749,6 +776,59 @@ impl SheetView {
                     blurs,
                 }
             }
+            FieldKind::Link => {
+                let required = spec.required;
+                let chosen = values.choice;
+                let choices = match (&chosen, &values.link_label) {
+                    (Some(key), Some(label)) => vec![PickChoice::new(key.clone(), label.clone())],
+                    _ => Vec::new(),
+                };
+                let loading = phase == Phase::Reading;
+                let picker = cx.new(|cx| {
+                    let mut picker = PickList::new(window, cx)
+                        .with_choices(choices)
+                        .compact()
+                        .with_search(true)
+                        .with_loading(loading)
+                        .with_disabled(!enabled);
+                    if required {
+                        picker = picker.with_no_none();
+                    }
+                    if let Some(chosen) = chosen {
+                        picker = picker.with_chosen(chosen);
+                    }
+                    picker
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &picker,
+                        window,
+                        move |this: &mut SheetView, _, event: &PickListEvent, window, cx| {
+                            match event {
+                                PickListEvent::Picked(_) => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                                PickListEvent::SearchChanged(_) => this.link_search_changed(id, cx),
+                                PickListEvent::Closed => {}
+                            }
+                        },
+                    ));
+                    subs.push(cx.observe(&picker, move |this, picker, cx| {
+                        this.link_picker_changed(id, &picker, cx)
+                    }));
+                    let handle = picker.focus_handle(cx);
+                    blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                }
+                BuiltControl {
+                    control: Control::Link(picker),
+                    subs,
+                    blurs,
+                }
+            }
             _ => {
                 let text = values.text;
                 let input = cx.new(|cx| {
@@ -835,6 +915,7 @@ impl SheetView {
                 | FieldKind::Date
                 | FieldKind::Moment
                 | FieldKind::Choice
+                | FieldKind::Link
         ) {
             return;
         }
@@ -871,6 +952,11 @@ impl SheetView {
             control: built.control,
             moment_separator: "T".to_string(),
             moment_tail: ":00+00:00".to_string(),
+            link_keys: HashMap::new(),
+            link_labels: HashMap::new(),
+            link_open: false,
+            link_options_seq: 0,
+            link_search_task: None,
             message: None,
             refocus: false,
             subs: built.subs,
@@ -931,7 +1017,20 @@ impl SheetView {
             editing.moment_separator = parts.separator;
             editing.moment_tail = parts.tail;
         }
-        let values = ControlValues::from_stored(editing.spec.kind, &stored);
+        let mut values = ControlValues::from_stored(editing.spec.kind, &stored);
+        if editing.spec.kind == FieldKind::Link
+            && let Some(key) = values.choice.clone()
+        {
+            let label = if editing.shown.is_empty() {
+                key.clone()
+            } else {
+                editing.shown.clone()
+            };
+            editing.link_keys.insert(key.clone(), stored.clone());
+            editing.link_labels.insert(key.clone(), label.clone());
+            values.link_key = Some(stored.clone());
+            values.link_label = Some(label);
+        }
         let built = self.build_control(
             ControlRequest {
                 id,
@@ -1011,6 +1110,9 @@ impl SheetView {
         {
             return;
         }
+        if editing.control.search_open(cx) && window.focused(cx).is_some() {
+            return;
+        }
         self.commit_editing(id, CommitCause::Leave, window, cx);
     }
 
@@ -1028,8 +1130,21 @@ impl SheetView {
         if editing.id != id || editing.phase != Phase::Editing {
             return;
         }
-        let values = ControlValues::from_control(&editing.control, cx);
         let kind = editing.spec.kind;
+        let mut values = ControlValues::from_control(&editing.control, cx);
+        let link_keys = editing.link_keys.clone();
+        let link_labels = editing.link_labels.clone();
+        if kind == FieldKind::Link {
+            values.link_key = values
+                .choice
+                .as_ref()
+                .and_then(|key| link_keys.get(key).cloned())
+                .or_else(|| values.link_key.clone());
+            values.link_label = values
+                .choice
+                .as_ref()
+                .map(|key| link_labels.get(key).cloned().unwrap_or_else(|| key.clone()));
+        }
         let required = editing.spec.required;
         let stored = editing.stored.clone();
         let column = editing.spec.column.clone();
@@ -1118,6 +1233,24 @@ impl SheetView {
                     None => Json::Null,
                 };
                 (new_json, choice.unwrap_or_default())
+            }
+            FieldKind::Link => {
+                let choice = values.choice.clone().filter(|choice| !choice.is_empty());
+                if required && choice.is_none() {
+                    self.show_edit_message("This needs a value.", cx);
+                    return;
+                }
+                match choice {
+                    Some(key) => {
+                        let json = values
+                            .link_key
+                            .clone()
+                            .unwrap_or_else(|| Json::String(key.clone()));
+                        let shown = values.link_label.clone().unwrap_or_else(|| key.clone());
+                        (json, shown)
+                    }
+                    None => (Json::Null, String::new()),
+                }
             }
             _ => {
                 if required && values.text.trim().is_empty() {
@@ -1424,13 +1557,180 @@ impl SheetView {
                     .child(time_box)
                     .into_any_element()
             }
-            Control::Choice(picker) => div()
+            Control::Choice(picker) | Control::Link(picker) => div()
                 .flex()
                 .items_center()
                 .key_context("SheetEdit")
                 .w_full()
                 .child(div().w_full().child(picker.clone()))
                 .into_any_element(),
+        }
+    }
+
+    /// Asks the workspace for the options a link pick-list offers when it opens.
+    fn link_picker_changed(&mut self, id: u64, picker: &Entity<PickList>, cx: &mut Context<Self>) {
+        let mut ask = false;
+        if let Some(editing) = self.editing.as_mut()
+            && editing.id == id
+            && editing.phase == Phase::Editing
+        {
+            let open = picker.read(cx).is_open();
+            if open && !editing.link_open {
+                editing.link_open = true;
+                ask = true;
+            } else if !open && editing.link_open {
+                editing.link_open = false;
+            }
+        }
+        if ask {
+            self.ask_link_options(id, None, cx);
+        }
+    }
+
+    /// Schedules the options call for the search line's new text, 200 ms after it settles.
+    fn link_search_changed(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Editing)
+        {
+            return;
+        }
+        if let Some(editing) = self.editing.as_mut() {
+            let previous = editing.link_search_task.take();
+            drop(previous);
+            editing.link_search_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                this.update(cx, |this, cx| this.link_search_due(id, cx))
+                    .ok();
+            }));
+        }
+    }
+
+    /// Asks for the options matching the search text once it has settled.
+    fn link_search_due(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(text) = self
+            .editing
+            .as_ref()
+            .filter(|editing| editing.id == id && editing.phase == Phase::Editing)
+            .and_then(|editing| match &editing.control {
+                Control::Link(picker) => {
+                    let picker = picker.read(cx);
+                    Some(picker.search_text(cx))
+                }
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let search = (!text.is_empty()).then_some(text);
+        self.ask_link_options(id, search, cx);
+    }
+
+    /// Sends the options call for a link field and marks its pick-list as loading.
+    fn ask_link_options(&mut self, id: u64, search: Option<String>, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(at) = self.origin.clone() else {
+            return;
+        };
+        let Some(table) = self
+            .shown()
+            .and_then(|sheet| sheet.row.as_ref().map(|row| row.table.clone()))
+        else {
+            return;
+        };
+        let Some((column, picker, seq)) = self
+            .editing
+            .as_mut()
+            .filter(|editing| editing.id == id && editing.phase == Phase::Editing)
+            .and_then(|editing| {
+                editing.link_options_seq = editing.link_options_seq.wrapping_add(1);
+                let seq = editing.link_options_seq;
+                let column = editing.spec.column.clone();
+                match &editing.control {
+                    Control::Link(picker) => Some((column, picker.clone(), seq)),
+                    _ => None,
+                }
+            })
+        else {
+            return;
+        };
+        picker.update(cx, |picker, cx| picker.set_loading(true, cx));
+        let asked = store
+            .read(cx)
+            .options(Origin::Sheet { at }, table, column, search, 50, cx);
+        let Some(task) = asked else {
+            picker.update(cx, |picker, cx| picker.set_loading(false, cx));
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if result.is_err() {
+                tracing::warn!("the options of a link field did not answer");
+            }
+            this.update(cx, |this, cx| this.link_options_done(id, seq, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Puts the link options the workspace gave into the open pick-list.
+    fn link_options_done(
+        &mut self,
+        id: u64,
+        seq: u64,
+        result: anyhow::Result<Options>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editing.as_ref().is_some_and(|editing| {
+            editing.id == id && editing.phase == Phase::Editing && editing.link_options_seq == seq
+        }) {
+            return;
+        }
+        match result {
+            Ok(Options { options, more: _ }) => {
+                let mut choices = Vec::with_capacity(options.len());
+                let mut keys = Vec::with_capacity(options.len());
+                let mut labels = Vec::with_capacity(options.len());
+                for option in options {
+                    let key = key_text(&option.key);
+                    keys.push((key.clone(), option.key));
+                    labels.push((key.clone(), option.label.clone()));
+                    choices.push(PickChoice::new(key, option.label));
+                }
+                let picker = if let Some(editing) = self.editing.as_mut() {
+                    editing.link_keys.extend(keys);
+                    editing.link_labels.extend(labels);
+                    match &editing.control {
+                        Control::Link(picker) => Some(picker.clone()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(picker) = picker {
+                    picker.update(cx, |picker, cx| {
+                        picker.set_choices(choices, cx);
+                        picker.set_loading(false, cx);
+                    });
+                }
+            }
+            Err(_) => {
+                let picker = self
+                    .editing
+                    .as_ref()
+                    .and_then(|editing| match &editing.control {
+                        Control::Link(picker) => Some(picker.clone()),
+                        _ => None,
+                    });
+                if let Some(picker) = picker {
+                    picker.update(cx, |picker, cx| picker.set_loading(false, cx));
+                }
+            }
         }
     }
 

@@ -16,6 +16,14 @@ pub fn value_equal(a: &Json, b: &Json) -> bool {
     }
 }
 
+/// A link key as the pick-list names it, so the key and its row can be found again.
+pub fn key_text(key: &Json) -> String {
+    match key {
+        Json::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// The text a stored value holds for a text field.
 pub fn stored_text(value: &Json) -> String {
     match value {
