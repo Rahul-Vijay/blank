@@ -2,7 +2,7 @@
 
 use blank_core::{FieldSpec, GroupAdd, Json, JsonMap, ListPage, Origin, SheetGroup};
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{TextStyles, ToastTone};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, IntoElement, Subscription, Window, div, prelude::*,
     px,
@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::actions::FormActivate;
 use crate::list_form::{FormEvent, NewRowForm};
-use crate::sheet::SheetView;
+use crate::sheet::{SheetEvent, SheetView};
 
 /// The message a line under a group gives when its form could not be opened.
 const COULD_NOT_OPEN: &str = "Blank could not open this form.";
@@ -83,6 +83,13 @@ impl SheetGroupAdd {
             .is_some_and(|(index, _)| groups.get(*index).is_none_or(|group| group.add.is_none()))
         {
             self.error = None;
+        }
+    }
+
+    /// Closes the open group form without adding anything.
+    pub(crate) fn close_group_form(&mut self, cx: &mut Context<SheetView>) {
+        if self.open.take().is_some() {
+            cx.notify();
         }
     }
 
@@ -280,8 +287,13 @@ impl SheetView {
             cx.subscribe(
                 &form,
                 |this: &mut SheetView, _, event: &FormEvent, cx| match event {
-                    FormEvent::Added { .. } => {
+                    FormEvent::Added { change } => {
                         this.group_add.open = None;
+                        cx.emit(SheetEvent::Told {
+                            words: "Added".to_string(),
+                            tone: ToastTone::Good,
+                            undo: *change,
+                        });
                         cx.notify();
                     }
                     FormEvent::Closed => {

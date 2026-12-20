@@ -1181,6 +1181,7 @@ impl SheetView {
             self.run_action(action.act, Json::Object(JsonMap::new()), window, cx);
             return;
         }
+        self.group_add.close_group_form(cx);
         if self
             .actions
             .form
