@@ -586,28 +586,15 @@ impl EntityInputHandler for NumberField {
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .unwrap_or(self.selected_range.clone());
-        let places = self.places();
-        if places == 0 && new_text == "." {
+        let Some((new_content, caret)) = insert_number(
+            self.content.as_str(),
+            range,
+            new_text,
+            self.places(),
+            self.allow_negative,
+        ) else {
             return;
-        }
-        let inserted = if places == 0 {
-            sanitize_number(new_text, places, self.allow_negative)
-        } else {
-            new_text.to_owned()
         };
-        let candidate =
-            self.content[0..range.start].to_owned() + &inserted + &self.content[range.end..];
-        if candidate == self.content.as_str() {
-            return;
-        }
-        let new_content = sanitize_number(&candidate, places, self.allow_negative);
-        if new_content == self.content.as_str() {
-            return;
-        }
-        let caret_candidate = range.start + inserted.len();
-        let caret = sanitize_number(&candidate[..caret_candidate], places, self.allow_negative)
-            .len()
-            .min(new_content.len());
         self.content = new_content.into();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
@@ -1030,34 +1017,19 @@ impl Focusable for NumberField {
 
 impl EventEmitter<NumberFieldEvent> for NumberField {}
 
-/// Takes only what a number field takes from `raw`: digits, one decimal point when decimal
-/// places are taken, and a minus only as the first character.
-pub(crate) fn sanitize_number(raw: &str, decimals: usize, allow_negative: bool) -> String {
+/// Takes only what a number field takes from text a person adds: digits, one decimal point
+/// when decimal places are taken, and a minus only as the first character. With no decimal
+/// places, what follows the first point is dropped.
+fn clean_inserted(raw: &str, decimals: usize, allow_minus: bool, allow_point: bool) -> String {
     let mut out = String::new();
-    let mut digits = 0usize;
     let mut has_point = false;
-    let mut after_point = 0usize;
 
     for ch in raw.chars() {
         match ch {
-            '-' if allow_negative && out.is_empty() && !has_point => out.push('-'),
-            '0'..='9' => {
-                if digits >= MAX_DIGITS {
-                    continue;
-                }
-                if has_point {
-                    if after_point < decimals {
-                        out.push(ch);
-                        after_point += 1;
-                        digits += 1;
-                    }
-                } else {
-                    out.push(ch);
-                    digits += 1;
-                }
-            }
+            '-' if allow_minus && out.is_empty() && !has_point => out.push('-'),
+            '0'..='9' => out.push(ch),
             '.' if decimals == 0 => break,
-            '.' if !has_point => {
+            '.' if allow_point && !has_point => {
                 out.push('.');
                 has_point = true;
             }
@@ -1065,6 +1037,62 @@ pub(crate) fn sanitize_number(raw: &str, decimals: usize, allow_negative: bool) 
         }
     }
     out
+}
+
+/// Whether text has the shape of a number being edited: an optional leading minus, then
+/// digits and at most one decimal point.
+fn is_number_shape(text: &str) -> bool {
+    let rest = text.strip_prefix('-').unwrap_or(text);
+    let mut points = 0usize;
+    for ch in rest.chars() {
+        match ch {
+            '0'..='9' => {}
+            '.' => points += 1,
+            _ => return false,
+        }
+    }
+    points <= 1
+}
+
+/// Applies text a person typed or pasted over `range`, judging the limits only by the text
+/// added and leaving the rest of the number as it was. Returns the new text and its caret
+/// position, or `None` when the change is not taken.
+fn insert_number(
+    content: &str,
+    range: Range<usize>,
+    new_text: &str,
+    decimals: usize,
+    allow_negative: bool,
+) -> Option<(String, usize)> {
+    if decimals == 0 && new_text == "." {
+        return None;
+    }
+    let prefix = &content[..range.start];
+    let suffix = &content[range.end..];
+    let allow_minus = allow_negative && prefix.is_empty() && !suffix.starts_with('-');
+    let allow_point = decimals > 0 && !prefix.contains('.') && !suffix.contains('.');
+    let inserted = clean_inserted(new_text, decimals, allow_minus, allow_point);
+    let combined = format!("{prefix}{inserted}{suffix}");
+    if combined == content || !is_number_shape(&combined) {
+        return None;
+    }
+    if !inserted.is_empty() {
+        let digits = combined
+            .bytes()
+            .filter(|byte| byte.is_ascii_digit())
+            .count();
+        let after_point = match combined.split_once('.') {
+            Some((_, fraction)) => fraction
+                .bytes()
+                .filter(|byte| byte.is_ascii_digit())
+                .count(),
+            None => 0,
+        };
+        if digits > MAX_DIGITS || after_point > decimals {
+            return None;
+        }
+    }
+    Some((combined, range.start + inserted.len()))
 }
 
 /// Reads a value given by the caller: an optional minus, digits and an optional point with
@@ -1262,20 +1290,42 @@ mod tests {
 
     #[test]
     fn takes_only_a_number_from_typed_and_pasted_text() {
-        assert_eq!(sanitize_number("£1,200.50", 2, true), "1200.50");
-        assert_eq!(sanitize_number("1200.507x-", 2, true), "1200.50");
-        assert_eq!(sanitize_number("-40", 0, true), "-40");
-        assert_eq!(sanitize_number("12.5", 0, true), "12");
-        assert_eq!(sanitize_number("1,234.50", 0, true), "1234");
-        assert_eq!(sanitize_number("5-", 6, true), "5");
-        assert_eq!(sanitize_number("-5-", 6, true), "-5");
-        assert_eq!(sanitize_number("1.2.3", 6, true), "1.23");
-        assert_eq!(sanitize_number(".5", 6, true), ".5");
-        assert_eq!(sanitize_number("-40", 6, false), "40");
+        assert_eq!(clean_inserted("£1,200.50", 2, true, true), "1200.50");
+        assert_eq!(clean_inserted("1200.507x-", 2, true, true), "1200.507");
+        assert_eq!(clean_inserted("-40", 0, true, true), "-40");
+        assert_eq!(clean_inserted("12.5", 0, true, true), "12");
+        assert_eq!(clean_inserted("1,234.50", 0, true, true), "1234");
+        assert_eq!(clean_inserted("5-", 6, true, true), "5");
+        assert_eq!(clean_inserted("-5-", 6, true, true), "-5");
+        assert_eq!(clean_inserted("1.2.3", 6, true, true), "1.23");
+        assert_eq!(clean_inserted(".5", 6, true, true), ".5");
+        assert_eq!(clean_inserted("-40", 6, false, true), "40");
+
+        let inserted = |content: &str, at: usize, text: &str, decimals: usize| {
+            insert_number(content, at..at, text, decimals, true)
+        };
         assert_eq!(
-            sanitize_number("1234567890123456789012", 0, true),
-            "123456789012345678"
+            inserted("", 0, "£1,200.50", 2),
+            Some(("1200.50".to_string(), 7))
         );
+        assert_eq!(inserted("", 0, "1200.507", 2), None);
+        assert_eq!(inserted("", 0, "1234567890123456789012", 0), None);
+        assert_eq!(inserted("1234", 2, ".", 0), None);
+        assert_eq!(
+            inserted("1234", 2, "1,234.50", 0),
+            Some(("12123434".to_string(), 6))
+        );
+        assert_eq!(inserted("1234567890123456789012", 22, "5", 6), None);
+        assert_eq!(
+            insert_number("1234567890123456789012", 21..22, "", 6, true),
+            Some(("123456789012345678901".to_string(), 21))
+        );
+        assert_eq!(inserted("1200.507", 8, "5", 2), None);
+        assert_eq!(
+            insert_number("1200.507", 7..8, "", 2, true),
+            Some(("1200.50".to_string(), 7))
+        );
+        assert_eq!(inserted("123456789012345678", 18, "9", 0), None);
     }
 
     #[test]
