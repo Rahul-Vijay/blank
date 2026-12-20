@@ -1,7 +1,7 @@
 use blank_core::{ColumnKind, ColumnRoom, ListPage, Origin, SheetRef, columns_that_fit};
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
-use blank_ui::{Mark, MarkKind, TextStyles};
+use blank_ui::{EmptyState, Mark, MarkKind, TextStyles};
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle,
     ScrollStrategy, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, relative,
@@ -553,7 +553,40 @@ impl Render for ListView {
             header = header.child(header_cell.child(column.name.clone()));
         }
 
+        let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if page.rows.is_empty() {
+            if let Some(form) = self.form.clone() {
+                return root.child(header).child(
+                    div()
+                        .id("list-empty-form")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.form_scroll)
+                        .child(form),
+                );
+            }
+            if can_add {
+                let list = cx.entity();
+                return root.child(header).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .border_t_1()
+                        .border_color(colors.hairline)
+                        .child(
+                            EmptyState::new("list-empty", "This list is empty.")
+                                .hint("Add the first row by hand, or ask for it in the bar below.")
+                                .action("New row", move |_, window, cx| {
+                                    list.update(cx, |list, cx| list.open_new_row(window, cx));
+                                }),
+                        ),
+                );
+            }
             return root.child(header).child(
                 div()
                     .pt(px(14.0))
@@ -567,7 +600,6 @@ impl Render for ListView {
             );
         }
 
-        let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if let Some(form) = self.form.clone() {
             let count = page.rows.len();
             let mut body = div()
