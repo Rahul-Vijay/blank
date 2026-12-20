@@ -5,7 +5,7 @@ use blank_core::{
     SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
     TurnFailure, TurnState, Workspace, WorkspaceSession,
 };
-use blank_protocol::{Changed, ContextItem};
+use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
@@ -379,6 +379,9 @@ impl BlankWindow {
 
     /// Takes back the hand change with `change` and says in a toast how that went.
     fn undo_change(&mut self, change: i64, cx: &mut Context<Self>) {
+        if self.last_hand_change == Some(change) {
+            self.last_hand_change = None;
+        }
         let asked = self
             .store
             .as_ref()
@@ -389,9 +392,12 @@ impl BlankWindow {
                     let result = asked.await;
                     this.update(cx, |this, cx| match result {
                         Ok(undone) if undone.done => {
+                            this.forget_undo(change);
+                            tracing::info!(change, "a hand change was taken back");
                             this.show_toast(attention::TAKEN_BACK, ToastTone::Good, None, cx);
                         }
                         Ok(undone) => {
+                            tracing::info!(change, "a hand change was not taken back");
                             let words = undone
                                 .refusal
                                 .filter(|words| !words.trim().is_empty())
@@ -412,6 +418,13 @@ impl BlankWindow {
                 self.show_toast(attention::UNDO_FAILED, ToastTone::Bad, None, cx);
             }
         }
+    }
+
+    /// Makes any toast whose action would take `change` back again do nothing.
+    fn forget_undo(&mut self, change: i64) {
+        self.toast_actions.retain(
+            |_, action| !matches!(action, attention::ToastAction::Undo(id) if *id == change),
+        );
     }
 
     /// Gives a window without a store the AI standing a store would hold.
@@ -1620,53 +1633,7 @@ impl BlankWindow {
         let Some(id) = self.last_hand_change.take() else {
             return;
         };
-        let Some(store) = self.store.clone() else {
-            self.told(
-                "Blank could not take this back.".to_string(),
-                ToastTone::Bad,
-                None,
-                cx,
-            );
-            return;
-        };
-        let Some(task) = store.read(cx).undo_change(id, cx) else {
-            self.told(
-                "Blank could not take this back.".to_string(),
-                ToastTone::Bad,
-                None,
-                cx,
-            );
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| match result {
-                Ok(Changed { done: true, .. }) => {
-                    this.told("Undone".to_string(), ToastTone::Good, None, cx);
-                }
-                Ok(Changed {
-                    done: false,
-                    refusal,
-                    ..
-                }) => {
-                    let sentence = refusal.unwrap_or_else(|| {
-                        "This could not be taken back, and nothing was changed.".to_string()
-                    });
-                    this.told(sentence, ToastTone::Bad, None, cx);
-                }
-                Err(_) => {
-                    tracing::warn!("a hand change could not be taken back");
-                    this.told(
-                        "Blank could not take this back.".to_string(),
-                        ToastTone::Bad,
-                        None,
-                        cx,
-                    );
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.undo_change(id, cx);
     }
 
     /// Opens a mail, call or web address a sheet asked to open, after checking it.
