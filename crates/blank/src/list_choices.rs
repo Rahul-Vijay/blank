@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use blank_core::{Filter, ListQuery, SortBy};
+use blank_core::{ColumnKind, Filter, ListQuery, SortBy};
 
 /// What a person chose in one list while the window is open. It has no `Debug`, so that a
 /// search text or a filter's values are never printed by accident.
@@ -60,6 +60,65 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// A day written as the app writes days, such as `Dec 1`, from `YYYY-MM-DD`.
+fn written_day(day: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = day.split('-');
+    let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
+        return day.to_string();
+    };
+    let Ok(month) = month.parse::<usize>() else {
+        return day.to_string();
+    };
+    let Ok(day_number) = day.parse::<u32>() else {
+        return day.to_string();
+    };
+    let Some(name) = MONTHS.get(month.wrapping_sub(1)) else {
+        return format!("{year}-{month:02}-{day_number:02}");
+    };
+    format!("{name} {day_number}")
+}
+
+/// The words of one filter's chip: its column and the values kept, or the range it keeps.
+pub fn filter_words(filter: &Filter, kind: ColumnKind) -> String {
+    let column = &filter.column;
+    if !filter.keep.is_empty() {
+        let shown: Vec<String> = filter
+            .keep
+            .iter()
+            .map(|value| {
+                if value.is_empty() {
+                    "Empty".to_string()
+                } else if kind == ColumnKind::Flag && value == "true" {
+                    "Yes".to_string()
+                } else if kind == ColumnKind::Flag && value == "false" {
+                    "No".to_string()
+                } else {
+                    value.clone()
+                }
+            })
+            .collect();
+        let values = if shown.len() > 3 {
+            format!("{} and {} more", shown[..2].join(", "), shown.len() - 2)
+        } else {
+            shown.join(", ")
+        };
+        return format!("{column}: {values}");
+    }
+    let end = |value: &str| match kind {
+        ColumnKind::Date => written_day(value),
+        _ => value.to_string(),
+    };
+    match (&filter.from, &filter.to) {
+        (Some(from), Some(to)) => format!("{column}: {} to {}", end(from), end(to)),
+        (Some(from), None) => format!("{column}: from {}", end(from)),
+        (None, Some(to)) => format!("{column}: to {}", end(to)),
+        (None, None) => column.clone(),
+    }
+}
+
 /// The words that say how many rows match: `12 of 340` when the list's count is known,
 /// else `12 matches` or `1 match`.
 pub fn matching_words(matching: u64, total: Option<u64>) -> String {
@@ -72,7 +131,8 @@ pub fn matching_words(matching: u64, total: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::matching_words;
+    use super::{filter_words, matching_words};
+    use blank_core::{ColumnKind, Filter};
 
     #[test]
     fn how_many_rows_match_is_said_in_three_ways() {
@@ -80,5 +140,69 @@ mod tests {
         assert_eq!(matching_words(12, None), "12 matches");
         assert_eq!(matching_words(1, None), "1 match");
         assert_eq!(matching_words(1_204, Some(12_040)), "1,204 of 12,040");
+    }
+
+    #[test]
+    fn a_filter_chip_says_what_it_keeps() {
+        let keep = |column: &str, values: &[&str]| Filter {
+            column: column.to_string(),
+            keep: values.iter().map(|value| value.to_string()).collect(),
+            from: None,
+            to: None,
+        };
+        assert_eq!(
+            filter_words(&keep("Priority", &["High", "Medium"]), ColumnKind::Text),
+            "Priority: High, Medium"
+        );
+        assert_eq!(
+            filter_words(
+                &keep("Priority", &["High", "Medium", "Low", "Urgent"]),
+                ColumnKind::Text
+            ),
+            "Priority: High, Medium and 2 more"
+        );
+        assert_eq!(
+            filter_words(&keep("Rush", &["true", "false"]), ColumnKind::Flag),
+            "Rush: Yes, No"
+        );
+        assert_eq!(
+            filter_words(&keep("Notes", &[""]), ColumnKind::Text),
+            "Notes: Empty"
+        );
+        let range = Filter {
+            column: "Due".to_string(),
+            keep: Vec::new(),
+            from: Some("2026-12-01".to_string()),
+            to: Some("2026-12-24".to_string()),
+        };
+        assert_eq!(
+            filter_words(&range, ColumnKind::Date),
+            "Due: Dec 1 to Dec 24"
+        );
+        let from_only = Filter {
+            from: Some("2026-12-01".to_string()),
+            to: None,
+            ..range.clone()
+        };
+        assert_eq!(
+            filter_words(&from_only, ColumnKind::Date),
+            "Due: from Dec 1"
+        );
+        let to_only = Filter {
+            from: None,
+            to: Some("2026-12-24".to_string()),
+            ..range
+        };
+        assert_eq!(filter_words(&to_only, ColumnKind::Date), "Due: to Dec 24");
+        let amount = Filter {
+            column: "Amount".to_string(),
+            keep: Vec::new(),
+            from: Some("100".to_string()),
+            to: Some("500".to_string()),
+        };
+        assert_eq!(
+            filter_words(&amount, ColumnKind::Number),
+            "Amount: 100 to 500"
+        );
     }
 }

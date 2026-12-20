@@ -4,21 +4,28 @@ use blank_core::{ColumnKind, Filter, ListColumn, ValueCount};
 use blank_protocol::Values;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent, PickChoice, PickList,
-    PickListEvent, TextStyles,
+    Button, Chip, ChipTone, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent,
+    PickChoice, PickList, PickListEvent, TextStyles, TooltipExt,
 };
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, Focusable, IntoElement, Render, Subscription,
     Window, div, prelude::*, px,
 };
 
-use crate::{actions::ListFilterEscape, store::Store};
+use crate::{
+    actions::{ListFilterEscape, OpenRow},
+    list_choices::filter_words,
+    store::Store,
+};
 
 /// The most values a column's pick-list asks for.
 const VALUES_LIMIT: u32 = 50;
 
 /// The key of the quiet last row that stands for more values than were shown.
 const MORE_KEY: &str = "\u{0}more";
+
+/// The small cross after a filter's chip that takes the filter away.
+const CROSS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3L3 9" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
 /// What the row of filters tells the list.
 #[derive(Clone, PartialEq, Eq)]
@@ -480,6 +487,27 @@ impl FilterBar {
         }
     }
 
+    /// Takes the filter at `index` away, and reads the list again.
+    fn remove_filter(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.filters.len() {
+            self.filters.remove(index);
+            cx.emit(FilterBarEvent::Filters(self.filters.clone()));
+            cx.notify();
+        }
+    }
+
+    /// Takes every filter away, and reads the list again.
+    fn clear_all(&mut self, cx: &mut Context<Self>) {
+        if self.filters.is_empty() {
+            return;
+        }
+        self.filters.clear();
+        self.choosing = Choosing::Add;
+        self.choosing_events.clear();
+        cx.emit(FilterBarEvent::Filters(self.filters.clone()));
+        cx.notify();
+    }
+
     /// Esc gives up asking for a column's values and puts `Add a filter` back.
     fn on_escape(&mut self, _: &ListFilterEscape, _window: &mut Window, cx: &mut Context<Self>) {
         self.reset_choosing(cx);
@@ -517,6 +545,58 @@ fn value_choices(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<Pic
 impl Render for FilterBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let mut left = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .flex_1()
+            .min_w_0();
+        for (index, filter) in self.filters.iter().enumerate() {
+            let kind = self
+                .columns
+                .iter()
+                .find(|column| column.name == filter.column)
+                .map(|column| column.kind)
+                .unwrap_or(ColumnKind::Text);
+            let words = filter_words(filter, kind);
+            let cross = div()
+                .id(("filter-remove", index))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(16.0))
+                .h(px(20.0))
+                .rounded(px(3.0))
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .text_color(colors.ink_3)
+                .hover(move |style| style.text_color(colors.ink))
+                .focus(move |style| style.text_color(colors.ink))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_filter(index, cx)))
+                .on_action(
+                    cx.listener(move |this, _: &OpenRow, _, cx| this.remove_filter(index, cx)),
+                )
+                .with_tooltip("Remove")
+                .child(
+                    gpui::svg()
+                        .data(CROSS)
+                        .flex_none()
+                        .size(px(8.0))
+                        .text_color(colors.ink_3),
+                );
+            left = left.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(Chip::new(words, ChipTone::Plain))
+                    .child(cross),
+            );
+        }
         let cells: Vec<AnyElement> = match &self.choosing {
             Choosing::Add => {
                 vec![
@@ -538,10 +618,10 @@ impl Render for FilterBar {
                 div().w(px(128.0)).child(to.clone()).into_any_element(),
             ],
         };
+        left = left.children(cells);
         div()
             .flex()
             .flex_none()
-            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .min_h(px(40.0))
@@ -553,6 +633,15 @@ impl Render for FilterBar {
             .text_body()
             .key_context("ListFilters")
             .on_action(cx.listener(Self::on_escape))
-            .children(cells)
+            .child(left)
+            .when(!self.filters.is_empty(), |this| {
+                this.child(
+                    div().flex_none().child(
+                        Button::new("filter-clear-all", "Clear all")
+                            .text()
+                            .on_click(cx.listener(|this, _, _, cx| this.clear_all(cx))),
+                    ),
+                )
+            })
     }
 }
