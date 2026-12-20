@@ -8,7 +8,7 @@ const START: &str = include_str!("../manual/start.md");
 const BRIEFING: &str = include_str!("../manual/briefing.md");
 
 /// The manual's topics, by name.
-const TOPICS: [(&str, &str); 7] = [
+const TOPICS: [(&str, &str); 8] = [
     ("lists", include_str!("../manual/lists.md")),
     ("sheets", include_str!("../manual/sheets.md")),
     ("facts", include_str!("../manual/facts.md")),
@@ -16,6 +16,7 @@ const TOPICS: [(&str, &str); 7] = [
     ("rows", include_str!("../manual/rows.md")),
     ("cards", include_str!("../manual/cards.md")),
     ("editing", include_str!("../manual/editing.md")),
+    ("pages", include_str!("../manual/pages.md")),
 ];
 
 /// Where the manual begins.
