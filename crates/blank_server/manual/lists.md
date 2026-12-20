@@ -62,6 +62,12 @@ CREATE FUNCTION org.job_aside(scope text) RETURNS text LANGUAGE sql STABLE AS $f
 $f$;
 ```
 
+- `"rows"`, `"edit"`, `"add"` and `"delete"`: what a person may change by hand in the
+  list. `"rows"` names the table behind a row and `"edit"` the column behind each
+  value. Give every list you make both: the guide on `editing` says how.
+- `"tiles"`: the name of a function `org.<name>(scope text)` that returns up to four
+  figures, shown above the table. The guide on `pages` says how.
+
 ## Changing a list
 
 Read the list as it is first: `workspace` with `show` set to the view's name gives the

@@ -27,6 +27,14 @@ there is no such thing:
 - `"groups"`: related things under a heading, one row each, with `"name"`, `"detail"`
   and `"amount"`. The amount is any short text for the right-hand side, not only money.
   A row with `"sheet"` and `"key"` opens that sheet.
+- `"row"`, and `"edit"` on a field: what a person may change by hand on the sheet.
+  `"row"` names the table row the sheet is about, and a field's `"edit"` the column it
+  writes. Give every sheet you make both: the guide on `editing` says how. A field with
+  an `"edit"` is shown even when its value is empty.
+- `"blocks"`: figures, a chart or a short list about this one thing, shown between the
+  fields and the groups. The guide on `pages` says how.
+- `"actions"`: buttons for the steps a person takes with this thing. The guide on
+  `actions` says how.
 - Every value is text made ready to read. Format money and days yourself with
   `to_char`.
 - The key arrives as text. A key that cannot be one must give NULL, never an error.
