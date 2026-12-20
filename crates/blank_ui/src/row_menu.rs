@@ -314,7 +314,7 @@ impl RowMenu {
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
                 .anchor(Anchor::TopRight)
-                .position(point(px(MARK_SIZE), px(MARK_SIZE)))
+                .position(point(px(MARK_SIZE), px(0.0)))
                 .offset(point(px(0.0), px(LIST_GAP)))
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(list),
