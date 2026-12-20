@@ -278,15 +278,19 @@ impl PageView {
         }
     }
 
-    /// Says there is no such page.
+    /// Says there is no such page. A page already on screen stays as it is.
     pub fn miss(&mut self, cx: &mut Context<Self>) {
-        self.state = State::Unavailable;
+        if !matches!(self.state, State::Shown(_)) {
+            self.state = State::Unavailable;
+        }
         cx.notify();
     }
 
-    /// Says the page could not be read.
+    /// Says the page could not be read. A page already on screen stays as it is.
     pub fn fail(&mut self, cx: &mut Context<Self>) {
-        self.state = State::Unavailable;
+        if !matches!(self.state, State::Shown(_)) {
+            self.state = State::Unavailable;
+        }
         cx.notify();
     }
 
