@@ -387,9 +387,14 @@ fn draw_share_chart(
             }
             if parts.len() > 1 {
                 let mut cumulative = 0.0f64;
-                for part in parts.iter().take(parts.len() - 1) {
+                for (index, part) in parts.iter().enumerate() {
                     cumulative += part.value / total;
-                    let angle = -std::f64::consts::FRAC_PI_2 + cumulative * std::f64::consts::TAU;
+                    let fraction = if index + 1 == parts.len() {
+                        1.0
+                    } else {
+                        cumulative
+                    };
+                    let angle = -std::f64::consts::FRAC_PI_2 + fraction * std::f64::consts::TAU;
                     let nx = angle.cos() as f32;
                     let ny = angle.sin() as f32;
                     let cx_f = f32::from(center.x);
