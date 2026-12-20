@@ -44,6 +44,62 @@ pub(super) struct ColumnState {
     rename: Option<RenameState>,
 }
 
+/// The view's columns in the person's order, with every hidden column the look places
+/// kept where it stands.
+fn current_order(look: &ListLook, visible: &[String]) -> Vec<String> {
+    let mut order: Vec<String> = look
+        .order
+        .iter()
+        .filter(|name| visible.contains(name) || look.hidden.contains(name))
+        .cloned()
+        .collect();
+    for name in visible {
+        if !order.contains(name) {
+            order.push(name.clone());
+        }
+    }
+    order
+}
+
+/// The look with one shown column moved one place left or right among the shown columns.
+/// `None` when it cannot move that way.
+fn moved_look(look: &ListLook, visible: &[String], column: &str, left: bool) -> Option<ListLook> {
+    let index = visible.iter().position(|name| name == column)?;
+    let target = if left {
+        index.checked_sub(1)?
+    } else {
+        index + 1
+    };
+    if target >= visible.len() {
+        return None;
+    }
+    let other = &visible[target];
+    let mut order = current_order(look, visible);
+    let from = order.iter().position(|name| name == column)?;
+    let to = order.iter().position(|name| name == other)?;
+    order.swap(from, to);
+    Some(ListLook {
+        order,
+        hidden: look.hidden.clone(),
+        labels: look.labels.clone(),
+    })
+}
+
+/// The look with one shown column hidden, keeping the place it had among the others so
+/// showing it again puts it back there.
+fn hidden_look(look: &ListLook, visible: &[String], column: &str) -> ListLook {
+    let order = current_order(look, visible);
+    let mut hidden = look.hidden.clone();
+    if !hidden.iter().any(|name| name == column) {
+        hidden.push(column.to_string());
+    }
+    ListLook {
+        order,
+        hidden,
+        labels: look.labels.clone(),
+    }
+}
+
 impl ColumnState {
     /// Forgets the hovered column and every column's menu, so they are made again.
     pub(super) fn show(&mut self) {
@@ -193,8 +249,34 @@ impl ListView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if which == 0 {
-            self.start_rename(column, window, cx);
+        let Some((look, visible)) = self.page.as_ref().map(|page| {
+            (
+                page.look.clone(),
+                page.columns
+                    .iter()
+                    .map(|column| column.name.clone())
+                    .collect::<Vec<_>>(),
+            )
+        }) else {
+            return;
+        };
+        match which {
+            0 => self.start_rename(column, window, cx),
+            1 => {
+                if let Some(next) = moved_look(&look, &visible, column, true) {
+                    self.arrange_look(next, "Moved.", cx);
+                }
+            }
+            2 => {
+                if let Some(next) = moved_look(&look, &visible, column, false) {
+                    self.arrange_look(next, "Moved.", cx);
+                }
+            }
+            3 if visible.len() > 1 => {
+                let next = hidden_look(&look, &visible, column);
+                self.arrange_look(next, "Hidden.", cx);
+            }
+            _ => {}
         }
     }
 
