@@ -8,6 +8,7 @@ pub mod key_hint;
 pub mod mark;
 pub mod text;
 pub mod text_input;
+pub mod tick_box;
 pub mod top_bar;
 pub mod view_header;
 pub mod working_ring;
@@ -30,6 +31,7 @@ pub use key_hint::KeyHint;
 pub use mark::{Mark, MarkKind};
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
+pub use tick_box::{TickBox, TickBoxEvent, bind_control_keys};
 pub use top_bar::{StepState, TopBar, TopBarMark, TopBarNotice, TopBarStep};
 pub use view_header::{HeaderScope, ViewHeader};
 pub use working_ring::{WorkingRing, WorkingRingSize};
@@ -57,5 +59,6 @@ pub mod prelude {
         ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
+    pub use crate::{TickBox, TickBoxEvent, bind_control_keys};
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
 }
