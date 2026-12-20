@@ -5,7 +5,7 @@ use blank_protocol::{Changed, RowValues};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, Mark, MarkKind, NumberField,
-    NumberFieldEvent, TextInput, TextInputEvent, TextStyles,
+    NumberFieldEvent, TextInput, TextInputEvent, TextStyles, TickBox, TickBoxEvent,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
@@ -217,6 +217,19 @@ struct ShownOverride {
     new: String,
 }
 
+/// The tick box of one editable flag field.
+struct FlagState {
+    tick: Entity<TickBox>,
+    _events: Subscription,
+    busy: bool,
+}
+
+/// Whether a shown flag value says yes.
+fn flag_is_ticked(shown: &str) -> bool {
+    let shown = shown.trim();
+    shown.eq_ignore_ascii_case("yes") || shown.eq_ignore_ascii_case("true")
+}
+
 /// What one save asks the workspace to change.
 struct SaveAsk {
     id: u64,
@@ -254,6 +267,8 @@ pub struct SheetView {
     next_edit: u64,
     /// Shown values kept from flashing back while a fresh sheet is read.
     overrides: HashMap<usize, ShownOverride>,
+    /// The tick boxes of editable flag fields, by field index.
+    flags: HashMap<usize, FlagState>,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -272,6 +287,7 @@ impl SheetView {
             pending_start: None,
             next_edit: 0,
             overrides: HashMap::new(),
+            flags: HashMap::new(),
         }
     }
 
@@ -311,7 +327,158 @@ impl SheetView {
             });
         }
         self.field_handles.truncate(sheet.fields.len());
+        let flag_indices: Vec<usize> = sheet
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| {
+                field
+                    .edit
+                    .as_ref()
+                    .is_some_and(|spec| spec.kind == FieldKind::Flag)
+                    .then_some(index)
+            })
+            .collect();
+        self.flags.retain(|index, _| flag_indices.contains(index));
+        for &index in &flag_indices {
+            let ticked = sheet
+                .fields
+                .get(index)
+                .is_some_and(|field| flag_is_ticked(&field.value));
+            if let Some(flag) = self.flags.get(&index) {
+                if !flag.busy {
+                    flag.tick.update(cx, |tick, cx| {
+                        if tick.is_ticked() != ticked {
+                            tick.set_ticked(ticked, cx);
+                        }
+                    });
+                }
+            } else {
+                let tick = cx.new(|cx| TickBox::new(cx).with_ticked(ticked));
+                let events = cx.subscribe(&tick, move |this, _, _: &TickBoxEvent, cx| {
+                    this.flag_flipped(index, cx);
+                });
+                self.flags.insert(
+                    index,
+                    FlagState {
+                        tick,
+                        _events: events,
+                        busy: false,
+                    },
+                );
+            }
+        }
         self.state = State::Shown(Box::new(sheet));
+        cx.notify();
+    }
+
+    /// Takes a click or Space on a flag and saves its new state at once.
+    fn flag_flipped(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(ticked) = self
+            .flags
+            .get(&index)
+            .map(|flag| flag.tick.read(cx).is_ticked())
+        else {
+            return;
+        };
+        let Some(sheet) = self.shown() else {
+            return;
+        };
+        let Some(field) = sheet.fields.get(index) else {
+            return;
+        };
+        let Some(spec) = field.edit.clone() else {
+            return;
+        };
+        let Some(row) = sheet.row.clone() else {
+            return;
+        };
+        let Some(store) = self.store.clone() else {
+            self.flag_failed(index, !ticked, cx);
+            return;
+        };
+        let Some(at) = self.origin.clone() else {
+            self.flag_failed(index, !ticked, cx);
+            return;
+        };
+        if let Some(flag) = self.flags.get_mut(&index) {
+            flag.busy = true;
+            flag.tick.update(cx, |tick, cx| tick.set_disabled(true, cx));
+        }
+        cx.notify();
+        let mut set = JsonMap::new();
+        set.insert(spec.column.clone(), Json::Bool(ticked));
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("update".to_string()));
+        change.insert("table".to_string(), Json::String(row.table.clone()));
+        change.insert("key".to_string(), row.key.clone());
+        change.insert("set".to_string(), Json::Object(set));
+        let change = Json::Object(change);
+        let origin = Origin::Sheet { at };
+        let old_shown = if ticked { "No" } else { "Yes" }.to_string();
+        let new_shown = if ticked { "Yes" } else { "No" }.to_string();
+        tracing::info!(table = %row.table, "changing a flag on a sheet by hand");
+        let Some(task) = store.read(cx).change(origin, vec![change], cx) else {
+            self.flag_failed(index, !ticked, cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if result.is_err() {
+                tracing::warn!("a flag change from a sheet did not answer");
+            }
+            this.update(cx, |this, cx| {
+                this.flag_done(index, ticked, old_shown, new_shown, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the answer to a flag change.
+    fn flag_done(
+        &mut self,
+        index: usize,
+        ticked: bool,
+        old_shown: String,
+        new_shown: String,
+        result: anyhow::Result<Changed>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.flags.contains_key(&index) {
+            return;
+        }
+        match result {
+            Ok(Changed { done: true, .. }) => {
+                if let Some(flag) = self.flags.get_mut(&index) {
+                    flag.busy = false;
+                    flag.tick
+                        .update(cx, |tick, cx| tick.set_disabled(false, cx));
+                }
+                if new_shown != old_shown {
+                    self.overrides.insert(
+                        index,
+                        ShownOverride {
+                            old: old_shown,
+                            new: new_shown,
+                        },
+                    );
+                }
+                cx.notify();
+            }
+            _ => self.flag_failed(index, !ticked, cx),
+        }
+    }
+
+    /// Puts a flag back when its change could not be made.
+    fn flag_failed(&mut self, index: usize, previous: bool, cx: &mut Context<Self>) {
+        if let Some(flag) = self.flags.get_mut(&index) {
+            flag.busy = false;
+            flag.tick.update(cx, |tick, cx| {
+                tick.set_disabled(false, cx);
+                tick.set_ticked(previous, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -1416,6 +1583,43 @@ impl Render for SheetView {
                                             .text_color(colors.red)
                                             .child(message.clone()),
                                     );
+                                }
+                            } else if field
+                                .edit
+                                .as_ref()
+                                .is_some_and(|spec| spec.kind == FieldKind::Flag)
+                            {
+                                if let Some(flag) = self.flags.get(&index) {
+                                    let ticked = flag.tick.read(cx).is_ticked();
+                                    let color = if flag.busy { colors.ink_4 } else { colors.ink };
+                                    let mut row = div()
+                                        .flex()
+                                        .items_center()
+                                        .min_h(px(32.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .child(flag.tick.clone())
+                                                .child(
+                                                    div()
+                                                        .text_body()
+                                                        .text_color(color)
+                                                        .child(if ticked { "Yes" } else { "No" }),
+                                                ),
+                                        );
+                                    if flag.busy {
+                                        row = row.child(
+                                            div()
+                                                .ml(px(8.0))
+                                                .text_meta()
+                                                .text_color(colors.ink_3)
+                                                .child("Saving"),
+                                        );
+                                    }
+                                    value_col = value_col.child(row);
                                 }
                             } else {
                                 let mut value_row =
