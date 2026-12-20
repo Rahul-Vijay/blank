@@ -1,11 +1,12 @@
 //! One board block: its columns of cards, shown side by side.
 
-use blank_core::{Block, BoardCard, BoardColumn, SheetRef};
+use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::ActiveTheme;
-use blank_ui::{EmptyState, TextStyles};
+use blank_ui::{EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Render, ScrollHandle, Window, actions, div, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyBinding, Render, ScrollHandle, Subscription, Window, actions, div, prelude::*,
+    px, relative,
 };
 
 actions!(
@@ -17,7 +18,8 @@ actions!(
         MoveRight,
         MoveToFirst,
         MoveToLast,
-        Open
+        Open,
+        Menu
     ]
 );
 
@@ -26,6 +28,17 @@ actions!(
 pub enum BoardEvent {
     /// A card that opens a sheet was clicked or opened from the keys.
     Opened(SheetRef),
+    /// A card was asked to move to another column.
+    Moved {
+        /// The card that was asked to move. Its `row` is the key of its table row.
+        card: Box<BoardCard>,
+        /// The table behind the cards.
+        table: String,
+        /// The column of the table that holds the value.
+        column: String,
+        /// The value of the column the card goes to.
+        value: String,
+    },
 }
 
 /// How wide one column is when the board has room for every column at its smallest.
@@ -148,12 +161,18 @@ pub struct BoardView {
     title: String,
     /// The columns, in the block's order.
     columns: Vec<BoardColumn>,
+    /// What moving a card does, when a person may move one.
+    move_to: Option<BoardMove>,
     /// The card the keys are on.
     cursor: Option<Spot>,
     /// Where the board is scrolled to sideways.
     board_scroll: ScrollHandle,
     /// Where each column's body is scrolled to downwards.
     column_scrolls: Vec<ScrollHandle>,
+    /// Each card's menu of the other columns to move it to, when it has one.
+    menus: Vec<Vec<Option<Entity<RowMenu>>>>,
+    /// Keeps the menu events connected to this board.
+    _menu_subscriptions: Vec<Subscription>,
 }
 
 impl BoardView {
@@ -164,9 +183,12 @@ impl BoardView {
             focus_handle: cx.focus_handle().tab_stop(true),
             title: String::new(),
             columns: Vec::new(),
+            move_to: None,
             cursor: None,
             board_scroll: ScrollHandle::new(),
             column_scrolls: Vec::new(),
+            menus: Vec::new(),
+            _menu_subscriptions: Vec::new(),
         };
         view.show(block, cx);
         view
@@ -174,15 +196,89 @@ impl BoardView {
 
     /// Shows the board block `block` in place of the one shown before.
     pub fn show(&mut self, block: Block, cx: &mut Context<Self>) {
-        let (title, columns) = match block {
-            Block::Board { title, columns, .. } => (title, columns),
-            _ => (String::new(), Vec::new()),
+        let (title, columns, move_to) = match block {
+            Block::Board {
+                title,
+                columns,
+                move_to,
+            } => (title, columns, move_to),
+            _ => (String::new(), Vec::new(), None),
         };
         self.title = title;
         self.columns = columns;
+        self.move_to = move_to;
         self.cursor = None;
         self.column_scrolls = self.columns.iter().map(|_| ScrollHandle::new()).collect();
+        self.build_menus(cx);
         cx.notify();
+    }
+
+    /// Makes the move menu of every card that can be moved, with the other columns in the
+    /// board's order.
+    fn build_menus(&mut self, cx: &mut Context<Self>) {
+        self._menu_subscriptions.clear();
+        self.menus = Vec::new();
+        let Some(move_to) = self.move_to.clone() else {
+            return;
+        };
+        let can_move = self.columns.len() > 1;
+        let mut menus = Vec::with_capacity(self.columns.len());
+        let mut subscriptions = Vec::new();
+        for (column_index, column) in self.columns.iter().enumerate() {
+            let mut column_menus = Vec::with_capacity(column.cards.len());
+            for card in &column.cards {
+                if !can_move || card.row.is_none() {
+                    column_menus.push(None);
+                    continue;
+                }
+                let others: Vec<&BoardColumn> = self
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, other)| (index != column_index).then_some(other))
+                    .collect();
+                let items = others
+                    .iter()
+                    .map(|other| RowMenuItem::new(format!("Move to {}", other.name)))
+                    .collect::<Vec<_>>();
+                let values = others
+                    .iter()
+                    .map(|other| other.value.clone())
+                    .collect::<Vec<_>>();
+                let menu = cx.new(|cx| RowMenu::new(items, cx));
+                let table = move_to.table.clone();
+                let column = move_to.column.clone();
+                let moved_card = card.clone();
+                let subscription =
+                    cx.subscribe(&menu, move |_this, _menu, event: &RowMenuEvent, cx| {
+                        if let RowMenuEvent::Taken(index) = event
+                            && let Some(value) = values.get(*index)
+                            && !value.is_empty()
+                        {
+                            cx.emit(BoardEvent::Moved {
+                                card: Box::new(moved_card.clone()),
+                                table: table.clone(),
+                                column: column.clone(),
+                                value: value.clone(),
+                            });
+                        }
+                    });
+                subscriptions.push(subscription);
+                column_menus.push(Some(menu));
+            }
+            menus.push(column_menus);
+        }
+        self.menus = menus;
+        self._menu_subscriptions = subscriptions;
+    }
+
+    /// Whether a move menu is open on any card.
+    fn any_menu_open(&self, cx: &App) -> bool {
+        self.menus
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|menu| menu.read(cx).is_open())
     }
 
     /// The card at `spot`, when there is one.
@@ -240,43 +336,85 @@ impl BoardView {
 
     /// Moves the keys down a card.
     fn on_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         let next = step_down(&self.columns, self.cursor);
         self.set_cursor(next, cx);
     }
 
     /// Moves the keys up a card.
     fn on_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         let next = step_up(&self.columns, self.cursor);
         self.set_cursor(next, cx);
     }
 
     /// Moves the keys to the column on the left that has cards.
     fn on_move_left(&mut self, _: &MoveLeft, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         let next = step_sideways(&self.columns, self.cursor, false);
         self.set_cursor(next, cx);
     }
 
     /// Moves the keys to the column on the right that has cards.
     fn on_move_right(&mut self, _: &MoveRight, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         let next = step_sideways(&self.columns, self.cursor, true);
         self.set_cursor(next, cx);
     }
 
     /// Moves the keys to the column's first card.
     fn on_move_to_first(&mut self, _: &MoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         let next = step_first(&self.columns, self.cursor);
         self.set_cursor(next, cx);
     }
 
     /// Moves the keys to the column's last card.
     fn on_move_to_last(&mut self, _: &MoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         let next = step_last(&self.columns, self.cursor);
         self.set_cursor(next, cx);
     }
 
     /// Opens the sheet of the card the keys are on.
     fn on_open(&mut self, _: &Open, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
         self.open_cursor(cx);
+    }
+
+    /// Opens the move menu of the card the keys are on.
+    fn on_menu(&mut self, _: &Menu, window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_menu_open(cx) {
+            return;
+        }
+        let Some(spot) = self.cursor else {
+            return;
+        };
+        let Some(menu) = self
+            .menus
+            .get(spot.column)
+            .and_then(|column| column.get(spot.card))
+            .and_then(|menu| menu.clone())
+        else {
+            return;
+        };
+        let handle = menu.focus_handle(cx);
+        handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
+        window.focus(&handle, cx);
     }
 
     /// What stands above the columns.
@@ -388,6 +526,11 @@ impl BoardView {
             }),
             _ => None,
         };
+        let menu = self
+            .menus
+            .get(column_index)
+            .and_then(|column| column.get(card_index))
+            .and_then(|menu| menu.clone());
         let mut content = div()
             .id(("board-card-hit", id))
             .flex()
@@ -402,6 +545,7 @@ impl BoardView {
                     .text_ellipsis()
                     .text_strong()
                     .text_color(colors.ink)
+                    .when(menu.is_some(), |this| this.pr(px(24.0)))
                     .child(card.name.clone()),
             );
 
@@ -448,6 +592,7 @@ impl BoardView {
 
         div()
             .id(("board-card", id))
+            .relative()
             .flex_none()
             .w_full()
             .rounded(px(6.0))
@@ -462,6 +607,9 @@ impl BoardView {
                 this.hover(move |style| style.border_color(colors.hairline_strong))
             })
             .child(content)
+            .when_some(menu, |this, menu| {
+                this.child(div().absolute().top(px(6.0)).right(px(6.0)).child(menu))
+            })
             .into_any_element()
     }
 }
@@ -478,6 +626,7 @@ pub fn bind_board_keys(cx: &mut App) {
         KeyBinding::new("home", MoveToFirst, Some("Board")),
         KeyBinding::new("end", MoveToLast, Some("Board")),
         KeyBinding::new("enter", Open, Some("Board")),
+        KeyBinding::new("space", Menu, Some("Board")),
     ]);
 }
 
@@ -500,6 +649,7 @@ impl Render for BoardView {
             .on_action(cx.listener(Self::on_move_to_first))
             .on_action(cx.listener(Self::on_move_to_last))
             .on_action(cx.listener(Self::on_open))
+            .on_action(cx.listener(Self::on_menu))
             .flex()
             .flex_col()
             .flex_1()
