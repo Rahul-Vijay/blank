@@ -6,6 +6,7 @@ pub mod chip;
 pub mod fonts;
 pub mod key_hint;
 pub mod mark;
+pub mod pick_list;
 pub mod text;
 pub mod text_input;
 pub mod tick_box;
@@ -29,6 +30,7 @@ pub use chip::{Chip, ChipTone};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;
 pub use mark::{Mark, MarkKind};
+pub use pick_list::{PickChoice, PickList, PickListEvent, PickListSize};
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
 pub use tick_box::{TickBox, TickBoxEvent, bind_control_keys};
@@ -59,6 +61,7 @@ pub mod prelude {
         ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
+    pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
     pub use crate::{TickBox, TickBoxEvent, bind_control_keys};
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
 }
