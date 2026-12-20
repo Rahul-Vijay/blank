@@ -2,6 +2,7 @@
 
 pub mod back_link;
 pub mod button;
+pub mod chip;
 pub mod fonts;
 pub mod key_hint;
 pub mod mark;
@@ -23,6 +24,7 @@ pub mod tooltip;
 
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
+pub use chip::{Chip, ChipTone};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;
 pub use mark::{Mark, MarkKind};
@@ -54,5 +56,6 @@ pub mod prelude {
         ViewHeader, WorkingRing, WorkingRingSize, bind_text_input_keys, field_box, load_fonts,
         ui_font_features,
     };
+    pub use crate::{Chip, ChipTone};
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};
 }
