@@ -3,9 +3,11 @@
 pub mod back_link;
 pub mod button;
 pub mod chip;
+pub mod field;
 pub mod fonts;
 pub mod key_hint;
 pub mod mark;
+pub mod number_field;
 pub mod pick_list;
 pub mod text;
 pub mod text_input;
@@ -33,9 +35,11 @@ pub mod tooltip;
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
 pub use chip::{Chip, ChipTone};
+pub use field::{FieldSize, bind_field_keys};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;
 pub use mark::{Mark, MarkKind};
+pub use number_field::{NumberField, NumberFieldEvent};
 pub use pick_list::{PickChoice, PickList, PickListEvent, PickListSize};
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
@@ -71,10 +75,10 @@ pub mod prelude {
         TileTone,
     };
     pub use crate::{
-        Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
-        TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT,
-        ViewHeader, WorkingRing, WorkingRingSize, bind_text_input_keys, field_box, load_fonts,
-        ui_font_features,
+        Button, ButtonVariant, FieldSize, HeaderScope, KeyHint, Mark, MarkKind, NumberField,
+        NumberFieldEvent, StepState, TextInput, TextInputEvent, TextStyles, TopBar, TopBarMark,
+        TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize,
+        bind_field_keys, bind_text_input_keys, field_box, load_fonts, ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
