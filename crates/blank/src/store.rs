@@ -141,6 +141,8 @@ pub struct Store {
     today: Vec<TodayItem>,
     /// The day as Today's title says it. `None` until it has been read.
     day: Option<String>,
+    /// The day as `YYYY-MM-DD`, the workspace's own day. `None` until it has been read.
+    date: Option<String>,
     /// How the AI stands, as the server last said. `None` until the server has said.
     ai: Option<AiStanding>,
     /// How setting the AI up stands, as the server last said.
@@ -245,6 +247,7 @@ impl Store {
             pages: Vec::new(),
             today: Vec::new(),
             day: None,
+            date: None,
             ai: None,
             setup: AiSetup::default(),
             reading: None,
@@ -471,6 +474,7 @@ impl Store {
                 self.lists = lists.lists;
                 self.today = today.items;
                 self.day = today.day;
+                self.date = today.date;
                 self.pages = match pages {
                     Ok(pages) => pages.pages,
                     Err(_) => {
@@ -621,6 +625,11 @@ impl Store {
     /// The day as Today's title says it: `Friday, December 18`. `None` until it has been read.
     pub fn day(&self) -> Option<&str> {
         self.day.as_deref()
+    }
+
+    /// The workspace's day as `YYYY-MM-DD`. `None` until it has been read.
+    pub fn date(&self) -> Option<&str> {
+        self.date.as_deref()
     }
 
     /// How the AI stands, as the server last said. `None` until the server has said.
