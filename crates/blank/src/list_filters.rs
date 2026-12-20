@@ -487,6 +487,14 @@ impl FilterBar {
         }
     }
 
+    /// Shows the filters chosen elsewhere, such as by a saved view.
+    pub fn set_filters(&mut self, filters: Vec<Filter>, cx: &mut Context<Self>) {
+        self.filters = filters;
+        self.choosing = Choosing::Add;
+        self.choosing_events.clear();
+        cx.notify();
+    }
+
     /// Takes the filter at `index` away, and reads the list again.
     fn remove_filter(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.filters.len() {

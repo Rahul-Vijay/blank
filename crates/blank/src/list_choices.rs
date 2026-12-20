@@ -20,6 +20,8 @@ pub struct ListChoices {
     pub(crate) filters: Vec<Filter>,
     /// Whether the row of filters stands open, even with none chosen.
     pub(crate) filters_open: bool,
+    /// The name of the saved view chosen, when one is.
+    pub(crate) view: Option<String>,
 }
 
 impl ListChoices {

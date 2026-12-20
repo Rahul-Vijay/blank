@@ -2228,6 +2228,29 @@ impl Render for BlankWindow {
                 );
             }
         }
+        if let Some(list) = active_list {
+            let chosen_view = self
+                .chosen_finds
+                .borrow()
+                .get(&list.id)
+                .and_then(|choices| choices.view.clone());
+            for (index, view) in list.views.iter().enumerate() {
+                let chosen = chosen_view.as_deref() == Some(view.name.as_str());
+                let apply = view.clone();
+                header = header.view(
+                    HeaderScope::new(("view", index), view.name.clone())
+                        .chosen(chosen)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if chosen {
+                                this.list.update(cx, |list, cx| list.leave_view(cx));
+                            } else {
+                                this.list
+                                    .update(cx, |list, cx| list.apply_view(apply.clone(), cx));
+                            }
+                        })),
+                );
+            }
+        }
         if active_list.is_some() {
             let search = self
                 .list

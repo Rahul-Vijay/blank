@@ -7,7 +7,7 @@ use std::{
 
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListPage,
-    Origin, SheetRef, SortBy, columns_that_fit,
+    Origin, SavedView, SheetRef, SortBy, columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -470,6 +470,38 @@ impl ListView {
     pub fn toggle_filters(&mut self, cx: &mut Context<Self>) {
         self.change_choices(|choices| choices.filters_open = !choices.filters_open);
         cx.notify();
+    }
+
+    /// Chooses a saved view: its filters and sort become the list's, and it is read again.
+    pub fn apply_view(&mut self, view: SavedView, cx: &mut Context<Self>) {
+        self.change_choices(|choices| {
+            choices.view = Some(view.name.clone());
+            choices.filters = view.filters.clone();
+            choices.sort = view.sort.clone();
+        });
+        self.sync_filter_bar(cx);
+        cx.emit(ListNotice::FindChanged);
+        cx.notify();
+    }
+
+    /// Leaves the chosen saved view: no filters and no sort, and the list is read again.
+    pub fn leave_view(&mut self, cx: &mut Context<Self>) {
+        self.change_choices(|choices| {
+            choices.view = None;
+            choices.filters.clear();
+            choices.sort = None;
+        });
+        self.sync_filter_bar(cx);
+        cx.emit(ListNotice::FindChanged);
+        cx.notify();
+    }
+
+    /// Gives the row of filters the filters chosen outside it.
+    fn sync_filter_bar(&mut self, cx: &mut Context<Self>) {
+        let filters = self.current_choices().filters;
+        if let Some(bar) = self.filter_bar.clone() {
+            bar.update(cx, |bar, cx| bar.set_filters(filters, cx));
+        }
     }
 
     /// The row of filters above the column names, when it is shown.
