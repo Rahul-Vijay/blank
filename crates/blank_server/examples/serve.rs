@@ -20,7 +20,9 @@ use blank_protocol::{
 };
 use tokio::runtime::Runtime;
 
+use blank_core::SortBy;
 use blank_protocol::PageRef;
+use blank_protocol::{Act, ValuesOf};
 
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
 const OPEN_WAIT: Duration = Duration::from_secs(180);
@@ -514,6 +516,79 @@ async fn ask(
         !missing_change.done
             && missing_change.refusal.as_deref() == Some("There is nothing to take back."),
     );
+
+    // The calls for actions, sorting and a column's values answer over the wire too.
+    let missing_act = link
+        .call::<call::Act>(Act {
+            from: Origin::Sheet {
+                at: SheetRef {
+                    kind: "nothing".to_string(),
+                    key: "0".to_string(),
+                },
+            },
+            act: "nothing".to_string(),
+            input: serde_json::json!({}),
+        })
+        .await?;
+    checks.record(
+        "an action from a sheet that does not exist is refused with its sentence",
+        !missing_act.done
+            && missing_act.refusal.as_deref() == Some("That cannot be done from here."),
+    );
+
+    let sort_list = lists
+        .first()
+        .map(|list| list.id.clone())
+        .unwrap_or_else(|| "no_such_list".to_string());
+    let bad_sort = link
+        .call::<call::Rows>(RowsOf {
+            list: sort_list,
+            scope: None,
+            limit: ROWS,
+            offset: 0,
+            sort: Some(SortBy {
+                column: "No such column".to_string(),
+                descending: false,
+            }),
+            search: None,
+            filters: Vec::new(),
+        })
+        .await;
+    checks.record(
+        "a sort on a column the list does not have fails with INVALID_PARAMS",
+        refused_with(bad_sort, code::INVALID_PARAMS),
+    );
+
+    if let Some(list) = lists.first() {
+        let page = link.call::<call::Rows>(rows_of(&list.id, None)).await?;
+        if let Some(column) = page.columns.first() {
+            let values = link
+                .call::<call::Values>(ValuesOf {
+                    list: list.id.clone(),
+                    column: column.name.clone(),
+                    scope: None,
+                    limit: 10,
+                })
+                .await;
+            checks.record(
+                "values answers for a column of a list the folder has",
+                values.is_ok_and(|found| found.values.iter().all(|value| value.count > 0)),
+            );
+        }
+    } else {
+        let values = link
+            .call::<call::Values>(ValuesOf {
+                list: "no_such_list".to_string(),
+                column: "No such column".to_string(),
+                scope: None,
+                limit: 10,
+            })
+            .await;
+        checks.record(
+            "values is answered over the wire and refuses a column the list has not",
+            refused_with(values, code::INVALID_PARAMS),
+        );
+    }
     Ok(())
 }
 
