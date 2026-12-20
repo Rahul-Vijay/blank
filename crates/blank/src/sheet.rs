@@ -2532,7 +2532,8 @@ impl Render for SheetView {
                                     };
                                     if let Some((word, opens)) = quiet {
                                         let action_focused = handles.action.is_focused(window);
-                                        let word_color = if action_focused {
+                                        let field_focused = handles.value.is_focused(window);
+                                        let word_color = if action_focused || field_focused {
                                             colors.ink_3
                                         } else {
                                             colors.ink_3.opacity(0.0)
