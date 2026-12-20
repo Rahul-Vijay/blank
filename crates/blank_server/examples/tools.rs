@@ -273,6 +273,42 @@ async fn use_guide(
         "the AI reads one topic of the manual",
         topic.starts_with("# Cards\n"),
     );
+    let editing = tool(
+        link,
+        notices,
+        "tools-guide-editing",
+        "guide",
+        json!({"about": "editing"}),
+    )
+    .await?;
+    checks.record(
+        "the guide has the topic on changing things by hand",
+        editing.starts_with("# What a person changes by hand\n"),
+    );
+    let pages = tool(
+        link,
+        notices,
+        "tools-guide-pages",
+        "guide",
+        json!({"about": "pages"}),
+    )
+    .await?;
+    checks.record(
+        "the guide has the topic on pages and blocks",
+        pages.starts_with("# Pages and blocks\n"),
+    );
+    let actions = tool(
+        link,
+        notices,
+        "tools-guide-actions",
+        "guide",
+        json!({"about": "actions"}),
+    )
+    .await?;
+    checks.record(
+        "the guide has the topic on actions",
+        actions.starts_with("# Actions\n"),
+    );
     let asked = json!({"about": "prices"});
     let absent = tool(link, notices, "tools-guide-absent", "guide", asked).await?;
     checks.record(
