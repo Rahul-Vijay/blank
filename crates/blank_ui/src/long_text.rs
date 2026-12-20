@@ -5,8 +5,8 @@ use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    SharedString, Style, Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    ScrollEvent, SharedString, Style, Subscription, Task, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -27,6 +27,8 @@ actions!(
         SelectEnd,
         Up,
         Down,
+        PageUp,
+        PageDown,
         Home,
         End,
         Enter,
@@ -78,6 +80,8 @@ pub struct LongTextInput {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     scroll_offset: Pixels,
+    /// Whether the next paint should bring the caret into view.
+    caret_needs_view: bool,
     caret_on: bool,
     blink: Option<Task<()>>,
     _focus: [Subscription; 2],
@@ -111,6 +115,7 @@ impl LongTextInput {
             last_bounds: None,
             is_selecting: false,
             scroll_offset: px(0.0),
+            caret_needs_view: true,
             caret_on: true,
             blink: None,
             _focus: focus,
@@ -166,6 +171,7 @@ impl LongTextInput {
         self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.caret_needs_view = true;
         self.baseline = self.content.clone();
         if changed {
             cx.emit(LongTextInputEvent::Changed);
@@ -182,6 +188,7 @@ impl LongTextInput {
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
+        self.caret_needs_view = true;
         cx.notify();
     }
 
@@ -318,6 +325,14 @@ impl LongTextInput {
         self.move_vertical(1, true, window, cx);
     }
 
+    fn page_up(&mut self, _: &PageUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_pages(-1, window, cx);
+    }
+
+    fn page_down(&mut self, _: &PageDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_pages(1, window, cx);
+    }
+
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
         let offset = line_start(self.content.as_str(), self.cursor_offset());
         self.move_to(offset, window, cx);
@@ -355,6 +370,7 @@ impl LongTextInput {
             self.selected_range = end..end;
             self.selection_reversed = false;
             self.marked_range = None;
+            self.caret_needs_view = true;
             window.notify_text_input_changed(&self.focus_handle);
         }
         cx.emit(LongTextInputEvent::Cancelled);
@@ -487,8 +503,72 @@ impl LongTextInput {
         let offset = clamp_to_char_boundary(self.content.as_str(), offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
+        self.caret_needs_view = true;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify()
+    }
+
+    /// The lines the box shows at its current height.
+    fn visible_lines(&self) -> isize {
+        self.last_bounds
+            .map(|bounds| ((bounds.size.height / px(LINE_HEIGHT)).round() as isize).max(1))
+            .unwrap_or(self.max_lines as isize)
+            .max(1)
+    }
+
+    /// The furthest the text can scroll inside the box.
+    fn max_scroll(&self) -> Pixels {
+        let Some(lines) = self.current_lines() else {
+            return px(0.0);
+        };
+        let text = self.display_text();
+        let rows = total_rows(lines, text.as_ref());
+        let Some(bounds) = self.last_bounds else {
+            return px(0.0);
+        };
+        let total_height = px(rows as f32 * LINE_HEIGHT);
+        (total_height - bounds.size.height).max(px(0.0))
+    }
+
+    /// Moves the caret by one box of lines up or down.
+    fn move_pages(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.visible_lines();
+        let offset = self.cursor_offset();
+        let target = if let Some(lines) = self.current_lines() {
+            let text = self.display_text();
+            vertical_offset_clamped(lines, text.as_ref(), offset, direction * rows)
+        } else {
+            let text = self.content.as_str();
+            let mut target = offset;
+            for _ in 0..rows {
+                match logical_vertical_offset(text, target, direction) {
+                    Some(next) => target = next,
+                    None => break,
+                }
+            }
+            Some(target)
+        };
+        if let Some(target) = target {
+            self.move_to(target, window, cx);
+        }
+    }
+
+    /// Scrolls the text with the wheel or trackpad, with or without the keyboard.
+    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(LINE_HEIGHT)).y;
+        if delta == px(0.0) {
+            return;
+        }
+        let max_scroll = self.max_scroll();
+        if max_scroll <= px(0.0) {
+            return;
+        }
+        let next = (self.scroll_offset - delta).clamp(px(0.0), max_scroll);
+        if next != self.scroll_offset {
+            self.scroll_offset = next;
+            cx.notify();
+        }
+        cx.stop_propagation();
     }
 
     fn cursor_offset(&self) -> usize {
@@ -502,6 +582,7 @@ impl LongTextInput {
     fn select_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_caret_on(cx);
         let offset = clamp_to_char_boundary(self.content.as_str(), offset);
+        self.caret_needs_view = true;
         if self.selection_reversed {
             self.selected_range.start = offset
         } else {
@@ -616,6 +697,7 @@ impl EntityInputHandler for LongTextInput {
         self.keep_caret_on(cx);
         self.selected_range = self.range_from_utf16(&range_utf16);
         self.selection_reversed = false;
+        self.caret_needs_view = true;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
     }
@@ -666,6 +748,7 @@ impl EntityInputHandler for LongTextInput {
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
         self.marked_range.take();
+        self.caret_needs_view = true;
         if changed {
             cx.emit(LongTextInputEvent::Changed);
         }
@@ -709,6 +792,7 @@ impl EntityInputHandler for LongTextInput {
             })
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
         self.selection_reversed = false;
+        self.caret_needs_view = true;
 
         if changed {
             cx.emit(LongTextInputEvent::Changed);
@@ -827,6 +911,7 @@ impl Element for LongTextElement {
             placeholder,
             disabled,
             old_scroll,
+            caret_needs_view,
         ) = {
             let input = self.input.read(cx);
             (
@@ -837,6 +922,7 @@ impl Element for LongTextElement {
                 input.placeholder.clone(),
                 input.disabled,
                 input.scroll_offset,
+                input.caret_needs_view,
             )
         };
         let style = window.text_style();
@@ -910,7 +996,8 @@ impl Element for LongTextElement {
         let max_scroll = (total_height - bounds.size.height).max(px(0.0));
 
         let mut scroll_offset = old_scroll;
-        if !content.is_empty()
+        if caret_needs_view
+            && !content.is_empty()
             && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset)
         {
             let top = px(place.row as f32 * LINE_HEIGHT);
@@ -922,9 +1009,10 @@ impl Element for LongTextElement {
             }
         }
         scroll_offset = scroll_offset.max(px(0.0)).min(max_scroll);
-        if (scroll_offset - old_scroll).abs() > px(0.01) {
+        if caret_needs_view || (scroll_offset - old_scroll).abs() > px(0.01) {
             self.input.update(cx, |input, _cx| {
                 input.scroll_offset = scroll_offset;
+                input.caret_needs_view = false;
             });
         }
 
@@ -1060,13 +1148,16 @@ impl Render for LongTextInput {
         let focused = self.focus_handle.is_focused(window) && !self.disabled;
         let max_lines = self.max_lines.max(1);
         let sizer_text = self.sizer_text();
+        let entity = cx.entity_id();
 
         let mut root = field_frame(cx, focused, self.disabled)
+            .id(("long-text", entity))
             .flex_col()
             .items_start()
             .py(px(9.0))
             .track_focus(&self.focus_handle)
             .key_context("LongTextInput")
+            .on_scroll(cx.listener(Self::on_scroll))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -1077,6 +1168,8 @@ impl Render for LongTextInput {
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_home))
@@ -1274,13 +1367,40 @@ fn vertical_offset(
     offset: usize,
     delta: isize,
 ) -> Option<usize> {
+    vertical_offset_by(lines, text, offset, delta, false)
+}
+
+fn vertical_offset_clamped(
+    lines: &[WrappedLine],
+    text: &str,
+    offset: usize,
+    delta: isize,
+) -> Option<usize> {
+    vertical_offset_by(lines, text, offset, delta, true)
+}
+
+fn vertical_offset_by(
+    lines: &[WrappedLine],
+    text: &str,
+    offset: usize,
+    delta: isize,
+    clamp_edges: bool,
+) -> Option<usize> {
     let caret = caret_place(lines, text, offset)?;
     let total = total_rows(lines, text);
-    let target = caret.row as isize + delta;
-    if target < 0 || target >= total as isize {
+    if total == 0 {
         return None;
     }
-    let place = locate_row(lines, text, target as usize)?;
+    let target = caret.row as isize + delta;
+    let target = if clamp_edges {
+        target.clamp(0, total as isize - 1) as usize
+    } else {
+        if target < 0 || target >= total as isize {
+            return None;
+        }
+        target as usize
+    };
+    let place = locate_row(lines, text, target)?;
     let line = &lines[place.para];
     let local_pos = point(caret.x, px(place.local_row as f32 * LINE_HEIGHT));
     let local = match line.index_for_position(local_pos, px(LINE_HEIGHT)) {
@@ -1348,6 +1468,8 @@ pub(crate) fn bind_long_text_keys(cx: &mut App) {
         KeyBinding::new("down", Down, Some("LongTextInput")),
         KeyBinding::new("shift-up", SelectUp, Some("LongTextInput")),
         KeyBinding::new("shift-down", SelectDown, Some("LongTextInput")),
+        KeyBinding::new("pageup", PageUp, Some("LongTextInput")),
+        KeyBinding::new("pagedown", PageDown, Some("LongTextInput")),
         KeyBinding::new("home", Home, Some("LongTextInput")),
         KeyBinding::new("end", End, Some("LongTextInput")),
         KeyBinding::new("shift-home", SelectHome, Some("LongTextInput")),
@@ -1378,6 +1500,8 @@ pub(crate) fn bind_long_text_keys(cx: &mut App) {
         KeyBinding::new("down", Down, Some("LongTextInput")),
         KeyBinding::new("shift-up", SelectUp, Some("LongTextInput")),
         KeyBinding::new("shift-down", SelectDown, Some("LongTextInput")),
+        KeyBinding::new("pageup", PageUp, Some("LongTextInput")),
+        KeyBinding::new("pagedown", PageDown, Some("LongTextInput")),
         KeyBinding::new("home", Home, Some("LongTextInput")),
         KeyBinding::new("end", End, Some("LongTextInput")),
         KeyBinding::new("shift-home", SelectHome, Some("LongTextInput")),
