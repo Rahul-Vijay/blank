@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
 
+mod acts;
 mod audit;
 mod dry_run;
 mod edits;
