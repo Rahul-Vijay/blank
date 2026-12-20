@@ -5,6 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const JOBS_UP: &str = "CREATE TABLE org.jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), starts_on date); CREATE INDEX jobs_customer_idx ON org.jobs (customer_id);";
 const JOBS_DOWN: &str = "DROP TABLE org.jobs;";
 const ROLE_SETTINGS_PROBLEM: &str = "A change cannot alter the settings of the workspace's role.";
+const LEAD_UP: &str = "ALTER TABLE org.customers ADD COLUMN lead_source text;";
+const LEAD_DOWN: &str = "ALTER TABLE org.customers DROP COLUMN lead_source;";
+const LEAD_ROWS: &str = r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"lead_source":"Referral"}},
+ {"op":"update","table":"customers","key":{"id":2},"set":{"lead_source":"Website"}}]"#;
+const WRONG_LEAD_ROWS: &str = r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"lead_source":"Referral"}},
+ {"op":"update","table":"customers","key":{"id":2},"set":{"name":null}}]"#;
 
 #[derive(Default)]
 struct Checks {
@@ -307,6 +313,63 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         role_settings_kept,
     );
 
+    let with_rows = db.block_on(db.dry_run_with_rows(LEAD_UP, LEAD_DOWN, LEAD_ROWS));
+    let rows_kept = db.block_on(customer_rows(&db));
+    let column_gone = column_is_gone(&db, "customers", "lead_source").unwrap_or(false);
+    let with_rows_ok = match (&with_rows, &rows_kept) {
+        (Ok(dry_run), Ok(kept)) => {
+            dry_run.failure.is_none()
+                && dry_run.rows_failure.is_none()
+                && dry_run.problem().is_none()
+                && has_change(
+                    &dry_run.changes,
+                    ChangeKind::Added,
+                    "column",
+                    "customers.lead_source",
+                )
+                && dry_run.left_after_undo.is_empty()
+                && dry_run.rows_not_restored.is_empty()
+                && dry_run.undo_restores()
+                && *kept
+                    == "1:First customer:first@example.com,2:Second customer:second@example.com"
+                && column_gone
+        }
+        _ => false,
+    };
+    if let Err(error) = &with_rows {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a new column and the rows that fill it are tried together and nothing is kept",
+        with_rows_ok,
+    );
+
+    let wrong_rows = db.block_on(db.dry_run_with_rows(LEAD_UP, LEAD_DOWN, WRONG_LEAD_ROWS));
+    let rows_kept = db.block_on(customer_rows(&db));
+    let column_gone = column_is_gone(&db, "customers", "lead_source").unwrap_or(false);
+    let wrong_rows_ok = match (&wrong_rows, &rows_kept) {
+        (Ok(dry_run), Ok(kept)) => {
+            let reason = dry_run.problem().unwrap_or_default();
+            dry_run.failure.is_none()
+                && dry_run.rows_failure.as_deref().is_some_and(|why| {
+                    why.contains("null value in column \"name\"") && why.contains("customers")
+                })
+                && reason.contains("The row changes would not work:")
+                && reason.contains("null value in column \"name\"")
+                && *kept
+                    == "1:First customer:first@example.com,2:Second customer:second@example.com"
+                && column_gone
+        }
+        _ => false,
+    };
+    if let Err(error) = &wrong_rows {
+        println!("  error: {error:#}");
+    }
+    checks.record(
+        "a wrong value in the rows is reported with which change failed",
+        wrong_rows_ok,
+    );
+
     let fuller = db.block_on(db.dry_run(
         "ALTER TABLE org.customers SET (fillfactor = 70); \
          ALTER TABLE org.customers ALTER COLUMN email SET STATISTICS 500; \
@@ -560,6 +623,30 @@ fn non_null_emails_still_there(db: &Database) -> anyhow::Result<bool> {
             .await
     })?;
     Ok(count == 2)
+}
+
+async fn customer_rows(db: &Database) -> anyhow::Result<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(string_agg(id || ':' || name || ':' || coalesce(email, ''), ',' ORDER BY id), '') FROM org.customers",
+    )
+    .fetch_one(db.org())
+    .await?)
+}
+
+fn column_is_gone(db: &Database, table: &str, column: &str) -> anyhow::Result<bool> {
+    let exists: bool = db.block_on(async {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a \
+             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+             WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+               AND a.attname = $2 AND NOT a.attisdropped)",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(db.org())
+        .await
+    })?;
+    Ok(!exists)
 }
 
 fn has_schema_item(items: &[SchemaItem], kind: &str, name: &str, definition: Option<&str>) -> bool {
