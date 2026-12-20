@@ -378,7 +378,8 @@ impl Render for ListView {
             );
         }
 
-        let row_count = page.rows.len();
+        let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
+        let row_count = page.rows.len() + usize::from(can_add);
         let rows = uniform_list(
             "list-rows",
             row_count,
@@ -388,8 +389,25 @@ impl Render for ListView {
                 let Some(page) = this.page.as_ref() else {
                     return Vec::new();
                 };
+                let rows_read = page.rows.len();
                 range
                     .map(|row_index| {
+                        if row_index >= rows_read {
+                            return div()
+                                .id("list-new-row")
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .h(px(ROW_HEIGHT))
+                                .px(px(24.0))
+                                .border_t_1()
+                                .border_color(colors.hairline)
+                                .text_body()
+                                .text_color(colors.ink_3)
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(colors.raised).text_color(colors.ink))
+                                .child("New row");
+                        }
                         let row = &page.rows[row_index];
                         let mut element = div()
                             .id(("list-row", row_index))
