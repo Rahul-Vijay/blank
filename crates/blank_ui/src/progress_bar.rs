@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::TextStyles;
+use crate::charts::{FigureFormat, format_figure_with};
 
 /// How far something is: done of a total.
 #[derive(IntoElement)]
@@ -33,17 +34,10 @@ impl ProgressBar {
     }
 }
 
-/// Writes a non-negative count with digit grouping.
-fn grouped(value: f64) -> String {
-    let digits = format!("{:.0}", value.max(0.0));
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
+/// Writes a non-negative figure with digit grouping, with one decimal when it is not whole.
+fn figure_text(value: f64) -> String {
+    let decimals = if value.fract() == 0.0 { 0 } else { 1 };
+    format_figure_with(value, &FigureFormat::new(), decimals)
 }
 
 impl RenderOnce for ProgressBar {
@@ -64,7 +58,7 @@ impl RenderOnce for ProgressBar {
         } else {
             0.0
         };
-        let words = format!("{} of {}", grouped(shown_done), grouped(of));
+        let words = format!("{} of {}", figure_text(shown_done), figure_text(of));
         let fill_color = if complete { colors.emerald } else { colors.ink };
 
         let mut root = div()
