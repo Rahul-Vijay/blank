@@ -490,7 +490,9 @@ impl PickList {
 
     /// Up moves one row up, or lets a closed field's window have the key.
     fn up(&mut self, _: &PickListMoveUp, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if self.open {
             self.move_highlight(true, cx);
         } else {
             cx.propagate();
@@ -499,7 +501,9 @@ impl PickList {
 
     /// Down opens a closed list, or moves one row down.
     fn down(&mut self, _: &PickListMoveDown, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if self.open {
             self.move_highlight(false, cx);
         } else {
             self.open(window, cx);
@@ -508,7 +512,9 @@ impl PickList {
 
     /// Home moves to the first row while open.
     fn home(&mut self, _: &PickListMoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if self.open {
             self.move_to_edge(false, cx);
         } else {
             cx.propagate();
@@ -517,7 +523,9 @@ impl PickList {
 
     /// End moves to the last row while open.
     fn end(&mut self, _: &PickListMoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if self.open {
             self.move_to_edge(true, cx);
         } else {
             cx.propagate();
@@ -526,7 +534,9 @@ impl PickList {
 
     /// Enter opens a closed list, or picks the row the keys are on.
     fn enter(&mut self, _: &PickListEnter, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if self.open {
             self.pick_highlighted(window, cx);
         } else {
             self.open(window, cx);
@@ -535,14 +545,18 @@ impl PickList {
 
     /// Space opens a closed list.
     fn space(&mut self, _: &PickListSpace, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if !self.open {
             self.open(window, cx);
         }
     }
 
     /// Esc closes the list, keeps what was chosen and keeps the keyboard in the field.
     fn escape(&mut self, _: &PickListEscape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.disabled {
+            cx.propagate();
+        } else if self.open {
             self.close_without_pick(true, window, cx);
         } else {
             cx.propagate();
@@ -728,7 +742,7 @@ impl Render for PickList {
             } else {
                 "PickList closed"
             })
-            .track_focus(&self.focus_handle)
+            .when(!self.disabled, |this| this.track_focus(&self.focus_handle))
             .capture_action(cx.listener(Self::search_home))
             .capture_action(cx.listener(Self::search_end))
             .on_action(cx.listener(Self::up))

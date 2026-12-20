@@ -98,6 +98,7 @@ impl TickBox {
     /// Flips the box from Space or Enter while it holds the keyboard.
     fn toggle(&mut self, _: &TickBoxToggle, _window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled {
+            cx.propagate();
             return;
         }
         self.flip(cx);
@@ -171,7 +172,7 @@ impl Render for TickBox {
             .gap(px(8.0))
             .min_h(px(24.0))
             .key_context("TickBox")
-            .track_focus(&self.focus_handle)
+            .when(enabled, |this| this.track_focus(&self.focus_handle))
             .on_action(cx.listener(Self::toggle))
             .child(mark);
         if let Some(label) = &self.label {
