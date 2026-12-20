@@ -160,6 +160,14 @@ fn main() -> ExitCode {
     {
         return hold_open_main();
     }
+    // A check of the arguments a start gets runs in a child of its own, so its environment
+    // can name a model without touching this process's.
+    if args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--args-check")
+    {
+        return args_check_main();
+    }
     // A stand-in installer is this same program under a name of its own, with no arguments.
     if started_name().is_some_and(|name| name.starts_with("claude-install-")) {
         return install_stand_in_main();
@@ -539,6 +547,30 @@ async fn run_all(
         check_45(stand_in, folder),
     )
     .await;
+    attempt(
+        checks,
+        "46: with a model and an effort chosen the stand-in program is started with --model and --effort and those values",
+        check_46(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "47: with none chosen and BLANK_CLAUDE_MODEL unset it gets neither",
+        check_47(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "48: with none chosen and BLANK_CLAUDE_MODEL set it gets --model from the variable",
+        check_48(stand_in, folder),
+    )
+    .await;
+    attempt(
+        checks,
+        "49: a stored model wins over BLANK_CLAUDE_MODEL",
+        check_49(stand_in, folder),
+    )
+    .await;
     Ok(())
 }
 
@@ -569,6 +601,8 @@ fn launch(stand_in: &Path, folder: &Path, briefing: &str) -> Start {
         folder: Some(folder.to_path_buf()),
         briefing: briefing.to_string(),
         program: Some(stand_in.to_path_buf()),
+        model: None,
+        effort: None,
     }
 }
 
@@ -1722,6 +1756,156 @@ async fn check_45(stand_in: &Path, folder: &Path) -> Checked<bool> {
     let stop = blank_agent::LookStop::new();
     let ended = blank_agent::sign_in_until(blank_agent::CLAUDE, Some(&program), &stop);
     Ok(ended == blank_agent::SetupEnd::Done)
+}
+
+/// The arguments every new request is started with, before any model, effort or resume.
+fn base_args() -> Vec<String> {
+    [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--input-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        "--permission-prompts",
+        "none",
+        "--allowedTools",
+        "mcp__blank__*",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+/// Runs one start in a child of its own with the given chosen model and effort and
+/// environment model, and gives the stand-in's report.
+fn args_report(
+    stand_in: &Path,
+    folder: &Path,
+    model: Option<&str>,
+    effort: Option<&str>,
+    environment_model: Option<&str>,
+) -> Checked<Value> {
+    let program = std::env::current_exe()?;
+    let mut command = std::process::Command::new(program);
+    command
+        .arg("--args-check")
+        .arg(model.unwrap_or("-"))
+        .arg(effort.unwrap_or("-"))
+        .arg(stand_in)
+        .arg(folder)
+        .env_remove("BLANK_CLAUDE_MODEL");
+    if let Some(environment_model) = environment_model {
+        command.env("BLANK_CLAUDE_MODEL", environment_model);
+    }
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(Problem(
+            "the arguments check child did not succeed".to_string(),
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(serde_json::from_str::<Value>(text.trim())?)
+}
+
+async fn check_46(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let report = args_report(stand_in, folder, Some("opus"), Some("high"), None)?;
+    let args = reported_args(&report)?;
+    let mut expected = base_args();
+    expected.extend(
+        ["--model", "opus", "--effort", "high"]
+            .into_iter()
+            .map(str::to_string),
+    );
+    Ok(args == expected)
+}
+
+async fn check_47(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let report = args_report(stand_in, folder, None, None, None)?;
+    Ok(reported_args(&report)? == base_args())
+}
+
+async fn check_48(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let report = args_report(stand_in, folder, None, None, Some("haiku"))?;
+    let args = reported_args(&report)?;
+    let mut expected = base_args();
+    expected.extend(["--model", "haiku"].into_iter().map(str::to_string));
+    Ok(args == expected)
+}
+
+async fn check_49(stand_in: &Path, folder: &Path) -> Checked<bool> {
+    let report = args_report(stand_in, folder, Some("sonnet"), None, Some("haiku"))?;
+    let args = reported_args(&report)?;
+    let mut expected = base_args();
+    expected.extend(["--model", "sonnet"].into_iter().map(str::to_string));
+    Ok(args == expected)
+}
+
+/// The child that starts one session with the given model and effort and prints the
+/// stand-in's report.
+fn args_check_main() -> ExitCode {
+    let arguments: Vec<String> = args_os()
+        .skip(2)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    if arguments.len() != 4 {
+        return ExitCode::FAILURE;
+    }
+    let option = |text: &str| (text != "-").then(|| text.to_string());
+    let start = Start {
+        session: None,
+        tools: None,
+        folder: Some(PathBuf::from(&arguments[3])),
+        briefing: String::new(),
+        program: Some(PathBuf::from(&arguments[2])),
+        model: option(&arguments[0]),
+        effort: option(&arguments[1]),
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(_) => return ExitCode::FAILURE,
+    };
+    let words = runtime.block_on(async {
+        let mut session = blank_agent::open(blank_agent::CLAUDE, start)?;
+        if !session.turn(TurnInput {
+            said: "stand-in: report".to_string(),
+            context: "[]".to_string(),
+            view: String::new(),
+        }) {
+            return None;
+        }
+        let ending = tokio::time::timeout(REQUEST_WAIT, async {
+            while let Some(event) = session.next().await {
+                if let Event::Ended(ending) = event {
+                    return Some(ending);
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten()?;
+        if ending.how != How::Completed {
+            return None;
+        }
+        ending.words
+    });
+    match words {
+        Some(words) => {
+            println!("{words}");
+            ExitCode::SUCCESS
+        }
+        None => ExitCode::FAILURE,
+    }
 }
 
 /// Keeps the stand-in's output open for a while, then ends by itself. It prints nothing.

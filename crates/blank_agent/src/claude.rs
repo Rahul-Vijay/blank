@@ -995,9 +995,23 @@ fn arguments(start: &Start, resume: Option<&str>) -> Vec<OsString> {
         args.push(OsString::from("--system-prompt"));
         args.push(OsString::from(&start.briefing));
     }
-    if let Some(model) = std::env::var_os("BLANK_CLAUDE_MODEL").filter(|model| !model.is_empty()) {
+    let chosen_model = start
+        .model
+        .as_deref()
+        .filter(|model| MODELS.iter().any(|(id, _)| id == model))
+        .map(OsString::from)
+        .or_else(|| std::env::var_os("BLANK_CLAUDE_MODEL").filter(|model| !model.is_empty()));
+    if let Some(model) = chosen_model {
         args.push(OsString::from("--model"));
         args.push(model);
+    }
+    if let Some(effort) = start
+        .effort
+        .as_deref()
+        .filter(|effort| EFFORTS.iter().any(|(id, _)| id == effort))
+    {
+        args.push(OsString::from("--effort"));
+        args.push(OsString::from(effort));
     }
     if let Some(name) = resume {
         args.push(OsString::from("--resume"));

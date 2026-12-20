@@ -265,6 +265,8 @@ async fn run(
             folder: agent_folder(workspace_folder, &agent),
             briefing: manual::briefing().to_string(),
             program: None,
+            model: None,
+            effort: None,
         };
         blank_agent::open(&agent, start)
     });

@@ -23,6 +23,12 @@ pub struct Start {
     /// The AI's program, when it is not the one found on this computer. Blank's own checks
     /// use it to run a stand-in program. `None` looks for the real one.
     pub program: Option<PathBuf>,
+    /// The model to ask the AI to use, by the id its adapter listed. `None` lets its adapter
+    /// choose, or fall back to what the environment names.
+    pub model: Option<String>,
+    /// The effort to ask the AI to use, by the id its adapter listed. `None` lets its adapter
+    /// choose.
+    pub effort: Option<String>,
 }
 
 /// Where an AI reaches Blank's tools, and what it shows there to be let in. It has no
