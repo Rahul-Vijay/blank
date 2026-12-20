@@ -758,7 +758,6 @@ impl BoardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
-        let id = column_index * 1000 + card_index;
         let spot = Spot {
             column: column_index,
             card: card_index,
@@ -777,7 +776,10 @@ impl BoardView {
             .and_then(|column| column.get(card_index))
             .and_then(|menu| menu.clone());
         let mut content = div()
-            .id(("board-card-hit", id))
+            .id((
+                gpui::ElementId::from(("board-card-hit", column_index)),
+                card_index.to_string(),
+            ))
             .flex()
             .flex_col()
             .w_full()
@@ -836,7 +838,10 @@ impl BoardView {
         }
 
         div()
-            .id(("board-card", id))
+            .id((
+                gpui::ElementId::from(("board-card", column_index)),
+                card_index.to_string(),
+            ))
             .relative()
             .flex_none()
             .w_full()
