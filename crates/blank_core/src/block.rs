@@ -2,7 +2,42 @@
 //! offers. Plain data, filled in by whatever reads the workspace.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value};
+use serde_json::{Map, Number, Value};
+
+use crate::today::text;
+
+/// The most labels a chart keeps.
+const MOST_LABELS: usize = 60;
+/// The most series a chart keeps.
+const MOST_SERIES: usize = 6;
+/// The most rows a rows block keeps.
+const MOST_ROWS: usize = 50;
+/// The most columns a board keeps.
+const MOST_COLUMNS: usize = 12;
+/// The most cards a board column keeps.
+const MOST_CARDS: usize = 200;
+/// The most items a calendar keeps.
+const MOST_ITEMS: usize = 1000;
+/// The most characters a text block's body keeps.
+const MOST_BODY: usize = 2000;
+/// The most entries an action's ask keeps.
+const MOST_ASK: usize = 6;
+/// The kinds of field an ask entry may hold.
+const FIELD_KINDS: &[&str] = &[
+    "text",
+    "long_text",
+    "number",
+    "money",
+    "percent",
+    "date",
+    "moment",
+    "flag",
+    "choice",
+    "link",
+    "email",
+    "phone",
+    "web",
+];
 
 /// A figure's tone, when it is plainly good or bad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,4 +303,725 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ask: Vec<AskField>,
     },
+}
+
+impl ActionButton {
+    /// Reads one action button from JSON, leniently. `None` when it has no label or no
+    /// valid act name.
+    pub(crate) fn from_value(value: &Value) -> Option<ActionButton> {
+        let object = value.as_object()?;
+        let label = text(object.get("label"))?;
+        let act = match object.get("act") {
+            Some(Value::String(act)) if valid_act(act) => act.clone(),
+            _ => return None,
+        };
+        let ask = ask_fields(object.get("ask"));
+        Some(ActionButton { label, act, ask })
+    }
+}
+
+impl Block {
+    /// Builds one block from what a workspace's own function returned, read leniently.
+    /// `None` when it is not an object, has no known `kind`, or lacks what its kind needs.
+    pub fn from_json(built: &str) -> Option<Block> {
+        let value: Value = serde_json::from_str(built).ok()?;
+        Block::from_value(&value)
+    }
+
+    /// Reads one block from a JSON value, leaving out what its kind needs and keeps none
+    /// of.
+    pub(crate) fn from_value(value: &Value) -> Option<Block> {
+        let object = value.as_object()?;
+        let kind = match object.get("kind") {
+            Some(Value::String(kind)) => kind.as_str(),
+            _ => return None,
+        };
+        match kind {
+            "number" => number_block(object),
+            "progress" => progress_block(object),
+            "chart" => chart_block(object),
+            "rows" => rows_block(object),
+            "board" => board_block(object),
+            "calendar" => calendar_block(object),
+            "text" => text_block(object),
+            "action" => {
+                let button = ActionButton::from_value(value)?;
+                Some(Block::Action {
+                    label: button.label,
+                    act: button.act,
+                    ask: button.ask,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Reads a number block.
+fn number_block(object: &Map<String, Value>) -> Option<Block> {
+    let label = text(object.get("label"))?;
+    let value = text(object.get("value"))?;
+    let note = text(object.get("note"));
+    let tone = match object.get("tone") {
+        Some(Value::String(tone)) => match tone.as_str() {
+            "good" => Some(Tone::Good),
+            "bad" => Some(Tone::Bad),
+            _ => None,
+        },
+        _ => None,
+    };
+    let opens = open_from(object.get("opens"));
+    Some(Block::Number {
+        label,
+        value,
+        note,
+        tone,
+        opens,
+    })
+}
+
+/// Reads a progress block.
+fn progress_block(object: &Map<String, Value>) -> Option<Block> {
+    let label = text(object.get("label"))?;
+    let done = number_value(object.get("done"))?;
+    let of = number_value(object.get("of"))?;
+    let note = text(object.get("note"));
+    Some(Block::Progress {
+        label,
+        done,
+        of,
+        note,
+    })
+}
+
+/// Reads a chart block, leaving out a series that has the wrong count of values or a
+/// value that is not a number.
+fn chart_block(object: &Map<String, Value>) -> Option<Block> {
+    let shape = match object.get("shape").and_then(Value::as_str) {
+        Some("bar") => ChartShape::Bar,
+        Some("line") => ChartShape::Line,
+        Some("share") => ChartShape::Share,
+        _ => return None,
+    };
+    let title = text(object.get("title"))?;
+    let raw_labels = object.get("labels")?.as_array()?;
+    let labels: Vec<String> = raw_labels
+        .iter()
+        .filter_map(|label| text(Some(label)))
+        .collect();
+    if labels.is_empty() {
+        return None;
+    }
+    let raw_series = object.get("series")?.as_array()?;
+    let mut series = Vec::new();
+    for entry in raw_series {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let Some(name) = text(entry.get("name")) else {
+            continue;
+        };
+        let Some(raw_values) = entry.get("values").and_then(Value::as_array) else {
+            continue;
+        };
+        if raw_values.len() != labels.len() {
+            continue;
+        }
+        let mut values = Vec::with_capacity(raw_values.len());
+        let mut all_numbers = true;
+        for value in raw_values {
+            match value {
+                Value::Number(number) => values.push(number.clone()),
+                _ => {
+                    all_numbers = false;
+                    break;
+                }
+            }
+        }
+        if !all_numbers {
+            continue;
+        }
+        series.push(ChartSeries {
+            name,
+            values,
+            shown: Vec::new(),
+        });
+        if series.len() == MOST_SERIES {
+            break;
+        }
+    }
+    if series.is_empty() {
+        return None;
+    }
+    let keep = labels.len().min(MOST_LABELS);
+    let mut labels = labels;
+    labels.truncate(keep);
+    for series in &mut series {
+        series.values.truncate(keep);
+    }
+    let format = match object.get("format") {
+        Some(Value::String(format)) if !format.is_empty() => Some(format.clone()),
+        _ => None,
+    };
+    Some(Block::Chart {
+        shape,
+        title,
+        labels,
+        series,
+        format,
+    })
+}
+
+/// Reads a rows block. Its rows may be empty.
+fn rows_block(object: &Map<String, Value>) -> Option<Block> {
+    let title = text(object.get("title"))?;
+    let raw_rows = object.get("rows")?.as_array()?;
+    let mut rows = Vec::new();
+    for entry in raw_rows {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let Some(name) = text(entry.get("name")) else {
+            continue;
+        };
+        let detail = text(entry.get("detail")).unwrap_or_default();
+        let amount = text(entry.get("amount")).unwrap_or_default();
+        let (sheet, key) = sheet_link(entry);
+        rows.push(BlockRow {
+            name,
+            detail,
+            amount,
+            sheet,
+            key,
+        });
+        if rows.len() == MOST_ROWS {
+            break;
+        }
+    }
+    let opens = open_from(object.get("opens"));
+    Some(Block::Rows { title, rows, opens })
+}
+
+/// Reads a board block. Its columns may be empty.
+fn board_block(object: &Map<String, Value>) -> Option<Block> {
+    let title = text(object.get("title"))?;
+    let raw_columns = object.get("columns")?.as_array()?;
+    let mut columns = Vec::new();
+    for entry in raw_columns {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let Some(name) = text(entry.get("name")) else {
+            continue;
+        };
+        let value = text(entry.get("value")).unwrap_or_default();
+        let mut cards = Vec::new();
+        if let Some(raw_cards) = entry.get("cards").and_then(Value::as_array) {
+            for card in raw_cards {
+                let Some(card) = card.as_object() else {
+                    continue;
+                };
+                let Some(name) = text(card.get("name")) else {
+                    continue;
+                };
+                let detail = text(card.get("detail")).unwrap_or_default();
+                let amount = text(card.get("amount")).unwrap_or_default();
+                let (sheet, key) = sheet_link(card);
+                let row = match card.get("row") {
+                    Some(Value::Object(row)) => Some(Value::Object(row.clone())),
+                    _ => None,
+                };
+                cards.push(BoardCard {
+                    name,
+                    detail,
+                    amount,
+                    sheet,
+                    key,
+                    row,
+                });
+                if cards.len() == MOST_CARDS {
+                    break;
+                }
+            }
+        }
+        columns.push(BoardColumn { name, value, cards });
+        if columns.len() == MOST_COLUMNS {
+            break;
+        }
+    }
+    let move_to = match object.get("move") {
+        Some(Value::Object(mv)) => match (text(mv.get("table")), text(mv.get("column"))) {
+            (Some(table), Some(column)) => Some(BoardMove { table, column }),
+            _ => None,
+        },
+        _ => None,
+    };
+    Some(Block::Board {
+        title,
+        columns,
+        move_to,
+    })
+}
+
+/// Reads a calendar block, leaving out an item whose day is not a real day written
+/// `YYYY-MM-DD`. Its items may be empty.
+fn calendar_block(object: &Map<String, Value>) -> Option<Block> {
+    let title = text(object.get("title"))?;
+    let raw_items = object.get("items")?.as_array()?;
+    let mut items = Vec::new();
+    for entry in raw_items {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let Some(Value::String(day)) = entry.get("day") else {
+            continue;
+        };
+        if !real_day(day) {
+            continue;
+        }
+        let Some(name) = text(entry.get("name")) else {
+            continue;
+        };
+        let detail = text(entry.get("detail")).unwrap_or_default();
+        let (sheet, key) = sheet_link(entry);
+        items.push(CalendarItem {
+            day: day.clone(),
+            name,
+            detail,
+            sheet,
+            key,
+        });
+        if items.len() == MOST_ITEMS {
+            break;
+        }
+    }
+    Some(Block::Calendar { title, items })
+}
+
+/// Reads a text block. `None` when it has both no heading and no body.
+fn text_block(object: &Map<String, Value>) -> Option<Block> {
+    let heading = text(object.get("heading"));
+    let body =
+        text(object.get("body")).map(|body| body.chars().take(MOST_BODY).collect::<String>());
+    if heading.is_none() && body.is_none() {
+        return None;
+    }
+    Some(Block::Text { heading, body })
+}
+
+/// Reads what a block opens. `None` when it names neither a list nor a sheet with a key.
+fn open_from(value: Option<&Value>) -> Option<Open> {
+    let object = value?.as_object()?;
+    if let Some(Value::String(list)) = object.get("list")
+        && !list.is_empty()
+    {
+        let scope = match object.get("scope") {
+            Some(Value::String(scope)) if !scope.is_empty() => Some(scope.clone()),
+            _ => None,
+        };
+        return Some(Open::List {
+            list: list.clone(),
+            scope,
+        });
+    }
+    let sheet = match object.get("sheet") {
+        Some(Value::String(sheet)) if !sheet.is_empty() => sheet.clone(),
+        _ => return None,
+    };
+    let key = text(object.get("key"))?;
+    Some(Open::Sheet { sheet, key })
+}
+
+/// Reads a row's, card's or item's link to a sheet: both the kind and the key, or neither.
+fn sheet_link(object: &Map<String, Value>) -> (Option<String>, Option<String>) {
+    let sheet = match object.get("sheet") {
+        Some(Value::String(sheet)) if !sheet.is_empty() => sheet.clone(),
+        _ => return (None, None),
+    };
+    let Some(key) = text(object.get("key")) else {
+        return (None, None);
+    };
+    (Some(sheet), Some(key))
+}
+
+/// Reads a JSON number.
+fn number_value(value: Option<&Value>) -> Option<Number> {
+    match value {
+        Some(Value::Number(number)) => Some(number.clone()),
+        _ => None,
+    }
+}
+
+/// Reads what an action asks for, leaving out an entry without a name, a label or a
+/// known kind.
+fn ask_fields(value: Option<&Value>) -> Vec<AskField> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    let mut ask = Vec::new();
+    for item in items {
+        let Some(object) = item.as_object() else {
+            continue;
+        };
+        let Some(name) = text(object.get("name")) else {
+            continue;
+        };
+        let Some(label) = text(object.get("label")) else {
+            continue;
+        };
+        let kind = match object.get("kind") {
+            Some(Value::String(kind)) => {
+                if !FIELD_KINDS.contains(&kind.as_str()) {
+                    continue;
+                }
+                kind.clone()
+            }
+            _ => "text".to_string(),
+        };
+        let required = matches!(object.get("required"), Some(Value::Bool(true)));
+        let choices = match object.get("choices") {
+            Some(Value::Array(choices)) => choices
+                .iter()
+                .filter_map(|choice| text(Some(choice)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        ask.push(AskField {
+            name,
+            label,
+            kind,
+            required,
+            choices,
+        });
+        if ask.len() == MOST_ASK {
+            break;
+        }
+    }
+    ask
+}
+
+/// Whether an act name has the shape a workspace function may have: lowercase letters,
+/// digits and underscores, starting with a letter, at most 48 characters.
+fn valid_act(act: &str) -> bool {
+    let bytes = act.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 48
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+}
+
+/// Whether `day` is a real day written `YYYY-MM-DD`.
+fn real_day(day: &str) -> bool {
+    let bytes = day.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| at != 4 && at != 7 && !byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = day[0..4].parse::<u32>().ok().unwrap_or(0);
+    let month = day[5..7].parse::<u32>().ok().unwrap_or(0);
+    let date = day[8..10].parse::<u32>().ok().unwrap_or(0);
+    if year == 0 || !(1..=12).contains(&month) || date == 0 {
+        return false;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if leap => 29,
+        _ => 28,
+    };
+    date <= days
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Reads an array of blocks as a page does.
+    fn read_all(value: Value) -> Vec<Block> {
+        value
+            .as_array()
+            .map(|items| items.iter().filter_map(Block::from_value).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_block_of_each_kind_is_read() {
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"number","label":"Open","value":"8","note":"3 late","tone":"bad","opens":{"list":"tasks","scope":"Open"}}"#
+            ),
+            Some(Block::Number {
+                label: "Open".to_string(),
+                value: "8".to_string(),
+                note: Some("3 late".to_string()),
+                tone: Some(Tone::Bad),
+                opens: Some(Open::List {
+                    list: "tasks".to_string(),
+                    scope: Some("Open".to_string()),
+                }),
+            })
+        );
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"progress","label":"Launch","done":3,"of":8,"note":"3 of 8"}"#
+            ),
+            Some(Block::Progress {
+                label: "Launch".to_string(),
+                done: Number::from(3),
+                of: Number::from(8),
+                note: Some("3 of 8".to_string()),
+            })
+        );
+        let chart = Block::from_json(
+            r#"{"kind":"chart","shape":"line","title":"Leads","labels":["Dec 1","Dec 8"],"series":[{"name":"New","values":[3,5],"shown":["ignored","ignored"]}],"format":"FM999,990"}"#,
+        );
+        assert!(matches!(
+            chart,
+            Some(Block::Chart {
+                shape: ChartShape::Line,
+                labels,
+                series,
+                format: Some(format),
+                ..
+            }) if labels == ["Dec 1", "Dec 8"]
+                && series.len() == 1
+                && series[0].name == "New"
+                && series[0].values == [Number::from(3), Number::from(5)]
+                && format == "FM999,990"
+        ));
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"rows","title":"Due","rows":[{"name":"Roof","detail":"Crestline","amount":"Dec 23","sheet":"job","key":31}],"opens":{"list":"jobs"}}"#
+            ),
+            Some(Block::Rows {
+                title: "Due".to_string(),
+                rows: vec![BlockRow {
+                    name: "Roof".to_string(),
+                    detail: "Crestline".to_string(),
+                    amount: "Dec 23".to_string(),
+                    sheet: Some("job".to_string()),
+                    key: Some("31".to_string()),
+                }],
+                opens: Some(Open::List {
+                    list: "jobs".to_string(),
+                    scope: None,
+                }),
+            })
+        );
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"board","title":"Jobs","columns":[{"name":"New","value":"New","cards":[{"name":"Roof","detail":"Crestline","amount":"$6,500","sheet":"job","key":"31","row":{"id":31}}]}],"move":{"table":"jobs","column":"stage"}}"#
+            ),
+            Some(Block::Board {
+                title: "Jobs".to_string(),
+                columns: vec![BoardColumn {
+                    name: "New".to_string(),
+                    value: "New".to_string(),
+                    cards: vec![BoardCard {
+                        name: "Roof".to_string(),
+                        detail: "Crestline".to_string(),
+                        amount: "$6,500".to_string(),
+                        sheet: Some("job".to_string()),
+                        key: Some("31".to_string()),
+                        row: Some(json!({"id": 31})),
+                    }],
+                }],
+                move_to: Some(BoardMove {
+                    table: "jobs".to_string(),
+                    column: "stage".to_string(),
+                }),
+            })
+        );
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"calendar","title":"Starts","items":[{"day":"2026-12-23","name":"Roof","detail":"Crestline","sheet":"job","key":"31"},{"day":"2026-02-30","name":"Never"}]}"#
+            ),
+            Some(Block::Calendar {
+                title: "Starts".to_string(),
+                items: vec![CalendarItem {
+                    day: "2026-12-23".to_string(),
+                    name: "Roof".to_string(),
+                    detail: "Crestline".to_string(),
+                    sheet: Some("job".to_string()),
+                    key: Some("31".to_string()),
+                }],
+            })
+        );
+        assert_eq!(
+            Block::from_json(r#"{"kind":"text","heading":"This month","body":"Counts jobs."}"#),
+            Some(Block::Text {
+                heading: Some("This month".to_string()),
+                body: Some("Counts jobs.".to_string()),
+            })
+        );
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"action","label":"New lead","act":"new_lead","ask":[{"name":"name","label":"Name","kind":"text","required":true},{"name":"note","label":"Note","kind":"nope"},{"name":"when","label":"When"},{"name":"stage","label":"Stage","kind":"choice","choices":["New","Won"]}]}"#
+            ),
+            Some(Block::Action {
+                label: "New lead".to_string(),
+                act: "new_lead".to_string(),
+                ask: vec![
+                    AskField {
+                        name: "name".to_string(),
+                        label: "Name".to_string(),
+                        kind: "text".to_string(),
+                        required: true,
+                        choices: Vec::new(),
+                    },
+                    AskField {
+                        name: "when".to_string(),
+                        label: "When".to_string(),
+                        kind: "text".to_string(),
+                        required: false,
+                        choices: Vec::new(),
+                    },
+                    AskField {
+                        name: "stage".to_string(),
+                        label: "Stage".to_string(),
+                        kind: "choice".to_string(),
+                        required: false,
+                        choices: vec!["New".to_string(), "Won".to_string()],
+                    },
+                ],
+            })
+        );
+        assert_eq!(
+            Block::from_json(r#"{"kind":"number","label":"Open","value":"8","tone":"plain"}"#),
+            Some(Block::Number {
+                label: "Open".to_string(),
+                value: "8".to_string(),
+                note: None,
+                tone: None,
+                opens: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_broken_block_is_left_out_and_its_neighbours_stay() {
+        let blocks = read_all(json!([
+            {"kind": "number", "label": "Open", "value": "8"},
+            {"kind": "number", "label": "No value"},
+            "not a block",
+            {"kind": "progress", "label": "Launch", "done": "three", "of": 8},
+            {"kind": "rows", "title": "Missing its rows"},
+            {"kind": "text"},
+            {"kind": "progress", "label": "Launch", "done": 3, "of": 8}
+        ]));
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(blocks[0], Block::Number { .. }));
+        assert!(matches!(blocks[1], Block::Progress { .. }));
+        assert_eq!(Block::from_json("[]"), None);
+        assert_eq!(Block::from_json(r#"{"kind":"pie"}"#), None);
+    }
+
+    #[test]
+    fn a_chart_leaves_out_a_series_with_a_wrong_count_or_a_non_number() {
+        let block = Block::from_json(
+            r#"{"kind":"chart","shape":"bar","title":"Leads","labels":["Dec 1","Dec 8"],
+                "series":[{"name":"Short","values":[3]},
+                          {"name":"Word","values":[3,"five"]},
+                          {"name":"Good","values":[3,5]}]}"#,
+        );
+        match block {
+            Some(Block::Chart { series, .. }) => {
+                assert_eq!(series.len(), 1);
+                assert_eq!(series[0].name, "Good");
+            }
+            other => panic!("expected a chart, got {other:?}"),
+        }
+        assert_eq!(
+            Block::from_json(
+                r#"{"kind":"chart","shape":"bar","title":"Leads","labels":["Dec 1"],"series":[{"name":"Short","values":[3,5]}]}"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn what_is_over_a_limit_is_cut() {
+        let labels: Vec<String> = (0..65).map(|at| format!("L{at}")).collect();
+        let series: Vec<Value> = (0..8)
+            .map(|at| json!({"name": format!("S{at}"), "values": vec![at; 65]}))
+            .collect();
+        let chart = Block::from_value(&json!({
+            "kind": "chart",
+            "shape": "bar",
+            "title": "Big",
+            "labels": labels,
+            "series": series,
+        }))
+        .unwrap();
+        match chart {
+            Block::Chart { labels, series, .. } => {
+                assert_eq!(labels.len(), 60);
+                assert_eq!(series.len(), 6);
+                assert!(series.iter().all(|series| series.values.len() == 60));
+            }
+            other => panic!("expected a chart, got {other:?}"),
+        }
+
+        let rows: Vec<Value> = (0..60)
+            .map(|at| json!({"name": format!("R{at}")}))
+            .collect();
+        match Block::from_value(&json!({"kind": "rows", "title": "Many", "rows": rows})).unwrap() {
+            Block::Rows { rows, .. } => assert_eq!(rows.len(), 50),
+            other => panic!("expected rows, got {other:?}"),
+        }
+
+        let cards: Vec<Value> = (0..205)
+            .map(|at| json!({"name": format!("C{at}")}))
+            .collect();
+        let columns: Vec<Value> = (0..13)
+            .map(|at| json!({"name": format!("Col{at}"), "value": "x", "cards": cards}))
+            .collect();
+        match Block::from_value(&json!({"kind": "board", "title": "Big", "columns": columns}))
+            .unwrap()
+        {
+            Block::Board { columns, .. } => {
+                assert_eq!(columns.len(), 12);
+                assert!(columns.iter().all(|column| column.cards.len() == 200));
+            }
+            other => panic!("expected a board, got {other:?}"),
+        }
+
+        let items: Vec<Value> = (0..1005)
+            .map(|_| json!({"day": "2026-12-23", "name": "Thing"}))
+            .collect();
+        match Block::from_value(&json!({"kind": "calendar", "title": "Big", "items": items}))
+            .unwrap()
+        {
+            Block::Calendar { items, .. } => assert_eq!(items.len(), 1000),
+            other => panic!("expected a calendar, got {other:?}"),
+        }
+
+        let body = "x".repeat(2100);
+        match Block::from_value(&json!({"kind": "text", "body": body})).unwrap() {
+            Block::Text {
+                body: Some(body), ..
+            } => assert_eq!(body.chars().count(), 2000),
+            other => panic!("expected text, got {other:?}"),
+        }
+
+        let ask: Vec<Value> = (0..8)
+            .map(|at| json!({"name": format!("n{at}"), "label": "Name"}))
+            .collect();
+        match Block::from_value(&json!({"kind": "action", "label": "Go", "act": "go", "ask": ask}))
+            .unwrap()
+        {
+            Block::Action { ask, .. } => assert_eq!(ask.len(), 6),
+            other => panic!("expected an action, got {other:?}"),
+        }
+    }
 }
