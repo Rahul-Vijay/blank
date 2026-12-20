@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use blank_core::{
-    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, ItemState, Open, Place,
+    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, FieldKind, ItemState, Open, Place,
     SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
     TurnFailure, TurnState, Workspace, WorkspaceSession,
 };
@@ -1421,6 +1421,7 @@ impl BlankWindow {
             SheetEvent::Back => this.back(cx),
             SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             SheetEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
+            SheetEvent::OpenAddress { kind, value } => this.open_address(*kind, value, cx),
         });
         self.sheets.push(OpenSheet {
             at,
@@ -1543,6 +1544,14 @@ impl BlankWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// Opens a mail, call or web address a sheet asked to open, after checking it.
+    fn open_address(&mut self, kind: FieldKind, value: &str, cx: &mut Context<Self>) {
+        if let Some(address) = crate::sheet_edit::open_address(kind, value) {
+            tracing::info!(kind = ?kind, "opening an address from a sheet");
+            cx.open_url(&address);
+        }
     }
 
     /// Cmd+Z takes the last hand change back, unless a text field is being edited.

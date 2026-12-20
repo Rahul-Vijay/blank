@@ -131,6 +131,27 @@ pub fn normalize_time(text: &str) -> Option<String> {
     Some(format!("{hours:02}:{minutes:02}"))
 }
 
+/// The address a person opens from a field of `kind`, or `None` when there is nothing
+/// safe to open. The value itself is never logged.
+pub fn open_address(kind: FieldKind, value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return None;
+    }
+    match kind {
+        FieldKind::Email => Some(format!("mailto:{value}")),
+        FieldKind::Phone => Some(format!("tel:{value}")),
+        FieldKind::Web => {
+            if value.starts_with("https://") || value.starts_with("http://") {
+                Some(value.to_string())
+            } else {
+                Some(format!("https://{value}"))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Today's day in UTC, as `YYYY-MM-DD`. The workspace's day is not given in this shape.
 pub fn today_utc() -> String {
     let seconds = SystemTime::now()
@@ -168,5 +189,36 @@ mod tests {
         assert!(!value_equal(&Json::Null, &json("\"\"")));
         assert!(!value_equal(&json("6500"), &json("6501")));
         assert!(!value_equal(&json("1"), &json("\"1\"")));
+    }
+
+    #[test]
+    fn opens_only_an_address_of_the_right_kind() {
+        assert_eq!(
+            open_address(FieldKind::Email, "hana@marlowbakery.example"),
+            Some("mailto:hana@marlowbakery.example".to_string())
+        );
+        assert_eq!(
+            open_address(FieldKind::Phone, "(512) 555-0142"),
+            Some("tel:(512) 555-0142".to_string())
+        );
+        assert_eq!(
+            open_address(FieldKind::Web, "https://example.com/menu"),
+            Some("https://example.com/menu".to_string())
+        );
+        assert_eq!(
+            open_address(FieldKind::Web, "http://example.com"),
+            Some("http://example.com".to_string())
+        );
+        assert_eq!(
+            open_address(FieldKind::Web, "example.com"),
+            Some("https://example.com".to_string())
+        );
+        assert_eq!(open_address(FieldKind::Email, ""), None);
+        assert_eq!(open_address(FieldKind::Web, "   "), None);
+        assert_eq!(open_address(FieldKind::Text, "https://example.com"), None);
+        assert_eq!(
+            open_address(FieldKind::Web, "https://example.com/\nelsewhere"),
+            None
+        );
     }
 }

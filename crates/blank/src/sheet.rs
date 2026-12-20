@@ -23,7 +23,7 @@ use crate::sheet_edit::{
 use crate::store::Store;
 
 /// What a sheet tells the window.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SheetEvent {
     /// The back link was clicked.
     Back,
@@ -36,6 +36,8 @@ pub enum SheetEvent {
         tone: ToastTone,
         undo: Option<i64>,
     },
+    /// A mail, call or web address was asked to be opened.
+    OpenAddress { kind: FieldKind, value: String },
 }
 
 enum State {
@@ -1894,6 +1896,7 @@ impl SheetView {
         };
         let mut start = None;
         let mut opened = None;
+        let mut address = None;
         if let Some(sheet) = self.shown() {
             for (index, handles) in self.field_handles.iter().enumerate() {
                 if handles.value == focused {
@@ -1902,7 +1905,14 @@ impl SheetView {
                 }
                 if handles.action == focused {
                     if let Some(field) = sheet.fields.get(index) {
-                        opened = field.opens.clone();
+                        if field.opens.is_some() {
+                            opened = field.opens.clone();
+                        } else if let Some(kind) = field.edit.as_ref().map(|spec| spec.kind)
+                            && matches!(kind, FieldKind::Email | FieldKind::Phone | FieldKind::Web)
+                            && !field.value.is_empty()
+                        {
+                            address = Some((kind, field.value.clone()));
+                        }
                     }
                     break;
                 }
@@ -1912,6 +1922,8 @@ impl SheetView {
             self.begin_edit(index, window, cx);
         } else if let Some(at) = opened {
             cx.emit(SheetEvent::Opened(at));
+        } else if let Some((kind, value)) = address {
+            cx.emit(SheetEvent::OpenAddress { kind, value });
         }
     }
 
@@ -2239,6 +2251,18 @@ impl Render for SheetView {
                                             word_element = word_element.on_click(cx.listener(
                                                 move |_, _, _, cx| {
                                                     cx.emit(SheetEvent::Opened(opens.clone()))
+                                                },
+                                            ));
+                                        } else if let Some(kind) =
+                                            field.edit.as_ref().map(|spec| spec.kind)
+                                        {
+                                            let value = field.value.clone();
+                                            word_element = word_element.on_click(cx.listener(
+                                                move |_, _, _, cx| {
+                                                    cx.emit(SheetEvent::OpenAddress {
+                                                        kind,
+                                                        value: value.clone(),
+                                                    })
                                                 },
                                             ));
                                         }
