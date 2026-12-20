@@ -39,6 +39,7 @@ pub fn run() {
         blank_ui::bind_field_keys(cx);
         board_view::bind_board_keys(cx);
         blank_ui::bind_row_menu_keys(cx);
+        calendar_view::bind_calendar_keys(cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &NewWindow, cx| open_blank_window(cx));
