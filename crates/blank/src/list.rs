@@ -37,6 +37,17 @@ use crate::{
 
 const ROW_HEIGHT: f32 = 40.0;
 
+/// The room between two columns of a list, and between the last column and the `Columns`
+/// action at the right end of the header line.
+const COLUMN_GAP: f32 = 16.0;
+
+/// The room the `Columns` action takes at the right end of the header line. Every row
+/// leaves the same room empty there, so each name stands over its own values.
+pub(super) const COLUMNS_ACTION_ROOM: f32 = 56.0;
+
+/// The left and right room a list's row and its header share at the edges.
+const ROW_EDGE: f32 = 24.0;
+
 /// How long after the last change to a list's search text its rows are read again.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -1414,9 +1425,10 @@ impl ListView {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(16.0))
+            .gap(px(COLUMN_GAP))
             .h(px(ROW_HEIGHT))
-            .px(px(24.0))
+            .pl(px(ROW_EDGE))
+            .pr(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
             .border_t_1()
             .border_color(colors.hairline)
             .text_body()
@@ -1717,9 +1729,9 @@ impl Render for ListView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(16.0))
+            .gap(px(COLUMN_GAP))
             .h(px(32.0))
-            .px(px(24.0))
+            .px(px(ROW_EDGE))
             .text_meta()
             .text_color(colors.ink_3);
         for (index, column) in page.columns.iter().enumerate() {

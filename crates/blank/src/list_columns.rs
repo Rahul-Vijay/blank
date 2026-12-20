@@ -1532,18 +1532,27 @@ impl ListView {
                 cx.listener(|this, _: &OpenRow, window, cx| this.open_columns_list(window, cx)),
             )
             .child("Columns");
-        let mut wrapper = div().relative().flex_none().ml_auto().child(action).child(
-            canvas(
-                move |bounds, _, _| {
-                    *bounds_cell.borrow_mut() = Some(bounds);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        );
+        let mut wrapper = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .ml_auto()
+            .w(px(super::COLUMNS_ACTION_ROOM))
+            .child(action)
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        *bounds_cell.borrow_mut() = Some(bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
         if let Some(popup) = &self.column_state.popup {
             let position = match *self.column_state.action_bounds.borrow() {
                 Some(bounds) => point(bounds.right(), bounds.bottom()),
