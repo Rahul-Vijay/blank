@@ -1452,7 +1452,10 @@ mod macos {
                     amount: Some("$6,100".to_string()),
                     count: None,
                     approved: Some("9:20 am".to_string()),
-                    refused: Some("invoice 1038 was changed after this was approved".to_string()),
+                    refused: Some(
+                        "This is out of date: what it would change has changed since. Ask for it again."
+                            .to_string(),
+                    ),
                     proof: None,
                 },
                 TodayItem {

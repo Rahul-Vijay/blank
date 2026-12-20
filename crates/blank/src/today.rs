@@ -464,9 +464,7 @@ impl Render for Today {
                                                 .mt(px(2.0))
                                                 .text_meta()
                                                 .text_color(colors.red)
-                                                .child(format!(
-                                                    "This could not be undone, so it stays as it is. The reason: {refused}"
-                                                )),
+                                                .child(refused),
                                         )
                                     }),
                             )
