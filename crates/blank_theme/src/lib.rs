@@ -201,8 +201,15 @@ impl Theme {
 
     /// Initializes the global theme for `mode` and the native window chrome that matches it.
     pub fn init(cx: &mut App, mode: ThemeMode) {
+        Self::set_mode(cx, mode);
+    }
+
+    /// Switches every window between light and dark, with the native window chrome and title
+    /// bar that match, and redraws them all.
+    pub fn set_mode(cx: &mut App, mode: ThemeMode) {
         cx.set_global(Self::for_mode(mode));
         cx.set_window_appearance(Some(mode.appearance()));
+        cx.refresh_windows();
     }
 }
 
