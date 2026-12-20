@@ -1,5 +1,7 @@
 //! One page of blocks: its figures, charts, short lists and boards.
 
+use std::collections::HashSet;
+
 use blank_core::{Block, BoardCard, ChartSeries as CoreChartSeries, ChartShape, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
@@ -71,6 +73,13 @@ pub enum PageEvent {
         /// The name of the column the card goes to, as the board shows it.
         column_name: String,
     },
+    /// An action on the page was asked to run.
+    Act {
+        /// The block's place in the page.
+        index: usize,
+        /// The action's name without `act_`.
+        act: String,
+    },
 }
 
 /// One page of a workspace, drawn under its title.
@@ -89,6 +98,8 @@ pub struct PageView {
     _calendar_events: Vec<Subscription>,
     /// The workspace's day the calendars were last made with, as `YYYY-MM-DD`.
     calendar_day: Option<String>,
+    /// The action blocks whose action is running right now, by block place.
+    running_actions: HashSet<usize>,
 }
 
 impl EventEmitter<PageEvent> for PageView {}
@@ -104,6 +115,23 @@ impl PageView {
             calendars: Vec::new(),
             _calendar_events: Vec::new(),
             calendar_day: None,
+            running_actions: HashSet::new(),
+        }
+    }
+
+    /// Starts the action on the block at `index`, switched off until it finishes.
+    fn start_action(&mut self, index: usize, act: String, cx: &mut Context<Self>) {
+        if !self.running_actions.insert(index) {
+            return;
+        }
+        cx.notify();
+        cx.emit(PageEvent::Act { index, act });
+    }
+
+    /// Switches the action on the block at `index` back on once it has finished.
+    pub fn finish_action(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.running_actions.remove(&index) {
+            cx.notify();
         }
     }
 
@@ -271,6 +299,7 @@ impl PageView {
         self.calendars.clear();
         self._calendar_events.clear();
         self.calendar_day = None;
+        self.running_actions.clear();
         cx.notify();
     }
 
@@ -388,6 +417,7 @@ fn block_cell(
     index: usize,
     board: Option<&Entity<BoardView>>,
     calendar: Option<&Entity<CalendarView>>,
+    action_running: bool,
     colors: ThemeColors,
     cx: &mut Context<PageView>,
 ) -> AnyElement {
@@ -604,13 +634,42 @@ fn block_cell(
                 .h(px(CALENDAR_BLOCK_HEIGHT))
                 .into_any_element(),
         },
-        Block::Action { label, .. } => {
-            let button = Button::new(("page-action", index), label.clone()).disabled(true);
-            frame(
-                colors,
-                div().flex().flex_row().w_full().min_w_0().child(button),
-            )
-            .into_any_element()
+        Block::Action { label, act, ask } => {
+            if !ask.is_empty() {
+                let button = Button::new(("page-action", index), label.clone()).disabled(true);
+                return frame(
+                    colors,
+                    div().flex().flex_row().w_full().min_w_0().child(button),
+                )
+                .into_any_element();
+            }
+            let disabled = action_running;
+            let click_act = act.clone();
+            let enter_act = act.clone();
+            let button = Button::new(("page-action", index), label.clone())
+                .disabled(disabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_action(index, click_act.clone(), cx);
+                }));
+            let mut cell = div()
+                .id(("page-action-open", index))
+                .flex()
+                .flex_row()
+                .w_full()
+                .min_w_0()
+                .child(button);
+            if !disabled {
+                cell = cell
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .rounded(px(6.0))
+                    .focus(move |style| style.bg(colors.raised))
+                    .on_action(cx.listener(move |this, _: &OpenRow, _, cx| {
+                        this.start_action(index, enter_act.clone(), cx);
+                    }));
+            }
+            frame(colors, cell).into_any_element()
         }
     }
 }
@@ -693,8 +752,16 @@ impl Render for PageView {
                             } else {
                                 None
                             };
-                            line =
-                                line.child(block_cell(block, index, board, calendar, colors, cx));
+                            let action_running = self.running_actions.contains(&index);
+                            line = line.child(block_cell(
+                                block,
+                                index,
+                                board,
+                                calendar,
+                                action_running,
+                                colors,
+                                cx,
+                            ));
                             index += 1;
                         }
                         lines.push(line);

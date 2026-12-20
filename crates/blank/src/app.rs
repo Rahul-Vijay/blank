@@ -217,6 +217,7 @@ impl BlankWindow {
                 column_name.clone(),
                 cx,
             ),
+            PageEvent::Act { index, act } => this.run_page_action(*index, act.clone(), cx),
         });
         let first_run = cx.new(|_| FirstRunView::new());
         let first_run_events = cx.subscribe_in(
@@ -1402,6 +1403,90 @@ impl BlankWindow {
             })
             .ok();
         }));
+    }
+
+    /// Runs an action a page offers, with the page as its origin and no key.
+    fn run_page_action(&mut self, index: usize, act: String, cx: &mut Context<Self>) {
+        let Place::Page(page) = self.current_place() else {
+            self.page
+                .update(cx, |page, cx| page.finish_action(index, cx));
+            return;
+        };
+        let Some(store) = self.store.clone() else {
+            self.page
+                .update(cx, |page, cx| page.finish_action(index, cx));
+            return;
+        };
+        let input = Json::Object(JsonMap::new());
+        let origin = Origin::Page { page: page.clone() };
+        let asked = store.read(cx).act(origin, &act, input, cx);
+        match asked {
+            Some(asked) => {
+                cx.spawn(async move |this, cx| {
+                    let result = asked.await;
+                    this.update(cx, |this, cx| {
+                        this.page
+                            .update(cx, |page, cx| page.finish_action(index, cx));
+                        match result {
+                            Ok(Changed {
+                                done: true,
+                                change,
+                                said,
+                                ..
+                            }) => {
+                                tracing::info!(page = %page, "an action on a page was done");
+                                let mut words = said
+                                    .filter(|words| !words.trim().is_empty())
+                                    .unwrap_or_else(|| "Done.".to_string());
+                                if !words.ends_with(['.', '!', '?']) {
+                                    words.push('.');
+                                }
+                                this.told(words, ToastTone::Good, change, cx);
+                            }
+                            Ok(Changed {
+                                done: false,
+                                refusal,
+                                ..
+                            }) => {
+                                tracing::info!(page = %page, "an action on a page was refused");
+                                let words = refusal
+                                    .filter(|words| !words.trim().is_empty())
+                                    .unwrap_or_else(|| {
+                                        "This could not be done, and nothing was changed."
+                                            .to_string()
+                                    });
+                                this.show_toast(words, ToastTone::Bad, None, cx);
+                            }
+                            Err(_) => {
+                                tracing::warn!(
+                                    page = %page,
+                                    "an action on a page did not go through"
+                                );
+                                this.show_toast(
+                                    "Blank could not do this. Nothing was changed.",
+                                    ToastTone::Bad,
+                                    None,
+                                    cx,
+                                );
+                            }
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            None => {
+                tracing::warn!(page = %page, "an action on a page could not be sent");
+                self.page
+                    .update(cx, |page, cx| page.finish_action(index, cx));
+                self.show_toast(
+                    "Blank could not do this. Nothing was changed.",
+                    ToastTone::Bad,
+                    None,
+                    cx,
+                );
+            }
+        }
     }
 
     /// Moves a card on a page's board as one hand change that sets the board's column.
