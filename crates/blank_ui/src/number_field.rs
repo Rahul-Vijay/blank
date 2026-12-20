@@ -586,21 +586,28 @@ impl EntityInputHandler for NumberField {
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .unwrap_or(self.selected_range.clone());
-
+        let places = self.places();
+        if places == 0 && new_text == "." {
+            return;
+        }
+        let inserted = if places == 0 {
+            sanitize_number(new_text, places, self.allow_negative)
+        } else {
+            new_text.to_owned()
+        };
         let candidate =
-            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
-        let new_content = sanitize_number(&candidate, self.places(), self.allow_negative);
+            self.content[0..range.start].to_owned() + &inserted + &self.content[range.end..];
+        if candidate == self.content.as_str() {
+            return;
+        }
+        let new_content = sanitize_number(&candidate, places, self.allow_negative);
         if new_content == self.content.as_str() {
             return;
         }
-        let caret_candidate = range.start + new_text.len();
-        let caret = sanitize_number(
-            &candidate[..caret_candidate],
-            self.places(),
-            self.allow_negative,
-        )
-        .len()
-        .min(new_content.len());
+        let caret_candidate = range.start + inserted.len();
+        let caret = sanitize_number(&candidate[..caret_candidate], places, self.allow_negative)
+            .len()
+            .min(new_content.len());
         self.content = new_content.into();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
