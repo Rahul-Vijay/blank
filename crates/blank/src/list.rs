@@ -199,7 +199,7 @@ impl ListView {
         let store = self.store.clone();
         let form = cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx));
         let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
-            FormEvent::Closed => {
+            FormEvent::Added { .. } | FormEvent::Closed => {
                 this.close_form();
                 cx.notify();
             }

@@ -2,16 +2,16 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use blank_core::{FieldKind, FieldSpec, Json, Origin};
-use blank_protocol::{Choice, Options};
+use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
+use blank_protocol::{Changed, Choice, Options};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, DatePicker, FieldSize, LongTextInput, NumberField, PickChoice, PickList, PickListEvent,
-    TextInput, TextStyles, TickBox,
+    Button, DatePicker, FieldSize, LongTextInput, NumberField, NumberFieldEvent, PickChoice,
+    PickList, PickListEvent, TextInput, TextInputEvent, TextStyles, TickBox,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, Subscription, Task, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::{
@@ -28,6 +28,8 @@ const LINK_LIMIT: u32 = 50;
 /// What the new-row form tells the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormEvent {
+    /// The row was added. Carries the id of the change that undoes it.
+    Added { change: Option<i64> },
     /// The list closed the form without adding a row.
     Closed,
 }
@@ -121,6 +123,25 @@ enum FormControl {
     },
 }
 
+/// What a control held, so it can be made again switched off or on.
+enum FieldSnapshot {
+    Text(String),
+    LongText(String),
+    Number(String),
+    Date(Option<String>),
+    Moment {
+        day: Option<String>,
+        time: String,
+    },
+    Flag(bool),
+    Choice(Option<String>),
+    Link {
+        chosen: Option<Json>,
+        chosen_text: Option<String>,
+        choices: Vec<Choice>,
+    },
+}
+
 /// One field of the new-row form.
 struct FormField {
     /// The list's own name for the column.
@@ -155,6 +176,10 @@ pub struct NewRowForm {
     cancel_focus: FocusHandle,
     /// Which focus target takes the keyboard on the next draw.
     focus_target: Option<usize>,
+    /// Whether the row is being saved right now.
+    saving: bool,
+    /// Whether the controls were last made switched off.
+    controls_disabled: bool,
     /// Field event subscriptions.
     _subscriptions: Vec<Subscription>,
     /// Wrapper focus subscriptions for text fields.
@@ -180,6 +205,8 @@ impl NewRowForm {
             add_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             focus_target: Some(0),
+            saving: false,
+            controls_disabled: false,
             _subscriptions: Vec::new(),
             _focus_links: Vec::new(),
         };
@@ -200,6 +227,82 @@ impl NewRowForm {
     /// Closes the form without changing anything.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         cx.emit(FormEvent::Closed);
+    }
+
+    /// Sends one insert for the fields that were filled in.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let mut row = JsonMap::new();
+        for field in &self.fields {
+            if let Some(value) = field_value(field, cx) {
+                row.insert(field.spec.column.clone(), value);
+            }
+        }
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("insert".to_string()));
+        change.insert("table".to_string(), Json::String(self.table.clone()));
+        change.insert("row".to_string(), Json::Object(row));
+        let change = Json::Object(change);
+        self.saving = true;
+        cx.notify();
+        let Some(asked) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).change(self.origin.clone(), vec![change], cx))
+        else {
+            self.save_finished(Err(anyhow::anyhow!("the workspace is not open")), cx);
+            return;
+        };
+        let _ = window;
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| this.save_finished(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Takes how saving the row went.
+    fn save_finished(&mut self, result: anyhow::Result<Changed>, cx: &mut Context<Self>) {
+        match result {
+            Ok(changed) if changed.done => {
+                self.saving = false;
+                cx.emit(FormEvent::Added {
+                    change: changed.change,
+                });
+            }
+            Ok(_) => {
+                self.saving = false;
+                cx.notify();
+            }
+            Err(_) => {
+                tracing::warn!("a new row could not be added");
+                self.saving = false;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Makes every control again, switched off when `disabled` is true, keeping its value.
+    fn rebuild_controls(&mut self, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let today = utc_today();
+        let snapshots: Vec<FieldSnapshot> = self
+            .fields
+            .iter()
+            .map(|field| snapshot_control(&field.control, cx))
+            .collect();
+        self._subscriptions.clear();
+        self._focus_links.clear();
+        for (index, (field, snapshot)) in self.fields.iter_mut().zip(snapshots).enumerate() {
+            let (mut control, mut subscriptions, mut focus_links) =
+                make_control(index, &field.spec, &today, disabled, window, cx);
+            apply_snapshot(&mut control, snapshot, cx);
+            self._subscriptions.append(&mut subscriptions);
+            self._focus_links.append(&mut focus_links);
+            field.control = control;
+        }
     }
 
     /// Notes that the pick-list of a link opened or closed.
@@ -447,8 +550,25 @@ impl NewRowForm {
 
     /// Enter or Space on a button takes it.
     fn on_activate(&mut self, _: &FormActivate, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cancel_focus.contains_focused(window, cx) {
+        if self.saving {
+            return;
+        }
+        if self.add_focus.contains_focused(window, cx) {
+            self.submit(window, cx);
+        } else if self.cancel_focus.contains_focused(window, cx) {
             self.cancel(cx);
+        }
+    }
+
+    /// Enter in an empty one-line field does what Add does.
+    fn on_text_enter(
+        &mut self,
+        _: &blank_ui::text_input::Enter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.saving {
+            self.submit(window, cx);
         }
     }
 
@@ -490,18 +610,18 @@ impl NewRowForm {
                     .items_center()
                     .gap(px(12.0))
                     .child(label)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(control_element(field, window, cx)),
-                    ),
+                    .child(div().flex_1().min_w_0().child(control_element(
+                        field,
+                        window,
+                        cx,
+                        self.saving,
+                    ))),
             )
     }
 }
 
 /// Draws the box a one-line field sits in, 32 high.
-fn text_box(cx: &App, focused: bool) -> Div {
+fn text_box(cx: &App, focused: bool, disabled: bool) -> Div {
     let colors = cx.theme().colors;
     div()
         .flex()
@@ -519,18 +639,24 @@ fn text_box(cx: &App, focused: bool) -> Div {
         .bg(colors.raised)
         .overflow_hidden()
         .text_body()
-        .text_color(colors.ink)
+        .text_color(if disabled { colors.ink_4 } else { colors.ink })
 }
 
 /// Draws the control a field's kind uses, in the compact size.
-fn control_element(field: &FormField, window: &Window, cx: &App) -> AnyElement {
+fn control_element(field: &FormField, window: &Window, cx: &App, disabled: bool) -> AnyElement {
     match &field.control {
         FormControl::Text { input, tab } => {
+            if disabled {
+                return div()
+                    .w_full()
+                    .child(text_box(cx, false, true).child(input.read(cx).text().to_string()))
+                    .into_any_element();
+            }
             let focused = input.focus_handle(cx).is_focused(window);
             div()
                 .w_full()
                 .track_focus(tab)
-                .child(text_box(cx, focused).child(input.clone()))
+                .child(text_box(cx, focused, false).child(input.clone()))
                 .into_any_element()
         }
         FormControl::LongText { input } => div().w_full().child(input.clone()).into_any_element(),
@@ -541,18 +667,23 @@ fn control_element(field: &FormField, window: &Window, cx: &App) -> AnyElement {
             time,
             time_tab,
         } => {
-            let focused = time.focus_handle(cx).is_focused(window);
+            let time_field = if disabled {
+                div()
+                    .w(px(96.0))
+                    .child(text_box(cx, false, true).child(time.read(cx).text().to_string()))
+            } else {
+                let focused = time.focus_handle(cx).is_focused(window);
+                div()
+                    .w(px(96.0))
+                    .track_focus(time_tab)
+                    .child(text_box(cx, focused, false).child(time.clone()))
+            };
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
                 .child(div().flex_1().min_w_0().child(picker.clone()))
-                .child(
-                    div()
-                        .w(px(96.0))
-                        .track_focus(time_tab)
-                        .child(text_box(cx, focused).child(time.clone())),
-                )
+                .child(time_field)
                 .into_any_element()
         }
         FormControl::Flag { tick } => div()
@@ -564,6 +695,126 @@ fn control_element(field: &FormField, window: &Window, cx: &App) -> AnyElement {
         FormControl::Choice { pick } | FormControl::Link { pick, .. } => {
             div().w_full().child(pick.clone()).into_any_element()
         }
+    }
+}
+
+/// What a control holds right now, so it can be made again with the same value.
+fn snapshot_control(control: &FormControl, cx: &App) -> FieldSnapshot {
+    match control {
+        FormControl::Text { input, .. } => FieldSnapshot::Text(input.read(cx).text().to_string()),
+        FormControl::LongText { input } => {
+            FieldSnapshot::LongText(input.read(cx).text().to_string())
+        }
+        FormControl::Number { input } => FieldSnapshot::Number(input.read(cx).text().to_string()),
+        FormControl::Date { picker } => FieldSnapshot::Date(picker.read(cx).day()),
+        FormControl::Moment { picker, time, .. } => FieldSnapshot::Moment {
+            day: picker.read(cx).day(),
+            time: time.read(cx).text().to_string(),
+        },
+        FormControl::Flag { tick } => FieldSnapshot::Flag(tick.read(cx).is_ticked()),
+        FormControl::Choice { pick } => {
+            FieldSnapshot::Choice(pick.read(cx).chosen().map(str::to_string))
+        }
+        FormControl::Link { pick, feed } => FieldSnapshot::Link {
+            chosen: feed.chosen.clone(),
+            chosen_text: pick.read(cx).chosen().map(str::to_string),
+            choices: feed.choices.clone(),
+        },
+    }
+}
+
+/// Gives a newly made control the value it held before.
+fn apply_snapshot(
+    control: &mut FormControl,
+    snapshot: FieldSnapshot,
+    cx: &mut Context<NewRowForm>,
+) {
+    match (control, snapshot) {
+        (FormControl::Text { input, .. }, FieldSnapshot::Text(text)) => {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+        (FormControl::LongText { input }, FieldSnapshot::LongText(text)) => {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+        (FormControl::Number { input }, FieldSnapshot::Number(text)) => {
+            input.update(cx, |input, cx| {
+                input.set_value((!text.is_empty()).then_some(text.as_str()), cx)
+            });
+        }
+        (FormControl::Date { picker }, FieldSnapshot::Date(day)) => {
+            picker.update(cx, |picker, cx| picker.set_day(day.as_deref(), cx));
+        }
+        (
+            FormControl::Moment { picker, time, .. },
+            FieldSnapshot::Moment {
+                day,
+                time: time_text,
+            },
+        ) => {
+            picker.update(cx, |picker, cx| picker.set_day(day.as_deref(), cx));
+            time.update(cx, |time, cx| time.set_text(time_text, cx));
+        }
+        (FormControl::Flag { tick }, FieldSnapshot::Flag(ticked)) => {
+            tick.update(cx, |tick, cx| tick.set_ticked(ticked, cx));
+        }
+        (FormControl::Choice { pick }, FieldSnapshot::Choice(chosen)) => {
+            pick.update(cx, |pick, cx| {
+                pick.set_chosen(chosen.map(SharedString::from), cx)
+            });
+        }
+        (
+            FormControl::Link { pick, feed },
+            FieldSnapshot::Link {
+                chosen,
+                chosen_text,
+                choices,
+            },
+        ) => {
+            feed.chosen = chosen;
+            feed.chosen_text = chosen_text.clone();
+            feed.choices = choices;
+            let pick_choices = feed.pick_choices();
+            pick.update(cx, |pick, cx| {
+                pick.set_choices(pick_choices, cx);
+                pick.set_chosen(chosen_text.map(SharedString::from), cx);
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Reads the value a field holds as JSON, or `None` when it is empty.
+fn field_value(field: &FormField, cx: &App) -> Option<Json> {
+    match &field.control {
+        FormControl::Text { input, .. } => {
+            let text = input.read(cx).text().to_string();
+            (!text.is_empty()).then_some(Json::String(text))
+        }
+        FormControl::LongText { input } => {
+            let text = input.read(cx).text().to_string();
+            (!text.is_empty()).then_some(Json::String(text))
+        }
+        FormControl::Number { input } => {
+            let text = input.read(cx).value()?;
+            Some(parse_json(&text).unwrap_or(Json::String(text)))
+        }
+        FormControl::Date { picker } => picker.read(cx).day().map(Json::String),
+        FormControl::Moment { picker, time, .. } => {
+            let day = picker.read(cx).day()?;
+            let time = time.read(cx).text().trim().to_string();
+            let value = if time.is_empty() {
+                day
+            } else {
+                format!("{day}T{time}")
+            };
+            Some(Json::String(value))
+        }
+        FormControl::Flag { tick } => Some(Json::Bool(tick.read(cx).is_ticked())),
+        FormControl::Choice { pick } => pick
+            .read(cx)
+            .chosen()
+            .map(|chosen| Json::String(chosen.to_string())),
+        FormControl::Link { feed, .. } => feed.chosen.clone(),
     }
 }
 
@@ -586,6 +837,15 @@ fn make_control(
             focus_links.push(cx.on_focus(&tab, window, move |_this, window, cx| {
                 focus_input.focus_handle(cx).focus(window, cx);
             }));
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this: &mut NewRowForm, _, event: &TextInputEvent, window, cx| {
+                    if let TextInputEvent::Submitted(_) = event {
+                        this.submit(window, cx);
+                    }
+                },
+            ));
             FormControl::Text { input, tab }
         }
         FieldKind::LongText => {
@@ -594,6 +854,19 @@ fn make_control(
                     .with_max_lines(4)
                     .disabled(disabled)
             });
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this: &mut NewRowForm,
+                      _,
+                      event: &blank_ui::LongTextInputEvent,
+                      window,
+                      cx| {
+                    if let blank_ui::LongTextInputEvent::Submitted(_) = event {
+                        this.submit(window, cx);
+                    }
+                },
+            ));
             FormControl::LongText { input }
         }
         FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
@@ -609,6 +882,15 @@ fn make_control(
                 }
                 builder
             });
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this: &mut NewRowForm, _, event: &NumberFieldEvent, window, cx| {
+                    if let NumberFieldEvent::Submitted(_) = event {
+                        this.submit(window, cx);
+                    }
+                },
+            ));
             FormControl::Number { input }
         }
         FieldKind::Date => {
@@ -633,6 +915,15 @@ fn make_control(
             focus_links.push(cx.on_focus(&time_tab, window, move |_this, window, cx| {
                 focus_time.focus_handle(cx).focus(window, cx);
             }));
+            subscriptions.push(cx.subscribe_in(
+                &time,
+                window,
+                move |this: &mut NewRowForm, _, event: &TextInputEvent, window, cx| {
+                    if let TextInputEvent::Submitted(_) = event {
+                        this.submit(window, cx);
+                    }
+                },
+            ));
             FormControl::Moment {
                 picker,
                 time,
@@ -712,6 +1003,11 @@ fn utc_today() -> String {
 impl Render for NewRowForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        if self.controls_disabled != self.saving {
+            let disabled = self.saving;
+            self.rebuild_controls(disabled, window, cx);
+            self.controls_disabled = disabled;
+        }
         if let Some(index) = self.focus_target.take()
             && let Some(target) = self.tab_order(cx).get(index)
         {
@@ -747,7 +1043,11 @@ impl Render for NewRowForm {
                     .id("list-form-add-focus")
                     .track_focus(&self.add_focus)
                     .key_context("ListFormButton")
-                    .child(Button::new("list-form-add", "Add")),
+                    .child(
+                        Button::new("list-form-add", if self.saving { "Adding" } else { "Add" })
+                            .disabled(self.saving)
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                    ),
             )
             .child(
                 div()
@@ -757,6 +1057,7 @@ impl Render for NewRowForm {
                     .child(
                         Button::new("list-form-cancel", "Cancel")
                             .text()
+                            .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
             );
@@ -778,6 +1079,7 @@ impl Render for NewRowForm {
             .on_action(cx.listener(Self::on_next_focus))
             .on_action(cx.listener(Self::on_prev_focus))
             .on_action(cx.listener(Self::on_activate))
+            .on_action(cx.listener(Self::on_text_enter))
             .child(fields)
             .child(buttons)
     }
