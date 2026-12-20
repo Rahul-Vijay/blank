@@ -300,36 +300,47 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
-            let declaration = match crate::lists::read_only(&db, async |conn| {
-                origin_declaration(&mut *conn, &from).await
-            })
-            .await
-            {
-                Ok(declaration) => declaration,
-                Err(error) => {
-                    // A function that raises or runs out of time when read again is a
-                    // refusal in plain words, not a failure carrying database text.
-                    let from_database = error.chain().any(|cause| {
-                        matches!(
-                            cause.downcast_ref::<sqlx::Error>(),
-                            Some(sqlx::Error::Database(_))
-                        )
-                    });
-                    if from_database {
-                        return Ok(HandChanged::refused(HandRefusal {
-                            sentence: "This could not be saved, and nothing was changed."
-                                .to_string(),
-                            kind: "other",
-                        }));
-                    }
-                    return Err(error).context("read what the origin lets a person change");
+            if let Origin::Page { page } = &from {
+                let allowed = crate::lists::read_only(&db, async |conn| {
+                    crate::acts::page_change_allowed(&mut *conn, page, &changes).await
+                })
+                .await
+                .context("read the page's board moves")?;
+                if !allowed {
+                    return Ok(HandChanged::refused(cannot_by_hand()));
                 }
-            };
-            let Some(declaration) = declaration else {
-                return Ok(HandChanged::refused(cannot_by_hand()));
-            };
-            if let Some(refusal) = check_changes(&declaration, &from, &changes) {
-                return Ok(HandChanged::refused(refusal));
+            } else {
+                let declaration = match crate::lists::read_only(&db, async |conn| {
+                    origin_declaration(&mut *conn, &from).await
+                })
+                .await
+                {
+                    Ok(declaration) => declaration,
+                    Err(error) => {
+                        // A function that raises or runs out of time when read again is a
+                        // refusal in plain words, not a failure carrying database text.
+                        let from_database = error.chain().any(|cause| {
+                            matches!(
+                                cause.downcast_ref::<sqlx::Error>(),
+                                Some(sqlx::Error::Database(_))
+                            )
+                        });
+                        if from_database {
+                            return Ok(HandChanged::refused(HandRefusal {
+                                sentence: "This could not be saved, and nothing was changed."
+                                    .to_string(),
+                                kind: "other",
+                            }));
+                        }
+                        return Err(error).context("read what the origin lets a person change");
+                    }
+                };
+                let Some(declaration) = declaration else {
+                    return Ok(HandChanged::refused(cannot_by_hand()));
+                };
+                if let Some(refusal) = check_changes(&declaration, &from, &changes) {
+                    return Ok(HandChanged::refused(refusal));
+                }
             }
             apply_hand_changes_locked(&db, changes).await
         })

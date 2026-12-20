@@ -254,6 +254,94 @@ async fn page_offer(
     Ok(None)
 }
 
+/// Whether a list of changes from a page is exactly one card's move on a board of that
+/// page, read again: one update of one row, setting only the board's move column to one of
+/// its columns' values, on the row of one of its cards.
+pub(crate) async fn page_change_allowed(
+    conn: &mut PgConnection,
+    page_id: &str,
+    changes: &[Json],
+) -> anyhow::Result<bool> {
+    if changes.len() != 1 {
+        return Ok(false);
+    }
+    let Some(Json::Object(change)) = changes.first() else {
+        return Ok(false);
+    };
+    if change.get("op").and_then(Json::as_str) != Some("update") {
+        return Ok(false);
+    }
+    let Some(table) = change.get("table").and_then(Json::as_str) else {
+        return Ok(false);
+    };
+    let Some(Json::Object(set)) = change.get("set") else {
+        return Ok(false);
+    };
+    if set.len() != 1 {
+        return Ok(false);
+    }
+    let Some((set_column, set_value)) = set.iter().next() else {
+        return Ok(false);
+    };
+    let Json::String(new_value) = set_value else {
+        return Ok(false);
+    };
+    let key = match change.get("key") {
+        Some(Json::Object(key)) => Json::Object(key.clone()),
+        _ => return Ok(false),
+    };
+
+    let has: bool = match sqlx::query_scalar("SELECT blank.has_page($1)")
+        .bind(page_id)
+        .fetch_one(&mut *conn)
+        .await
+    {
+        Ok(has) => has,
+        Err(sqlx::Error::Database(_)) => return Ok(false),
+        Err(error) => return Err(error).context("check for the page"),
+    };
+    if !has {
+        return Ok(false);
+    }
+    let built: Option<String> = match sqlx::query_scalar("SELECT blank.page($1)::text")
+        .bind(page_id)
+        .fetch_one(&mut *conn)
+        .await
+    {
+        Ok(built) => built,
+        Err(sqlx::Error::Database(_)) => return Ok(false),
+        Err(error) => return Err(error).context("read the page"),
+    };
+    let Some(page) = built.as_deref().and_then(Page::from_json) else {
+        return Ok(false);
+    };
+    for block in page.rows.into_iter().flatten() {
+        let Block::Board {
+            columns,
+            move_to: Some(mv),
+            ..
+        } = block
+        else {
+            continue;
+        };
+        if mv.table != table || mv.column != *set_column {
+            continue;
+        }
+        let value_is_a_column = columns.iter().any(|column| column.value == *new_value);
+        if !value_is_a_column {
+            continue;
+        }
+        let key_is_a_card = columns
+            .iter()
+            .flat_map(|column| column.cards.iter())
+            .any(|card| card.row.as_ref() == Some(&key));
+        if key_is_a_card {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Keeps only the input names the offer declares, and refuses when a needed one is empty.
 fn input_for(ask: &[AskField], input: &Json) -> Result<Json, ()> {
     let source = input.as_object();
