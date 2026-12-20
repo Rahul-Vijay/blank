@@ -240,6 +240,7 @@ impl Database {
                     keys,
                     edit,
                     row_keys,
+                    matching: None,
                 })
             })
             .await

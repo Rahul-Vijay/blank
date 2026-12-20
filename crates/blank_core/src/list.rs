@@ -41,6 +41,10 @@ pub struct ListPage {
     /// value. Empty when the list declares nothing.
     #[serde(default)]
     pub row_keys: Vec<serde_json::Value>,
+    /// How many rows match in all, before `limit` and `offset`. Given when a search or
+    /// filters were given.
+    #[serde(default)]
+    pub matching: Option<u64>,
 }
 
 /// How much room a column asks for across the window.
@@ -252,6 +256,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: Vec::new(),
+            matching: None,
         };
 
         assert_eq!(page.name_column(), Some(1));
@@ -305,6 +310,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: Vec::new(),
+            matching: None,
         };
 
         assert!(page.append(ListPage {
@@ -313,6 +319,7 @@ mod tests {
             keys: vec![row("7")],
             edit: None,
             row_keys: Vec::new(),
+            matching: None,
         }));
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.opens(0, 0), None);
@@ -335,6 +342,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: Vec::new(),
+            matching: None,
         }));
         assert_eq!(page.rows.len(), 2);
     }
@@ -353,6 +361,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: vec![serde_json::json!({"id": 1})],
+            matching: None,
         };
         assert!(page.append(ListPage {
             columns: columns.clone(),
@@ -360,6 +369,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: vec![serde_json::json!({"id": 2})],
+            matching: None,
         }));
         assert_eq!(page.row_keys.len(), 2);
         assert_eq!(page.row_keys[1], serde_json::json!({"id": 2}));
@@ -369,6 +379,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: Vec::new(),
+            matching: None,
         };
         assert!(plain.append(ListPage {
             columns: vec![ListColumn {
@@ -380,6 +391,7 @@ mod tests {
             keys: Vec::new(),
             edit: None,
             row_keys: Vec::new(),
+            matching: None,
         }));
         assert!(plain.row_keys.is_empty());
     }

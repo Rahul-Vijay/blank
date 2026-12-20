@@ -71,6 +71,7 @@ impl Database {
         let scope = asked.scope;
         let limit = i32::try_from(asked.limit).unwrap_or(i32::MAX);
         let offset = i32::try_from(asked.offset).unwrap_or(i32::MAX);
+        let wants_matching = asked.search.is_some() || !asked.filters.is_empty();
         let sort = asked.sort;
         let search = asked.search;
         let filters = asked.filters;
@@ -110,7 +111,11 @@ impl Database {
                 let mut rows = Vec::with_capacity(read.len());
                 let mut keys = Vec::with_capacity(read.len());
                 let mut row_keys = Vec::with_capacity(read.len());
-                for (cells, cell_keys, key, _matched) in read {
+                let mut matching = None;
+                for (cells, cell_keys, key, matched) in read {
+                    if matching.is_none() {
+                        matching = u64::try_from(matched).ok();
+                    }
                     let Some(cells) = cells else {
                         continue;
                     };
@@ -129,6 +134,7 @@ impl Database {
                     keys,
                     edit,
                     row_keys,
+                    matching: if wants_matching { matching } else { None },
                 })
             })
             .await
