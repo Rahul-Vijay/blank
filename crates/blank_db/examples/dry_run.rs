@@ -1,4 +1,6 @@
-use blank_db::{ChangeKind, Database, DbConfig, DryRunStep, SchemaChange, SchemaItem};
+use blank_db::{
+    ChangeKind, CheckOutcome, Database, DbConfig, DryRunCheck, DryRunStep, SchemaChange, SchemaItem,
+};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -369,6 +371,113 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     checks.record(
         "a wrong value in the rows is reported with which change failed",
         wrong_rows_ok,
+    );
+
+    let login: String = db.block_on(async {
+        sqlx::query_scalar("SELECT session_user")
+            .fetch_one(db.org())
+            .await
+    })?;
+    let trial_checks = vec![
+        DryRunCheck {
+            as_login: login.clone(),
+            sql: "SELECT count(*) AS n FROM org.trial_rows;".to_string(),
+        },
+        DryRunCheck {
+            as_login: login.clone(),
+            sql: "UPDATE org.trial_rows SET name = 'changed' WHERE id = 1 RETURNING id".to_string(),
+        },
+        DryRunCheck {
+            as_login: login.clone(),
+            sql: "UPDATE org.trial_rows SET name = 'changed' WHERE id = 999 RETURNING id -- none"
+                .to_string(),
+        },
+        DryRunCheck {
+            as_login: login.clone(),
+            sql: "SELECT * FROM org.no_such_table".to_string(),
+        },
+        DryRunCheck {
+            as_login: login.clone(),
+            sql: "SELECT count(*) AS n FROM org.trial_rows".to_string(),
+        },
+        DryRunCheck {
+            as_login: "nobody_here".to_string(),
+            sql: "SELECT 1 AS one".to_string(),
+        },
+        DryRunCheck {
+            as_login: login.clone(),
+            sql: "DELETE FROM org.trial_rows RETURNING id".to_string(),
+        },
+        DryRunCheck {
+            as_login: login,
+            sql: "SELECT count(*) AS n FROM org.trial_rows".to_string(),
+        },
+    ];
+    let checked = db.block_on(db.dry_run_with_checks(
+        "CREATE TABLE org.trial_rows (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
+         name text); INSERT INTO org.trial_rows (name) VALUES ('one'), ('two');",
+        "DROP TABLE org.trial_rows;",
+        None,
+        trial_checks,
+    ));
+    let (count_ok, update_ok, failed_ok, nobody_ok, delete_ok, kept_ok) = match &checked {
+        Ok(dry_run) => {
+            let outcomes: Vec<&CheckOutcome> =
+                dry_run.checks.iter().map(|check| &check.outcome).collect();
+            let good = dry_run.failure.is_none()
+                && dry_run.rows_failure.is_none()
+                && dry_run.undo_restores()
+                && outcomes.len() == 8;
+            let rows = |at: usize| match outcomes.get(at) {
+                Some(CheckOutcome::Rows(read)) => Some(read),
+                _ => None,
+            };
+            let refused = |at: usize| match outcomes.get(at) {
+                Some(CheckOutcome::Refused(why)) => Some(why.as_str()),
+                _ => None,
+            };
+            let count_ok =
+                good && rows(0).is_some_and(|read| read.rows == [r#"{"n":2}"#] && !read.more);
+            let update_ok = good
+                && rows(1).is_some_and(|read| read.rows == [r#"{"id":1}"#])
+                && rows(2).is_some_and(|read| read.rows.is_empty());
+            let failed_ok = good
+                && refused(3).is_some_and(|why| !why.is_empty())
+                && rows(4).is_some_and(|read| read.rows == [r#"{"n":2}"#]);
+            let nobody_ok = good && refused(5).is_some_and(|why| why.contains("nobody_here"));
+            let delete_ok = good
+                && rows(6).is_some_and(|read| read.rows.len() == 2)
+                && rows(7).is_some_and(|read| read.rows == [r#"{"n":2}"#]);
+            let kept_ok = table_is_gone(&db, "org.trial_rows").unwrap_or(false);
+            (
+                count_ok, update_ok, failed_ok, nobody_ok, delete_ok, kept_ok,
+            )
+        }
+        Err(error) => {
+            println!("  error: {error:#}");
+            (false, false, false, false, false, false)
+        }
+    };
+    checks.record("a check counts the rows as its person", count_ok);
+    checks.record(
+        "a check's update gives the row it matched, and no rows when it matched none",
+        update_ok,
+    );
+    checks.record(
+        "a check that fails gives a refusal and the checks after it still run",
+        failed_ok,
+    );
+    checks.record(
+        "a check as a login that is not there gives a refusal",
+        nobody_ok,
+    );
+    checks.record(
+        "a check that deletes every row is rolled back before the next check",
+        delete_ok,
+    );
+    checks.record(
+        "after a trial with checks nothing it made is there",
+        kept_ok,
     );
 
     let fuller = db.block_on(db.dry_run(

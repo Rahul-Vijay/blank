@@ -421,6 +421,64 @@ async fn use_try_change(
         "a trial keeps nothing",
         kept == "The workspace has nothing named pets.",
     );
+
+    let who = tool(
+        link,
+        notices,
+        "tools-try-who",
+        "read",
+        json!({"sql": "SELECT session_user AS login"}),
+    )
+    .await?;
+    let login = serde_json::from_str::<Value>(&who)
+        .ok()
+        .and_then(|row| row.get("login").and_then(Value::as_str).map(str::to_string));
+    let with_checks = match &login {
+        Some(login) => {
+            let asked = json!({
+                "up": "CREATE TABLE org.trial_bench (id integer);",
+                "down": "DROP TABLE org.trial_bench;",
+                "checks": [{"as": login, "sql": "SELECT count(*) AS n FROM org.trial_bench"}],
+            });
+            tool(link, notices, "tools-try-checks", "try_change", asked).await?
+        }
+        None => String::new(),
+    };
+    let block = login.as_ref().map(|login| {
+        format!(
+            "Checks, each run as its person after the change and then thrown away:\nAs {login}:\n{{\"n\":0}}\n"
+        )
+    });
+    checks.record(
+        "a trial with checks says what each person saw before the number it was given",
+        block.as_ref().is_some_and(|block| {
+            tried_number(&with_checks).is_some_and(|number| {
+                with_checks.starts_with(
+                    "The change works, and its undo puts everything back.\nIt would:\n- ",
+                ) && with_checks.ends_with(&format!("{block}{}", tried_line(number)))
+            })
+        }),
+    );
+
+    let refused_checks = tool(
+        link,
+        notices,
+        "tools-try-propose-checks",
+        "propose_change",
+        json!({
+            "title": "Add a bench",
+            "up": "CREATE TABLE org.trial_bench (id integer);",
+            "down": "DROP TABLE org.trial_bench;",
+            "checks": [{"as": "priya", "sql": "SELECT 1 AS one"}],
+            "card": {"name": "Bench", "plan": "Add a bench."},
+        }),
+    )
+    .await?;
+    checks.record(
+        "propose_change refuses checks",
+        refused_checks.starts_with("The tool said no: The arguments are not right: ")
+            && refused_checks.contains("checks"),
+    );
     Ok(())
 }
 

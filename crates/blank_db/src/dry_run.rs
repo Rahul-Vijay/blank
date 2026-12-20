@@ -1,9 +1,10 @@
 use crate::Database;
 use crate::org_schema::{self, SchemaItem};
+use crate::workspace::{MOST_ROW_CHARS, ReadRows, cut_rows, trimmed_query};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
+use sqlx::{AssertSqlSafe, PgConnection};
 
 /// What a change did to one thing in the org schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +43,31 @@ pub struct DryRunFailure {
     pub message: String,
 }
 
+/// One query to run as one person inside a trial, after the change and its rows.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DryRunCheck {
+    /// The login the query runs as.
+    pub as_login: String,
+    /// One SELECT, or one INSERT, UPDATE or DELETE with RETURNING.
+    pub sql: String,
+}
+
+/// What one check of a trial gave: its rows, or why Postgres refused it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckOutcome {
+    Rows(ReadRows),
+    Refused(String),
+}
+
+/// One check of a trial and what it gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckResult {
+    /// The login the check ran as.
+    pub as_login: String,
+    /// What the check gave.
+    pub outcome: CheckOutcome,
+}
+
 /// What happened when a change was tried inside a transaction that is always rolled back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DryRun {
@@ -59,6 +85,10 @@ pub struct DryRun {
     /// True when the up or the down script altered the workspace role's settings.
     #[serde(default)]
     pub role_settings_altered: bool,
+    /// What each check of the trial gave, in the order the checks were given. Empty when
+    /// no check ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<CheckResult>,
 }
 
 impl DryRun {
@@ -373,11 +403,102 @@ async fn trial_rows(conn: &mut PgConnection, rows: &str) -> anyhow::Result<Optio
     }
 }
 
+/// How many rows one check of a trial gives at most.
+const MOST_CHECK_ROWS: u32 = 20;
+
+/// Runs the checks of a trial in order. Each check gets a savepoint of its own that is
+/// always rolled back, so nothing it wrote and no login it switched to is left for the
+/// next check or for the undo script.
+async fn run_checks(
+    conn: &mut PgConnection,
+    checks: &[DryRunCheck],
+) -> anyhow::Result<Vec<CheckResult>> {
+    let mut results = Vec::with_capacity(checks.len());
+    for check in checks {
+        sqlx::query("SAVEPOINT check_trial")
+            .execute(&mut *conn)
+            .await
+            .context("start a check trial")?;
+        let outcome = one_check(conn, check).await;
+        let rolled_back = async {
+            sqlx::query("ROLLBACK TO SAVEPOINT check_trial")
+                .execute(&mut *conn)
+                .await
+                .context("roll back a check trial")?;
+            sqlx::query("RELEASE SAVEPOINT check_trial")
+                .execute(&mut *conn)
+                .await
+                .context("end a check trial")?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        match (outcome, rolled_back) {
+            (Ok(outcome), Ok(())) => results.push(CheckResult {
+                as_login: check.as_login.clone(),
+                outcome,
+            }),
+            (Err(error), _) => return Err(error),
+            (Ok(_), Err(error)) => return Err(error),
+        }
+    }
+    Ok(results)
+}
+
+/// Runs one check as its person and gives its rows, cut like a read's, or Postgres's
+/// refusal.
+async fn one_check(conn: &mut PgConnection, check: &DryRunCheck) -> anyhow::Result<CheckOutcome> {
+    let switched: Result<String, sqlx::Error> =
+        sqlx::query_scalar("SELECT set_config('role', $1, true)")
+            .bind(&check.as_login)
+            .fetch_one(&mut *conn)
+            .await;
+    match switched {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(database)) => {
+            return Ok(CheckOutcome::Refused(refusal_message(database.as_ref())));
+        }
+        Err(error) => return Err(error).context("switch to the person for a check"),
+    }
+    let asked = trimmed_query(&check.sql);
+    let wrapped = format!(
+        "WITH given AS ({asked}\n) SELECT left(row_to_json(given)::text, {}) \
+         FROM given LIMIT $1",
+        MOST_ROW_CHARS + 1
+    );
+    let read: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(wrapped))
+        .bind(i64::from(MOST_CHECK_ROWS) + 1)
+        .fetch_all(&mut *conn)
+        .await;
+    let mut rows = match read {
+        Ok(rows) => rows,
+        Err(sqlx::Error::Database(database)) => {
+            return Ok(CheckOutcome::Refused(refusal_message(database.as_ref())));
+        }
+        Err(error) => return Err(error).context("run a check"),
+    };
+    let more = rows.len() > MOST_CHECK_ROWS as usize;
+    rows.truncate(MOST_CHECK_ROWS as usize);
+    let cut = cut_rows(&mut rows);
+    Ok(CheckOutcome::Rows(ReadRows { rows, more, cut }))
+}
+
 pub(crate) async fn attempt(
     conn: &mut PgConnection,
     up: &str,
     down: &str,
     rows: Option<&str>,
+) -> anyhow::Result<DryRun> {
+    attempt_with_checks(conn, up, down, rows, &[]).await
+}
+
+/// Tries a change, its row changes and its checks inside a transaction that is always
+/// rolled back.
+async fn attempt_with_checks(
+    conn: &mut PgConnection,
+    up: &str,
+    down: &str,
+    rows: Option<&str>,
+    checks: &[DryRunCheck],
 ) -> anyhow::Result<DryRun> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
@@ -401,6 +522,7 @@ pub(crate) async fn attempt(
             rows_not_restored: Vec::new(),
             rows_failure: None,
             role_settings_altered: false,
+            checks: Vec::new(),
         });
     }
     let changed_by_up = role_settings(conn).await? != settings_before;
@@ -409,6 +531,10 @@ pub(crate) async fn attempt(
     let rows_failure = match rows {
         Some(rows) => trial_rows(conn, rows).await?,
         None => None,
+    };
+    let check_results = match rows_failure {
+        Some(_) => Vec::new(),
+        None => run_checks(conn, checks).await?,
     };
 
     if let ScriptOutcome::Refused(message) = run_script(conn, down)
@@ -425,6 +551,7 @@ pub(crate) async fn attempt(
             rows_not_restored: Vec::new(),
             rows_failure,
             role_settings_altered: changed_by_up,
+            checks: check_results,
         });
     }
     let changed_by_down = role_settings(conn).await? != settings_before;
@@ -440,6 +567,7 @@ pub(crate) async fn attempt(
         rows_not_restored,
         rows_failure,
         role_settings_altered: changed_by_up || changed_by_down,
+        checks: check_results,
     })
 }
 
@@ -515,6 +643,18 @@ pub(crate) async fn check(
     down: &str,
     rows: Option<&str>,
 ) -> anyhow::Result<DryRun> {
+    check_with_checks(db, up, down, rows, &[]).await
+}
+
+/// Tries a change and the checks that go with it inside a transaction that is always
+/// rolled back.
+pub(crate) async fn check_with_checks(
+    db: &Database,
+    up: &str,
+    down: &str,
+    rows: Option<&str>,
+    checks: &[DryRunCheck],
+) -> anyhow::Result<DryRun> {
     let up = up.trim().to_string();
     let down = down.trim().to_string();
     if up.is_empty() {
@@ -529,7 +669,7 @@ pub(crate) async fn check(
         let mut tx = sqlx::Connection::begin(&mut *conn)
             .await
             .context("begin the dry run transaction")?;
-        let outcome = attempt(&mut tx, &up, &down, rows).await;
+        let outcome = attempt_with_checks(&mut tx, &up, &down, rows, checks).await;
         let rollback = tx
             .rollback()
             .await
@@ -571,6 +711,22 @@ impl Database {
         let rows = rows.into();
         let db = self.clone();
         self.run(async move { check(&db, &up, &down, Some(&rows)).await })
+    }
+
+    /// Tries a change, the row changes that go with it when given, and each check inside
+    /// a transaction that is always rolled back. Checks run after up and the rows
+    /// succeeded, and before down.
+    pub fn dry_run_with_checks(
+        &self,
+        up: impl Into<String>,
+        down: impl Into<String>,
+        rows: Option<String>,
+        checks: Vec<DryRunCheck>,
+    ) -> impl Future<Output = anyhow::Result<DryRun>> + Send + 'static {
+        let up = up.into();
+        let down = down.into();
+        let db = self.clone();
+        self.run(async move { check_with_checks(&db, &up, &down, rows.as_deref(), &checks).await })
     }
 }
 

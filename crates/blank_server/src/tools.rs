@@ -2,8 +2,8 @@
 
 use blank_core::{ItemState, TodayItem};
 use blank_db::{
-    ChangeKind, Database, DryRun, FactOutcome, MOST_READ_ROWS, MigrationProposal, NewFact,
-    NewProposal, Outcome, ReadOutcome,
+    ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, FactOutcome, MOST_READ_ROWS,
+    MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -33,6 +33,9 @@ const MOST_LOGIN: usize = 63;
 
 /// How many row changes one proposal holds at most.
 const MOST_CHANGES: usize = 200;
+
+/// How many checks one trial runs at most.
+const MOST_CHECKS: usize = 50;
 
 /// The keys a row change may have. The engine knows one more, which sets what a table
 /// fills by itself. That one is for undoing only, and an AI may not use it.
@@ -140,11 +143,14 @@ const TOOLS: &[Tool] = &[
                       SQL script that makes the change and down the script that undoes it. \
                       rows, when given, are the row changes that go with the change, tried \
                       after up and before down, in the shape the guide on rows describes. \
-                      Blank runs up, then the rows, then down inside a transaction that is \
-                      rolled back, and says what the change would add, remove or alter, or \
-                      why it cannot be used. Read the guide on changes first. Call this until \
-                      the change passes. Its answer then ends with a number for what was \
-                      tried: give that number to propose_change as tried.",
+                      checks, when given, are queries each run as one person after up and the \
+                      rows, each thrown away after it runs: the guide on people says how to \
+                      use them. Blank runs up, then the rows, then the checks, then down inside \
+                      a transaction that is rolled back, and says what the change would add, \
+                      remove or alter, what each check gave, or why the change cannot be used. \
+                      Read the guide on changes first. Call this until the change passes. Its \
+                      answer then ends with a number for what was tried: give that number to \
+                      propose_change as tried.",
         takes: try_change_takes,
     },
     Tool {
@@ -548,7 +554,8 @@ async fn withdraw(db: &Database, actor: &str, given: Value) -> Said {
     }
 }
 
-/// The two scripts of a change to the structure, and the row changes that go with it.
+/// The two scripts of a change to the structure, the row changes that go with it and the
+/// checks to run after them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChangeAsked {
@@ -556,6 +563,17 @@ struct ChangeAsked {
     down: String,
     #[serde(default)]
     rows: Option<Vec<Value>>,
+    #[serde(default)]
+    checks: Option<Vec<CheckAsked>>,
+}
+
+/// One query to run as one person after a change and its rows.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckAsked {
+    #[serde(rename = "as")]
+    as_login: String,
+    sql: String,
 }
 
 fn try_change_takes() -> Value {
@@ -572,9 +590,39 @@ fn try_change_takes() -> Value {
                                 exactly as it was.",
             },
             "rows": rows_takes(),
+            "checks": checks_takes(),
         },
         "required": ["up", "down"],
         "additionalProperties": false,
+    })
+}
+
+/// What the optional `checks` argument of a trial takes: queries to run after up and the
+/// rows, each as one person and each thrown away after it runs.
+fn checks_takes() -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MOST_CHECKS,
+        "description": "Queries to run after up and the rows, each as one person and each \
+                        thrown away after it runs.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "as": {
+                    "type": "string",
+                    "maxLength": MOST_LOGIN,
+                    "description": "The person's login, such as priya.",
+                },
+                "sql": {
+                    "type": "string",
+                    "description": "One SELECT, or one INSERT, UPDATE or DELETE with \
+                                    RETURNING.",
+                },
+            },
+            "required": ["as", "sql"],
+            "additionalProperties": false,
+        },
     })
 }
 
@@ -631,6 +679,37 @@ fn optional_rows(rows: Option<Vec<Value>>) -> Result<Option<String>, Said> {
     rows.map(changes_text).transpose()
 }
 
+/// Checks the optional checks a trial was given and gives them to run, or `None` when it
+/// was given none.
+fn optional_checks(checks: Option<Vec<CheckAsked>>) -> Result<Option<Vec<DryRunCheck>>, Said> {
+    let Some(checks) = checks else {
+        return Ok(None);
+    };
+    if checks.is_empty() {
+        return Err(Said::no("There are no checks to run."));
+    }
+    if checks.len() > MOST_CHECKS {
+        return Err(Said::no(format!(
+            "That is {} checks. One trial runs up to {MOST_CHECKS}.",
+            checks.len()
+        )));
+    }
+    let mut ready = Vec::with_capacity(checks.len());
+    for (at, check) in checks.into_iter().enumerate() {
+        let as_login = checked_login(&format!("The login for check {}", at + 1), &check.as_login)?;
+        written(
+            &format!("The query of check {}", at + 1),
+            &check.sql,
+            MOST_WRITTEN,
+        )?;
+        ready.push(DryRunCheck {
+            as_login,
+            sql: check.sql,
+        });
+    }
+    Ok(Some(ready))
+}
+
 /// Tries a change to the structure and its undo, with any row changes that go with it,
 /// and says what the change would do. A change that passes is kept for a short time under
 /// a number, so that it can be proposed without its scripts sent again.
@@ -646,12 +725,20 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
         Ok(rows) => rows,
         Err(said) => return said,
     };
-    let trial = match &rows {
-        Some(rows) => {
+    let checks = match optional_checks(asked.checks) {
+        Ok(checks) => checks,
+        Err(said) => return said,
+    };
+    let trial = match (checks, &rows) {
+        (Some(checks), _) => {
+            db.dry_run_with_checks(asked.up.clone(), asked.down.clone(), rows.clone(), checks)
+                .await
+        }
+        (None, Some(rows)) => {
             db.dry_run_with_rows(asked.up.clone(), asked.down.clone(), rows.clone())
                 .await
         }
-        None => db.dry_run(asked.up.clone(), asked.down.clone()).await,
+        (None, None) => db.dry_run(asked.up.clone(), asked.down.clone()).await,
     };
     match trial {
         Ok(trial) => match trial.problem() {
@@ -666,7 +753,7 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
                     "The change works, and its undo puts everything back.\n{}\nTried as \
                      {number}. To put it on Today call propose_change with tried set to \
                      {number}, a title and a card. Do not send the scripts again.",
-                    would(&trial)
+                    with_checks(&would(&trial), &trial)
                 ))
             }
         },
@@ -702,11 +789,48 @@ fn would(trial: &DryRun) -> String {
 
 /// Why a change cannot be used, with what it would have done when the trial got that far.
 fn refused_change(problem: &str, trial: &DryRun) -> String {
-    if trial.changes.is_empty() {
+    let mut text = if trial.changes.is_empty() {
         problem.to_string()
     } else {
         format!("{problem}\n{}", would(trial))
+    };
+    text = with_checks(&text, trial);
+    text
+}
+
+/// What a change would do with what its checks gave, when checks ran.
+fn with_checks(would: &str, trial: &DryRun) -> String {
+    match checks_block(trial) {
+        Some(checks) => format!("{would}\n{checks}"),
+        None => would.to_string(),
     }
+}
+
+/// The lines a trial gives for its checks, in the order they ran, or `None` when no check
+/// ran.
+fn checks_block(trial: &DryRun) -> Option<String> {
+    if trial.checks.is_empty() {
+        return None;
+    }
+    let mut lines =
+        vec!["Checks, each run as its person after the change and then thrown away:".to_string()];
+    for check in &trial.checks {
+        lines.push(format!("As {}:", check.as_login));
+        match &check.outcome {
+            CheckOutcome::Rows(read) => {
+                if read.rows.is_empty() {
+                    lines.push("(no rows)".to_string());
+                } else {
+                    lines.extend(read.rows.iter().cloned());
+                    if read.more {
+                        lines.push("(There are more rows. These are the first 20.)".to_string());
+                    }
+                }
+            }
+            CheckOutcome::Refused(why) => lines.push(format!("Refused: {why}")),
+        }
+    }
+    Some(lines.join("\n"))
 }
 
 /// What the `propose_change` tool takes.

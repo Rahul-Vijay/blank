@@ -33,7 +33,10 @@ mod workspace;
 
 pub use acts::ActChanged;
 pub use audit::AuditEntry;
-pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
+pub use dry_run::{
+    ChangeKind, CheckOutcome, CheckResult, DryRun, DryRunCheck, DryRunFailure, DryRunStep,
+    SchemaChange,
+};
 pub use edits::{HandChanged, LinkChoice, LinkOptions};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use finds::{ColumnValues, FindError, ListFind};
