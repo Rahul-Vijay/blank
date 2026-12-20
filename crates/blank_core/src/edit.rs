@@ -13,9 +13,10 @@ pub fn parse_json(text: &str) -> Option<Json> {
 }
 
 /// The kind of value a table column holds, which decides how a person edits it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldKind {
+    #[default]
     Text,
     LongText,
     Number,

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
-use crate::today::text;
+use crate::{FieldKind, today::text};
 
 /// The most labels a chart keeps.
 const MOST_LABELS: usize = 60;
@@ -24,23 +24,6 @@ const MOST_BODY: usize = 2000;
 const MOST_ASK: usize = 6;
 /// The most tiles a list keeps.
 const MOST_TILES: usize = 4;
-/// The kinds of field an ask entry may hold.
-const FIELD_KINDS: &[&str] = &[
-    "text",
-    "long_text",
-    "number",
-    "money",
-    "percent",
-    "date",
-    "moment",
-    "flag",
-    "choice",
-    "link",
-    "email",
-    "phone",
-    "web",
-];
-
 /// A figure's tone, when it is plainly good or bad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,9 +168,9 @@ pub struct AskField {
     pub name: String,
     /// What the person reads.
     pub label: String,
-    /// The kind of field, as one of the field kind names.
+    /// The kind of field.
     #[serde(default)]
-    pub kind: String,
+    pub kind: FieldKind,
     /// Whether a value is needed.
     #[serde(default)]
     pub required: bool,
@@ -763,13 +746,8 @@ fn ask_fields(value: Option<&Value>) -> Vec<AskField> {
             continue;
         };
         let kind = match object.get("kind") {
-            Some(Value::String(kind)) => {
-                if !FIELD_KINDS.contains(&kind.as_str()) {
-                    continue;
-                }
-                kind.clone()
-            }
-            _ => "text".to_string(),
+            Some(Value::String(kind)) => field_kind(kind),
+            _ => FieldKind::Text,
         };
         let required = matches!(object.get("required"), Some(Value::Bool(true)));
         let choices = match object.get("choices") {
@@ -791,6 +769,25 @@ fn ask_fields(value: Option<&Value>) -> Vec<AskField> {
         }
     }
     ask
+}
+
+/// Reads an ask entry's kind from its name. A name that is not one of the thirteen kinds,
+/// and `link`, is read as text.
+fn field_kind(name: &str) -> FieldKind {
+    match name {
+        "long_text" => FieldKind::LongText,
+        "number" => FieldKind::Number,
+        "money" => FieldKind::Money,
+        "percent" => FieldKind::Percent,
+        "date" => FieldKind::Date,
+        "moment" => FieldKind::Moment,
+        "flag" => FieldKind::Flag,
+        "choice" => FieldKind::Choice,
+        "email" => FieldKind::Email,
+        "phone" => FieldKind::Phone,
+        "web" => FieldKind::Web,
+        _ => FieldKind::Text,
+    }
 }
 
 /// Whether an act name has the shape a workspace function may have: lowercase letters,
@@ -1110,7 +1107,7 @@ mod tests {
         );
         assert_eq!(
             Block::from_json(
-                r#"{"kind":"action","label":"New lead","act":"new_lead","ask":[{"name":"name","label":"Name","kind":"text","required":true},{"name":"note","label":"Note","kind":"nope"},{"name":"when","label":"When"},{"name":"stage","label":"Stage","kind":"choice","choices":["New","Won"]}]}"#
+                r#"{"kind":"action","label":"New lead","act":"new_lead","ask":[{"name":"name","label":"Name","kind":"text","required":true},{"name":"note","label":"Note","kind":"nope"},{"name":"when","label":"When"},{"name":"stage","label":"Stage","kind":"choice","choices":["New","Won"]},{"name":"owner","label":"Owner","kind":"link"}]}"#
             ),
             Some(Block::Action {
                 label: "New lead".to_string(),
@@ -1119,23 +1116,37 @@ mod tests {
                     AskField {
                         name: "name".to_string(),
                         label: "Name".to_string(),
-                        kind: "text".to_string(),
+                        kind: FieldKind::Text,
                         required: true,
+                        choices: Vec::new(),
+                    },
+                    AskField {
+                        name: "note".to_string(),
+                        label: "Note".to_string(),
+                        kind: FieldKind::Text,
+                        required: false,
                         choices: Vec::new(),
                     },
                     AskField {
                         name: "when".to_string(),
                         label: "When".to_string(),
-                        kind: "text".to_string(),
+                        kind: FieldKind::Text,
                         required: false,
                         choices: Vec::new(),
                     },
                     AskField {
                         name: "stage".to_string(),
                         label: "Stage".to_string(),
-                        kind: "choice".to_string(),
+                        kind: FieldKind::Choice,
                         required: false,
                         choices: vec!["New".to_string(), "Won".to_string()],
+                    },
+                    AskField {
+                        name: "owner".to_string(),
+                        label: "Owner".to_string(),
+                        kind: FieldKind::Text,
+                        required: false,
+                        choices: Vec::new(),
                     },
                 ],
             })

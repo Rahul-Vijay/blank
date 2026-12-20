@@ -1,4 +1,4 @@
-use blank_core::{Block, ChartShape, Open, Page, PageSummary, Tone};
+use blank_core::{Block, ChartShape, FieldKind, Open, Page, PageSummary, Tone};
 use blank_db::{Database, DbConfig};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -218,7 +218,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     && ask.len() == 1
                     && ask[0].name == "name"
                     && ask[0].label == "Name"
-                    && ask[0].kind == "text"
+                    && ask[0].kind == FieldKind::Text
                     && ask[0].required
         );
         Ok::<_, anyhow::Error>(
@@ -462,16 +462,18 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let actions = sheet.actions.len() == 1
             && sheet.actions[0].label == "Mark as paid"
             && sheet.actions[0].act == "mark_paid"
-            && sheet.actions[0].ask.len() == 3
+            && sheet.actions[0].ask.len() == 4
             && sheet.actions[0].ask[0].name == "paid_on"
             && sheet.actions[0].ask[0].label == "Paid on"
-            && sheet.actions[0].ask[0].kind == "date"
+            && sheet.actions[0].ask[0].kind == FieldKind::Date
             && !sheet.actions[0].ask[0].required
             && sheet.actions[0].ask[1].name == "kindless"
-            && sheet.actions[0].ask[1].kind == "text"
-            && sheet.actions[0].ask[2].name == "stage"
-            && sheet.actions[0].ask[2].kind == "choice"
-            && sheet.actions[0].ask[2].choices == ["New", "Won"];
+            && sheet.actions[0].ask[1].kind == FieldKind::Text
+            && sheet.actions[0].ask[2].name == "note"
+            && sheet.actions[0].ask[2].kind == FieldKind::Text
+            && sheet.actions[0].ask[3].name == "stage"
+            && sheet.actions[0].ask[3].kind == FieldKind::Choice
+            && sheet.actions[0].ask[3].choices == ["New", "Won"];
         Ok::<_, anyhow::Error>(blocks && actions)
     });
     checks.result(
