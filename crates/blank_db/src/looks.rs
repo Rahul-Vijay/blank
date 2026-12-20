@@ -89,7 +89,7 @@ impl Database {
             let columns: Vec<String> =
                 sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
                     .bind(&list)
-                    .fetch_all(db.core())
+                    .fetch_all(db.org())
                     .await
                     .context("read the list's shown columns")?;
             let cleaned = match look.arrange(&columns) {

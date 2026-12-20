@@ -1619,6 +1619,114 @@ fn check_people(install_dir: &Path, state_dir: &Path, checks: &mut Checks) -> an
             )
         }),
     );
+    checks.result(
+        "kim sees only the columns she can read, and their rows",
+        db.block_on(async {
+            let page = db.list_page("kim_items", None, 50, 0).await?;
+            let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
+            Ok::<_, anyhow::Error>(
+                names == vec!["Item", "Amount"]
+                    && page.rows
+                        == vec![
+                            cells(&[Some("Roof"), Some("100")]),
+                            cells(&[Some("Gutter"), Some("1,200")]),
+                        ],
+            )
+        }),
+    );
+    checks.result(
+        "kim's search and filters work, and the hidden column is refused in sort, filter and values",
+        db.block_on(async {
+            let roof = db
+                .find_list_page(find_ask(
+                    "kim_items",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("Roof"),
+                    Vec::new(),
+                ))
+                .await?;
+            let secret_search = db
+                .find_list_page(find_ask(
+                    "kim_items",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("hidden"),
+                    Vec::new(),
+                ))
+                .await?;
+            let gutter = db
+                .find_list_page(find_ask(
+                    "kim_items",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Item", &["Gutter"], None, None)],
+                ))
+                .await?;
+            let items = db
+                .column_values("kim_items".to_string(), "Item".to_string(), None, 10)
+                .await?;
+            let item_values: Vec<(String, u64)> = items
+                .values
+                .iter()
+                .map(|count| (count.value.clone(), count.count))
+                .collect();
+            let sentence = Some("This list has no such column.".to_string());
+            let sort_hidden = refusal(
+                &db,
+                find_ask(
+                    "kim_items",
+                    None,
+                    50,
+                    0,
+                    sort_by("Secret", false),
+                    None,
+                    Vec::new(),
+                ),
+            )
+            .await?;
+            let filter_hidden = refusal(
+                &db,
+                find_ask(
+                    "kim_items",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Secret", &["hidden roof"], None, None)],
+                ),
+            )
+            .await?;
+            let values_hidden = match db
+                .column_values("kim_items".to_string(), "Secret".to_string(), None, 10)
+                .await
+            {
+                Ok(_) => None,
+                Err(error) => error_sentence(&error),
+            };
+            Ok::<_, anyhow::Error>(
+                roof.rows == vec![cells(&[Some("Roof"), Some("100")])]
+                    && roof.matching == Some(1)
+                    && secret_search.rows.is_empty()
+                    && secret_search.matching == Some(0)
+                    && gutter.rows == vec![cells(&[Some("Gutter"), Some("1,200")])]
+                    && gutter.matching == Some(1)
+                    && item_values
+                        == vec![("Gutter".to_string(), 1), ("Roof".to_string(), 1)]
+                    && sort_hidden == sentence
+                    && filter_hidden == sentence
+                    && values_hidden == sentence,
+            )
+        }),
+    );
     db.stop()?;
     drop(db);
 
@@ -1635,6 +1743,30 @@ fn check_people(install_dir: &Path, state_dir: &Path, checks: &mut Checks) -> an
                         .iter()
                         .find(|list| list.id == "kim_items")
                         .is_some_and(|list| list.count == Some(2)),
+            )
+        }),
+    );
+    checks.result(
+        "admin sees the hidden column too",
+        db.block_on(async {
+            let page = db.list_page("kim_items", None, 50, 0).await?;
+            let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
+            let values = db
+                .column_values("kim_items".to_string(), "Secret".to_string(), None, 10)
+                .await?;
+            let secret_values: Vec<(String, u64)> = values
+                .values
+                .iter()
+                .map(|count| (count.value.clone(), count.count))
+                .collect();
+            Ok::<_, anyhow::Error>(
+                names == vec!["Item", "Amount", "Secret"]
+                    && page.rows[0] == cells(&[Some("Roof"), Some("100"), Some("hidden roof")])
+                    && secret_values
+                        == vec![
+                            ("hidden gutter".to_string(), 1),
+                            ("hidden roof".to_string(), 1),
+                        ],
             )
         }),
     );

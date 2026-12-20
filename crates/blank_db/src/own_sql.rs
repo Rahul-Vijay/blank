@@ -240,6 +240,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0062_visible_lists.sql"),
     ),
     (
+        63,
+        "0063_readable_columns.sql",
+        include_str!("../sql/0063_readable_columns.sql"),
+    ),
+    (
         66,
         "0066_person_threads.sql",
         include_str!("../sql/0066_person_threads.sql"),
