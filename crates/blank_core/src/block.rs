@@ -522,6 +522,13 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         Some(Value::String(format)) if !format.is_empty() => Some(format.clone()),
         _ => None,
     };
+    for series in &mut series {
+        series.shown = series
+            .values
+            .iter()
+            .map(|value| format_figure(value, format.as_deref()))
+            .collect();
+    }
     Some(Block::Chart {
         shape,
         title,
@@ -771,6 +778,156 @@ fn valid_act(act: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
 }
 
+/// Writes one figure of a chart ready to read: with the chart's own `to_char` pattern
+/// when it has one, or else with digit grouping as a list's numbers are written.
+fn format_figure(number: &Number, format: Option<&str>) -> String {
+    match format {
+        Some(pattern) => format_with_pattern(number, pattern),
+        None => {
+            if let Some(integer) = number.as_i64() {
+                group_integer(&integer.to_string(), 3)
+            } else if let Some(integer) = number.as_u64() {
+                group_integer(&integer.to_string(), 3)
+            } else {
+                let value = number.as_f64().unwrap_or(0.0);
+                plain_figure(value, 6)
+            }
+        }
+    }
+}
+
+/// Formats a number with no pattern, keeping at most `decimals` places after the point
+/// and leaving out trailing zeros.
+fn plain_figure(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return "0".to_string();
+    }
+    let negative = value < 0.0;
+    let scaled = format!("{:.*}", decimals, value.abs());
+    let (integer, fraction) = scaled.split_once('.').unwrap_or((&scaled, ""));
+    let fraction = fraction.trim_end_matches('0');
+    let zero = integer.chars().all(|c| c == '0') && fraction.is_empty();
+    let integer = group_integer(integer, 3);
+    let sign = if negative && !zero { "-" } else { "" };
+    if fraction.is_empty() {
+        format!("{sign}{integer}")
+    } else {
+        format!("{sign}{integer}.{fraction}")
+    }
+}
+
+/// Groups the digits of an integer string every `size` places from the right.
+fn group_integer(integer: &str, size: usize) -> String {
+    let (negative, digits) = match integer.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, integer),
+    };
+    let size = size.max(1);
+    let mut grouped = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at) % size == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    if negative {
+        format!("-{grouped}")
+    } else {
+        grouped
+    }
+}
+
+/// Formats a number the way a `to_char` pattern writes it. A pattern without any digit
+/// placeholder falls back to the plain grouping.
+fn format_with_pattern(number: &Number, pattern: &str) -> String {
+    let cleaned = pattern.replace("FM", "");
+    let chars: Vec<char> = cleaned.chars().collect();
+    let Some(first) = chars.iter().position(|c| *c == '9' || *c == '0') else {
+        return format_figure(number, None);
+    };
+    let Some(last) = chars.iter().rposition(|c| *c == '9' || *c == '0') else {
+        return format_figure(number, None);
+    };
+    let prefix: String = chars[..first].iter().collect();
+    let suffix: String = chars[last + 1..].iter().collect();
+    let middle: String = chars[first..=last].iter().collect();
+    let (integer_template, fraction_template) = match middle.split_once(['.', 'D']) {
+        Some((integer, fraction)) => (integer, fraction),
+        None => (middle.as_str(), ""),
+    };
+    let has_groups = integer_template.chars().any(|c| c == ',' || c == 'G');
+    let digits_after_last = integer_template
+        .rsplit_once([',', 'G'])
+        .map(|(_, tail)| tail.chars().filter(|c| *c == '9' || *c == '0').count())
+        .filter(|count| *count > 0)
+        .unwrap_or(3);
+    let group_size = if has_groups { digits_after_last } else { 3 };
+    let zeros = integer_template
+        .chars()
+        .filter(|c| *c == '0')
+        .count()
+        .max(1);
+    let fraction_digits = fraction_template
+        .chars()
+        .filter(|c| *c == '9' || *c == '0')
+        .count()
+        .min(18);
+    let min_fraction = fraction_template
+        .chars()
+        .enumerate()
+        .filter(|(_, c)| *c == '9' || *c == '0')
+        .filter(|(_, c)| *c == '0')
+        .map(|(at, _)| (at + 1).min(fraction_digits))
+        .max()
+        .unwrap_or(0);
+
+    let scaled: i128 = if let Some(integer) = number.as_i64() {
+        i128::from(integer) * 10i128.pow(fraction_digits as u32)
+    } else if let Some(integer) = number.as_u64() {
+        i128::from(integer) * 10i128.pow(fraction_digits as u32)
+    } else {
+        let value = number.as_f64().unwrap_or(0.0);
+        (value * 10f64.powi(fraction_digits as i32)).round() as i128
+    };
+    let negative = scaled < 0;
+    let magnitude = scaled.unsigned_abs().to_string();
+    let digit_count = magnitude.len();
+    let (integer_part, fraction_part) = if fraction_digits == 0 {
+        (magnitude.clone(), String::new())
+    } else if digit_count <= fraction_digits {
+        (
+            "0".to_string(),
+            format!("{}{}", "0".repeat(fraction_digits - digit_count), magnitude),
+        )
+    } else {
+        let split = digit_count - fraction_digits;
+        (
+            magnitude[..split].to_string(),
+            magnitude[split..].to_string(),
+        )
+    };
+    let integer_part = if integer_part.len() < zeros {
+        format!("{}{}", "0".repeat(zeros - integer_part.len()), integer_part)
+    } else {
+        integer_part
+    };
+    let mut fraction_part = fraction_part;
+    while fraction_part.len() > min_fraction && fraction_part.ends_with('0') {
+        fraction_part.pop();
+    }
+    let integer = if has_groups {
+        group_integer(&integer_part, group_size)
+    } else {
+        integer_part
+    };
+    let sign = if negative && scaled != 0 { "-" } else { "" };
+    if fraction_part.is_empty() {
+        format!("{sign}{prefix}{integer}{suffix}")
+    } else {
+        format!("{sign}{prefix}{integer}.{fraction_part}{suffix}")
+    }
+}
+
 /// Whether `day` is a real day written `YYYY-MM-DD`.
 fn real_day(day: &str) -> bool {
     let bytes = day.as_bytes();
@@ -856,6 +1013,7 @@ mod tests {
                 && series.len() == 1
                 && series[0].name == "New"
                 && series[0].values == [Number::from(3), Number::from(5)]
+                && series[0].shown == ["3", "5"]
                 && format == "FM999,990"
         ));
         assert_eq!(
