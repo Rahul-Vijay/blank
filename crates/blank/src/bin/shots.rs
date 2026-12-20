@@ -3670,6 +3670,88 @@ mod macos {
         cx.new(|_| ChartsSmallScene).into()
     }
 
+    /// The model and effort lists Claude Code offers in the Settings pictures, with the
+    /// chosen model and effort, when there are any.
+    fn settings_ai_choices(
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> blank::settings::SettingsChoices {
+        use blank_core::Named;
+
+        let named = |pairs: &[(&str, &str)]| -> Vec<Named> {
+            pairs
+                .iter()
+                .map(|(id, name)| Named {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                })
+                .collect()
+        };
+        blank::settings::SettingsChoices {
+            models: named(&[
+                ("fable", "Fable"),
+                ("opus", "Opus"),
+                ("sonnet", "Sonnet"),
+                ("haiku", "Haiku"),
+            ]),
+            efforts: named(&[
+                ("low", "Low"),
+                ("medium", "Medium"),
+                ("high", "High"),
+                ("xhigh", "Extra high"),
+                ("max", "Maximum"),
+            ]),
+            model: model.map(str::to_string),
+            effort: effort.map(str::to_string),
+            version: Some("0.1.0".to_string()),
+        }
+    }
+
+    /// A Settings view connected to its server, with `choices` when there are any.
+    fn settings_choices_view(
+        cx: &mut App,
+        choices: Option<blank::settings::SettingsChoices>,
+    ) -> Entity<SettingsView> {
+        let view = settings_view(
+            cx,
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
+        );
+        if let Some(choices) = choices {
+            view.update(cx, |view, cx| view.show_choice_values(choices, cx));
+        }
+        view
+    }
+
+    fn settings_choices_made(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_choices_view(cx, Some(settings_ai_choices(Some("opus"), Some("high"))));
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_choices_none(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_choices_view(cx, Some(settings_ai_choices(None, None)));
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_choices_refused(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_choices_view(cx, Some(settings_ai_choices(Some("opus"), Some("high"))));
+        view.update(cx, |view, cx| {
+            view.refuse_choice(blank::settings::ChoiceRow::Model, cx)
+        });
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_choices_left_out(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_choices_view(cx, None);
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -4024,6 +4106,30 @@ mod macos {
                 name: "settings-signing-in-small",
                 size: (640.0, 420.0),
                 build: settings_signing_in,
+                hover: None,
+            },
+            Scene {
+                name: "settings-choices-made",
+                size: (1440.0, 680.0),
+                build: settings_choices_made,
+                hover: None,
+            },
+            Scene {
+                name: "settings-choices-none",
+                size: (1440.0, 680.0),
+                build: settings_choices_none,
+                hover: None,
+            },
+            Scene {
+                name: "settings-choices-refused",
+                size: (1440.0, 680.0),
+                build: settings_choices_refused,
+                hover: None,
+            },
+            Scene {
+                name: "settings-choices-left-out",
+                size: (1440.0, 680.0),
+                build: settings_choices_left_out,
                 hover: None,
             },
             Scene {
