@@ -100,6 +100,9 @@ struct PendingCompletion {
     before: Vec<i64>,
     /// The reply's words.
     summary: String,
+    /// Whether this was a turn during the first run's Build step, which only notifies the
+    /// computer.
+    first_run: bool,
 }
 
 /// Root view for each `blank` application window.
@@ -1120,7 +1123,10 @@ impl BlankWindow {
 
     /// Shows in the bar how the turn this window is following goes.
     fn turn_change(&mut self, turn: &Turn, window: &mut Window, cx: &mut Context<Self>) {
-        let first_run = self.first_run_step(cx).is_some();
+        let step = self.first_run_step(cx);
+        let first_run = step.is_some();
+        let build_step =
+            step == Some(FirstRunStep::Build) || self.shown_step == Some(FirstRunStep::Build);
         match turn.state {
             TurnState::Queued | TurnState::Running => {
                 if !first_run {
@@ -1133,6 +1139,29 @@ impl BlankWindow {
                 self.request_words = None;
                 let before = std::mem::take(&mut self.asking_before);
                 if first_run {
+                    if build_step {
+                        match self.store.clone() {
+                            Some(store) if store.read(cx).is_busy() => {
+                                self.pending_completion = Some(PendingCompletion {
+                                    before,
+                                    summary: String::new(),
+                                    first_run: true,
+                                });
+                                if self.completion_watch.is_none() {
+                                    self.completion_watch = Some(cx.observe_in(
+                                        &store,
+                                        window,
+                                        |this, store, window, cx| {
+                                            if !store.read(cx).is_busy() {
+                                                this.finish_completion(window, cx);
+                                            }
+                                        },
+                                    ));
+                                }
+                            }
+                            _ => self.finish_first_run_completion(before, window, cx),
+                        }
+                    }
                     return;
                 }
                 let summary = turn
@@ -1143,7 +1172,11 @@ impl BlankWindow {
                     .unwrap_or_else(|| "Done.".to_string());
                 match self.store.clone() {
                     Some(store) if store.read(cx).is_busy() => {
-                        self.pending_completion = Some(PendingCompletion { before, summary });
+                        self.pending_completion = Some(PendingCompletion {
+                            before,
+                            summary,
+                            first_run: false,
+                        });
                         if self.completion_watch.is_none() {
                             self.completion_watch =
                                 Some(cx.observe_in(&store, window, |this, store, window, cx| {
@@ -1173,18 +1206,41 @@ impl BlankWindow {
                     self.bar
                         .update(cx, |bar, cx| bar.set_failed(summary, window, cx));
                     self.notify_if_away(attention::FAILED_BODY.to_string(), window, cx);
+                } else if build_step {
+                    self.notify_if_away(attention::FAILED_BODY.to_string(), window, cx);
                 }
             }
         }
     }
 
     /// Counts what the completed turn prepared once the store has finished reading, and
-    /// shows its reply.
+    /// shows its reply or, during the first run's Build step, only notifies the computer.
     fn finish_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_completion.take() else {
             return;
         };
+        if pending.first_run {
+            self.finish_first_run_completion(pending.before, window, cx);
+            return;
+        }
         self.finish_turn_completion(pending.before, pending.summary, window, cx);
+    }
+
+    /// Tells the computer about a turn that completed during the first run's Build step,
+    /// with the same fixed words as any other turn.
+    fn finish_first_run_completion(
+        &mut self,
+        before: Vec<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let today = self
+            .store
+            .as_ref()
+            .map(|store| store.read(cx).today().to_vec())
+            .unwrap_or_default();
+        let count = attention::prepared_ids(&before, &today).len();
+        self.notify_if_away(attention::completed_body(count), window, cx);
     }
 
     /// Shows the reply of a completed turn, with `Review` when it prepared rows.
