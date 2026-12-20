@@ -3,8 +3,8 @@
 use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    BarChart, Button, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TextStyles,
-    TileTone,
+    BarChart, Button, ChartSeries, EmptyState, LineChart, NumberTile, ProgressBar, ShareChart,
+    TextStyles, TileTone, WorkingRing, WorkingRingSize,
 };
 use gpui::{
     AnyElement, Context, Div, EventEmitter, IntoElement, Pixels, Render, ScrollHandle, Window, div,
@@ -437,10 +437,46 @@ impl Render for PageView {
             .track_scroll(&self.scroll);
         let colors = cx.theme().colors;
         match &self.state {
-            State::Reading | State::Unavailable => root,
+            State::Reading => root.child(
+                div()
+                    .flex()
+                    .gap(px(12.0))
+                    .pt(px(14.0))
+                    .pr(px(140.0))
+                    .pb(px(18.0))
+                    .pl(px(24.0))
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(4.0))
+                            .child(WorkingRing::new(WorkingRingSize::Small)),
+                    )
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.ink_3)
+                            .child("Opening the page."),
+                    ),
+            ),
+            State::Unavailable => root.child(
+                div()
+                    .pt(px(14.0))
+                    .px(px(24.0))
+                    .pb(px(18.0))
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .text_body()
+                    .text_color(colors.ink_3)
+                    .child("This page could not be shown."),
+            ),
             State::Shown(page) => {
                 if page.rows.is_empty() {
-                    return root;
+                    return root.child(
+                        EmptyState::new("page-empty", "This page is empty.")
+                            .hint("Ask below for what you want to see here."),
+                    );
                 }
                 let available = (f32::from(window.viewport_size().width) - 2.0 * SIDE).max(0.0);
                 let mut rows = Vec::new();
