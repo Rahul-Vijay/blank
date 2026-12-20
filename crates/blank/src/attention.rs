@@ -17,6 +17,15 @@ pub const UNDO: &str = "Undo";
 /// The label of a toast's action that shows a row on Today.
 pub const SHOW: &str = "Show";
 
+/// The words of a plain toast that says how many rows a turn prepared wait on Today.
+pub fn waiting_words(count: usize) -> String {
+    if count == 1 {
+        "1 thing waits on Today.".to_string()
+    } else {
+        format!("{count} things wait on Today.")
+    }
+}
+
 /// What a toast's action does when it is clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastAction {

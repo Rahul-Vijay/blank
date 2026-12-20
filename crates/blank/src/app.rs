@@ -1079,13 +1079,31 @@ impl BlankWindow {
             .as_ref()
             .map(|store| store.read(cx).today().to_vec())
             .unwrap_or_default();
-        let newest = attention::prepared_ids(&before, &today).into_iter().max();
+        let prepared = attention::prepared_ids(&before, &today);
+        let count = prepared.len();
+        let newest = prepared.into_iter().max();
         self.bar.update(cx, |bar, cx| {
             bar.set_done(summary, window, cx);
             if let Some(row) = newest {
                 bar.set_review(Some(row), cx);
             }
         });
+        if count > 0
+            && !self.showing_today()
+            && let Some(row) = newest
+        {
+            self.show_toast(
+                attention::waiting_words(count),
+                ToastTone::Plain,
+                Some(attention::ToastAction::Show(row)),
+                cx,
+            );
+        }
+    }
+
+    /// Whether the window is showing Today with nothing open over it.
+    fn showing_today(&self) -> bool {
+        self.current_place() == Place::Today && self.sheets.is_empty() && self.settings.is_none()
     }
 
     /// Goes to Today and marks the row with `row`, scrolled into view.
