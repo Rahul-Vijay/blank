@@ -704,7 +704,8 @@ impl LongTextInput {
         }
     }
 
-    /// Scrolls the text with the wheel or trackpad, with or without the keyboard.
+    /// Scrolls the text with the wheel or trackpad, with or without the keyboard. A turn
+    /// the field cannot use goes on to what is behind it.
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(LINE_HEIGHT)).y;
         if delta == px(0.0) {
@@ -715,10 +716,11 @@ impl LongTextInput {
             return;
         }
         let next = (self.scroll_offset - delta).clamp(px(0.0), max_scroll);
-        if next != self.scroll_offset {
-            self.scroll_offset = next;
-            cx.notify();
+        if next == self.scroll_offset {
+            return;
         }
+        self.scroll_offset = next;
+        cx.notify();
         cx.stop_propagation();
     }
 
