@@ -152,7 +152,7 @@ fn block_cell(
     block: &Block,
     index: usize,
     colors: ThemeColors,
-    _cx: &mut Context<PageView>,
+    cx: &mut Context<PageView>,
 ) -> AnyElement {
     match block {
         Block::Number {
@@ -302,6 +302,12 @@ fn block_cell(
             }
             frame(colors, content).into_any_element()
         }
+        Block::Board { .. } => frame(colors, crate::board::board_block(block, cx))
+            .h(px(TALL_BLOCK_HEIGHT))
+            .into_any_element(),
+        Block::Calendar { .. } => frame(colors, crate::calendar::calendar_block(block, cx))
+            .h(px(TALL_BLOCK_HEIGHT))
+            .into_any_element(),
         _ => div().flex_1().min_w_0().into_any_element(),
     }
 }
