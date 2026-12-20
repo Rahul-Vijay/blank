@@ -1,8 +1,8 @@
 //! One page of blocks: its figures, charts, short lists and boards.
 
-use blank_core::{Block, Page, Tone};
+use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{NumberTile, ProgressBar, TileTone};
+use blank_ui::{BarChart, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TileTone};
 use gpui::{
     AnyElement, Context, Div, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px,
 };
@@ -15,6 +15,8 @@ const TOP: f32 = 8.0;
 const SIDE: f32 = 24.0;
 /// The space under the last row of a page.
 const BOTTOM: f32 = 24.0;
+/// The height of a chart, a board or a calendar block, frame included.
+const TALL_BLOCK_HEIGHT: f32 = 280.0;
 
 /// What the open page holds right now.
 enum State {
@@ -92,6 +94,56 @@ fn frame(colors: ThemeColors, content: impl IntoElement) -> Div {
         .child(content)
 }
 
+/// A chart block, drawn as bars, a line or a share of a whole.
+fn chart_block(
+    shape: ChartShape,
+    title: String,
+    labels: Vec<String>,
+    core_series: &[CoreChartSeries],
+    colors: ThemeColors,
+) -> AnyElement {
+    let series: Vec<ChartSeries> = core_series
+        .iter()
+        .map(|series| {
+            let values: Vec<f64> = series
+                .values
+                .iter()
+                .map(|value| value.as_f64().unwrap_or(0.0))
+                .collect();
+            let chart = ChartSeries::new(series.name.clone(), values);
+            if series.shown.len() == series.values.len() && !series.shown.is_empty() {
+                chart.shown_texts(series.shown.clone())
+            } else {
+                chart
+            }
+        })
+        .collect();
+    let chart: AnyElement = match shape {
+        ChartShape::Bar => BarChart::new(title)
+            .labels(labels)
+            .series(series)
+            .into_any_element(),
+        ChartShape::Line => LineChart::new(title)
+            .labels(labels)
+            .series(series)
+            .into_any_element(),
+        ChartShape::Share => ShareChart::new(title)
+            .labels(labels)
+            .series(series)
+            .into_any_element(),
+    };
+    let room = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(chart);
+    frame(colors, room)
+        .h(px(TALL_BLOCK_HEIGHT))
+        .into_any_element()
+}
+
 /// One block, as wide as the others of its row and as tall as the tallest of them.
 fn block_cell(
     block: &Block,
@@ -142,6 +194,13 @@ fn block_cell(
             }
             frame(colors, bar).into_any_element()
         }
+        Block::Chart {
+            shape,
+            title,
+            labels,
+            series,
+            ..
+        } => chart_block(*shape, title.clone(), labels.clone(), series, colors),
         _ => div().flex_1().min_w_0().into_any_element(),
     }
 }
