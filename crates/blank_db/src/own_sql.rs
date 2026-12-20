@@ -235,6 +235,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0058_open_functions.sql"),
     ),
     (
+        62,
+        "0062_visible_lists.sql",
+        include_str!("../sql/0062_visible_lists.sql"),
+    ),
+    (
         66,
         "0066_person_threads.sql",
         include_str!("../sql/0066_person_threads.sql"),

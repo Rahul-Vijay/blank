@@ -57,15 +57,9 @@ impl Database {
                     return Ok(None);
                 };
                 let kinds = sheet_kinds(&mut *conn).await?;
-                let lists: Vec<String> = sqlx::query_scalar(
-                    "SELECT c.relname::text \
-                       FROM pg_class c \
-                      WHERE c.relnamespace = 'org'::regnamespace \
-                        AND c.relkind IN ('r', 'p', 'v', 'm') \
-                        AND blank.list_settings(obj_description(c.oid, 'pg_class')) IS NOT NULL",
-                )
-                .fetch_all(&mut *conn)
-                .await?;
+                let lists: Vec<String> = sqlx::query_scalar("SELECT id FROM blank.lists()")
+                    .fetch_all(&mut *conn)
+                    .await?;
                 page.keep_links_to(&kinds, &lists);
                 Ok(Some(page))
             })

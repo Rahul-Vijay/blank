@@ -1,8 +1,8 @@
 use blank_core::{
-    Block, ColumnKind, Filter, ListColumn, ListLook, ListScope, ListSummary, SheetRef, SortBy,
+    Block, ColumnKind, Filter, ListColumn, ListLook, ListScope, ListSummary, Open, SheetRef, SortBy,
 };
-use blank_db::{Database, DbConfig, FindError, ListFind};
-use std::path::PathBuf;
+use blank_db::{Database, DbConfig, FindError, ListFind, MigrationProposal, Outcome};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
@@ -64,8 +64,8 @@ fn main() {
 
 fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
     let db = Database::start(DbConfig {
-        install_dir,
-        state_dir,
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
         person: None,
     })?;
 
@@ -1535,6 +1535,111 @@ SELECT l.id AS row_id, l.title AS "Title", l.secret AS "Secret", l.owner AS "Own
         }
     }
     drop(db);
+    check_people(&install_dir, &state_dir, checks)?;
+    Ok(())
+}
+
+/// Opens the workspace as admin, approves one change that makes the people and lists
+/// these checks use, then opens it as kim and as admin again to see what each may open.
+fn check_people(install_dir: &Path, state_dir: &Path, checks: &mut Checks) -> anyhow::Result<()> {
+    let config = |person: Option<&str>| DbConfig {
+        install_dir: install_dir.to_path_buf(),
+        state_dir: state_dir.to_path_buf(),
+        person: person.map(str::to_string),
+    };
+
+    let db = Database::start(config(None))?;
+    checks.result(
+        "a structure change approved as admin makes people, lists, a page, a sheet and an action",
+        db.block_on(async {
+            let migration = match db
+                .propose_migration("admin", "Add people and lists", PEOPLE_UP, PEOPLE_DOWN)
+                .await?
+            {
+                MigrationProposal::Recorded(migration) => migration,
+                MigrationProposal::Refused(report) => {
+                    println!("  error: {:?}", report.problem());
+                    return Ok(false);
+                }
+            };
+            let proposal = db
+                .add_rule(
+                    "admin",
+                    migration.id,
+                    r#"{"name":"Add people and lists","plan":"Make lists, a page, a sheet, an action and a person called kim."}"#,
+                )
+                .await?;
+            let outcome = db.approve_proposal(proposal.id, "admin").await?;
+            Ok::<_, anyhow::Error>(outcome == Outcome::Done)
+        }),
+    );
+    db.stop()?;
+    drop(db);
+
+    let db = Database::start(config(Some("kim")))?;
+    checks.result(
+        "kim sees only the list she can read in the top bar",
+        db.block_on(async {
+            let lists = db.lists().await?;
+            Ok::<_, anyhow::Error>(
+                lists.len() == 1
+                    && lists[0].id == "kim_items"
+                    && lists[0].name == "My items"
+                    && lists[0].count == Some(2),
+            )
+        }),
+    );
+    checks.result(
+        "a page shows only the links to lists the person can read",
+        db.block_on(async {
+            let Some(page) = db.page("overview").await? else {
+                return Ok(false);
+            };
+            let opens: Vec<(String, Option<Open>)> = page
+                .rows
+                .iter()
+                .flatten()
+                .filter_map(|block| match block {
+                    Block::Number { label, opens, .. } => Some((label.clone(), opens.clone())),
+                    _ => None,
+                })
+                .collect();
+            Ok::<_, anyhow::Error>(
+                opens
+                    == vec![
+                        (
+                            "My items".to_string(),
+                            Some(Open::List {
+                                list: "kim_items".to_string(),
+                                scope: None,
+                            }),
+                        ),
+                        ("Kept back".to_string(), None),
+                    ],
+            )
+        }),
+    );
+    db.stop()?;
+    drop(db);
+
+    let db = Database::start(config(None))?;
+    checks.result(
+        "admin sees both lists in the top bar",
+        db.block_on(async {
+            let lists = db.lists().await?;
+            let ids: Vec<&str> = lists.iter().map(|list| list.id.as_str()).collect();
+            Ok::<_, anyhow::Error>(
+                ids.contains(&"kim_items")
+                    && ids.contains(&"kim_kept")
+                    && lists
+                        .iter()
+                        .find(|list| list.id == "kim_items")
+                        .is_some_and(|list| list.count == Some(2)),
+            )
+        }),
+    );
+    db.stop()?;
+    drop(db);
     Ok(())
 }
 
@@ -1626,6 +1731,61 @@ COMMENT ON VIEW org.look_list IS '{"list": {"name": "Look", "order": 20,
     "rows": {"table": "look_items", "key": {"id": "row_id"}},
     "edit": {"Title": "title", "Secret": "secret", "Owner": "owner", "Amount": "amount"},
     "links": {"Customer": {"sheet": "customer", "key": "customer_id"}}}}';
+"#;
+
+const PEOPLE_UP: &str = r#"
+CREATE ROLE kim LOGIN;
+CREATE ROLE managers NOLOGIN;
+CREATE TABLE org.kim_items (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    "Item" text NOT NULL,
+    "Amount" integer NOT NULL,
+    "Secret" text
+);
+INSERT INTO org.kim_items ("Item", "Amount", "Secret") VALUES
+    ('Roof', 100, 'hidden roof'),
+    ('Gutter', 1200, 'hidden gutter');
+COMMENT ON TABLE org.kim_items IS '{"list": {"name": "My items", "order": 1,
+    "rows": {"table": "kim_items", "key": {"id": "id"}},
+    "links": {"Item": {"sheet": "item", "key": "Item"}}}}';
+CREATE TABLE org.kim_kept (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    "Name" text NOT NULL
+);
+INSERT INTO org.kim_kept ("Name") VALUES ('One');
+COMMENT ON TABLE org.kim_kept IS '{"list": {"name": "Kept back", "order": 2}}';
+CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object(
+        'rows', jsonb_build_array(
+            jsonb_build_array(
+                jsonb_build_object('kind', 'number', 'label', 'My items', 'value', '2',
+                    'opens', jsonb_build_object('list', 'kim_items')),
+                jsonb_build_object('kind', 'number', 'label', 'Kept back', 'value', '1',
+                    'opens', jsonb_build_object('list', 'kim_kept'))
+            )
+        )
+    )
+$f$;
+COMMENT ON FUNCTION org.page_overview() IS '{"page": {"name": "Overview", "order": 1}}';
+CREATE FUNCTION org.sheet_item(key text) RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object('title', 'Item ' || key);
+$f$;
+CREATE FUNCTION org.act_echo(key text, input jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object('said', 'Echo done.')
+$f$;
+GRANT SELECT (id, "Item", "Amount") ON org.kim_items TO kim;
+GRANT SELECT ("Secret") ON org.kim_items TO managers;
+GRANT EXECUTE ON FUNCTION org.page_overview() TO kim;
+"#;
+
+const PEOPLE_DOWN: &str = r#"
+DROP FUNCTION org.act_echo(text, jsonb);
+DROP FUNCTION org.sheet_item(text);
+DROP FUNCTION org.page_overview();
+DROP TABLE org.kim_kept;
+DROP TABLE org.kim_items;
+DROP ROLE kim;
+DROP ROLE managers;
 "#;
 
 fn sort_by(column: &str, descending: bool) -> Option<SortBy> {
