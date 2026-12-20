@@ -28,6 +28,9 @@ const MOST_TITLE: usize = 400;
 /// The longest card, as JSON text, in bytes.
 const MOST_CARD: usize = 16 * 1024;
 
+/// The longest Postgres login name, in bytes.
+const MOST_LOGIN: usize = 63;
+
 /// How many row changes one proposal holds at most.
 const MOST_CHANGES: usize = 200;
 
@@ -106,10 +109,11 @@ const TOOLS: &[Tool] = &[
         name: "read",
         description: "Runs one SQL query that reads the workspace and gives its rows, each as \
                       one JSON object on a line of its own. The query runs inside a read-only \
-                      transaction as the workspace's own role: it sees everything in the \
-                      schema org and can change nothing. Write every name with its schema, as \
-                      in org.customers. It gives 100 rows unless limit says otherwise, and \
-                      never more than 500.",
+                      transaction as the person you work for: it sees what they may see and \
+                      can change nothing. With as, it runs as that login instead, when the \
+                      person you work for may act as them; the admin may act as anyone. Write \
+                      every name with its schema, as in org.customers. It gives 100 rows unless \
+                      limit says otherwise, and never more than 500.",
         takes: read_takes,
     },
     Tool {
@@ -263,6 +267,26 @@ fn written(what: &str, text: &str, most: usize) -> Result<(), Said> {
     Ok(())
 }
 
+/// Checks a login name a tool was given: it must say something, be at most 63 bytes and
+/// hold no character the database cannot keep.
+fn checked_login(what: &str, text: &str) -> Result<String, Said> {
+    let login = text.trim();
+    if login.is_empty() {
+        return Err(Said::no(format!("{what} is empty.")));
+    }
+    if login.len() > MOST_LOGIN {
+        return Err(Said::no(format!(
+            "{what} is too long. A login is at most {MOST_LOGIN} bytes."
+        )));
+    }
+    if login.contains('\0') {
+        return Err(Said::no(format!(
+            "{what} holds a character that cannot be kept."
+        )));
+    }
+    Ok(login.to_string())
+}
+
 /// What the `workspace` tool takes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -358,6 +382,8 @@ struct ReadAsked {
     sql: String,
     #[serde(default)]
     limit: Option<u32>,
+    #[serde(default, rename = "as")]
+    as_login: Option<String>,
 }
 
 fn read_takes() -> Value {
@@ -374,6 +400,12 @@ fn read_takes() -> Value {
                 "maximum": MOST_READ_ROWS,
                 "description": "The most rows to give. 100 when left out.",
             },
+            "as": {
+                "type": "string",
+                "maxLength": MOST_LOGIN,
+                "description": "A person's login, such as priya, to read as them instead of \
+                                the person you work for.",
+            },
         },
         "required": ["sql"],
         "additionalProperties": false,
@@ -389,8 +421,15 @@ async fn read(db: &Database, given: Value) -> Said {
     if let Err(said) = written("The query", &asked.sql, MOST_WRITTEN) {
         return said;
     }
+    let as_login = match asked.as_login.as_deref() {
+        Some(login) => match checked_login("The login for as", login) {
+            Ok(login) => Some(login),
+            Err(said) => return said,
+        },
+        None => None,
+    };
     let limit = asked.limit.unwrap_or(USUAL_ROWS).clamp(1, MOST_READ_ROWS);
-    match db.read_rows(asked.sql, limit).await {
+    match db.read_rows(asked.sql, limit, as_login).await {
         Ok(ReadOutcome::Rows(read)) => {
             if read.rows.is_empty() {
                 return Said::yes("(no rows)");

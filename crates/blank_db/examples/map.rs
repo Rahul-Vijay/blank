@@ -68,7 +68,7 @@ fn main() {
 
 /// The rows a read gave, or nothing when it was refused.
 async fn rows(db: &Database, sql: &str, limit: u32) -> anyhow::Result<Option<ReadRows>> {
-    Ok(match db.read_rows(sql, limit).await? {
+    Ok(match db.read_rows(sql, limit, None).await? {
         ReadOutcome::Rows(rows) => Some(rows),
         ReadOutcome::Refused(_) => None,
     })
@@ -76,7 +76,7 @@ async fn rows(db: &Database, sql: &str, limit: u32) -> anyhow::Result<Option<Rea
 
 /// Why a read was refused, or nothing when it gave rows.
 async fn refusal(db: &Database, sql: &str) -> anyhow::Result<Option<String>> {
-    Ok(match db.read_rows(sql, 10).await? {
+    Ok(match db.read_rows(sql, 10, None).await? {
         ReadOutcome::Rows(_) => None,
         ReadOutcome::Refused(why) => Some(why),
     })

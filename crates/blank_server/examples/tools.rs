@@ -355,6 +355,32 @@ async fn use_read(
     let asked = json!({"sql": "SELECT 1 AS waited FROM pg_sleep(1.2)"});
     let slow = tool(link, notices, "tools-read-slow", "read", asked).await?;
     checks.record("a read may take its time", slow == "{\"waited\":1}");
+
+    let asked = json!({"sql": "SELECT session_user AS login"});
+    let who = tool(link, notices, "tools-read-who", "read", asked).await?;
+    let login = serde_json::from_str::<Value>(&who)
+        .ok()
+        .and_then(|row| row.get("login").and_then(Value::as_str).map(str::to_string));
+    let read_as = match &login {
+        Some(login) => {
+            let asked = json!({"sql": "SELECT current_user", "as": login});
+            tool(link, notices, "tools-read-as", "read", asked).await?
+        }
+        None => String::new(),
+    };
+    checks.record(
+        "a read can run as the session's own login",
+        login
+            .as_ref()
+            .is_some_and(|login| read_as == format!("{{\"current_user\":\"{login}\"}}")),
+    );
+    let asked = json!({"sql": "SELECT 1 AS one", "as": "nobody_here"});
+    let nobody = tool(link, notices, "tools-read-as-nobody", "read", asked).await?;
+    checks.record(
+        "a read as a login that is not there is refused",
+        nobody.starts_with("The tool said no: The query was refused: ")
+            && nobody.contains("nobody_here"),
+    );
     Ok(())
 }
 
