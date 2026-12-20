@@ -592,16 +592,22 @@ impl PickList {
             }
             return;
         }
-        let letters: String = text.chars().filter(|ch| ch.is_alphanumeric()).collect();
-        if !letters.is_empty() {
-            let now = Instant::now();
-            let stale = self
-                .last_typed
-                .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1));
-            if stale {
-                self.typed.clear();
+        let now = Instant::now();
+        let stale = self
+            .last_typed
+            .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1));
+        if stale {
+            self.typed.clear();
+        }
+        let before = self.typed.len();
+        for ch in text.chars() {
+            if ch.is_alphanumeric() {
+                self.typed.extend(ch.to_lowercase());
+            } else if ch == ' ' && !self.typed.is_empty() {
+                self.typed.push(' ');
             }
-            self.typed.push_str(&letters.to_lowercase());
+        }
+        if self.typed.len() != before {
             self.last_typed = Some(now);
             if let Some(index) = self.matching_row(&self.typed) {
                 self.highlighted = Some(index);
