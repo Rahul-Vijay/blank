@@ -121,6 +121,7 @@ mod macos {
                     count: Some(84),
                     aside: None,
                     scopes: Vec::new(),
+                    tiles: Vec::new(),
                 },
                 ListSummary {
                     id: "jobs".to_string(),
@@ -128,6 +129,7 @@ mod macos {
                     count: Some(41),
                     aside: None,
                     scopes: Vec::new(),
+                    tiles: Vec::new(),
                 },
                 ListSummary {
                     id: "invoices".to_string(),
@@ -135,6 +137,7 @@ mod macos {
                     count: Some(63),
                     aside: None,
                     scopes: Vec::new(),
+                    tiles: Vec::new(),
                 },
             ],
             day: None,
@@ -1060,16 +1063,19 @@ mod macos {
                 name: "Commercial".to_string(),
                 count: 31,
                 aside: None,
+                tiles: Vec::new(),
             },
             ListScope {
                 name: "Repairs".to_string(),
                 count: 29,
                 aside: None,
+                tiles: Vec::new(),
             },
             ListScope {
                 name: "Renewals".to_string(),
                 count: 24,
                 aside: None,
+                tiles: Vec::new(),
             },
         ];
         workspace

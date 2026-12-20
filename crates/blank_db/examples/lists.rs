@@ -111,6 +111,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 count: Some(3),
                 aside: None,
                 scopes: Vec::new(),
+                tiles: Vec::new(),
             },
             ListSummary {
                 id: "open_leads".to_string(),
@@ -118,6 +119,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 count: Some(3),
                 aside: None,
                 scopes: Vec::new(),
+                tiles: Vec::new(),
             },
             ListSummary {
                 id: "zz_last".to_string(),
@@ -125,6 +127,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 count: Some(1),
                 aside: None,
                 scopes: Vec::new(),
+                tiles: Vec::new(),
             },
         ];
         Ok::<_, anyhow::Error>(lists == expected)
@@ -339,11 +342,13 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
                 name: "Repairs".to_string(),
                 count: 2,
                 aside: None,
+                tiles: Vec::new(),
             },
             ListScope {
                 name: "Commercial".to_string(),
                 count: 1,
                 aside: None,
+                tiles: Vec::new(),
             },
         ];
         let expected_columns = vec![

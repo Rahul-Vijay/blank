@@ -1192,6 +1192,7 @@ mod tests {
             count: None,
             aside: None,
             scopes: Vec::new(),
+            tiles: Vec::new(),
         }
     }
 

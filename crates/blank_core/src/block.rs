@@ -22,6 +22,8 @@ const MOST_ITEMS: usize = 1000;
 const MOST_BODY: usize = 2000;
 /// The most entries an action's ask keeps.
 const MOST_ASK: usize = 6;
+/// The most tiles a list keeps.
+const MOST_TILES: usize = 4;
 /// The kinds of field an ask entry may hold.
 const FIELD_KINDS: &[&str] = &[
     "text",
@@ -326,6 +328,31 @@ impl Block {
     pub fn from_json(built: &str) -> Option<Block> {
         let value: Value = serde_json::from_str(built).ok()?;
         Block::from_value(&value)
+    }
+
+    /// Reads the tiles a list shows above its table from what its function returned,
+    /// read leniently. Only number and progress blocks count, at most four.
+    pub fn tiles_from_json(built: Option<&str>) -> Vec<Block> {
+        let Some(built) = built else {
+            return Vec::new();
+        };
+        let Ok(Value::Array(items)) = serde_json::from_str::<Value>(built) else {
+            return Vec::new();
+        };
+        let mut tiles = Vec::new();
+        for item in &items {
+            let Some(block) = Block::from_value(item) else {
+                continue;
+            };
+            if !matches!(block, Block::Number { .. } | Block::Progress { .. }) {
+                continue;
+            }
+            tiles.push(block);
+            if tiles.len() == MOST_TILES {
+                break;
+            }
+        }
+        tiles
     }
 
     /// Drops every link on the block to a list that is not in `lists` or a sheet of a

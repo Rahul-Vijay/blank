@@ -86,6 +86,7 @@ impl Database {
                             count: count.and_then(|count| u64::try_from(count).ok()),
                             aside,
                             scopes: Vec::new(),
+                            tiles: Vec::new(),
                         });
                     }
                     if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
@@ -95,7 +96,50 @@ impl Database {
                                 .and_then(|count| u64::try_from(count).ok())
                                 .unwrap_or(0),
                             aside: scope_aside,
+                            tiles: Vec::new(),
                         });
+                    }
+                }
+                let kinds = sheet_kinds(&mut *conn).await?;
+                type TileRow = (String, Option<String>, Option<String>, Option<String>);
+                let tile_rows: Vec<TileRow> = sqlx::query_as(
+                    "WITH l AS MATERIALIZED ( \
+                         SELECT f.id, f.place \
+                           FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)), \
+                       t AS MATERIALIZED ( \
+                         SELECT l.id, l.place, (blank.list_tiles(l.id))::text AS tiles FROM l) \
+                     SELECT t.id, t.tiles, s.name, \
+                            CASE WHEN s.name IS NOT NULL THEN (blank.list_tiles(t.id, s.name))::text END \
+                       FROM t \
+                       LEFT JOIN LATERAL blank.list_scopes(t.id) WITH ORDINALITY \
+                            AS s(name, row_count, place) ON true \
+                      ORDER BY t.place, s.place",
+                )
+                .fetch_all(&mut *conn)
+                .await?;
+                for (id, whole, scope, scope_tiles) in tile_rows {
+                    if let Some(list) = lists.iter_mut().find(|list| list.id == id) {
+                        if let Some(whole) = whole {
+                            list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
+                        }
+                        if let (Some(scope), Some(scope_tiles)) = (scope, scope_tiles)
+                            && let Some(part) =
+                                list.scopes.iter_mut().find(|part| part.name == scope)
+                        {
+                            part.tiles =
+                                blank_core::Block::tiles_from_json(Some(&scope_tiles));
+                        }
+                    }
+                }
+                let list_ids: Vec<String> = lists.iter().map(|list| list.id.clone()).collect();
+                for list in &mut lists {
+                    for tile in &mut list.tiles {
+                        tile.keep_links_to(&kinds, &list_ids);
+                    }
+                    for part in &mut list.scopes {
+                        for tile in &mut part.tiles {
+                            tile.keep_links_to(&kinds, &list_ids);
+                        }
                     }
                 }
                 Ok(lists)

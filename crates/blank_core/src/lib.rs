@@ -85,6 +85,9 @@ pub struct ListScope {
     /// The one line the list says beside its title while this process is shown. `None`
     /// when it says nothing.
     pub aside: Option<String>,
+    /// The figures this process shows above the table. Empty when it shows none.
+    #[serde(default)]
+    pub tiles: Vec<Block>,
 }
 
 /// One list as the top bar shows it.
@@ -101,6 +104,9 @@ pub struct ListSummary {
     pub aside: Option<String>,
     /// The processes the list is split into, in order. Empty when it is not split.
     pub scopes: Vec<ListScope>,
+    /// The figures the list shows above its table. Empty when it shows none.
+    #[serde(default)]
+    pub tiles: Vec<Block>,
 }
 
 /// Where a window is: on Today or in one of the lists.
