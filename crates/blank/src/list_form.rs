@@ -1,6 +1,6 @@
 //! The short form, opened in place in a list, for adding a row by hand.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
 use blank_protocol::{Changed, Choice, Options};
@@ -207,7 +207,10 @@ impl NewRowForm {
         store: Option<Entity<Store>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let today = utc_today();
+        let today = store
+            .as_ref()
+            .and_then(|store| store.read(cx).date().map(str::to_string))
+            .unwrap_or_default();
         let mut form = Self {
             table,
             origin,
@@ -374,7 +377,11 @@ impl NewRowForm {
 
     /// Makes every control again, switched off when `disabled` is true, keeping its value.
     fn rebuild_controls(&mut self, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let today = utc_today();
+        let today = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).date().map(str::to_string))
+            .unwrap_or_default();
         let snapshots: Vec<FieldSnapshot> = self
             .fields
             .iter()
@@ -1254,26 +1261,6 @@ fn subscribe_control(
         }
     }
     subscriptions
-}
-
-/// The system clock's day in UTC, as `YYYY-MM-DD`.
-fn utc_today() -> String {
-    let seconds: i64 = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    let days = seconds.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = year + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
 }
 
 impl Render for NewRowForm {

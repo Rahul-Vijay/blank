@@ -18,7 +18,7 @@ use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev
 use crate::quote::quoted;
 use crate::sheet_edit::{
     cleared_text, key_text, money_sign, normalize_time, read_moment, shown_number, stored_text,
-    today_utc, value_equal,
+    value_equal,
 };
 use crate::store::Store;
 
@@ -1068,7 +1068,11 @@ impl SheetView {
                 }
             }
             FieldKind::Date => {
-                let today = today_utc();
+                let today = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.read(cx).date().map(str::to_string))
+                    .unwrap_or_default();
                 let day = values.day;
                 let clearable = !spec.required;
                 let picker = cx.new(|cx| {
@@ -1106,7 +1110,11 @@ impl SheetView {
                 }
             }
             FieldKind::Moment => {
-                let today = today_utc();
+                let today = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.read(cx).date().map(str::to_string))
+                    .unwrap_or_default();
                 let day = values.day;
                 let time_text = values.time;
                 let clearable = !spec.required;
