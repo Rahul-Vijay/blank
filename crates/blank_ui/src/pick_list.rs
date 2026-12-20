@@ -6,13 +6,13 @@ use std::{
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, App, Bounds, ClickEvent, Context, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Render, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, actions, anchored, canvas, deferred, div, point,
-    prelude::*, px, size, svg, uniform_list,
+    Anchor, AnchoredPositionMode, App, Bounds, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Render,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, anchored,
+    canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
 };
 
-use crate::TextStyles;
+use crate::{TextInput, TextInputEvent, TextStyles};
 
 const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -68,6 +68,8 @@ pub enum PickListSize {
 pub enum PickListEvent {
     /// A person picked a choice. `Some` carries its key; `None` is the none choice.
     Picked(Option<SharedString>),
+    /// The search text changed. Carries the new text.
+    SearchChanged(String),
     /// The list was closed without a pick.
     Closed,
 }
@@ -82,6 +84,7 @@ pub struct PickList {
     none_label: Option<SharedString>,
     disabled: bool,
     loading: bool,
+    searchable: bool,
     size: PickListSize,
     open: bool,
     highlighted: Option<usize>,
@@ -89,19 +92,62 @@ pub struct PickList {
     last_typed: Option<Instant>,
     list_scroll: UniformListScrollHandle,
     field_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    search: Entity<TextInput>,
+    search_handle: FocusHandle,
+    _subscriptions: [Subscription; 3],
 }
 
 impl PickList {
     /// Creates a closed, enabled pick-list with no choices and no chosen value.
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle().tab_stop(true);
+        let search = cx.new(|cx| TextInput::new(window, cx).with_placeholder("Search"));
+        let search_handle = search.focus_handle(cx);
+        let search_events =
+            cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
+                TextInputEvent::Changed => {
+                    let text = this.search.read(cx).text().to_string();
+                    cx.emit(PickListEvent::SearchChanged(text));
+                }
+                TextInputEvent::Submitted(_) => {
+                    if this.open {
+                        this.pick_highlighted(window, cx);
+                    }
+                }
+            });
+        let self_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
+            if !this.open {
+                return;
+            }
+            if this.searchable
+                && window
+                    .focused(cx)
+                    .is_some_and(|handle| handle == this.search_handle)
+            {
+                return;
+            }
+            this.close_without_pick(false, window, cx);
+        });
+        let search_blur = cx.on_blur(&search_handle, window, |this, window, cx| {
+            if !this.open || !this.searchable {
+                return;
+            }
+            let focus_field = window
+                .focused(cx)
+                .is_some_and(|handle| handle == this.focus_handle);
+            if !focus_field {
+                this.close_without_pick(false, window, cx);
+            }
+        });
         Self {
-            focus_handle: cx.focus_handle().tab_stop(true),
+            focus_handle,
             choices: Vec::new(),
             selected: None,
             placeholder: "Choose".into(),
             none_label: Some("None".into()),
             disabled: false,
             loading: false,
+            searchable: false,
             size: PickListSize::Regular,
             open: false,
             highlighted: None,
@@ -109,6 +155,9 @@ impl PickList {
             last_typed: None,
             list_scroll: UniformListScrollHandle::new(),
             field_bounds: Rc::new(RefCell::new(None)),
+            search,
+            search_handle,
+            _subscriptions: [search_events, self_blur, search_blur],
         }
     }
 
@@ -155,6 +204,12 @@ impl PickList {
         self
     }
 
+    /// Builder: whether the open list has a search line on top.
+    pub fn with_search(mut self, searchable: bool) -> Self {
+        self.searchable = searchable;
+        self
+    }
+
     /// Builder: chooses the field's height.
     pub fn with_size(mut self, size: PickListSize) -> Self {
         self.size = size;
@@ -174,6 +229,17 @@ impl PickList {
     /// The key of the chosen choice, if one is chosen.
     pub fn chosen(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+
+    /// The text in the search line right now.
+    pub fn search_text(&self, cx: &App) -> String {
+        self.search.read(cx).text().to_string()
+    }
+
+    /// Puts text into the search line, as if it had been typed.
+    pub fn set_search_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.set_text(text, cx));
     }
 
     /// Gives the list new choices. The keys go to the first row.
@@ -219,7 +285,12 @@ impl PickList {
         }
         self.open = true;
         self.highlighted = self.initial_highlight();
-        self.focus_handle.focus(window, cx);
+        if self.searchable {
+            self.search.update(cx, |search, cx| search.clear(cx));
+            self.search_handle.focus(window, cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -470,8 +541,9 @@ impl PickList {
         }
     }
 
-    /// Letter keys move to the first choice whose words begin with what was typed.
-    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Types into the search line, or moves to the first choice whose words begin with the
+    /// typed letters when there is no search line.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open || self.disabled {
             return;
         }
@@ -486,24 +558,61 @@ impl PickList {
         let Some(text) = keystroke.key_char.as_deref() else {
             return;
         };
-        let letters: String = text.chars().filter(|ch| ch.is_alphanumeric()).collect();
-        if letters.is_empty() {
+        if text.is_empty() || text.chars().any(char::is_control) {
             return;
         }
-        let now = Instant::now();
-        let stale = self
-            .last_typed
-            .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1));
-        if stale {
-            self.typed.clear();
+        if self.searchable {
+            if self.search_handle.is_focused(window) {
+                let text = text.to_string();
+                self.search
+                    .update(cx, |search, cx| search.insert(&text, window, cx));
+                cx.stop_propagation();
+            }
+            return;
         }
-        self.typed.push_str(&letters.to_lowercase());
-        self.last_typed = Some(now);
-        if let Some(index) = self.matching_row(&self.typed) {
-            self.highlighted = Some(index);
-            cx.notify();
+        let letters: String = text.chars().filter(|ch| ch.is_alphanumeric()).collect();
+        if !letters.is_empty() {
+            let now = Instant::now();
+            let stale = self
+                .last_typed
+                .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1));
+            if stale {
+                self.typed.clear();
+            }
+            self.typed.push_str(&letters.to_lowercase());
+            self.last_typed = Some(now);
+            if let Some(index) = self.matching_row(&self.typed) {
+                self.highlighted = Some(index);
+                cx.notify();
+            }
         }
         cx.stop_propagation();
+    }
+
+    /// Home in the search line moves to the first row while the list is open.
+    fn search_home(
+        &mut self,
+        _: &crate::text_input::Home,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open && self.searchable {
+            self.move_to_edge(false, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// End in the search line moves to the last row while the list is open.
+    fn search_end(
+        &mut self,
+        _: &crate::text_input::End,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open && self.searchable {
+            self.move_to_edge(true, cx);
+            cx.stop_propagation();
+        }
     }
 }
 
@@ -612,6 +721,8 @@ impl Render for PickList {
                 "PickList closed"
             })
             .track_focus(&self.focus_handle)
+            .capture_action(cx.listener(Self::search_home))
+            .capture_action(cx.listener(Self::search_end))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::home))
@@ -650,7 +761,7 @@ impl Render for PickList {
             let visible = rows.len().clamp(1, VISIBLE_ROWS);
             let viewport_height = px(visible as f32 * ROW_HEIGHT);
 
-            let menu = div()
+            let mut menu = div()
                 .id(("pick-list-menu", cx.entity_id()))
                 .flex()
                 .flex_col()
@@ -661,122 +772,121 @@ impl Render for PickList {
                 .border_color(colors.hairline_strong)
                 .rounded(px(6.0))
                 .overflow_hidden()
-                .on_mouse_down_out(cx.listener(Self::clicked_outside))
-                .child(
-                    div().flex().flex_col().pt(px(4.0)).pb(px(4.0)).child(
-                        uniform_list(
-                            ("pick-list-rows", cx.entity_id()),
-                            rows.len(),
-                            cx.processor(
-                                move |this, range: std::ops::Range<usize>, _window, cx| {
-                                    let rows = this.rows();
-                                    let selected = this.selected.clone();
-                                    let highlighted = this.highlighted;
-                                    let mut items = Vec::with_capacity(range.len());
-                                    for index in range {
-                                        let Some(row) = rows.get(index).copied() else {
-                                            continue;
-                                        };
-                                        let is_highlighted = highlighted == Some(index);
-                                        let words: SharedString = match row {
-                                            Row::NoneChoice => {
-                                                this.none_label.clone().unwrap_or_default()
-                                            }
-                                            Row::Choice(choice) => this
-                                                .choices
-                                                .get(choice)
-                                                .map(|choice| choice.label.clone())
-                                                .unwrap_or_default(),
-                                            Row::Quiet(words) => SharedString::from(words),
-                                        };
-                                        let is_chosen = match row {
-                                            Row::Choice(choice) => {
-                                                this.choices.get(choice).is_some_and(|choice| {
-                                                    selected
-                                                        .as_ref()
-                                                        .is_some_and(|key| &choice.key == key)
-                                                })
-                                            }
-                                            _ => false,
-                                        };
-
-                                        let mut element = div()
-                                            .id(("pick-list-row", index))
-                                            .relative()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .w_full()
-                                            .h(px(ROW_HEIGHT))
-                                            .px(px(12.0))
-                                            .text_body();
-                                        match row {
-                                            Row::Quiet(_) => {
-                                                element =
-                                                    element.text_color(colors.ink_3).child(words);
-                                            }
-                                            _ => {
-                                                let words_color = if matches!(row, Row::NoneChoice)
-                                                {
-                                                    colors.ink_3
-                                                } else if is_highlighted {
-                                                    colors.ink
-                                                } else {
-                                                    colors.ink_2
-                                                };
-                                                if is_highlighted {
-                                                    element = element
-                                                        .bg(colors.pressed)
-                                                        .text_color(words_color)
-                                                        .child(
-                                                            div()
-                                                                .absolute()
-                                                                .top_0()
-                                                                .bottom_0()
-                                                                .left_0()
-                                                                .w(px(2.0))
-                                                                .bg(colors.ink),
-                                                        );
-                                                } else {
-                                                    element =
-                                                        element.text_color(words_color).hover(
-                                                            move |style| style.bg(colors.raised),
-                                                        );
-                                                }
-                                                element = element.child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .child(words),
-                                                );
-                                                if is_chosen {
-                                                    element = element.child(
-                                                        svg()
-                                                            .data(CHECK)
-                                                            .flex_none()
-                                                            .size(px(12.0))
-                                                            .text_color(colors.ink),
-                                                    );
-                                                }
-                                                element = element.cursor_pointer().on_click(
-                                                    cx.listener(move |this, _, window, cx| {
-                                                        this.pick_row(index, window, cx)
-                                                    }),
-                                                );
-                                            }
-                                        }
-                                        items.push(element);
-                                    }
-                                    items
-                                },
-                            ),
-                        )
-                        .track_scroll(&self.list_scroll)
-                        .h(viewport_height)
-                        .w_full(),
-                    ),
+                .on_mouse_down_out(cx.listener(Self::clicked_outside));
+            if self.searchable {
+                menu = menu.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(36.0))
+                        .px(px(12.0))
+                        .border_b_1()
+                        .border_color(colors.hairline)
+                        .child(self.search.clone()),
                 );
+            }
+            menu = menu.child(
+                div().flex().flex_col().pt(px(4.0)).pb(px(4.0)).child(
+                    uniform_list(
+                        ("pick-list-rows", cx.entity_id()),
+                        rows.len(),
+                        cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                            let rows = this.rows();
+                            let selected = this.selected.clone();
+                            let highlighted = this.highlighted;
+                            let mut items = Vec::with_capacity(range.len());
+                            for index in range {
+                                let Some(row) = rows.get(index).copied() else {
+                                    continue;
+                                };
+                                let is_highlighted = highlighted == Some(index);
+                                let words: SharedString = match row {
+                                    Row::NoneChoice => this.none_label.clone().unwrap_or_default(),
+                                    Row::Choice(choice) => this
+                                        .choices
+                                        .get(choice)
+                                        .map(|choice| choice.label.clone())
+                                        .unwrap_or_default(),
+                                    Row::Quiet(words) => SharedString::from(words),
+                                };
+                                let is_chosen = match row {
+                                    Row::Choice(choice) => {
+                                        this.choices.get(choice).is_some_and(|choice| {
+                                            selected.as_ref().is_some_and(|key| &choice.key == key)
+                                        })
+                                    }
+                                    _ => false,
+                                };
+
+                                let mut element = div()
+                                    .id(("pick-list-row", index))
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .w_full()
+                                    .h(px(ROW_HEIGHT))
+                                    .px(px(12.0))
+                                    .text_body();
+                                match row {
+                                    Row::Quiet(_) => {
+                                        element = element.text_color(colors.ink_3).child(words);
+                                    }
+                                    _ => {
+                                        let words_color = if matches!(row, Row::NoneChoice) {
+                                            colors.ink_3
+                                        } else if is_highlighted {
+                                            colors.ink
+                                        } else {
+                                            colors.ink_2
+                                        };
+                                        if is_highlighted {
+                                            element = element
+                                                .bg(colors.pressed)
+                                                .text_color(words_color)
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .top_0()
+                                                        .bottom_0()
+                                                        .left_0()
+                                                        .w(px(2.0))
+                                                        .bg(colors.ink),
+                                                );
+                                        } else {
+                                            element = element
+                                                .text_color(words_color)
+                                                .hover(move |style| style.bg(colors.raised));
+                                        }
+                                        element = element.child(
+                                            div().flex_1().min_w_0().truncate().child(words),
+                                        );
+                                        if is_chosen {
+                                            element = element.child(
+                                                svg()
+                                                    .data(CHECK)
+                                                    .flex_none()
+                                                    .size(px(12.0))
+                                                    .text_color(colors.ink),
+                                            );
+                                        }
+                                        element = element.cursor_pointer().on_click(cx.listener(
+                                            move |this, _, window, cx| {
+                                                this.pick_row(index, window, cx)
+                                            },
+                                        ));
+                                    }
+                                }
+                                items.push(element);
+                            }
+                            items
+                        }),
+                    )
+                    .track_scroll(&self.list_scroll)
+                    .h(viewport_height)
+                    .w_full(),
+                ),
+            );
 
             root = root.child(
                 deferred(
