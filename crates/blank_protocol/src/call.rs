@@ -69,6 +69,24 @@ impl Method for Sheet {
     type Answer = SheetFound;
 }
 
+/// The workspace's pages.
+pub struct Pages;
+
+impl Method for Pages {
+    const NAME: &'static str = "pages";
+    type Params = Nothing;
+    type Answer = crate::Pages;
+}
+
+/// One page of blocks.
+pub struct Page;
+
+impl Method for Page {
+    const NAME: &'static str = "page";
+    type Params = crate::PageRef;
+    type Answer = crate::PageFound;
+}
+
 /// Approves a prepared row.
 pub struct Approve;
 

@@ -8,11 +8,17 @@
 pub mod call;
 mod frame;
 mod start;
+
+mod pages;
+
 mod types;
 
 pub use call::Method;
 pub use frame::{Failure, Frame, Message, code};
 pub use start::{Boot, Ready, SERVER_FLAG};
+
+pub use pages::{PageFound, PageRef, Pages};
+
 pub use types::{
     Ask, Asked, Cell, ContextItem, Decided, Decision, Halt, Lists, Nothing, Notice, RowsOf,
     SheetFound, Status, TodayRows, WorkspacePhase,

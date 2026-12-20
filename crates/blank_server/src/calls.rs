@@ -11,6 +11,7 @@ use blank_protocol::{
 use serde_json::Value;
 
 use crate::{shared::Shared, turns};
+use blank_protocol::{PageFound, PageRef, Pages};
 
 /// The name the audit log gives to the person using the app.
 const OWNER: &str = "owner";
@@ -72,6 +73,20 @@ pub(crate) async fn answer(
             reply::<call::Sheet, _, _>(params, |at: SheetRef| async move {
                 let sheet = open(shared)?.sheet(at.kind, at.key).await.map_err(failed)?;
                 Ok(SheetFound { sheet })
+            })
+            .await
+        }
+        name if name == call::Pages::NAME => {
+            reply::<call::Pages, _, _>(params, |_: Nothing| async move {
+                let pages = open(shared)?.pages().await.map_err(failed)?;
+                Ok(Pages { pages })
+            })
+            .await
+        }
+        name if name == call::Page::NAME => {
+            reply::<call::Page, _, _>(params, |at: PageRef| async move {
+                let page = open(shared)?.page(at.page).await.map_err(failed)?;
+                Ok(PageFound { page })
             })
             .await
         }
