@@ -42,7 +42,7 @@ Builds are large. Keep them from multiplying:
   - `cargo run -q -p blank_agent --example claude` runs Blank's adapter for Claude Code on stand-in programs and checks how requests go, how Claude Code stands, and its installer and sign-in; it takes about half a minute.
   - `BLANK_STATE_DIR=<folder> cargo run` opens the app on that folder instead of the normal one.
   - `cargo run -p blank --features shots --bin blank-shots` saves pictures of the UI in `target/shots` without opening a window (macOS only).
-  - `cargo run -p blank --features shots --bin blank-shots -- --workspace <folder>` saves pictures of the window on a real workspace folder in `target/shots/live`. It approves the first waiting row and undoes it again, asks a stand-in for an AI for a few things through the bar, sets a stand-in AI up through Settings, and goes through a first run with a stand-in AI on an empty folder of its own, so give it a sample folder.
+  - `cargo run -p blank --features shots --bin blank-shots -- --workspace <folder>` saves pictures of the window on a real workspace folder in `target/shots/live`. It approves the first waiting row and undoes it again, asks a stand-in for an AI for a few things through the bar, sets a stand-in AI up through Settings, goes through a first run with a stand-in AI on an empty folder of its own, changes a value on a sheet and takes it back with Cmd+Z, adds a row through the new-row form and deletes it from its menu, and moves a card on a page and runs its action and takes both back, so give it a sample folder and it leaves the sample as it found it.
 
 ## Code
 
