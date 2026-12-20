@@ -397,17 +397,18 @@ async fn prepare_database(
         .await
         .context("connect to local Postgres server as superuser")?;
     let result = async {
-        prepare_roles_and_database(&admin, &core_password, &org_password).await?;
-        pick_time_zone(&admin).await
+        let admin_made = prepare_roles_and_database(&admin, &core_password, &org_password).await?;
+        let time_zone = pick_time_zone(&admin).await?;
+        Ok::<_, anyhow::Error>((admin_made, time_zone))
     }
     .await;
     admin.close().await;
-    let time_zone = result?;
+    let (admin_made, time_zone) = result?;
 
     let app_admin = connect_superuser(port, "blank", superuser_password)
         .await
         .context("connect to the blank database as superuser")?;
-    let result = prepare_schemas(&app_admin).await;
+    let result = prepare_schemas(&app_admin, admin_made).await;
     app_admin.close().await;
     result?;
 
@@ -472,7 +473,12 @@ async fn prepare_roles_and_database(
     admin: &PgPool,
     core_password: &str,
     org_password: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let admin_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin')")
+            .fetch_one(admin)
+            .await
+            .context("check for the admin role")?;
     sqlx::query(
         "DO $$ BEGIN \
            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'blank_core') THEN \
@@ -494,11 +500,26 @@ async fn prepare_roles_and_database(
     .await
     .context("set the blank_core password")?;
     sqlx::query(AssertSqlSafe(format!(
-        "ALTER ROLE org WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{org_password}'"
+        "ALTER ROLE org WITH LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD '{org_password}'"
     )))
     .execute(admin)
     .await
     .context("set the org password")?;
+    sqlx::query("GRANT pg_signal_backend TO org")
+        .execute(admin)
+        .await
+        .context("grant pg_signal_backend to org")?;
+
+    if !admin_exists {
+        sqlx::query("CREATE ROLE admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION")
+            .execute(admin)
+            .await
+            .context("create the admin role")?;
+    }
+    sqlx::query("GRANT org TO admin WITH ADMIN TRUE, INHERIT TRUE, SET TRUE")
+        .execute(admin)
+        .await
+        .context("grant org to admin")?;
 
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blank')")
@@ -515,19 +536,27 @@ async fn prepare_roles_and_database(
         .execute(admin)
         .await
         .context("set the blank database owner")?;
+    sqlx::query("ALTER DATABASE blank SET createrole_self_grant = 'set'")
+        .execute(admin)
+        .await
+        .context("set createrole_self_grant on the blank database")?;
+    sqlx::query("ALTER DATABASE blank SET search_path = org")
+        .execute(admin)
+        .await
+        .context("set the blank database search path")?;
     sqlx::query("REVOKE ALL ON DATABASE blank FROM PUBLIC")
         .execute(admin)
         .await
         .context("revoke public rights on the blank database")?;
-    sqlx::query("GRANT CONNECT ON DATABASE blank TO org")
+    sqlx::query("GRANT CONNECT ON DATABASE blank TO PUBLIC")
         .execute(admin)
         .await
-        .context("allow org to connect to the blank database")?;
+        .context("allow everyone to connect to the blank database")?;
 
-    Ok(())
+    Ok(!admin_exists)
 }
 
-async fn prepare_schemas(admin: &PgPool) -> anyhow::Result<()> {
+async fn prepare_schemas(admin: &PgPool, admin_made: bool) -> anyhow::Result<()> {
     sqlx::query("REVOKE ALL ON SCHEMA public FROM PUBLIC")
         .execute(admin)
         .await
@@ -548,6 +577,14 @@ async fn prepare_schemas(admin: &PgPool) -> anyhow::Result<()> {
         .execute(admin)
         .await
         .context("set the org schema owner")?;
+    sqlx::query("GRANT USAGE ON SCHEMA org TO PUBLIC")
+        .execute(admin)
+        .await
+        .context("allow everyone to use schema org")?;
+    sqlx::query("ALTER DEFAULT PRIVILEGES FOR ROLE org REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
+        .execute(admin)
+        .await
+        .context("close new org functions to the public")?;
     sqlx::query("ALTER ROLE blank_core IN DATABASE blank SET search_path = blank_core")
         .execute(admin)
         .await
@@ -556,5 +593,53 @@ async fn prepare_schemas(admin: &PgPool) -> anyhow::Result<()> {
         .execute(admin)
         .await
         .context("set the org search path")?;
+
+    sqlx::query("SET createrole_self_grant = 'set'")
+        .execute(admin)
+        .await
+        .context("let org get roles it makes back")?;
+    sqlx::query("SET ROLE org")
+        .execute(admin)
+        .await
+        .context("switch to org to make the ai group")?;
+    let made_ai = sqlx::query(
+        "DO $$ BEGIN \
+           IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ai') THEN \
+             CREATE ROLE ai NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; \
+           END IF; \
+         END $$",
+    )
+    .execute(admin)
+    .await
+    .context("create the ai group as org");
+    sqlx::query("RESET ROLE")
+        .execute(admin)
+        .await
+        .context("switch back from org")?;
+    made_ai?;
+    sqlx::query("GRANT ai TO admin")
+        .execute(admin)
+        .await
+        .context("put admin in the ai group")?;
+
+    if admin_made {
+        sqlx::query(
+            "DO $$ DECLARE v record; BEGIN \
+               FOR v IN SELECT c.relname FROM pg_catalog.pg_class c \
+                 WHERE c.relnamespace = 'org'::regnamespace AND c.relkind = 'v' \
+               LOOP \
+                 EXECUTE format('ALTER VIEW org.%I SET (security_invoker = true)', v.relname); \
+               END LOOP; \
+             END $$",
+        )
+        .execute(admin)
+        .await
+        .context("make org views run with the reader's rights")?;
+        sqlx::query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA org FROM PUBLIC")
+            .execute(admin)
+            .await
+            .context("take execute on org functions from the public")?;
+    }
+
     Ok(())
 }
