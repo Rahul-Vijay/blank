@@ -270,6 +270,26 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Puts the keyboard on one choice of `row`, for a picture.
+    pub fn focus_choice(
+        &mut self,
+        row: ChoiceRow,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_handles(cx);
+        let handle = match row {
+            ChoiceRow::Model => self.model_handles.get(index),
+            ChoiceRow::Effort => self.effort_handles.get(index),
+        }
+        .cloned();
+        if let Some(handle) = handle {
+            self.focus_placed = true;
+            window.focus(&handle, cx);
+        }
+    }
+
     /// Whether the view still waits for the server's choices to be read.
     pub fn needs_settings(&self) -> bool {
         self.choices.is_none() && !self.loading
@@ -454,6 +474,41 @@ impl SettingsView {
             .child("Blank could not save that. Try again.")
     }
 
+    /// The words of one choice, with the 1 px ink line under it when it is `chosen`.
+    fn choice_words(&self, label: String, chosen: bool, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .border_b_1()
+            .border_color(if chosen {
+                colors.ink
+            } else {
+                transparent_black()
+            })
+            .child(label)
+    }
+
+    /// The box around one choice: the pick-list's focus border and colour when it holds the
+    /// keyboard, and no box at all otherwise.
+    fn choice_box(&self, chosen: bool, focused: bool, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if focused {
+                colors.ink_3
+            } else {
+                transparent_black()
+            })
+            .when(focused, |this| this.bg(colors.raised))
+            .text_body()
+            .text_color(if chosen { colors.ink } else { colors.ink_3 })
+    }
+
     /// One row of the AI's plain text choices, with `shown` marked.
     fn ai_choices_row(
         &self,
@@ -461,6 +516,7 @@ impl SettingsView {
         shown: Option<String>,
         row: ChoiceRow,
         handles: Vec<Option<FocusHandle>>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
@@ -469,7 +525,11 @@ impl SettingsView {
         for (index, (value, label)) in entries.into_iter().enumerate() {
             let chosen = shown == value;
             let handle = handles.get(index).cloned().flatten();
-            let mut element = div()
+            let focused = handle
+                .as_ref()
+                .is_some_and(|handle| handle.is_focused(window));
+            let mut element = self
+                .choice_box(chosen, focused, cx)
                 .id((
                     match row {
                         ChoiceRow::Model => "settings-model-choice",
@@ -477,19 +537,10 @@ impl SettingsView {
                     },
                     index,
                 ))
-                .flex_none()
-                .text_body()
-                .text_color(if chosen { colors.ink } else { colors.ink_3 })
-                .border_b_1()
-                .border_color(if chosen {
-                    colors.ink
-                } else {
-                    transparent_black()
-                })
                 .when(!chosen && !locked, |this| {
                     this.hover(move |style| style.text_color(colors.ink))
                 })
-                .child(label);
+                .child(self.choice_words(label, chosen, cx));
             if let Some(handle) = handle.clone() {
                 element = element.track_focus(&handle);
                 if !locked {
@@ -558,7 +609,7 @@ impl SettingsView {
     }
 
     /// The `Model` row: the AI's own choice first, then each model it offers.
-    fn model_row(&self, cx: &mut Context<Self>) -> Div {
+    fn model_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(choices) = self.choices.clone() else {
             return div();
         };
@@ -578,7 +629,8 @@ impl SettingsView {
         let handles: Vec<Option<FocusHandle>> = (0..entries.len())
             .map(|index| self.model_handles.get(index).cloned())
             .collect();
-        let choices_row = self.ai_choices_row(entries, shown_model, ChoiceRow::Model, handles, cx);
+        let choices_row =
+            self.ai_choices_row(entries, shown_model, ChoiceRow::Model, handles, window, cx);
         let mut content = div().flex().flex_col().gap(px(4.0)).child(choices_row);
         if self.failed == Some(ChoiceRow::Model) {
             content = content.child(self.save_failed_line(cx));
@@ -589,7 +641,7 @@ impl SettingsView {
     }
 
     /// The `Window` row: two plain text choices, light and dark.
-    fn look_row(&self, cx: &mut Context<Self>) -> Div {
+    fn look_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let current = cx.theme().mode;
         let mut choices = div().flex().items_center().gap(px(16.0));
@@ -599,21 +651,16 @@ impl SettingsView {
         {
             let chosen = current == mode;
             let handle = self.look_handles.get(index).cloned();
-            let mut element = div()
+            let focused = handle
+                .as_ref()
+                .is_some_and(|handle| handle.is_focused(window));
+            let mut element = self
+                .choice_box(chosen, focused, cx)
                 .id(("settings-look-choice", index))
-                .flex_none()
-                .text_body()
-                .text_color(if chosen { colors.ink } else { colors.ink_3 })
-                .border_b_1()
-                .border_color(if chosen {
-                    colors.ink
-                } else {
-                    transparent_black()
-                })
                 .when(!chosen, |this| {
                     this.hover(move |style| style.text_color(colors.ink))
                 })
-                .child(label);
+                .child(self.choice_words(label.to_string(), chosen, cx));
             if let Some(handle) = handle.clone() {
                 let click_handle = handle.clone();
                 element = element
@@ -670,7 +717,7 @@ impl SettingsView {
 
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
     /// quiet line that says what effort costs.
-    fn effort_row(&self, cx: &mut Context<Self>) -> Div {
+    fn effort_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(choices) = self.choices.clone() else {
             return div();
         };
@@ -691,8 +738,14 @@ impl SettingsView {
         let handles: Vec<Option<FocusHandle>> = (0..entries.len())
             .map(|index| self.effort_handles.get(index).cloned())
             .collect();
-        let choices_row =
-            self.ai_choices_row(entries, shown_effort, ChoiceRow::Effort, handles, cx);
+        let choices_row = self.ai_choices_row(
+            entries,
+            shown_effort,
+            ChoiceRow::Effort,
+            handles,
+            window,
+            cx,
+        );
         let mut content = div()
             .flex()
             .flex_col()
@@ -1175,12 +1228,12 @@ impl Render for SettingsView {
             .choices
             .as_ref()
             .is_some_and(|choices| !choices.models.is_empty())
-            .then(|| self.model_row(cx));
+            .then(|| self.model_row(window, cx));
         let effort_row = self
             .choices
             .as_ref()
             .is_some_and(|choices| !choices.efforts.is_empty())
-            .then(|| self.effort_row(cx));
+            .then(|| self.effort_row(window, cx));
         let mut body = div()
             .id("settings-body")
             .flex()
@@ -1209,7 +1262,7 @@ impl Render for SettingsView {
             body = body.child(row);
         }
         let look_heading = self.part_heading("Look", cx);
-        let look_row = self.look_row(cx);
+        let look_row = self.look_row(window, cx);
         let about_heading = self.part_heading("About", cx);
         let about_row = self.about_row(cx);
         body = body

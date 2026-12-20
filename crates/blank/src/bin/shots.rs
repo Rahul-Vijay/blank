@@ -3752,6 +3752,14 @@ mod macos {
         cx.new(|_| SettingsScene { settings: view }).into()
     }
 
+    fn settings_choices_focus(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_choices_view(cx, Some(settings_ai_choices(Some("opus"), Some("high"))));
+        view.update(cx, |view, cx| {
+            view.focus_choice(blank::settings::ChoiceRow::Model, 3, window, cx)
+        });
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -4130,6 +4138,12 @@ mod macos {
                 name: "settings-choices-left-out",
                 size: (1440.0, 680.0),
                 build: settings_choices_left_out,
+                hover: None,
+            },
+            Scene {
+                name: "settings-choices-focus",
+                size: (1440.0, 680.0),
+                build: settings_choices_focus,
                 hover: None,
             },
             Scene {
