@@ -1636,7 +1636,7 @@ impl BlankWindow {
         }
         match self.current_place() {
             Place::List(_) => self.list.update(cx, |list, cx| list.move_cursor(by, cx)),
-            Place::Page(_) => {}
+            Place::Page(_) => self.page.update(cx, |page, cx| page.scroll_step(by, cx)),
             Place::Today => self.today.update(cx, |today, cx| today.move_cursor(by, cx)),
         }
     }
@@ -1651,7 +1651,7 @@ impl BlankWindow {
             Place::List(_) => self
                 .list
                 .update(cx, |list, cx| list.move_cursor_page(down, cx)),
-            Place::Page(_) => {}
+            Place::Page(_) => self.page.update(cx, |page, cx| page.scroll_page(down, cx)),
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_page(down, cx)),
@@ -1668,7 +1668,9 @@ impl BlankWindow {
             Place::List(_) => self
                 .list
                 .update(cx, |list, cx| list.move_cursor_to_end(last, cx)),
-            Place::Page(_) => {}
+            Place::Page(_) => self
+                .page
+                .update(cx, |page, cx| page.scroll_to_end(last, cx)),
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_to_end(last, cx)),

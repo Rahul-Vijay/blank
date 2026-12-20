@@ -7,8 +7,8 @@ use blank_ui::{
     TileTone,
 };
 use gpui::{
-    AnyElement, Context, Div, EventEmitter, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px, relative,
+    AnyElement, Context, Div, EventEmitter, IntoElement, Pixels, Render, ScrollHandle, Window, div,
+    point, prelude::*, px, relative,
 };
 
 use crate::actions::OpenRow;
@@ -25,6 +25,8 @@ const BOTTOM: f32 = 24.0;
 const TALL_BLOCK_HEIGHT: f32 = 280.0;
 /// The narrowest a block of a page may be.
 const MIN_BLOCK_WIDTH: f32 = 240.0;
+/// How far the Up and Down keys scroll a page.
+const SCROLL_STEP: f32 = 40.0;
 
 /// How many blocks of a row fit side by side in `available` pixels without any being
 /// narrower than [`MIN_BLOCK_WIDTH`].
@@ -91,6 +93,40 @@ impl PageView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = State::Reading;
         self.scroll = ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// Scrolls the page by `steps` presses of Up (negative) or Down (positive).
+    pub fn scroll_step(&mut self, steps: isize, cx: &mut Context<Self>) {
+        let by = steps as f32 * SCROLL_STEP;
+        let y = self.scroll.offset().y - px(by);
+        self.set_scroll_y(y, cx);
+    }
+
+    /// Scrolls the page a screenful down, or up when `down` is false, keeping 40 in view.
+    pub fn scroll_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let height = f32::from(self.scroll.bounds().size.height);
+        let by = (height - SCROLL_STEP).max(0.0);
+        let delta = if down { px(by) } else { px(-by) };
+        let y = self.scroll.offset().y - delta;
+        self.set_scroll_y(y, cx);
+    }
+
+    /// Scrolls the page to its top, or with `last` to its bottom.
+    pub fn scroll_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        let y = if last {
+            -self.scroll.max_offset().y
+        } else {
+            px(0.0)
+        };
+        self.set_scroll_y(y, cx);
+    }
+
+    /// Puts the scroll at `y`, kept between the top and the bottom of the page.
+    fn set_scroll_y(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let top = -self.scroll.max_offset().y;
+        let y = y.max(top).min(px(0.0));
+        self.scroll.set_offset(point(px(0.0), y));
         cx.notify();
     }
 }
