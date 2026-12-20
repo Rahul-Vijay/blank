@@ -563,6 +563,66 @@ async fn afterwards(
                 && told_parts(words(&turn)).is_some_and(|(_, _, view)| view == expected_marked)
         }),
     );
+
+    // Two requests sent in one conversation reach the stand-in as the same one, and a
+    // request sent without one starts a new one.
+    let one = ask_about(
+        link,
+        notices,
+        "ask-0018-conversation-one",
+        "First in one conversation",
+        Vec::new(),
+        None,
+    )
+    .await?;
+    let two = ask_about(
+        link,
+        notices,
+        "ask-0019-conversation-two",
+        "Second in one conversation",
+        Vec::new(),
+        Some(one.thread),
+    )
+    .await?;
+    let other = ask_about(
+        link,
+        notices,
+        "ask-0020-conversation-other",
+        "First in another conversation",
+        Vec::new(),
+        None,
+    )
+    .await?;
+    let place = |turn: &Turn| -> Option<(String, String)> {
+        let (_, rest) = words(turn).rsplit_once("Turn ")?;
+        let (number, rest) = rest.split_once(" of ")?;
+        let name = rest.split(['.', ',']).next()?;
+        Some((number.to_string(), name.to_string()))
+    };
+    let one_place = place(&one);
+    let two_place = place(&two);
+    let other_place = place(&other);
+    checks.record(
+        "two requests in one conversation reach the AI as one conversation, and one without a conversation starts a new one",
+        one.state == TurnState::Completed
+            && two.state == TurnState::Completed
+            && other.state == TurnState::Completed
+            && two.thread == one.thread
+            && other.thread != one.thread
+            && one_place.as_ref().is_some_and(|(number, name)| {
+                number == "1"
+                    && two_place
+                        .as_ref()
+                        .is_some_and(|(two_number, two_name)| {
+                            two_number == "2" && two_name == name
+                        })
+                    && other_place
+                        .as_ref()
+                        .is_some_and(|(other_number, other_name)| {
+                            other_number == "1" && other_name != name
+                        })
+            }),
+    );
     Ok(())
 }
 
