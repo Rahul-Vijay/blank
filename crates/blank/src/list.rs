@@ -5,6 +5,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "list_columns.rs"]
+mod list_columns;
+
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
     ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount, columns_that_fit,
@@ -212,6 +215,8 @@ pub struct ListView {
     figure_column: Option<usize>,
     /// Which columns there is room for, worked out each time the list is drawn.
     shown: Vec<bool>,
+    /// What the header row keeps for the column menu and the Columns list.
+    column_state: list_columns::ColumnState,
     problem: Option<String>,
     /// Where the rows are scrolled to. Held here so the place is kept while another view
     /// is on screen.
@@ -257,6 +262,7 @@ impl Default for ListView {
             name_column: None,
             figure_column: None,
             shown: Vec::new(),
+            column_state: Default::default(),
             problem: None,
             scroll: UniformListScrollHandle::new(),
             cursor: None,
@@ -703,6 +709,7 @@ impl ListView {
 
     /// Shows these columns and rows.
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
+        self.column_state.show();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.open_menu_row.set(None);
@@ -736,6 +743,7 @@ impl ListView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.close_form();
         self.search_debounce = None;
+        self.column_state.clear();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
@@ -763,6 +771,7 @@ impl ListView {
     /// Goes back to the first row.
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
         self.close_form();
+        self.column_state.show();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
@@ -968,6 +977,7 @@ impl ListView {
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.problem = Some(reason.into());
         self.close_form();
+        self.column_state.clear();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
@@ -1522,6 +1532,59 @@ fn cell(room: ColumnRoom, is_name: bool) -> Div {
     if is_name { cell.min_w(px(120.0)) } else { cell }
 }
 
+impl ListView {
+    /// Draws a column's name in the header row: a click on it sorts the list by that column.
+    fn sort_name(&self, index: usize, column: &ListColumn, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let sort = self.current_choices().sort;
+        let is_number = column.kind == ColumnKind::Number;
+        let sorted = sort.as_ref().is_some_and(|sort| sort.column == column.name);
+        let descending = sorted && sort.as_ref().is_some_and(|sort| sort.descending);
+        let name_text = div().min_w_0().truncate().child(column.label.clone());
+        let arrow = sorted.then(|| {
+            svg()
+                .data(if descending { ARROW_DOWN } else { ARROW_UP })
+                .flex_none()
+                .size(px(8.0))
+                .text_color(colors.ink_3)
+        });
+        let mut name = div()
+            .id(("list-sort", index))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .min_w_0()
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .text_color(if sorted { colors.ink } else { colors.ink_3 })
+            .hover(move |style| style.text_color(colors.ink_2))
+            .focus(move |style| style.text_color(colors.ink))
+            .on_click(cx.listener({
+                let column = column.name.clone();
+                move |this, _, _, cx| this.cycle_sort(&column, cx)
+            }))
+            .on_action(cx.listener({
+                let column = column.name.clone();
+                move |this, _: &OpenRow, _, cx| this.cycle_sort(&column, cx)
+            }));
+        if is_number {
+            name = name.w_full().justify_end();
+            if let Some(arrow) = arrow {
+                name = name.child(arrow);
+            }
+            name = name.child(name_text);
+        } else {
+            name = name.child(name_text);
+            if let Some(arrow) = arrow {
+                name = name.child(arrow);
+            }
+        }
+        name.into_any_element()
+    }
+}
+
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -1637,7 +1700,6 @@ impl Render for ListView {
         };
 
         let choices = self.current_choices();
-        let sort = choices.sort.clone();
         let finding = choices.is_finding();
         let mut header = div()
             .flex()
@@ -1652,56 +1714,7 @@ impl Render for ListView {
             if !self.is_shown(index) {
                 continue;
             }
-            let room = self.rooms[index];
-            let is_number = column.kind == ColumnKind::Number;
-            let mut header_cell = cell(room, self.name_column == Some(index));
-            if is_number {
-                header_cell = header_cell.text_right();
-            }
-            let sorted = sort.as_ref().is_some_and(|sort| sort.column == column.name);
-            let descending = sorted && sort.as_ref().is_some_and(|sort| sort.descending);
-            let name_text = div().min_w_0().truncate().child(column.name.clone());
-            let arrow = sorted.then(|| {
-                svg()
-                    .data(if descending { ARROW_DOWN } else { ARROW_UP })
-                    .flex_none()
-                    .size(px(8.0))
-                    .text_color(colors.ink_3)
-            });
-            let mut name = div()
-                .id(("list-sort", index))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .min_w_0()
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .text_color(if sorted { colors.ink } else { colors.ink_3 })
-                .hover(move |style| style.text_color(colors.ink_2))
-                .focus(move |style| style.text_color(colors.ink))
-                .on_click(cx.listener({
-                    let column = column.name.clone();
-                    move |this, _, _, cx| this.cycle_sort(&column, cx)
-                }))
-                .on_action(cx.listener({
-                    let column = column.name.clone();
-                    move |this, _: &OpenRow, _, cx| this.cycle_sort(&column, cx)
-                }));
-            if is_number {
-                name = name.w_full().justify_end();
-                if let Some(arrow) = arrow {
-                    name = name.child(arrow);
-                }
-                name = name.child(name_text);
-            } else {
-                name = name.child(name_text);
-                if let Some(arrow) = arrow {
-                    name = name.child(arrow);
-                }
-            }
-            header = header.child(header_cell.child(name));
+            header = header.child(self.column_header_cell(index, column, window, cx));
         }
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
