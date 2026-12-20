@@ -1,5 +1,5 @@
 use blank_core::{AiChoice, AiState, Named, Settings};
-use blank_theme::ActiveTheme;
+use blank_theme::{ActiveTheme, ThemeMode};
 use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     Context, Div, EventEmitter, FocusHandle, Hsla, IntoElement, Render, ScrollHandle, SharedString,
@@ -50,6 +50,8 @@ pub enum SettingsEvent {
     Cancel,
     /// A model or effort was chosen. Carries both choices to keep.
     SetAi(AiChoice),
+    /// `Light` or `Dark` was chosen.
+    ChooseLook(ThemeMode),
 }
 
 /// The choices an AI offers and the ones a person chose, as the server sent them.
@@ -195,6 +197,8 @@ pub struct SettingsView {
     model_handles: Vec<FocusHandle>,
     /// Tab stops of the effort choices, the first being the AI's own choice.
     effort_handles: Vec<FocusHandle>,
+    /// Tab stops of the window's light and dark choices.
+    look_handles: Vec<FocusHandle>,
     /// Whether the keyboard was put on the first choice yet.
     focus_placed: bool,
 }
@@ -225,6 +229,7 @@ impl SettingsView {
             loading: false,
             model_handles: Vec::new(),
             effort_handles: Vec::new(),
+            look_handles: Vec::new(),
             focus_placed: false,
         }
     }
@@ -328,6 +333,13 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Picks `mode` for the look of the window.
+    fn choose_look(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
+        if cx.theme().mode != mode {
+            cx.emit(SettingsEvent::ChooseLook(mode));
+        }
+    }
+
     /// Picks `effort` and sends both choices to the server.
     fn choose_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
         if self.saving.is_some() {
@@ -371,6 +383,7 @@ impl SettingsView {
         });
         Self::fit_handles(&mut self.model_handles, models, cx);
         Self::fit_handles(&mut self.effort_handles, efforts, cx);
+        Self::fit_handles(&mut self.look_handles, 2, cx);
     }
 
     /// Grows or shrinks `handles` to `count` tab stops.
@@ -404,6 +417,26 @@ impl SettingsView {
             .text_strong()
             .text_color(colors.ink)
             .child(label.to_string())
+    }
+
+    /// A part heading above a group of Settings rows.
+    fn part_heading(&self, title: &str, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .flex_none()
+            .flex()
+            .items_baseline()
+            .pt(px(16.0))
+            .px(px(24.0))
+            .pb(px(8.0))
+            .border_t_1()
+            .border_color(colors.hairline)
+            .child(
+                div()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(title.to_string()),
+            )
     }
 
     /// The red line under a row whose save was refused.
@@ -547,6 +580,68 @@ impl SettingsView {
         self.choice_row_base(cx)
             .child(self.choice_row_label("Model", cx))
             .child(content)
+    }
+
+    /// The `Window` row: two plain text choices, light and dark.
+    fn look_row(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let current = cx.theme().mode;
+        let mut choices = div().flex().items_center().gap(px(16.0));
+        for (index, (mode, label)) in [(ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")]
+            .into_iter()
+            .enumerate()
+        {
+            let chosen = current == mode;
+            let handle = self.look_handles.get(index).cloned();
+            let mut element = div()
+                .id(("settings-look-choice", index))
+                .flex_none()
+                .text_body()
+                .text_color(if chosen { colors.ink } else { colors.ink_3 })
+                .border_b_1()
+                .border_color(if chosen {
+                    colors.ink
+                } else {
+                    transparent_black()
+                })
+                .when(!chosen, |this| {
+                    this.hover(move |style| style.text_color(colors.ink))
+                })
+                .child(label);
+            if let Some(handle) = handle.clone() {
+                let click_handle = handle.clone();
+                element = element
+                    .track_focus(&handle)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&click_handle, cx);
+                        this.choose_look(mode, cx);
+                    }))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, window, cx| {
+                            let key = event.keystroke.key.as_str();
+                            if key == "tab" {
+                                cx.stop_propagation();
+                                if event.keystroke.modifiers.shift {
+                                    window.focus_prev(cx);
+                                } else {
+                                    window.focus_next(cx);
+                                }
+                            } else if key == "enter"
+                                || key == "space"
+                                || event.keystroke.key_char.as_deref() == Some(" ")
+                            {
+                                cx.stop_propagation();
+                                this.choose_look(mode, cx);
+                            }
+                        },
+                    ));
+            }
+            choices = choices.child(element);
+        }
+        self.choice_row_base(cx)
+            .child(self.choice_row_label("Window", cx))
+            .child(choices)
     }
 
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
@@ -1010,6 +1105,7 @@ impl Render for SettingsView {
                 .model_handles
                 .first()
                 .or_else(|| self.effort_handles.first())
+                .or_else(|| self.look_handles.first())
                 .cloned();
             if let Some(first) = first {
                 self.focus_placed = true;
@@ -1072,6 +1168,9 @@ impl Render for SettingsView {
         if let Some(row) = effort_row {
             body = body.child(row);
         }
+        let look_heading = self.part_heading("Look", cx);
+        let look_row = self.look_row(cx);
+        body = body.child(look_heading).child(look_row);
 
         div()
             .flex()

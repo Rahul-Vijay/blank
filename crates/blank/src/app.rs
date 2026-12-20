@@ -709,6 +709,18 @@ impl BlankWindow {
                     _ => {}
                 }
             }
+            SettingsEvent::ChooseLook(mode) => {
+                let mode = *mode;
+                blank_theme::Theme::set_mode(cx, mode);
+                match crate::store::state_folder() {
+                    Some(folder) => {
+                        if let Err(error) = blank_theme::write_look(&folder, mode) {
+                            tracing::warn!(reason = %error, "the look could not be saved");
+                        }
+                    }
+                    None => tracing::warn!("the look could not be saved: no state folder"),
+                }
+            }
         }
     }
 
