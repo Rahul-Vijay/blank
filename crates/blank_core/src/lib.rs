@@ -5,6 +5,7 @@
 
 mod ai;
 mod edit;
+mod find;
 mod list;
 mod sheet;
 
@@ -23,6 +24,7 @@ pub use ai::{
 pub use edit::{
     EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListEdit, Origin, RowRef, parse_json,
 };
+pub use find::{Filter, SavedView, SortBy, ValueCount};
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
 pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 

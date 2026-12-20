@@ -1,5 +1,6 @@
 //! What calls are asked with, what they answer, and what the server says unasked.
 
+use blank_core::SortBy;
 use blank_core::{AiSetup, AiStanding, ListSummary, Sheet, SheetRef, TodayItem, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,8 +54,9 @@ pub struct Lists {
     pub lists: Vec<ListSummary>,
 }
 
-/// Which rows of a list to read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Which rows of a list to read. It has no `Debug`, so that a search text is never
+/// printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowsOf {
     /// The list's id.
     pub list: String,
@@ -66,6 +68,9 @@ pub struct RowsOf {
     /// How many rows to skip first.
     #[serde(default)]
     pub offset: u32,
+    /// How to order the rows. `None` keeps the view's own order.
+    #[serde(default)]
+    pub sort: Option<SortBy>,
 }
 
 /// One thing's sheet. `None` when there is no such thing.

@@ -646,6 +646,7 @@ impl Store {
             scope: scope.map(str::to_string),
             limit,
             offset,
+            sort: None,
         };
         let page = self.open_link()?.call::<call::Rows>(asked);
         Some(cx.background_spawn(page))

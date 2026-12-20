@@ -537,6 +537,7 @@ fn rows_of(list: &str, scope: Option<&str>) -> RowsOf {
         scope: scope.map(str::to_string),
         limit: ROWS,
         offset: 0,
+        sort: None,
     }
 }
 

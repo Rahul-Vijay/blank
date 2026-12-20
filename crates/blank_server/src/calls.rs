@@ -68,9 +68,17 @@ pub(crate) async fn answer(
         name if name == call::Rows::NAME => {
             reply::<call::Rows, _, _>(params, |asked: RowsOf| async move {
                 open(shared)?
-                    .list_page(asked.list, asked.scope, asked.limit, asked.offset)
+                    .find_list_page(blank_db::ListFind {
+                        list: asked.list,
+                        scope: asked.scope,
+                        limit: asked.limit,
+                        offset: asked.offset,
+                        sort: asked.sort,
+                        search: None,
+                        filters: Vec::new(),
+                    })
                     .await
-                    .map_err(failed)
+                    .map_err(find_failed)
             })
             .await
         }
@@ -340,6 +348,16 @@ fn open(shared: &Shared) -> Result<Database, Failure> {
 /// The failure that says the server could not do what was asked, and why.
 fn failed(error: anyhow::Error) -> Failure {
     Failure::new(code::FAILED, format!("{error:#}"))
+}
+
+/// The failure for a find or values call: a plain sentence with `INVALID_PARAMS` when the
+/// caller named something the list does not have.
+fn find_failed(error: anyhow::Error) -> Failure {
+    if let Some(refusal) = error.downcast_ref::<blank_db::FindError>() {
+        Failure::new(code::INVALID_PARAMS, refusal.sentence().to_string())
+    } else {
+        failed(error)
+    }
 }
 
 /// Says how a decision went, and tells every window that the workspace changed.

@@ -1,7 +1,7 @@
 use crate::Database;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
-use blank_core::{ColumnKind, ListColumn, ListPage, ListScope, ListSummary};
+use blank_core::{ColumnKind, ListColumn, ListEdit, ListPage, ListScope, ListSummary};
 use sqlx::PgConnection;
 
 type PageRow = (Vec<Option<String>>, Vec<Option<String>>, Option<String>);
@@ -89,6 +89,31 @@ pub(crate) async fn read_only<T>(
     .await;
     crate::close_quietly(conn).await;
     result
+}
+
+/// A list's shown columns and what its window is told about changing rows by hand.
+pub(crate) async fn list_columns_and_edit(
+    conn: &mut PgConnection,
+    id: &str,
+) -> anyhow::Result<(Vec<ListColumn>, Option<ListEdit>)> {
+    let kinds = sheet_kinds(&mut *conn).await?;
+    let columns: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let columns = columns
+        .into_iter()
+        .map(|(name, kind, sheet)| {
+            Ok(ListColumn {
+                name,
+                kind: column_kind(&kind)?,
+                sheet: sheet.filter(|sheet| kinds.contains(sheet)),
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let edit = crate::edits::list_edit(&mut *conn, id, &columns).await?;
+    Ok((columns, edit))
 }
 
 impl Database {
@@ -186,23 +211,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             read_only(&db, async |conn| {
-                let kinds = sheet_kinds(&mut *conn).await?;
-                let columns: Vec<(String, String, Option<String>)> =
-                    sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
-                        .bind(&id)
-                        .fetch_all(&mut *conn)
-                        .await?;
-                let columns = columns
-                    .into_iter()
-                    .map(|(name, kind, sheet)| {
-                        Ok(ListColumn {
-                            name,
-                            kind: column_kind(&kind)?,
-                            sheet: sheet.filter(|sheet| kinds.contains(sheet)),
-                        })
-                    })
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                let edit = crate::edits::list_edit(&mut *conn, &id, &columns).await?;
+                let (columns, edit) = list_columns_and_edit(&mut *conn, &id).await?;
                 let read: Vec<PageRow> = sqlx::query_as(
                     "SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)",
                 )
