@@ -203,5 +203,24 @@ pub fn bind_control_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("space", TickBoxToggle, Some("TickBox")),
         KeyBinding::new("enter", TickBoxToggle, Some("TickBox")),
+        KeyBinding::new("up", crate::pick_list::PickListMoveUp, Some("PickList")),
+        KeyBinding::new("down", crate::pick_list::PickListMoveDown, Some("PickList")),
+        KeyBinding::new(
+            "home",
+            crate::pick_list::PickListMoveToFirst,
+            Some("PickList"),
+        ),
+        KeyBinding::new(
+            "end",
+            crate::pick_list::PickListMoveToLast,
+            Some("PickList"),
+        ),
+        KeyBinding::new("enter", crate::pick_list::PickListEnter, Some("PickList")),
+        KeyBinding::new(
+            "space",
+            crate::pick_list::PickListSpace,
+            Some("PickList && closed"),
+        ),
+        KeyBinding::new("escape", crate::pick_list::PickListEscape, Some("PickList")),
     ]);
 }
