@@ -254,6 +254,25 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         formatted,
     );
 
+    let unqualified = db.block_on(async {
+        let page = db
+            .page("unqualified")
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("no page"))?;
+        Ok::<_, anyhow::Error>(
+            page.rows.len() == 1
+                && page.rows[0].len() == 1
+                && matches!(
+                    &page.rows[0][0],
+                    Block::Number { label, value, .. } if label == "Jobs" && value == "2"
+                ),
+        )
+    });
+    checks.result(
+        "a page's function can name a table in org without the schema",
+        unqualified,
+    );
+
     let broken = db.block_on(async {
         let page = db
             .page("broken")
@@ -734,6 +753,17 @@ CREATE FUNCTION org.page_bad_shape() RETURNS jsonb LANGUAGE sql STABLE AS $f$
     SELECT $json${"rows": "not a list"}$json$::jsonb
 $f$;
 COMMENT ON FUNCTION org.page_bad_shape() IS '{"page": {"name": "Bad shape", "order": 15}}';
+
+CREATE FUNCTION org.page_unqualified() RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object(
+        'rows', jsonb_build_array(
+            jsonb_build_array(
+                jsonb_build_object(
+                    'kind', 'number',
+                    'label', 'Jobs',
+                    'value', (SELECT count(*)::text FROM jobs)))))
+$f$;
+COMMENT ON FUNCTION org.page_unqualified() IS '{"page": {"name": "Unqualified", "order": 17}}';
 
 CREATE FUNCTION org.page_sneaky() RETURNS jsonb LANGUAGE plpgsql AS $f$
 BEGIN
