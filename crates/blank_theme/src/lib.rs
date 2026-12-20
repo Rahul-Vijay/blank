@@ -44,6 +44,18 @@ pub struct ThemeColors {
     pub amber: Hsla,
     /// Failed.
     pub red: Hsla,
+    /// First chart series colour.
+    pub chart_1: Hsla,
+    /// Second chart series colour.
+    pub chart_2: Hsla,
+    /// Third chart series colour.
+    pub chart_3: Hsla,
+    /// Fourth chart series colour.
+    pub chart_4: Hsla,
+    /// Fifth chart series colour.
+    pub chart_5: Hsla,
+    /// Sixth chart series colour.
+    pub chart_6: Hsla,
 }
 
 impl ThemeColors {
@@ -66,6 +78,12 @@ impl ThemeColors {
             emerald: rgb(0x59d9a2).into(),
             amber: rgb(0xeec066).into(),
             red: rgb(0xf47b74).into(),
+            chart_1: rgb(0x8fa2e8).into(),
+            chart_2: rgb(0x4fc4c4).into(),
+            chart_3: rgb(0xe0b54a).into(),
+            chart_4: rgb(0xc88bd0).into(),
+            chart_5: rgb(0xa8c85a).into(),
+            chart_6: rgb(0x9aa5a0).into(),
         }
     }
 
@@ -88,6 +106,12 @@ impl ThemeColors {
             emerald: rgb(0x007f51).into(),
             amber: rgb(0x9a6500).into(),
             red: rgb(0xc52c2a).into(),
+            chart_1: rgb(0x3f4f8c).into(),
+            chart_2: rgb(0x1f8a8a).into(),
+            chart_3: rgb(0xb8860b).into(),
+            chart_4: rgb(0x8e4a8e).into(),
+            chart_5: rgb(0x6b8e23).into(),
+            chart_6: rgb(0x7a8480).into(),
         }
     }
 

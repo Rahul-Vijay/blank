@@ -22,6 +22,8 @@ pub mod row_menu;
 
 pub mod toast;
 
+pub mod bar_chart;
+mod charts;
 pub mod number_tile;
 pub mod progress_bar;
 pub mod tooltip;
@@ -48,6 +50,8 @@ pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
 
 pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTone};
 
+pub use bar_chart::BarChart;
+pub use charts::{ChartSeries, FigureFormat};
 pub use number_tile::{NumberTile, TileTone};
 pub use progress_bar::ProgressBar;
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
@@ -58,6 +62,7 @@ pub mod prelude {
         Badge, BadgeTone, EmptyState, RowMenu, RowMenuEvent, RowMenuItem, ShownToast, Toast,
         ToastEvent, ToastHolder, ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
     };
+    pub use crate::{BarChart, ChartSeries, FigureFormat, NumberTile, ProgressBar, TileTone};
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
         TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT,
@@ -65,7 +70,6 @@ pub mod prelude {
         ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
-    pub use crate::{NumberTile, ProgressBar, TileTone};
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
     pub use crate::{TickBox, TickBoxEvent, bind_control_keys};
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};

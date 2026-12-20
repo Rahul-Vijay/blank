@@ -1,0 +1,197 @@
+use blank_theme::ActiveTheme;
+use gpui::{
+    App, Bounds, Corners, IntoElement, RenderOnce, SharedString, Window, canvas, fill, point,
+    prelude::*, px, size,
+};
+
+use crate::charts::{
+    ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale, draw_grid,
+    draw_legend, draw_no_data, draw_title, draw_x_labels, series_color,
+};
+
+/// A bar chart: one group of bars per label, one bar per series in a group.
+#[derive(IntoElement)]
+pub struct BarChart {
+    title: SharedString,
+    labels: Vec<SharedString>,
+    series: Vec<ChartSeries>,
+    format: FigureFormat,
+}
+
+impl BarChart {
+    /// Creates a bar chart with a title.
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            labels: Vec::new(),
+            series: Vec::new(),
+            format: FigureFormat::default(),
+        }
+    }
+
+    /// Sets the labels along the bottom.
+    pub fn labels(mut self, labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.labels = labels.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sets the series drawn in each group.
+    pub fn series(mut self, series: impl IntoIterator<Item = ChartSeries>) -> Self {
+        self.series = series.into_iter().collect();
+        self
+    }
+
+    /// Sets how the chart writes its figures.
+    pub fn format(mut self, format: FigureFormat) -> Self {
+        self.format = format;
+        self
+    }
+}
+
+impl RenderOnce for BarChart {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let BarChart {
+            title,
+            labels,
+            series,
+            format,
+        } = self;
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let ctx = DrawContext {
+                    bounds,
+                    colors: &colors,
+                    format: &format,
+                };
+                draw_bar_chart(&ctx, &title, &labels, &series, window, cx);
+            },
+        )
+        .w_full()
+        .h_full()
+        .min_w_0()
+        .min_h(px(160.0))
+        .overflow_hidden()
+    }
+}
+
+/// Draws a whole bar chart in `ctx.bounds`.
+fn draw_bar_chart(
+    ctx: &DrawContext<'_>,
+    title: &str,
+    labels: &[SharedString],
+    series: &[ChartSeries],
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut minimum = f64::INFINITY;
+    let mut maximum = f64::NEG_INFINITY;
+    let mut has_value = false;
+    for item in series {
+        for value in item.values.iter().take(labels.len()) {
+            if value.is_finite() {
+                has_value = true;
+                minimum = minimum.min(*value);
+                maximum = maximum.max(*value);
+            }
+        }
+    }
+    if !has_value || labels.is_empty() || series.is_empty() {
+        draw_no_data(window, cx, ctx.bounds, title, ctx.colors);
+        return;
+    }
+
+    let title_bottom = draw_title(window, cx, ctx.bounds, title, ctx.colors);
+    let mut drawing_top = title_bottom + px(12.0);
+    if series.len() > 1 {
+        let legend_bottom = draw_legend(
+            window,
+            cx,
+            ctx.bounds,
+            title_bottom + px(6.0),
+            series,
+            ctx.colors,
+        );
+        drawing_top = legend_bottom + px(12.0);
+    }
+
+    let scale = build_scale(minimum, maximum, true);
+    let axis = axis_labels(&scale, ctx.format, window, ctx.colors);
+    let plot = PlotArea {
+        left: ctx.bounds.left() + axis.width,
+        right: ctx.bounds.right(),
+        top: drawing_top,
+        bottom: (ctx.bounds.bottom() - px(22.0)).max(drawing_top + px(1.0)),
+    };
+    draw_grid(window, cx, ctx, plot, &axis, &scale);
+    let plot_width = (plot.right - plot.left).max(px(0.0));
+    if plot_width <= px(0.0) {
+        return;
+    }
+
+    let count = labels.len();
+    let series_count = series.len();
+    let width = f32::from(plot_width);
+    let fit = width / (1.5 * count as f32 - 0.5);
+    let bar_width = (fit / series_count as f32).clamp(2.0, 48.0);
+    let group_width = bar_width * series_count as f32;
+    let total_width = group_width * (1.5 * count as f32 - 0.5);
+    let start_x = plot.left + px((width - total_width) * 0.5);
+    let zero_y = plot.y_for(0.0, &scale);
+    let mut centers = Vec::with_capacity(count);
+    for index in 0..count {
+        let group_x = start_x + px(index as f32 * 1.5 * group_width);
+        centers.push(group_x + px(group_width * 0.5));
+        for (series_index, item) in series.iter().enumerate() {
+            let Some(value) = item.values.get(index).copied() else {
+                continue;
+            };
+            if !value.is_finite() || value == 0.0 {
+                continue;
+            }
+            let y = plot.y_for(value, &scale);
+            let (top, bottom) = if y <= zero_y {
+                (y, zero_y)
+            } else {
+                (zero_y, y)
+            };
+            let height = bottom - top;
+            if height <= px(0.0) {
+                continue;
+            }
+            let radius = px(2.0_f32.min(f32::from(height) * 0.5));
+            let corners = if value > 0.0 {
+                Corners {
+                    top_left: radius,
+                    top_right: radius,
+                    bottom_right: px(0.0),
+                    bottom_left: px(0.0),
+                }
+            } else {
+                Corners {
+                    top_left: px(0.0),
+                    top_right: px(0.0),
+                    bottom_right: radius,
+                    bottom_left: radius,
+                }
+            };
+            let bar = Bounds::new(
+                point(group_x + px(series_index as f32 * bar_width), top),
+                size(px(bar_width), height),
+            );
+            window.paint_quad(
+                fill(bar, series_color(ctx.colors, series_index)).corner_radii(corners),
+            );
+        }
+    }
+    draw_x_labels(
+        window,
+        cx,
+        labels,
+        &centers,
+        plot,
+        plot.bottom + px(6.0),
+        ctx.colors,
+    );
+}
