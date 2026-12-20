@@ -1035,7 +1035,8 @@ pub(crate) fn sanitize_number(raw: &str, decimals: usize, allow_negative: bool) 
                     digits += 1;
                 }
             }
-            '.' if decimals > 0 && !has_point => {
+            '.' if decimals == 0 => break,
+            '.' if !has_point => {
                 out.push('.');
                 has_point = true;
             }
@@ -1207,7 +1208,8 @@ mod tests {
         assert_eq!(sanitize_number("£1,200.50", 2, true), "1200.50");
         assert_eq!(sanitize_number("1200.507x-", 2, true), "1200.50");
         assert_eq!(sanitize_number("-40", 0, true), "-40");
-        assert_eq!(sanitize_number("12.5", 0, true), "125");
+        assert_eq!(sanitize_number("12.5", 0, true), "12");
+        assert_eq!(sanitize_number("1,234.50", 0, true), "1234");
         assert_eq!(sanitize_number("5-", 6, true), "5");
         assert_eq!(sanitize_number("-5-", 6, true), "-5");
         assert_eq!(sanitize_number("1.2.3", 6, true), "1.23");
