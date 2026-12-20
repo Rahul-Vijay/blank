@@ -1411,6 +1411,8 @@ impl BlankWindow {
         }
         let back = self.back_title(cx);
         let view = cx.new(|_| SheetView::new(back));
+        let store = self.store.clone();
+        view.update(cx, |view, cx| view.hand_over(at.clone(), store, cx));
         let events = cx.subscribe(&view, |this, _, event: &SheetEvent, cx| match event {
             SheetEvent::Back => this.back(cx),
             SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),

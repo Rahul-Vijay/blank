@@ -17,7 +17,11 @@ actions!(
         MoveToLast,
         OpenRow,
         FocusNext,
-        FocusPrev
+        FocusPrev,
+        EditSheetField,
+        CancelSheetEdit,
+        SheetTabNext,
+        SheetTabPrev
     ]
 );
 
@@ -40,6 +44,10 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
         KeyBinding::new("tab", FocusNext, Some("BlankWindow")),
         KeyBinding::new("shift-tab", FocusPrev, Some("BlankWindow")),
+        KeyBinding::new("enter", EditSheetField, Some("SheetField")),
+        KeyBinding::new("escape", CancelSheetEdit, Some("SheetEdit")),
+        KeyBinding::new("tab", SheetTabNext, Some("SheetText")),
+        KeyBinding::new("shift-tab", SheetTabPrev, Some("SheetText")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -59,5 +67,9 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
         KeyBinding::new("tab", FocusNext, Some("BlankWindow")),
         KeyBinding::new("shift-tab", FocusPrev, Some("BlankWindow")),
+        KeyBinding::new("enter", EditSheetField, Some("SheetField")),
+        KeyBinding::new("escape", CancelSheetEdit, Some("SheetEdit")),
+        KeyBinding::new("tab", SheetTabNext, Some("SheetText")),
+        KeyBinding::new("shift-tab", SheetTabPrev, Some("SheetText")),
     ]);
 }

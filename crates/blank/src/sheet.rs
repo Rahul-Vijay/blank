@@ -1,12 +1,19 @@
-use blank_core::{FieldKind, Sheet, SheetRef};
+use std::collections::HashMap;
+
+use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef};
+use blank_protocol::{Changed, RowValues};
 use blank_theme::ActiveTheme;
-use blank_ui::{BackLink, Mark, MarkKind, TextStyles};
+use blank_ui::{BackLink, Mark, MarkKind, TextInput, TextInputEvent, TextStyles};
 use gpui::{
-    Context, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle, SharedString, Window,
-    div, prelude::*, px, relative, transparent_black,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, relative,
+    transparent_black,
 };
 
+use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
 use crate::quote::quoted;
+use crate::sheet_edit::{stored_text, value_equal};
+use crate::store::Store;
 
 /// What a sheet tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +40,115 @@ struct FieldHandles {
     action: FocusHandle,
 }
 
+/// Where editing one field stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// The stored value is being read.
+    Reading,
+    /// The control takes typing.
+    Editing,
+    /// The change was sent and its answer has not come.
+    Saving,
+}
+
+/// The control a field is edited with.
+enum Control {
+    Text(Entity<TextInput>),
+}
+
+impl Control {
+    /// The focus handle the control takes typing through.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Control::Text(input) => input.focus_handle(cx),
+        }
+    }
+}
+
+/// The values a control holds, as editing moves from one phase to the next.
+#[derive(Clone, Default)]
+struct ControlValues {
+    text: String,
+}
+
+impl ControlValues {
+    /// The values read from a stored row value.
+    fn from_stored(stored: &Json) -> Self {
+        Self {
+            text: stored_text(stored),
+        }
+    }
+
+    /// The values read from the control the person was using.
+    fn from_control(control: &Control, cx: &App) -> Self {
+        match control {
+            Control::Text(input) => Self {
+                text: input.read(cx).text().to_string(),
+            },
+        }
+    }
+}
+
+/// The control and its listeners, made together.
+struct BuiltControl {
+    control: Control,
+    subs: Vec<Subscription>,
+    blurs: Vec<Subscription>,
+}
+
+/// How a save was asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitCause {
+    /// Enter or a picked value: put the keyboard back on the field when done.
+    Enter,
+    /// The keyboard or pointer left the control.
+    Leave,
+    /// Another field was clicked while this one was open.
+    Switch,
+}
+
+/// One field being edited.
+struct Editing {
+    id: u64,
+    index: usize,
+    spec: FieldSpec,
+    /// The field's shown value before editing, for keeping it steady after a save.
+    shown: String,
+    stored: Json,
+    phase: Phase,
+    control: Control,
+    /// The sentence shown under the control, when there is one.
+    message: Option<String>,
+    /// Whether the keyboard goes back on the field when a save ends.
+    refocus: bool,
+    subs: Vec<Subscription>,
+    blurs: Vec<Subscription>,
+}
+
+/// A shown value kept steady after a save until the sheet is read again.
+struct ShownOverride {
+    old: String,
+    new: String,
+}
+
+/// What one save asks the workspace to change.
+struct SaveAsk {
+    id: u64,
+    index: usize,
+    old_shown: String,
+    new_shown: String,
+    column: String,
+    new_json: Json,
+}
+
+/// What a save needs to know when its answer comes.
+struct SaveDone {
+    id: u64,
+    index: usize,
+    old_shown: String,
+    new_shown: String,
+}
+
 /// One thing's sheet: its details, what it is linked to and the words captured about it.
 pub struct SheetView {
     /// The name of the place the back link returns to.
@@ -41,6 +157,17 @@ pub struct SheetView {
     scroll: ScrollHandle,
     /// The focus stops of each field.
     field_handles: Vec<FieldHandles>,
+    /// The store changes are asked of, when there is one.
+    store: Option<Entity<Store>>,
+    /// Which sheet this is, as an origin for changes.
+    origin: Option<SheetRef>,
+    /// The one field being edited.
+    editing: Option<Editing>,
+    /// A field whose editing waits for the open one to finish saving.
+    pending_start: Option<usize>,
+    next_edit: u64,
+    /// Shown values kept from flashing back while a fresh sheet is read.
+    overrides: HashMap<usize, ShownOverride>,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -53,11 +180,44 @@ impl SheetView {
             state: State::Reading,
             scroll: ScrollHandle::new(),
             field_handles: Vec::new(),
+            store: None,
+            origin: None,
+            editing: None,
+            pending_start: None,
+            next_edit: 0,
+            overrides: HashMap::new(),
         }
     }
 
+    /// Hands the view the store changes are asked of and which sheet it shows.
+    pub fn hand_over(
+        &mut self,
+        at: SheetRef,
+        store: Option<Entity<Store>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.origin = Some(at);
+        self.store = store;
+        cx.notify();
+    }
+
     /// Shows what was read.
-    pub fn show(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
+    pub fn show(&mut self, mut sheet: Sheet, cx: &mut Context<Self>) {
+        let mut stale = Vec::new();
+        for (&index, over) in &self.overrides {
+            if let Some(field) = sheet.fields.get_mut(index) {
+                if field.value == over.old && over.new != over.old {
+                    field.value = over.new.clone();
+                } else {
+                    stale.push(index);
+                }
+            } else {
+                stale.push(index);
+            }
+        }
+        for index in stale {
+            self.overrides.remove(&index);
+        }
         while self.field_handles.len() < sheet.fields.len() {
             self.field_handles.push(FieldHandles {
                 value: cx.focus_handle().tab_stop(true),
@@ -88,6 +248,564 @@ impl SheetView {
             _ => None,
         }
     }
+
+    /// Puts the keyboard on the control of the field being edited.
+    fn focus_editing(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        if editing.id != id || editing.phase != Phase::Editing {
+            return;
+        }
+        let handle = editing.control.focus_handle(cx);
+        window.focus(&handle, cx);
+        let Control::Text(input) = &editing.control;
+        input.update(cx, |input, cx| input.select_all(cx));
+    }
+
+    /// Makes the control for the kind of field and listens to what it says.
+    fn build_control(
+        &mut self,
+        id: u64,
+        values: ControlValues,
+        phase: Phase,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> BuiltControl {
+        let text = values.text;
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(window, cx);
+            if !text.is_empty() {
+                input.set_text(text.clone(), cx);
+            }
+            input
+        });
+        let mut subs = Vec::new();
+        let mut blurs = Vec::new();
+        if phase == Phase::Editing {
+            subs.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this: &mut SheetView, _, event: &TextInputEvent, window, cx| match event {
+                    TextInputEvent::Changed => this.edit_value_changed(id, cx),
+                    TextInputEvent::Submitted(_) => {
+                        this.commit_editing(id, CommitCause::Enter, window, cx)
+                    }
+                },
+            ));
+            let handle = input.focus_handle(cx);
+            blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                this.control_blurred(id, window, cx)
+            }));
+        }
+        BuiltControl {
+            control: Control::Text(input),
+            subs,
+            blurs,
+        }
+    }
+
+    /// Starts editing the field at `index`: reads its stored value first.
+    fn begin_edit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((ed_index, ed_phase, ed_id)) = self
+            .editing
+            .as_ref()
+            .map(|editing| (editing.index, editing.phase, editing.id))
+        {
+            if ed_index == index {
+                return;
+            }
+            match ed_phase {
+                Phase::Reading => {
+                    self.editing = None;
+                    self.pending_start = None;
+                    cx.notify();
+                }
+                Phase::Saving => {
+                    self.pending_start = Some(index);
+                    return;
+                }
+                Phase::Editing => {
+                    self.pending_start = Some(index);
+                    self.commit_editing(ed_id, CommitCause::Switch, window, cx);
+                    return;
+                }
+            }
+        }
+        let Some(sheet) = self.shown() else {
+            return;
+        };
+        let Some(field) = sheet.fields.get(index) else {
+            return;
+        };
+        let Some(spec) = field.edit.clone() else {
+            return;
+        };
+        if !matches!(
+            spec.kind,
+            FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web
+        ) {
+            return;
+        }
+        let Some(row) = sheet.row.clone() else {
+            return;
+        };
+        let shown = field.value.clone();
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(at) = self.origin.clone() else {
+            return;
+        };
+        self.next_edit = self.next_edit.wrapping_add(1);
+        let id = self.next_edit;
+        let built = self.build_control(id, ControlValues::default(), Phase::Reading, window, cx);
+        self.editing = Some(Editing {
+            id,
+            index,
+            spec,
+            shown,
+            stored: Json::Null,
+            phase: Phase::Reading,
+            control: built.control,
+            message: None,
+            refocus: false,
+            subs: built.subs,
+            blurs: built.blurs,
+        });
+        cx.notify();
+        let asked = store.read(cx).row(row, Origin::Sheet { at }, cx);
+        match asked {
+            Some(task) => {
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.row_read_done(id, result, window, cx)
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            None => self.row_read_failed(id, window, cx),
+        }
+    }
+
+    /// Takes the stored value of the row, or says editing could not start.
+    fn row_read_done(
+        &mut self,
+        id: u64,
+        result: anyhow::Result<RowValues>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Reading)
+        {
+            return;
+        }
+        let values = match result {
+            Ok(RowValues {
+                values: Some(Json::Object(values)),
+            }) => Some(values),
+            _ => None,
+        };
+        let Some(values) = values else {
+            self.row_read_failed(id, window, cx);
+            return;
+        };
+        let Some(mut editing) = self.editing.take() else {
+            return;
+        };
+        let stored = values
+            .get(&editing.spec.column)
+            .cloned()
+            .unwrap_or(Json::Null);
+        editing.stored = stored.clone();
+        let values = ControlValues::from_stored(&stored);
+        let built = self.build_control(id, values, Phase::Editing, window, cx);
+        editing.control = built.control;
+        editing.subs = built.subs;
+        editing.blurs = built.blurs;
+        editing.phase = Phase::Editing;
+        self.editing = Some(editing);
+        self.focus_editing(id, window, cx);
+        cx.notify();
+    }
+
+    /// Says editing could not start because the row could not be read.
+    fn row_read_failed(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Reading)
+        {
+            return;
+        }
+        self.pending_start = None;
+        self.finish_editing(true, window, cx);
+    }
+
+    /// Ends editing without sending anything.
+    fn finish_editing(&mut self, focus_back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.take() else {
+            return;
+        };
+        if focus_back && let Some(handles) = self.field_handles.get(editing.index) {
+            window.focus(&handles.value, cx);
+        }
+        cx.notify();
+    }
+
+    /// Starts editing the field that waited for the one just saved.
+    fn start_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.pending_start.take()
+            && self.editing.is_none()
+        {
+            self.begin_edit(index, window, cx);
+        }
+    }
+
+    /// The person changed the control's value: any sentence under it goes away.
+    fn edit_value_changed(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut()
+            && editing.id == id
+            && editing.phase == Phase::Editing
+            && editing.message.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    /// The keyboard left the control: save what is there.
+    fn control_blurred(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        if editing.id != id || editing.phase != Phase::Editing {
+            return;
+        }
+        let own = editing.control.focus_handle(cx);
+        if window.focused(cx).as_ref() == Some(&own) {
+            return;
+        }
+        self.commit_editing(id, CommitCause::Leave, window, cx);
+    }
+
+    /// Saves or ends the open field, by what its control holds.
+    fn commit_editing(
+        &mut self,
+        id: u64,
+        cause: CommitCause,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        if editing.id != id || editing.phase != Phase::Editing {
+            return;
+        }
+        let values = ControlValues::from_control(&editing.control, cx);
+        let required = editing.spec.required;
+        let stored = editing.stored.clone();
+        let column = editing.spec.column.clone();
+        let index = editing.index;
+        let old_shown = editing.shown.clone();
+        if required && values.text.trim().is_empty() {
+            self.pending_start = None;
+            if let Some(editing) = self.editing.as_mut() {
+                editing.message = Some("This needs a value.".to_string());
+            }
+            cx.notify();
+            return;
+        }
+        let new_json = if values.text.is_empty() {
+            Json::Null
+        } else {
+            Json::String(values.text.clone())
+        };
+        if value_equal(&stored, &new_json) {
+            let focus_back = matches!(cause, CommitCause::Enter);
+            self.finish_editing(focus_back, window, cx);
+            self.start_pending(window, cx);
+            return;
+        }
+        let new_shown = values.text.clone();
+        let Some(mut editing) = self.editing.take() else {
+            return;
+        };
+        editing.phase = Phase::Saving;
+        editing.message = None;
+        editing.refocus = matches!(cause, CommitCause::Enter);
+        let built = self.build_control(id, values, Phase::Saving, window, cx);
+        editing.control = built.control;
+        editing.subs = built.subs;
+        editing.blurs = built.blurs;
+        self.editing = Some(editing);
+        cx.notify();
+        self.send_change(
+            SaveAsk {
+                id,
+                index,
+                old_shown,
+                new_shown,
+                column,
+                new_json,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Sends one hand change that sets one column of the sheet's row.
+    fn send_change(&mut self, ask: SaveAsk, window: &mut Window, cx: &mut Context<Self>) {
+        let SaveAsk {
+            id,
+            index,
+            old_shown,
+            new_shown,
+            column,
+            new_json,
+        } = ask;
+        let Some(store) = self.store.clone() else {
+            self.save_failed(id, window, cx);
+            return;
+        };
+        let Some(at) = self.origin.clone() else {
+            self.save_failed(id, window, cx);
+            return;
+        };
+        let Some(row) = self.shown().and_then(|sheet| sheet.row.clone()) else {
+            self.save_failed(id, window, cx);
+            return;
+        };
+        let mut set = JsonMap::new();
+        set.insert(column, new_json);
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("update".to_string()));
+        change.insert("table".to_string(), Json::String(row.table.clone()));
+        change.insert("key".to_string(), row.key.clone());
+        change.insert("set".to_string(), Json::Object(set));
+        let change = Json::Object(change);
+        let origin = Origin::Sheet { at };
+        let kind = self
+            .editing
+            .as_ref()
+            .filter(|editing| editing.id == id)
+            .map(|editing| editing.spec.kind);
+        tracing::info!(table = %row.table, "changing a value on a sheet by hand");
+        let Some(task) = store.read(cx).change(origin, vec![change], cx) else {
+            self.save_failed(id, window, cx);
+            return;
+        };
+        let done = SaveDone {
+            id,
+            index,
+            old_shown,
+            new_shown,
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if result.is_err() {
+                tracing::warn!(kind = ?kind, "a hand change from a sheet did not answer");
+            }
+            this.update_in(cx, |this, window, cx| {
+                this.save_done(done, result, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the answer to a hand change sent from a field.
+    fn save_done(
+        &mut self,
+        done: SaveDone,
+        result: anyhow::Result<Changed>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let SaveDone {
+            id,
+            index,
+            old_shown,
+            new_shown,
+        } = done;
+        if !self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Saving)
+        {
+            return;
+        }
+        match result {
+            Ok(Changed { done: true, .. }) => {
+                let refocus = self.editing.take().is_some_and(|editing| editing.refocus);
+                if new_shown != old_shown {
+                    self.overrides.insert(
+                        index,
+                        ShownOverride {
+                            old: old_shown,
+                            new: new_shown,
+                        },
+                    );
+                }
+                cx.notify();
+                if refocus && let Some(handles) = self.field_handles.get(index) {
+                    window.focus(&handles.value, cx);
+                }
+                self.start_pending(window, cx);
+            }
+            _ => self.save_failed(id, window, cx),
+        }
+    }
+
+    /// Ends editing when a change could not be sent or was refused.
+    fn save_failed(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let info = if self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Saving)
+        {
+            self.editing
+                .as_ref()
+                .map(|editing| (editing.index, editing.refocus))
+        } else {
+            None
+        };
+        let Some((index, refocus)) = info else {
+            return;
+        };
+        self.pending_start = None;
+        self.editing = None;
+        cx.notify();
+        if refocus && let Some(handles) = self.field_handles.get(index) {
+            window.focus(&handles.value, cx);
+        }
+    }
+
+    /// The control being edited, drawn in the place its value stood.
+    fn edit_value(&self, editing: &Editing, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        match &editing.control {
+            Control::Text(input) => match editing.phase {
+                Phase::Editing => {
+                    let focused = input.focus_handle(cx).is_focused(window);
+                    div()
+                        .key_context("SheetEdit")
+                        .w_full()
+                        .child(
+                            div()
+                                .key_context("SheetText")
+                                .flex()
+                                .items_center()
+                                .w_full()
+                                .h(px(32.0))
+                                .px(px(12.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(if focused {
+                                    colors.ink_3
+                                } else {
+                                    colors.hairline
+                                })
+                                .bg(colors.raised)
+                                .overflow_hidden()
+                                .text_body()
+                                .text_color(colors.ink)
+                                .child(input.clone()),
+                        )
+                        .into_any_element()
+                }
+                Phase::Reading | Phase::Saving => {
+                    let text = input.read(cx).text().to_string();
+                    div()
+                        .key_context("SheetEdit")
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .w_full()
+                                .h(px(32.0))
+                                .px(px(12.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(colors.hairline)
+                                .bg(colors.raised)
+                                .overflow_hidden()
+                                .text_body()
+                                .text_color(colors.ink_4)
+                                .child(text),
+                        )
+                        .into_any_element()
+                }
+            },
+        }
+    }
+
+    /// Enter on an editable field starts editing it; on its quiet word, opens what the
+    /// word names.
+    fn edit_field_action(
+        &mut self,
+        _: &EditSheetField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(focused) = window.focused(cx) else {
+            return;
+        };
+        let mut start = None;
+        let mut opened = None;
+        if let Some(sheet) = self.shown() {
+            for (index, handles) in self.field_handles.iter().enumerate() {
+                if handles.value == focused {
+                    start = Some(index);
+                    break;
+                }
+                if handles.action == focused {
+                    if let Some(field) = sheet.fields.get(index) {
+                        opened = field.opens.clone();
+                    }
+                    break;
+                }
+            }
+        }
+        if let Some(index) = start {
+            self.begin_edit(index, window, cx);
+        } else if let Some(at) = opened {
+            cx.emit(SheetEvent::Opened(at));
+        }
+    }
+
+    /// Esc while editing gives up the edit and puts back what was there.
+    fn cancel_edit_action(
+        &mut self,
+        _: &CancelSheetEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.phase == Phase::Editing)
+        {
+            self.pending_start = None;
+            self.finish_editing(true, window, cx);
+        }
+    }
+
+    /// Tab inside the one-line field leaves the control and moves to the next tab stop.
+    fn sheet_tab_next(&mut self, _: &SheetTabNext, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_next(cx);
+    }
+
+    /// Shift+Tab inside the one-line field moves to the previous tab stop.
+    fn sheet_tab_prev(&mut self, _: &SheetTabPrev, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_prev(cx);
+    }
 }
 
 impl Render for SheetView {
@@ -98,7 +816,17 @@ impl Render for SheetView {
             BackLink::new("sheet-back", self.back.clone())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back))),
         );
-        let root = div().flex().flex_col().flex_1().min_h_0().child(back);
+        let root = div()
+            .id("sheet-root")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_action(cx.listener(Self::edit_field_action))
+            .on_action(cx.listener(Self::cancel_edit_action))
+            .on_action(cx.listener(Self::sheet_tab_next))
+            .on_action(cx.listener(Self::sheet_tab_prev))
+            .child(back);
 
         match &self.state {
             State::Reading => root,
@@ -205,101 +933,134 @@ impl Render for SheetView {
                             .gap(px(48.0));
                         for (offset, field) in line.iter().enumerate() {
                             let index = line_index * 2 + offset;
-                            let mut value_row =
-                                div().flex().items_center().min_h(px(32.0)).min_w_0();
-                            if field.edit.is_some() {
-                                let handles = &self.field_handles[index];
-                                let focused = handles.value.is_focused(window);
-                                let empty = field.value.is_empty();
-                                let text = if empty {
-                                    "Add".to_string()
-                                } else {
-                                    field.value.clone()
-                                };
-                                let value = div()
-                                    .id(("sheet-field", index))
-                                    .key_context("SheetField")
-                                    .track_focus(&handles.value)
-                                    .cursor_pointer()
-                                    .min_w_0()
-                                    .rounded(px(if focused { 6.0 } else { 4.0 }))
-                                    .border_1()
-                                    .border_color(if focused {
-                                        colors.ink_3
-                                    } else {
-                                        transparent_black()
-                                    })
-                                    .ml(px(-5.0))
-                                    .px(px(4.0))
-                                    .my(px(-1.0))
-                                    .text_body()
-                                    .text_color(if empty { colors.ink_4 } else { colors.ink })
-                                    .when(focused, |this| this.bg(colors.raised))
-                                    .when(!focused, |this| {
-                                        this.hover(move |style| style.bg(colors.raised))
-                                    })
-                                    .child(text);
-                                value_row = value_row.child(value);
-
-                                let quiet = if let Some(opens) = field.opens.clone() {
-                                    Some(("Open", Some(opens)))
-                                } else {
-                                    match field.edit.as_ref().map(|spec| spec.kind) {
-                                        Some(FieldKind::Email) if !empty => Some(("Write", None)),
-                                        Some(FieldKind::Phone) if !empty => Some(("Call", None)),
-                                        Some(FieldKind::Web) if !empty => Some(("Open", None)),
-                                        _ => None,
-                                    }
-                                };
-                                if let Some((word, opens)) = quiet {
-                                    let action_focused = handles.action.is_focused(window);
-                                    let word_color = if action_focused {
-                                        colors.ink_3
-                                    } else {
-                                        colors.ink_3.opacity(0.0)
-                                    };
-                                    let mut word_element = div()
-                                        .id(("sheet-field-word", index))
-                                        .key_context("SheetField")
-                                        .track_focus(&handles.action)
-                                        .flex_none()
-                                        .ml(px(8.0))
-                                        .cursor_pointer()
-                                        .text_meta()
-                                        .text_color(word_color)
-                                        .group_hover(line_group.clone(), move |style| {
-                                            style.text_color(colors.ink_3)
-                                        })
-                                        .hover(|style| style.underline())
-                                        .child(word);
-                                    if let Some(opens) = opens {
-                                        word_element = word_element.on_click(cx.listener(
-                                            move |_, _, _, cx| {
-                                                cx.emit(SheetEvent::Opened(opens.clone()))
-                                            },
-                                        ));
-                                    }
-                                    value_row = value_row.child(word_element);
+                            let mut value_col = div().flex().flex_col().flex_1().min_w_0();
+                            if let Some(editing) = self
+                                .editing
+                                .as_ref()
+                                .filter(|editing| editing.index == index)
+                            {
+                                let control = self.edit_value(editing, window, cx);
+                                value_col = value_col.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .min_h(px(32.0))
+                                        .min_w_0()
+                                        .w_full()
+                                        .child(control),
+                                );
+                                if let Some(message) = &editing.message {
+                                    value_col = value_col.child(
+                                        div()
+                                            .mt(px(2.0))
+                                            .text_meta()
+                                            .text_color(colors.red)
+                                            .child(message.clone()),
+                                    );
                                 }
                             } else {
-                                let mut value = div()
-                                    .id(("sheet-field", index))
-                                    .min_w_0()
-                                    .text_body()
-                                    .text_color(colors.ink)
-                                    .child(field.value.clone());
-                                if let Some(opens) = field.opens.clone() {
-                                    value = value
+                                let mut value_row =
+                                    div().flex().items_center().min_h(px(32.0)).min_w_0();
+                                if field.edit.is_some() {
+                                    let handles = &self.field_handles[index];
+                                    let focused = handles.value.is_focused(window);
+                                    let empty = field.value.is_empty();
+                                    let text = if empty {
+                                        "Add".to_string()
+                                    } else {
+                                        field.value.clone()
+                                    };
+                                    let value = div()
+                                        .id(("sheet-field", index))
+                                        .key_context("SheetField")
+                                        .track_focus(&handles.value)
                                         .cursor_pointer()
-                                        .hover(|style| style.underline())
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.emit(SheetEvent::Opened(opens.clone()))
-                                        }));
+                                        .min_w_0()
+                                        .rounded(px(if focused { 6.0 } else { 4.0 }))
+                                        .border_1()
+                                        .border_color(if focused {
+                                            colors.ink_3
+                                        } else {
+                                            transparent_black()
+                                        })
+                                        .ml(px(-5.0))
+                                        .px(px(4.0))
+                                        .my(px(-1.0))
+                                        .text_body()
+                                        .text_color(if empty { colors.ink_4 } else { colors.ink })
+                                        .when(focused, |this| this.bg(colors.raised))
+                                        .when(!focused, |this| {
+                                            this.hover(move |style| style.bg(colors.raised))
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.begin_edit(index, window, cx)
+                                        }))
+                                        .child(text);
+                                    value_row = value_row.child(value);
+
+                                    let quiet = if let Some(opens) = field.opens.clone() {
+                                        Some(("Open", Some(opens)))
+                                    } else {
+                                        match field.edit.as_ref().map(|spec| spec.kind) {
+                                            Some(FieldKind::Email) if !empty => {
+                                                Some(("Write", None))
+                                            }
+                                            Some(FieldKind::Phone) if !empty => {
+                                                Some(("Call", None))
+                                            }
+                                            Some(FieldKind::Web) if !empty => Some(("Open", None)),
+                                            _ => None,
+                                        }
+                                    };
+                                    if let Some((word, opens)) = quiet {
+                                        let action_focused = handles.action.is_focused(window);
+                                        let word_color = if action_focused {
+                                            colors.ink_3
+                                        } else {
+                                            colors.ink_3.opacity(0.0)
+                                        };
+                                        let mut word_element = div()
+                                            .id(("sheet-field-word", index))
+                                            .key_context("SheetField")
+                                            .track_focus(&handles.action)
+                                            .flex_none()
+                                            .ml(px(8.0))
+                                            .cursor_pointer()
+                                            .text_meta()
+                                            .text_color(word_color)
+                                            .group_hover(line_group.clone(), move |style| {
+                                                style.text_color(colors.ink_3)
+                                            })
+                                            .hover(|style| style.underline())
+                                            .child(word);
+                                        if let Some(opens) = opens {
+                                            word_element = word_element.on_click(cx.listener(
+                                                move |_, _, _, cx| {
+                                                    cx.emit(SheetEvent::Opened(opens.clone()))
+                                                },
+                                            ));
+                                        }
+                                        value_row = value_row.child(word_element);
+                                    }
+                                } else {
+                                    let mut value = div()
+                                        .id(("sheet-field", index))
+                                        .min_w_0()
+                                        .text_body()
+                                        .text_color(colors.ink)
+                                        .child(field.value.clone());
+                                    if let Some(opens) = field.opens.clone() {
+                                        value = value
+                                            .cursor_pointer()
+                                            .hover(|style| style.underline())
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.emit(SheetEvent::Opened(opens.clone()))
+                                            }));
+                                    }
+                                    value_row = value_row.child(value);
                                 }
-                                value_row = value_row.child(value);
+                                value_col = value_col.child(value_row);
                             }
-                            let value_col =
-                                div().flex().flex_col().flex_1().min_w_0().child(value_row);
                             field_line = field_line.child(
                                 div()
                                     .flex()
