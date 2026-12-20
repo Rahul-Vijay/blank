@@ -353,7 +353,7 @@ impl BlankWindow {
                 self.request = Some(request);
                 self.request_words = Some(words.clone());
                 if step.is_none() {
-                    let status = status_with_more("Working", self.held.len());
+                    let status = status_with_more("Thinking", self.held.len());
                     self.bar.update(cx, |bar, cx| {
                         bar.set_text(words, cx);
                         bar.set_working(status, window, cx);
@@ -434,7 +434,7 @@ impl BlankWindow {
                     .turns()
                     .last()
                     .map(|turn| status_words(turn).to_string())
-                    .unwrap_or_else(|| "Working".to_string());
+                    .unwrap_or_else(|| "Thinking".to_string());
                 let words = self.request_words.clone().unwrap_or_default();
                 let mut rows = vec![FirstRunRow {
                     state: FirstRunRowState::Working,
@@ -747,7 +747,7 @@ impl BlankWindow {
         }
         let context = self.context_items(cx);
         self.bar
-            .update(cx, |bar, cx| bar.set_working("Working", window, cx));
+            .update(cx, |bar, cx| bar.set_working("Thinking", window, cx));
         let Some(store) = self.store.clone() else {
             self.bar.update(cx, |bar, cx| {
                 bar.set_failed(NOT_CONNECTED, window, cx);
@@ -1484,17 +1484,12 @@ fn status_words(turn: &Turn) -> &'static str {
     match turn.state {
         TurnState::Queued => "Waiting",
         TurnState::Running => match turn.activity.as_deref() {
-            Some("think") => "Thinking",
-            Some("read") => "Reading",
-            Some("write") => "Writing",
-            Some("guide") => "Reading the manual",
-            Some("workspace") => "Looking at the workspace",
-            Some("try_change") => "Trying a change",
-            Some("propose_change" | "propose_rows") => "Preparing a change",
-            Some("fact") => "Recording what happened",
-            _ => "Working",
+            Some("guide" | "workspace" | "read" | "today") => "Reading your workspace",
+            Some("try_change") => "Trying the change",
+            Some("propose_change" | "propose_rows" | "fact") => "Preparing it for Today",
+            _ => "Thinking",
         },
-        _ => "Working",
+        _ => "Thinking",
     }
 }
 
@@ -1855,7 +1850,8 @@ pub fn open_blank_window(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::reply_text;
+    use super::{reply_text, status_words};
+    use blank_core::{Turn, TurnState};
 
     /// The reply's lines are kept, with tidy ends and at most one empty line in a row.
     #[test]
@@ -1866,5 +1862,43 @@ mod tests {
         );
         assert_eq!(reply_text("\n \n\t\n"), "");
         assert_eq!(reply_text("**plain** - `text`"), "**plain** - `text`");
+    }
+
+    /// The working bar says in plain words what the AI is doing.
+    #[test]
+    fn status_words_follow_the_turn_and_its_activity() {
+        let turn = |state, activity: Option<&str>| Turn {
+            id: 1,
+            thread: 1,
+            state,
+            activity: activity.map(str::to_string),
+            summary: None,
+            failure: None,
+            error: None,
+        };
+        assert_eq!(status_words(&turn(TurnState::Queued, None)), "Waiting");
+        for activity in ["guide", "workspace", "read", "today"] {
+            assert_eq!(
+                status_words(&turn(TurnState::Running, Some(activity))),
+                "Reading your workspace"
+            );
+        }
+        assert_eq!(
+            status_words(&turn(TurnState::Running, Some("try_change"))),
+            "Trying the change"
+        );
+        for activity in ["propose_change", "propose_rows", "fact"] {
+            assert_eq!(
+                status_words(&turn(TurnState::Running, Some(activity))),
+                "Preparing it for Today"
+            );
+        }
+        for activity in [None, Some("think"), Some("write"), Some("other")] {
+            assert_eq!(
+                status_words(&turn(TurnState::Running, activity)),
+                "Thinking"
+            );
+        }
+        assert_eq!(status_words(&turn(TurnState::Completed, None)), "Thinking");
     }
 }
