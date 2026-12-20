@@ -1719,6 +1719,7 @@ impl Render for ListView {
             }
             header = header.child(self.column_header_cell(index, column, window, cx));
         }
+        header = header.child(self.columns_action(window, cx));
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if page.rows.is_empty() {

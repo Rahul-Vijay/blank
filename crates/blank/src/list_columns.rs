@@ -10,8 +10,12 @@ use blank_ui::{
     RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent, TextStyles, ToastTone,
 };
 use gpui::{
-    AnyElement, Context, Entity, Focusable, IntoElement, Subscription, Window, div, prelude::*, px,
+    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, Pixels, Render, Subscription, Window, anchored, canvas, deferred, div,
+    point, prelude::*, px,
 };
+
+use crate::actions::{Dismiss, MoveDown, MoveUp, OpenRow};
 
 use super::ListView;
 
@@ -33,6 +37,12 @@ struct RenameState {
     _blur: Subscription,
 }
 
+/// The open Columns list and the subscription to what is chosen from it.
+struct PopupEntry {
+    list: Entity<ColumnsList>,
+    _events: Subscription,
+}
+
 /// What a list view keeps for arranging its columns.
 #[derive(Default)]
 pub(super) struct ColumnState {
@@ -42,6 +52,285 @@ pub(super) struct ColumnState {
     menus: Rc<RefCell<HashMap<String, ColumnMenuEntry>>>,
     /// The field renaming a column in place, when one is open.
     rename: Option<RenameState>,
+    /// The open Columns list, when one is shown.
+    popup: Option<PopupEntry>,
+    /// Where the Columns action stands on screen, for anchoring its list under it.
+    action_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// The tab stop of the Columns action.
+    action_focus: Rc<RefCell<Option<FocusHandle>>>,
+}
+
+/// What the Columns list tells its list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ColumnsListEvent {
+    /// Show the hidden column with this view name again.
+    Show(String),
+    /// Put the list back as it was built.
+    Reset,
+    /// Open the form for a new column.
+    AddColumn,
+    /// The list was closed without choosing anything.
+    Closed,
+}
+
+impl EventEmitter<ColumnsListEvent> for ColumnsList {}
+
+/// One line of the Columns list.
+enum ColumnsItem {
+    /// A hidden column to show again.
+    Hidden { column: String, label: String },
+    /// A quiet line that cannot be chosen.
+    Quiet(&'static str),
+    /// A hairline between parts.
+    Separator,
+    /// Put the list back as it was built.
+    Reset,
+    /// Open the form for a new column.
+    Add,
+}
+
+/// The short list anchored under the Columns action: each hidden column to show again,
+/// Reset columns when the list has a look, and Add column.
+struct ColumnsList {
+    focus_handle: FocusHandle,
+    items: Vec<ColumnsItem>,
+    active: Option<usize>,
+}
+
+impl ColumnsList {
+    /// Builds the list for the hidden columns and whether the list has a look.
+    fn new(hidden: Vec<(String, String)>, has_look: bool, cx: &mut Context<Self>) -> Self {
+        let mut items = Vec::new();
+        if hidden.is_empty() {
+            items.push(ColumnsItem::Quiet("No hidden columns."));
+        } else {
+            for (column, label) in hidden {
+                items.push(ColumnsItem::Hidden { column, label });
+            }
+        }
+        if has_look {
+            items.push(ColumnsItem::Separator);
+            items.push(ColumnsItem::Reset);
+        }
+        items.push(ColumnsItem::Separator);
+        items.push(ColumnsItem::Add);
+        let active = (0..items.len()).find(|&index| actionable(&items[index]));
+        Self {
+            focus_handle: cx.focus_handle().tab_stop(true),
+            items,
+            active,
+        }
+    }
+
+    /// The first item that can be taken.
+    fn first_enabled(&self) -> Option<usize> {
+        (0..self.items.len()).find(|&index| actionable(&self.items[index]))
+    }
+
+    /// The last item that can be taken.
+    fn last_enabled(&self) -> Option<usize> {
+        (0..self.items.len())
+            .rev()
+            .find(|&index| actionable(&self.items[index]))
+    }
+
+    /// The next item after `from` that can be taken.
+    fn next_enabled(&self, from: usize) -> Option<usize> {
+        ((from + 1)..self.items.len()).find(|&index| actionable(&self.items[index]))
+    }
+
+    /// The item before `from` that can be taken.
+    fn prev_enabled(&self, from: usize) -> Option<usize> {
+        (0..from)
+            .rev()
+            .find(|&index| actionable(&self.items[index]))
+    }
+
+    /// Takes the item at `index`.
+    fn take(&mut self, index: usize, cx: &mut Context<Self>) {
+        let event = match self.items.get(index) {
+            Some(ColumnsItem::Hidden { column, .. }) => ColumnsListEvent::Show(column.clone()),
+            Some(ColumnsItem::Reset) => ColumnsListEvent::Reset,
+            Some(ColumnsItem::Add) => ColumnsListEvent::AddColumn,
+            _ => return,
+        };
+        cx.emit(event);
+    }
+
+    /// Takes the item under the keys.
+    fn on_activate(&mut self, _: &OpenRow, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.active {
+            self.take(index, cx);
+        }
+        cx.stop_propagation();
+    }
+
+    /// Moves down through the items that can be taken.
+    fn on_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = match self.active {
+            Some(index) => self.next_enabled(index).or(Some(index)),
+            None => self.first_enabled(),
+        };
+        if next != self.active {
+            self.active = next;
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
+    /// Moves up through the items that can be taken.
+    fn on_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        let previous = match self.active {
+            Some(index) => self.prev_enabled(index).or(Some(index)),
+            None => self.last_enabled(),
+        };
+        if previous != self.active {
+            self.active = previous;
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
+    /// Closes the list with Esc.
+    fn on_dismiss(&mut self, _: &Dismiss, _window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(ColumnsListEvent::Closed);
+        cx.stop_propagation();
+    }
+
+    /// Closes the list when the pointer is pressed outside it.
+    fn on_click_outside(
+        &mut self,
+        _event: &gpui::MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(ColumnsListEvent::Closed);
+    }
+
+    /// Notes whether the pointer is over an item that can be taken.
+    fn on_item_hover(&mut self, index: usize, hovered: &bool, cx: &mut Context<Self>) {
+        if *hovered && actionable(&self.items[index]) && self.active != Some(index) {
+            self.active = Some(index);
+            cx.notify();
+        }
+    }
+
+    /// Takes an item clicked in the list and keeps the click in the list.
+    fn on_item_click(&mut self, index: usize, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.take(index, cx);
+    }
+}
+
+/// Whether an item of the Columns list can be taken.
+fn actionable(item: &ColumnsItem) -> bool {
+    matches!(
+        item,
+        ColumnsItem::Hidden { .. } | ColumnsItem::Reset | ColumnsItem::Add
+    )
+}
+
+impl Focusable for ColumnsList {
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for ColumnsList {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let list_id = cx.entity_id();
+        let entries = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| match item {
+                ColumnsItem::Hidden { column: _, label } => {
+                    let active = self.active == Some(index);
+                    div()
+                        .id(("columns-list-item", index))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(px(32.0))
+                        .px(px(12.0))
+                        .text_body()
+                        .text_color(colors.ink)
+                        .when(active, |this| this.bg(colors.raised))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(colors.raised))
+                        .on_hover(cx.listener(move |this, hovered, _window, cx| {
+                            this.on_item_hover(index, hovered, cx)
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
+                        .child(div().min_w_0().truncate().child(label.clone()))
+                        .into_any_element()
+                }
+                ColumnsItem::Quiet(words) => div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(32.0))
+                    .px(px(12.0))
+                    .text_body()
+                    .text_color(colors.ink_4)
+                    .child(*words)
+                    .into_any_element(),
+                ColumnsItem::Separator => div()
+                    .flex_none()
+                    .h(px(1.0))
+                    .my(px(4.0))
+                    .bg(colors.hairline)
+                    .into_any_element(),
+                ColumnsItem::Reset | ColumnsItem::Add => {
+                    let words = if matches!(item, ColumnsItem::Reset) {
+                        "Reset columns"
+                    } else {
+                        "Add column"
+                    };
+                    let active = self.active == Some(index);
+                    div()
+                        .id(("columns-list-item", index))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(px(32.0))
+                        .px(px(12.0))
+                        .text_body()
+                        .text_color(colors.ink)
+                        .when(active, |this| this.bg(colors.raised))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(colors.raised))
+                        .on_hover(cx.listener(move |this, hovered, _window, cx| {
+                            this.on_item_hover(index, hovered, cx)
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
+                        .child(div().min_w_0().truncate().child(words))
+                        .into_any_element()
+                }
+            })
+            .collect::<Vec<_>>();
+        div()
+            .id(("columns-list", list_id))
+            .occlude()
+            .track_focus(&self.focus_handle)
+            .key_context("ColumnsList")
+            .on_action(cx.listener(Self::on_activate))
+            .on_action(cx.listener(Self::on_move_down))
+            .on_action(cx.listener(Self::on_move_up))
+            .on_action(cx.listener(Self::on_dismiss))
+            .on_mouse_down_out(cx.listener(Self::on_click_outside))
+            .flex()
+            .flex_col()
+            .min_w(px(160.0))
+            .max_w(px(280.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(colors.window)
+            .border_1()
+            .border_color(colors.hairline_strong)
+            .children(entries)
+    }
 }
 
 /// The view's columns in the person's order, with every hidden column the look places
@@ -106,6 +395,7 @@ impl ColumnState {
         self.hovered = None;
         self.menus.borrow_mut().clear();
         self.rename = None;
+        self.popup = None;
     }
 
     /// Drops everything the header row was showing, when the list is cleared.
@@ -383,6 +673,142 @@ impl ListView {
             return true;
         }
         false
+    }
+
+    /// Draws the quiet Columns action at the right end of the header row, and its short
+    /// list anchored under it when it is open.
+    pub(super) fn columns_action(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let focus = {
+            let mut held = self.column_state.action_focus.borrow_mut();
+            held.get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+                .clone()
+        };
+        let bounds_cell = self.column_state.action_bounds.clone();
+        let action = div()
+            .id("list-columns-action")
+            .track_focus(&focus)
+            .cursor_pointer()
+            .text_meta()
+            .text_color(colors.ink_3)
+            .hover(move |style| style.text_color(colors.ink))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_columns_list(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenRow, window, cx| this.open_columns_list(window, cx)),
+            )
+            .child("Columns");
+        let mut wrapper = div().relative().flex_none().ml_auto().child(action).child(
+            canvas(
+                move |bounds, _, _| {
+                    *bounds_cell.borrow_mut() = Some(bounds);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+        if let Some(popup) = &self.column_state.popup {
+            let position = match *self.column_state.action_bounds.borrow() {
+                Some(bounds) => point(bounds.right(), bounds.bottom()),
+                None => {
+                    let entity = cx.entity().downgrade();
+                    window.defer(cx, move |_window, cx| {
+                        entity.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                    point(px(0.0), px(0.0))
+                }
+            };
+            wrapper = wrapper.child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Window)
+                        .anchor(Anchor::TopRight)
+                        .position(position)
+                        .offset(point(px(0.0), px(4.0)))
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(popup.list.clone()),
+                )
+                .with_priority(100),
+            );
+        }
+        wrapper.into_any_element()
+    }
+
+    /// Opens the Columns list, or closes it when it is open.
+    fn toggle_columns_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.column_state.popup.is_some() {
+            self.close_columns_list(window, cx);
+        } else {
+            self.open_columns_list(window, cx);
+        }
+    }
+
+    /// Opens the Columns list under the Columns action.
+    fn open_columns_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.column_state.popup.is_some() {
+            return;
+        }
+        let Some((hidden, has_look)) = self.page.as_ref().map(|page| {
+            let hidden = page
+                .look
+                .hidden
+                .iter()
+                .map(|name| (name.clone(), page.look.label_of(name)))
+                .collect::<Vec<_>>();
+            (hidden, !page.look.is_empty())
+        }) else {
+            return;
+        };
+        let list = cx.new(|cx| ColumnsList::new(hidden, has_look, cx));
+        let handle = list.focus_handle(cx);
+        let events = cx.subscribe_in(
+            &list,
+            window,
+            |this: &mut ListView, _, event: &ColumnsListEvent, window, cx| match event {
+                ColumnsListEvent::Show(column) => {
+                    let column = column.clone();
+                    this.close_columns_list(window, cx);
+                    this.show_column(&column, cx);
+                }
+                ColumnsListEvent::Reset => {
+                    this.close_columns_list(window, cx);
+                    this.arrange_look(ListLook::default(), "Columns reset.", cx);
+                }
+                ColumnsListEvent::AddColumn => {
+                    this.close_columns_list(window, cx);
+                }
+                ColumnsListEvent::Closed => this.close_columns_list(window, cx),
+            },
+        );
+        self.column_state.popup = Some(PopupEntry {
+            list,
+            _events: events,
+        });
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Closes the Columns list and puts the keys back on the Columns action.
+    fn close_columns_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.column_state.popup.take().is_some() {
+            if let Some(focus) = self.column_state.action_focus.borrow().clone() {
+                window.focus(&focus, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Shows one hidden column again, at the place the look gives it.
+    fn show_column(&mut self, column: &str, cx: &mut Context<Self>) {
+        let Some(look) = self.page.as_ref().map(|page| page.look.clone()) else {
+            return;
+        };
+        let mut hidden = look.hidden.clone();
+        hidden.retain(|name| name != column);
+        let next = ListLook { hidden, ..look };
+        self.arrange_look(next, "Shown.", cx);
     }
 
     /// Sends a whole look for this list to the workspace, and says how it went.
