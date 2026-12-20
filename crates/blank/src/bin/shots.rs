@@ -9222,7 +9222,11 @@ mod macos {
             blank_ui::load_fonts(cx)?;
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);
+            blank_ui::bind_row_menu_keys(cx);
+            blank_ui::bind_control_keys(cx);
             blank_ui::bind_field_keys(cx);
+            blank::board_view::bind_board_keys(cx);
+            blank::calendar_view::bind_calendar_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
         cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));
