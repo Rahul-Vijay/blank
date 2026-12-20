@@ -137,6 +137,10 @@ pub struct BlankWindow {
     /// The read of the open page that is under way. Dropping it stops waiting for its
     /// answer.
     page_load: Option<Task<()>>,
+    /// The page the read under way is for.
+    page_reading: Option<String>,
+    /// Whether a notice came while the page was being read, so it is read once more after.
+    page_reread: bool,
     /// The process chosen in each list, by the list's id. A list that is not here shows
     /// all its rows.
     chosen_scopes: HashMap<String, String>,
@@ -269,6 +273,8 @@ impl BlankWindow {
             page,
             _page_events: page_events,
             page_load: None,
+            page_reading: None,
+            page_reread: false,
             chosen_scopes: HashMap::new(),
             chosen_finds,
             list_matching,
@@ -1404,23 +1410,44 @@ impl BlankWindow {
     }
 
     /// Reads the open page again. Does nothing when the window is not on a page or has no
-    /// workspace.
+    /// workspace. A read under way for the same page finishes and is shown; a notice that
+    /// came meanwhile makes the page be read once more after it, and no more than once.
     fn load_page(&mut self, cx: &mut Context<Self>) {
-        self.page_load = None;
         let Place::Page(id) = self.current_place() else {
+            self.page_load = None;
+            self.page_reading = None;
+            self.page_reread = false;
             return;
         };
+        if self.page_reading.as_deref() == Some(id.as_str()) && self.page_load.is_some() {
+            self.page_reread = true;
+            return;
+        }
+        self.start_page_read(id, cx);
+    }
+
+    /// Starts reading the page `id`, letting the answer be shown on the page view.
+    fn start_page_read(&mut self, id: String, cx: &mut Context<Self>) {
+        self.page_load = None;
+        self.page_reread = false;
         let Some(store) = self.store.as_ref() else {
+            self.page_reading = None;
             return;
         };
         let Some(read) = store.read(cx).page(&id, cx) else {
+            self.page_reading = None;
             return;
         };
+        self.page_reading = Some(id.clone());
         self.page_load = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this: &mut BlankWindow, cx| {
+                if this.page_reading.as_deref() != Some(id.as_str()) {
+                    return;
+                }
                 this.page_load = None;
                 if this.current_place() != Place::Page(id.clone()) {
+                    this.page_reading = None;
                     return;
                 }
                 let today = this
@@ -1435,6 +1462,11 @@ impl BlankWindow {
                         page.fail(cx);
                     }
                 });
+                if this.page_reread && this.current_place() == Place::Page(id.clone()) {
+                    this.start_page_read(id, cx);
+                } else {
+                    this.page_reading = None;
+                }
             })
             .ok();
         }));
