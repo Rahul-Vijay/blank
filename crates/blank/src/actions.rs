@@ -15,7 +15,9 @@ actions!(
         MovePageUp,
         MoveToFirst,
         MoveToLast,
-        OpenRow
+        OpenRow,
+        FocusNext,
+        FocusPrev
     ]
 );
 
@@ -36,6 +38,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("home", MoveToFirst, Some("BlankWindow")),
         KeyBinding::new("end", MoveToLast, Some("BlankWindow")),
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
+        KeyBinding::new("tab", FocusNext, Some("BlankWindow")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("BlankWindow")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -53,5 +57,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("home", MoveToFirst, Some("BlankWindow")),
         KeyBinding::new("end", MoveToLast, Some("BlankWindow")),
         KeyBinding::new("enter", OpenRow, Some("BlankWindow")),
+        KeyBinding::new("tab", FocusNext, Some("BlankWindow")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("BlankWindow")),
     ]);
 }

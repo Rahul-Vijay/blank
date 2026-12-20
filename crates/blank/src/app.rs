@@ -20,8 +20,8 @@ use gpui::{
 
 use crate::{
     actions::{
-        CloseWindow, Dismiss, MoveDown, MovePageDown, MovePageUp, MoveToFirst, MoveToLast, MoveUp,
-        NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
+        CloseWindow, Dismiss, FocusNext, FocusPrev, MoveDown, MovePageDown, MovePageUp,
+        MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
     },
     attention,
     bar::{Bar, BarEvent},
@@ -1470,6 +1470,16 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Moves the keyboard to the next tab stop.
+    fn focus_next(&mut self, _: &FocusNext, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_next(cx);
+    }
+
+    /// Moves the keyboard to the previous tab stop.
+    fn focus_prev(&mut self, _: &FocusPrev, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_prev(cx);
+    }
+
     /// The sheet on top, when one is open.
     pub fn sheet(&self) -> Option<&Entity<SheetView>> {
         self.sheets.last().map(|open| &open.view)
@@ -2001,6 +2011,8 @@ impl Render for BlankWindow {
             .on_action(cx.listener(Self::move_to_first))
             .on_action(cx.listener(Self::move_to_last))
             .on_action(cx.listener(Self::open_row))
+            .on_action(cx.listener(Self::focus_next))
+            .on_action(cx.listener(Self::focus_prev))
             .on_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()
