@@ -76,6 +76,18 @@ SELECT p.name AS "Pet", p.owner AS "Owner", p.id AS pet_id
 COMMENT ON VIEW org.pet_list IS '{"list": {"name": "Pets", "order": 1}}';
 ALTER TABLE org.pets DROP COLUMN breed;"#;
 
+/// A change that adds the colour of a pet.
+const COLOUR_UP: &str = "ALTER TABLE org.pets ADD COLUMN colour text;";
+
+/// What undoes it.
+const COLOUR_DOWN: &str = "ALTER TABLE org.pets DROP COLUMN colour;";
+
+/// A change that adds notes for a pet.
+const NOTES_UP: &str = "ALTER TABLE org.pets ADD COLUMN notes text;";
+
+/// What undoes it.
+const NOTES_DOWN: &str = "ALTER TABLE org.pets DROP COLUMN notes;";
+
 #[derive(Default)]
 struct Checks {
     failed: bool,
@@ -240,7 +252,8 @@ async fn use_tools(
     use_propose_rows(link, notices, checks).await?;
     use_withdraw(link, notices, checks).await?;
     use_fact(link, notices, checks).await?;
-    use_change_with_rows(link, notices, checks).await
+    use_change_with_rows(link, notices, checks).await?;
+    use_tried_change(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -719,6 +732,261 @@ async fn use_change_with_rows(
                 == "{\"Pet\":\"Biscuit\",\"Breed\":\"Corgi\"}\n{\"Pet\":\"Miso\",\"Breed\":\"Shorthair\"}",
     );
     Ok(())
+}
+
+/// Has the stand-in try a change, propose it by the number it was given, and approve it;
+/// then the same with row changes that come with the change.
+async fn use_tried_change(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let trial = tool(
+        link,
+        notices,
+        "tools-tried-try",
+        "try_change",
+        json!({"up": COLOUR_UP, "down": COLOUR_DOWN}),
+    )
+    .await?;
+    let Some(number) = tried_number(&trial) else {
+        checks.record(
+            "a change that passes its trial answers with a number",
+            false,
+        );
+        return Ok(());
+    };
+    checks.record(
+        "a change that passes its trial answers with a number",
+        trial.starts_with("The change works, and its undo puts everything back.\nIt would:\n- ")
+            && trial.ends_with(&tried_line(number)),
+    );
+    let before = today(link).await?.len();
+    let said = tool(
+        link,
+        notices,
+        "tools-tried-waits",
+        "propose_change",
+        json!({
+            "title": "Record each pet's colour",
+            "tried": number,
+            "card": {
+                "name": "Pet colours",
+                "meta": "You asked",
+                "plan": "Add the colour of each pet.",
+                "done": "Pets show their colour.",
+            },
+        }),
+    )
+    .await?;
+    let rows = today(link).await?;
+    let waits = rows
+        .iter()
+        .find(|row| row.name == "Pet colours" && row.state == ItemState::Waiting);
+    checks.record(
+        "a tried change is proposed by its number and waits on Today as one row",
+        said == "The change now waits on Today for a person's yes. Nothing changes until then."
+            && rows.len() == before + 1
+            && waits.is_some(),
+    );
+    let approved = match waits {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+    let shown = tool(
+        link,
+        notices,
+        "tools-tried-map",
+        "workspace",
+        json!({"show": "pets"}),
+    )
+    .await?;
+    checks.record(
+        "approving a tried change makes the change",
+        approved && shown.contains("colour text"),
+    );
+
+    // A number Blank has already put on Today is not used a second time.
+    let again = tool(
+        link,
+        notices,
+        "tools-tried-again",
+        "propose_change",
+        json!({
+            "title": "Record each pet's colour again",
+            "tried": number,
+            "card": {"name": "Pet colours", "plan": "Add the colour of each pet."},
+        }),
+    )
+    .await?;
+    checks.record(
+        "a tried change cannot be proposed by its number twice",
+        again
+            == format!(
+                "The tool said no: Nothing was prepared. Blank no longer has the change tried \
+                 as {number}. Send up, down and rows again in propose_change."
+            ),
+    );
+    let never = tool(
+        link,
+        notices,
+        "tools-tried-never",
+        "propose_change",
+        json!({
+            "title": "Record each pet's colour once more",
+            "tried": 987_654,
+            "card": {"name": "Pet colours", "plan": "Add the colour of each pet."},
+        }),
+    )
+    .await?;
+    checks.record(
+        "a tried number Blank never gave is refused",
+        never
+            == "The tool said no: Nothing was prepared. Blank no longer has the change tried \
+                as 987654. Send up, down and rows again in propose_change.",
+    );
+    let both = tool(
+        link,
+        notices,
+        "tools-tried-both",
+        "propose_change",
+        json!({
+            "title": "Record each pet's colour again",
+            "tried": number,
+            "up": COLOUR_UP,
+            "down": COLOUR_DOWN,
+            "card": {"name": "Pet colours", "plan": "Add the colour of each pet."},
+        }),
+    )
+    .await?;
+    checks.record(
+        "a tried number and scripts together are refused",
+        both == "The tool said no: Give tried or the scripts, not both.",
+    );
+    let neither = tool(
+        link,
+        notices,
+        "tools-tried-neither",
+        "propose_change",
+        json!({
+            "title": "Record each pet's colour again",
+            "card": {"name": "Pet colours", "plan": "Add the colour of each pet."},
+        }),
+    )
+    .await?;
+    checks.record(
+        "a proposal with neither a tried number nor scripts is refused",
+        neither
+            == "The tool said no: Give tried, the number try_change answered with, or the up \
+                and down scripts.",
+    );
+    let broken = tool(
+        link,
+        notices,
+        "tools-tried-fails",
+        "try_change",
+        json!({
+            "up": "CREATE TABLE org.pets (id bigint PRIMARY KEY); SELEC 1;",
+            "down": "DROP TABLE org.pets;",
+        }),
+    )
+    .await?;
+    checks.record(
+        "a change that fails its trial answers with no number",
+        broken.starts_with("The tool said no: The change could not run: ")
+            && !broken.contains("Tried as"),
+    );
+
+    // The same with row changes that come with the change.
+    let rows = json!([
+        {"op": "update", "table": "pets", "key": {"id": 1}, "set": {"notes": "Likes walks"}},
+        {"op": "update", "table": "pets", "key": {"id": 2}, "set": {"notes": "Quiet"}},
+    ]);
+    let trial = tool(
+        link,
+        notices,
+        "tools-tried-rows-try",
+        "try_change",
+        json!({"up": NOTES_UP, "down": NOTES_DOWN, "rows": rows}),
+    )
+    .await?;
+    let Some(number) = tried_number(&trial) else {
+        checks.record(
+            "a change with its rows that passes its trial answers with a number",
+            false,
+        );
+        return Ok(());
+    };
+    checks.record(
+        "a change with its rows that passes its trial answers with a number",
+        trial.starts_with("The change works, and its undo puts everything back.\nIt would:\n- ")
+            && trial.ends_with(&tried_line(number)),
+    );
+    let before = today(link).await?.len();
+    let said = tool(
+        link,
+        notices,
+        "tools-tried-rows-waits",
+        "propose_change",
+        json!({
+            "title": "Record notes for each pet",
+            "tried": number,
+            "card": {
+                "name": "Pet notes",
+                "meta": "You asked",
+                "plan": "Add notes for each pet and fill them in for Biscuit and Miso.",
+                "done": "Pets show their notes.",
+            },
+        }),
+    )
+    .await?;
+    let rows_now = today(link).await?;
+    let waits = rows_now
+        .iter()
+        .find(|row| row.name == "Pet notes" && row.state == ItemState::Waiting);
+    checks.record(
+        "a tried change with its rows waits on Today as one row",
+        said == "The change now waits on Today for a person's yes. Nothing changes until then."
+            && rows_now.len() == before + 1
+            && waits.is_some(),
+    );
+    let approved = match waits {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+    let read = tool(
+        link,
+        notices,
+        "tools-tried-rows-read",
+        "read",
+        json!({"sql": "SELECT name, notes FROM org.pets ORDER BY id"}),
+    )
+    .await?;
+    checks.record(
+        "approving a tried change with its rows gives the structure and the rows",
+        approved
+            && read
+                == "{\"name\":\"Biscuit\",\"notes\":\"Likes walks\"}\n{\"name\":\"Miso\",\"notes\":\"Quiet\"}",
+    );
+    Ok(())
+}
+
+/// The last line of what `try_change` says when a trial passed, with `number` in it.
+fn tried_line(number: i64) -> String {
+    format!(
+        "Tried as {number}. To put it on Today call propose_change with tried set to {number}, \
+         a title and a card. Do not send the scripts again."
+    )
+}
+
+/// The number a trial that passed answered with, read from the last line of what
+/// `try_change` said.
+fn tried_number(said: &str) -> Option<i64> {
+    let last = said.rsplit('\n').next()?;
+    let rest = last.strip_prefix("Tried as ")?;
+    let (digits, _) = rest.split_once('.')?;
+    let number: i64 = digits.parse().ok()?;
+    (last == tried_line(number)).then_some(number)
 }
 
 /// Knocks on the tools' door as someone who is not a session with an AI.
