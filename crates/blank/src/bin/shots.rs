@@ -3297,6 +3297,52 @@ mod macos {
         cx.new(|_| ControlsPickListSingle { list }).into()
     }
 
+    use blank_ui::{NumberTile, TileTone};
+
+    /// Four number tiles side by side, the first one under the pointer.
+    struct NumberTilesScene;
+
+    impl Render for NumberTilesScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .p(px(24.0))
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(16.0))
+                .child(div().flex_1().min_w_0().child(
+                    NumberTile::new("number-tile-open", "Open tasks", "8").on_click(|_, _, _| {}),
+                ))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        NumberTile::new("number-tile-unpaid", "Unpaid", "£4,200")
+                            .note("2 invoices overdue")
+                            .tone(TileTone::Bad),
+                    ),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        NumberTile::new("number-tile-won", "Won this month", "£18,600")
+                            .note("£3,100 more than November")
+                            .tone(TileTone::Good),
+                    ),
+                )
+                .child(div().flex_1().min_w_0().child(NumberTile::new(
+                    "number-tile-long",
+                    "Longest customer name in the workspace",
+                    "£1,234,567,890.00",
+                )))
+        }
+    }
+
+    fn number_tiles(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| NumberTilesScene).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -3862,6 +3908,12 @@ mod macos {
                 size: (560.0, 240.0),
                 build: toasts_gallery,
                 hover: Some((290.0, 120.0)),
+            },
+            Scene {
+                name: "number-tiles",
+                size: (960.0, 160.0),
+                build: number_tiles,
+                hover: Some((132.0, 72.0)),
             },
         ]
     }
