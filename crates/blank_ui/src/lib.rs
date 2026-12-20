@@ -11,6 +11,8 @@ pub mod top_bar;
 pub mod view_header;
 pub mod working_ring;
 
+pub mod badge;
+
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
@@ -22,8 +24,11 @@ pub use top_bar::{StepState, TopBar, TopBarMark, TopBarNotice, TopBarStep};
 pub use view_header::{HeaderScope, ViewHeader};
 pub use working_ring::{WorkingRing, WorkingRingSize};
 
+pub use badge::{Badge, BadgeTone};
+
 /// Common UI imports for view crates.
 pub mod prelude {
+    pub use crate::{Badge, BadgeTone};
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
         TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT,
