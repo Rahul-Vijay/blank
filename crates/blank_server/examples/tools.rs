@@ -145,7 +145,8 @@ async fn use_tools(
         "the AI is told which tools there are",
         listed.state == TurnState::Completed
             && words(&listed)
-                == "guide, workspace, read, today, try_change, propose_change, propose_rows, fact",
+                == "guide, workspace, read, today, withdraw, try_change, propose_change, \
+                    propose_rows, fact",
     );
 
     // The map of a workspace that holds nothing yet, asked for in the same conversation:

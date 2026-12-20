@@ -3,7 +3,7 @@
 use blank_core::{ItemState, TodayItem};
 use blank_db::{
     ChangeKind, Database, DryRun, FactOutcome, MOST_READ_ROWS, MigrationProposal, NewFact,
-    NewProposal, ReadOutcome,
+    NewProposal, Outcome, ReadOutcome,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -123,6 +123,14 @@ const TOOLS: &[Tool] = &[
         takes: today_takes,
     },
     Tool {
+        name: "withdraw",
+        description: "Takes a row that waits, needs a look or failed off Today for good, so it \
+                      can no longer be approved or undone. It changes nothing in the workspace. \
+                      It refuses an approved row (the person undoes those themselves), a held \
+                      row, a row already withdrawn and a number that is not there.",
+        takes: withdraw_takes,
+    },
+    Tool {
         name: "try_change",
         description: "Tries a change to the workspace's structure and keeps nothing. up is the \
                       SQL script that makes the change and down the script that undoes it. \
@@ -189,6 +197,7 @@ pub(crate) async fn call(db: &Database, actor: &str, name: &str, given: Value) -
         "workspace" => workspace(db, given).await,
         "read" => read(db, given).await,
         "today" => today(db, given).await,
+        "withdraw" => withdraw(db, actor, given).await,
         "try_change" => try_change(db, given).await,
         "propose_change" => propose_change(db, actor, given).await,
         "propose_rows" => propose_rows(db, actor, given).await,
@@ -438,6 +447,50 @@ fn today_text(items: &[TodayItem]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// What the `withdraw` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WithdrawAsked {
+    row: i64,
+}
+
+fn withdraw_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "row": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The row's number, as today gives it.",
+            },
+        },
+        "required": ["row"],
+        "additionalProperties": false,
+    })
+}
+
+/// Takes a row that waits, needs a look or failed off Today for good.
+async fn withdraw(db: &Database, actor: &str, given: Value) -> Said {
+    let asked: WithdrawAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let row = asked.row;
+    match db.withdraw_proposal(row, actor).await {
+        Ok(Outcome::Done) => {
+            tracing::info!(tool = "withdraw", row, "the AI withdrew a row from Today");
+            Said::changed(format!(
+                "Row {row} is off Today for good. It cannot be approved or undone."
+            ))
+        }
+        Ok(Outcome::Failed(reason)) => {
+            tracing::info!(tool = "withdraw", row, "a row on Today was left as it was");
+            Said::no(reason)
+        }
+        Err(error) => broke(error),
+    }
 }
 
 /// The two scripts of a change to the structure.
