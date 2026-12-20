@@ -6,8 +6,8 @@ use std::{
 };
 
 use blank_core::{
-    Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListPage, Origin, SheetRef,
-    SortBy, columns_that_fit,
+    Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListPage,
+    Origin, SheetRef, SortBy, columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -25,6 +25,7 @@ use gpui::{
 use crate::{
     actions::{ListSearchDown, ListSearchEscape, OpenRow},
     list_choices::{FindBook, ListChoices, MatchingCell},
+    list_filters::FilterBar,
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
@@ -196,6 +197,10 @@ pub struct ListView {
     open_menu_row: StateCell<Option<usize>>,
     /// The figures the list shows above its rows, from the chosen process or the list.
     tiles: Vec<Block>,
+    /// The columns last shown, for the row of filters while a read has failed.
+    filter_columns: Vec<ListColumn>,
+    /// The row of filters above the column names, made when it is first shown.
+    filter_bar: Option<Entity<FilterBar>>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -238,6 +243,8 @@ impl Default for ListView {
             selection_events: None,
             open_menu_row: StateCell::new(None),
             tiles: Vec::new(),
+            filter_columns: Vec::new(),
+            filter_bar: None,
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -267,6 +274,7 @@ impl ListView {
             self.selection_bar = None;
             self.selection_events = None;
             self.search_debounce = None;
+            self.filter_bar = None;
             let text = self
                 .choices
                 .borrow()
@@ -437,6 +445,29 @@ impl ListView {
         change(book.entry(id).or_default());
     }
 
+    /// Opens the row of filters, or closes it again when it is open.
+    pub fn toggle_filters(&mut self, cx: &mut Context<Self>) {
+        self.change_choices(|choices| choices.filters_open = !choices.filters_open);
+        cx.notify();
+    }
+
+    /// The row of filters above the column names, when it is shown.
+    fn filter_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let choices = self.current_choices();
+        if !choices.filters_open && choices.filters.is_empty() {
+            return None;
+        }
+        let bar = if let Some(bar) = self.filter_bar.clone() {
+            bar
+        } else {
+            let columns = self.filter_columns.clone();
+            let bar = cx.new(|cx| FilterBar::new(window, &columns, cx));
+            self.filter_bar = Some(bar.clone());
+            bar
+        };
+        Some(bar.into_any_element())
+    }
+
     /// One click on a column's name: lowest first, then highest first, then the view's own
     /// order again.
     pub fn cycle_sort(&mut self, column: &str, cx: &mut Context<Self>) {
@@ -507,6 +538,10 @@ impl ListView {
             bar.update(cx, |bar, cx| bar.set_count(count, cx));
         }
         self.hovered_row = None;
+        if self.filter_columns != page.columns {
+            self.filter_columns = page.columns.clone();
+            self.filter_bar = None;
+        }
         self.rooms = page.rooms();
         self.name_column = page.name_column();
         self.figure_column = page.figure_column();
@@ -531,6 +566,8 @@ impl ListView {
         self.selection_events = None;
         self.hovered_row = None;
         self.tiles.clear();
+        self.filter_columns.clear();
+        self.filter_bar = None;
         self.matching.set(None);
         self.page = None;
         self.rooms.clear();
@@ -557,6 +594,7 @@ impl ListView {
         self.hovered_row = None;
         self.cursor = None;
         self.matching.set(None);
+        self.filter_bar = None;
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
         cx.notify();
@@ -1315,8 +1353,12 @@ impl Render for ListView {
         if let Some(strip) = list_tiles::tiles_strip(&self.tiles, viewport_width, cx) {
             root = root.child(strip);
         }
+        let mut filter_row = self.filter_row(window, cx);
 
         if let Some(problem) = self.problem.as_ref() {
+            if let Some(row) = filter_row.take() {
+                root = root.child(row);
+            }
             return root.child(
                 div()
                     .flex()
@@ -1407,6 +1449,10 @@ impl Render for ListView {
                 }
                 root = root.child(bar);
             }
+        }
+
+        if let Some(row) = filter_row.take() {
+            root = root.child(row);
         }
 
         let Some(page) = self.page.as_ref() else {

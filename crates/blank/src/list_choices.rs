@@ -18,6 +18,8 @@ pub struct ListChoices {
     pub(crate) search: String,
     /// The filters the person chose.
     pub(crate) filters: Vec<Filter>,
+    /// Whether the row of filters stands open, even with none chosen.
+    pub(crate) filters_open: bool,
 }
 
 impl ListChoices {

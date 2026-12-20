@@ -2231,6 +2231,36 @@ impl Render for BlankWindow {
                 .list
                 .update(cx, |list, cx| list.search_element(_window, cx));
             header = header.field(search);
+            let filters_active = active_list.is_some_and(|list| {
+                self.chosen_finds
+                    .borrow()
+                    .get(&list.id)
+                    .is_some_and(|choices| !choices.filters.is_empty())
+            });
+            let filter = div()
+                .id("list-filter-action")
+                .text_body()
+                .text_color(if filters_active {
+                    colors.ink
+                } else {
+                    colors.ink_3
+                })
+                .cursor_pointer()
+                .underline()
+                .text_decoration_1()
+                .text_decoration_color(colors.hairline_strong)
+                .pb(px(6.0))
+                .hover(move |style| {
+                    style
+                        .text_color(colors.ink)
+                        .underline()
+                        .text_decoration_color(colors.ink_3)
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.list.update(cx, |list, cx| list.toggle_filters(cx));
+                }))
+                .child("Filter");
+            header = header.action(filter);
         }
         if let Some(aside) = self.aside() {
             header = header.aside(aside);
