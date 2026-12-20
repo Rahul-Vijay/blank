@@ -1004,6 +1004,26 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The AI's model and effort as the workspace keeps them, with the choices its adapter
+    /// offers and the server's version. `None` while the workspace is not open.
+    pub fn settings(&self, cx: &App) -> Option<Task<anyhow::Result<blank_core::Settings>>> {
+        let link = self.open_link()?.clone();
+        Some(cx.background_spawn(async move { link.call::<call::Settings>(Nothing {}).await }))
+    }
+
+    /// Keeps the AI's chosen model and effort and gives the settings back. `None` while the
+    /// workspace is not open.
+    pub fn set_ai(
+        &self,
+        choice: blank_core::AiChoice,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<blank_core::Settings>>> {
+        let link = self.open_link()?.clone();
+        Some(cx.background_spawn(async move { link.call::<call::SetAi>(choice).await }))
+    }
+}
+
 /// The conversation the next request goes on in, or `None` when it starts a new one. A
 /// conversation goes on while the AI is still the one it started with and its last request
 /// was not more than half an hour ago.

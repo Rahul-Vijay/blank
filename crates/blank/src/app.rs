@@ -573,6 +573,44 @@ impl BlankWindow {
         if let Some(open) = &self.settings {
             open.view.update(cx, |view, cx| view.show(values, cx));
         }
+        let needs_settings = self
+            .settings
+            .as_ref()
+            .is_some_and(|open| open.view.read(cx).needs_settings());
+        if needs_settings {
+            self.load_settings(cx);
+        }
+    }
+
+    /// Asks the store for the AI's model and effort choices and gives them to the open
+    /// Settings view.
+    fn load_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.settings else {
+            return;
+        };
+        if !open.view.read(cx).needs_settings() {
+            return;
+        }
+        let Some(asked) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).settings(cx))
+        else {
+            return;
+        };
+        let view = open.view.clone();
+        view.update(cx, |view, _| view.loading_settings());
+        cx.spawn(async move |_this, cx| {
+            let result = asked.await;
+            view.update(cx, |view, cx| match result {
+                Ok(settings) => view.show_choices(settings, cx),
+                Err(_) => {
+                    tracing::warn!("the AI's choices could not be read");
+                    view.settings_failed(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// The name the back link of Settings shows: what is on top of the window.
@@ -608,6 +646,7 @@ impl BlankWindow {
             view,
             _events: events,
         });
+        self.load_settings(cx);
         cx.notify();
     }
 
@@ -642,6 +681,32 @@ impl BlankWindow {
                 tracing::info!("asking to stop setting the AI up");
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.stop_set_up(cx));
+                }
+            }
+            SettingsEvent::SetAi(choice) => {
+                let asked = self.store.as_ref().and_then(|store| {
+                    store.update(cx, |store, cx| store.set_ai(choice.clone(), cx))
+                });
+                let view = self.settings.as_ref().map(|open| open.view.clone());
+                match (asked, view) {
+                    (Some(asked), Some(view)) => {
+                        cx.spawn(async move |_this, cx| {
+                            let result = asked.await;
+                            view.update(cx, |view, cx| match result {
+                                Ok(settings) => view.show_choices(settings, cx),
+                                Err(_) => {
+                                    tracing::warn!("the AI choice could not be saved");
+                                    view.save_failed(cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    (_, Some(view)) => {
+                        tracing::warn!("the AI choice could not be sent");
+                        view.update(cx, |view, cx| view.save_failed(cx));
+                    }
+                    _ => {}
                 }
             }
         }

@@ -1,9 +1,9 @@
-use blank_core::AiState;
+use blank_core::{AiChoice, AiState, Named, Settings};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Div, EventEmitter, Hsla, IntoElement, Render, ScrollHandle, SharedString, Window, div,
-    prelude::*, px,
+    Context, Div, EventEmitter, FocusHandle, Hsla, IntoElement, Render, ScrollHandle, SharedString,
+    Window, div, prelude::*, px, transparent_black,
 };
 
 /// A part of setting the AI up.
@@ -48,6 +48,48 @@ pub enum SettingsEvent {
     SetUp,
     /// `Cancel` was clicked.
     Cancel,
+    /// A model or effort was chosen. Carries both choices to keep.
+    SetAi(AiChoice),
+}
+
+/// The choices an AI offers and the ones a person chose, as the server sent them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SettingsChoices {
+    /// The models the AI offers. Empty leaves the Model row out.
+    pub models: Vec<Named>,
+    /// The efforts the AI offers. Empty leaves the Effort row out.
+    pub efforts: Vec<Named>,
+    /// The chosen model's id, or `None` for the AI's own choice.
+    pub model: Option<String>,
+    /// The chosen effort's id, or `None` for the AI's own choice.
+    pub effort: Option<String>,
+}
+
+impl SettingsChoices {
+    /// The choices and chosen ids in a settings answer from the server.
+    fn from_settings(settings: Settings) -> Self {
+        Self {
+            models: settings.ai.models,
+            efforts: settings.ai.efforts,
+            model: settings.ai.model,
+            effort: settings.ai.effort,
+        }
+    }
+}
+
+/// A row in Settings whose choice the server keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceRow {
+    /// The model row.
+    Model,
+    /// The effort row.
+    Effort,
+}
+
+/// A choice sent to the server and not answered yet.
+struct Saving {
+    row: ChoiceRow,
+    choice: AiChoice,
 }
 
 /// The values the Settings view shows, given again whenever the store changes.
@@ -141,6 +183,20 @@ pub struct SettingsView {
     back: SharedString,
     values: SettingsValues,
     scroll: ScrollHandle,
+    /// The server's choices for the AI, once they have been read.
+    choices: Option<SettingsChoices>,
+    /// The choice sent to the server and not answered yet.
+    saving: Option<Saving>,
+    /// The row whose last save was refused.
+    failed: Option<ChoiceRow>,
+    /// Whether the choices are being read from the server.
+    loading: bool,
+    /// Tab stops of the model choices, the first being the AI's own choice.
+    model_handles: Vec<FocusHandle>,
+    /// Tab stops of the effort choices, the first being the AI's own choice.
+    effort_handles: Vec<FocusHandle>,
+    /// Whether the keyboard was put on the first choice yet.
+    focus_placed: bool,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -163,6 +219,13 @@ impl SettingsView {
                 cancelling: false,
             },
             scroll: ScrollHandle::new(),
+            choices: None,
+            saving: None,
+            failed: None,
+            loading: false,
+            model_handles: Vec::new(),
+            effort_handles: Vec::new(),
+            focus_placed: false,
         }
     }
 
@@ -175,6 +238,359 @@ impl SettingsView {
     /// The values the view holds, as last shown.
     pub fn values(&self) -> &SettingsValues {
         &self.values
+    }
+
+    /// Shows the choices and chosen model and effort the server sent.
+    pub fn show_choices(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        self.choices = Some(SettingsChoices::from_settings(settings));
+        self.saving = None;
+        self.failed = None;
+        self.loading = false;
+        cx.notify();
+    }
+
+    /// Shows the choices and chosen model and effort directly, for a picture or a view
+    /// without a server.
+    pub fn show_choice_values(&mut self, choices: SettingsChoices, cx: &mut Context<Self>) {
+        self.choices = Some(choices);
+        self.saving = None;
+        self.failed = None;
+        self.loading = false;
+        cx.notify();
+    }
+
+    /// Whether the view still waits for the server's choices to be read.
+    pub fn needs_settings(&self) -> bool {
+        self.choices.is_none() && !self.loading
+    }
+
+    /// Says that reading the choices from the server has begun.
+    pub fn loading_settings(&mut self) {
+        self.loading = true;
+    }
+
+    /// Says that reading the choices from the server did not finish.
+    pub fn settings_failed(&mut self, cx: &mut Context<Self>) {
+        self.loading = false;
+        cx.notify();
+    }
+
+    /// Shows that the server refused the last choice or could not be reached: the row goes
+    /// back to what held before and shows the red line under it.
+    pub fn save_failed(&mut self, cx: &mut Context<Self>) {
+        if let Some(saving) = self.saving.take() {
+            self.failed = Some(saving.row);
+        }
+        cx.notify();
+    }
+
+    /// Shows the refusal under `row`, for a picture.
+    pub fn refuse_choice(&mut self, row: ChoiceRow, cx: &mut Context<Self>) {
+        self.saving = None;
+        self.failed = Some(row);
+        cx.notify();
+    }
+
+    /// The model and effort to show: the choice being saved when there is one, else the one
+    /// that holds.
+    fn shown_ai_choices(&self) -> (Option<String>, Option<String>) {
+        if let Some(saving) = &self.saving {
+            return (saving.choice.model.clone(), saving.choice.effort.clone());
+        }
+        match &self.choices {
+            Some(choices) => (choices.model.clone(), choices.effort.clone()),
+            None => (None, None),
+        }
+    }
+
+    /// Picks `model` and sends both choices to the server.
+    fn choose_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
+        if self.saving.is_some() {
+            return;
+        }
+        let Some(choices) = &self.choices else {
+            return;
+        };
+        let effort = choices.effort.clone();
+        let current = choices.model.clone();
+        if current == model {
+            self.failed = None;
+            cx.notify();
+            return;
+        }
+        let choice = AiChoice { model, effort };
+        self.failed = None;
+        self.saving = Some(Saving {
+            row: ChoiceRow::Model,
+            choice: choice.clone(),
+        });
+        cx.emit(SettingsEvent::SetAi(choice));
+        cx.notify();
+    }
+
+    /// Picks `effort` and sends both choices to the server.
+    fn choose_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
+        if self.saving.is_some() {
+            return;
+        }
+        let Some(choices) = &self.choices else {
+            return;
+        };
+        let model = choices.model.clone();
+        let current = choices.effort.clone();
+        if current == effort {
+            self.failed = None;
+            cx.notify();
+            return;
+        }
+        let choice = AiChoice { model, effort };
+        self.failed = None;
+        self.saving = Some(Saving {
+            row: ChoiceRow::Effort,
+            choice: choice.clone(),
+        });
+        cx.emit(SettingsEvent::SetAi(choice));
+        cx.notify();
+    }
+
+    /// Makes one tab stop for each choice that is shown.
+    fn ensure_handles(&mut self, cx: &mut Context<Self>) {
+        let (models, efforts) = self.choices.as_ref().map_or((0, 0), |choices| {
+            (
+                if choices.models.is_empty() {
+                    0
+                } else {
+                    choices.models.len() + 1
+                },
+                if choices.efforts.is_empty() {
+                    0
+                } else {
+                    choices.efforts.len() + 1
+                },
+            )
+        });
+        Self::fit_handles(&mut self.model_handles, models, cx);
+        Self::fit_handles(&mut self.effort_handles, efforts, cx);
+    }
+
+    /// Grows or shrinks `handles` to `count` tab stops.
+    fn fit_handles(handles: &mut Vec<FocusHandle>, count: usize, cx: &mut Context<Self>) {
+        while handles.len() < count {
+            handles.push(cx.focus_handle().tab_stop(true));
+        }
+        handles.truncate(count);
+    }
+
+    /// The box of a Settings row that shows a label and its choices.
+    fn choice_row_base(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap(px(24.0))
+            .min_h(px(68.0))
+            .py(px(14.0))
+            .px(px(24.0))
+            .border_t_1()
+            .border_color(colors.hairline)
+    }
+
+    /// The strong label at the left of a Settings row.
+    fn choice_row_label(&self, label: &str, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .flex_none()
+            .text_strong()
+            .text_color(colors.ink)
+            .child(label.to_string())
+    }
+
+    /// The red line under a row whose save was refused.
+    fn save_failed_line(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .text_body()
+            .text_color(colors.red)
+            .child("Blank could not save that. Try again.")
+    }
+
+    /// One row of the AI's plain text choices, with `shown` marked.
+    fn ai_choices_row(
+        &self,
+        entries: Vec<(Option<String>, String)>,
+        shown: Option<String>,
+        row: ChoiceRow,
+        handles: Vec<Option<FocusHandle>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let locked = self.saving.is_some();
+        let mut choices = div().flex().items_center().gap(px(16.0));
+        for (index, (value, label)) in entries.into_iter().enumerate() {
+            let chosen = shown == value;
+            let handle = handles.get(index).cloned().flatten();
+            let mut element = div()
+                .id((
+                    match row {
+                        ChoiceRow::Model => "settings-model-choice",
+                        ChoiceRow::Effort => "settings-effort-choice",
+                    },
+                    index,
+                ))
+                .flex_none()
+                .text_body()
+                .text_color(if chosen { colors.ink } else { colors.ink_3 })
+                .border_b_1()
+                .border_color(if chosen {
+                    colors.ink
+                } else {
+                    transparent_black()
+                })
+                .when(!chosen && !locked, |this| {
+                    this.hover(move |style| style.text_color(colors.ink))
+                })
+                .child(label);
+            if let Some(handle) = handle.clone() {
+                element = element.track_focus(&handle);
+                if !locked {
+                    let click_value = value.clone();
+                    let key_value = value;
+                    let click_handle = handle.clone();
+                    element = element
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            window.focus(&click_handle, cx);
+                            match row {
+                                ChoiceRow::Model => this.choose_model(click_value.clone(), cx),
+                                ChoiceRow::Effort => this.choose_effort(click_value.clone(), cx),
+                            }
+                        }))
+                        .on_key_down(cx.listener(
+                            move |this, event: &gpui::KeyDownEvent, window, cx| {
+                                let key = event.keystroke.key.as_str();
+                                if key == "tab" {
+                                    cx.stop_propagation();
+                                    if event.keystroke.modifiers.shift {
+                                        window.focus_prev(cx);
+                                    } else {
+                                        window.focus_next(cx);
+                                    }
+                                } else if key == "enter"
+                                    || key == "space"
+                                    || event.keystroke.key_char.as_deref() == Some(" ")
+                                {
+                                    cx.stop_propagation();
+                                    match row {
+                                        ChoiceRow::Model => {
+                                            this.choose_model(key_value.clone(), cx)
+                                        }
+                                        ChoiceRow::Effort => {
+                                            this.choose_effort(key_value.clone(), cx)
+                                        }
+                                    }
+                                }
+                            },
+                        ));
+                } else {
+                    element = element.on_key_down(cx.listener(
+                        move |_, event: &gpui::KeyDownEvent, window, cx| {
+                            let key = event.keystroke.key.as_str();
+                            if key == "tab" {
+                                cx.stop_propagation();
+                                if event.keystroke.modifiers.shift {
+                                    window.focus_prev(cx);
+                                } else {
+                                    window.focus_next(cx);
+                                }
+                            } else if key == "enter"
+                                || key == "space"
+                                || event.keystroke.key_char.as_deref() == Some(" ")
+                            {
+                                cx.stop_propagation();
+                            }
+                        },
+                    ));
+                }
+            }
+            choices = choices.child(element);
+        }
+        choices
+    }
+
+    /// The `Model` row: the AI's own choice first, then each model it offers.
+    fn model_row(&self, cx: &mut Context<Self>) -> Div {
+        let Some(choices) = self.choices.clone() else {
+            return div();
+        };
+        let (shown_model, _) = self.shown_ai_choices();
+        let ai_name = self
+            .values
+            .ai
+            .as_ref()
+            .map(|ai| ai.name.clone())
+            .unwrap_or_else(|| "the AI".to_string());
+        let mut entries: Vec<(Option<String>, String)> =
+            Vec::with_capacity(choices.models.len() + 1);
+        entries.push((None, format!("Let {ai_name} choose")));
+        for model in &choices.models {
+            entries.push((Some(model.id.clone()), model.name.clone()));
+        }
+        let handles: Vec<Option<FocusHandle>> = (0..entries.len())
+            .map(|index| self.model_handles.get(index).cloned())
+            .collect();
+        let choices_row = self.ai_choices_row(entries, shown_model, ChoiceRow::Model, handles, cx);
+        let mut content = div().flex().flex_col().gap(px(4.0)).child(choices_row);
+        if self.failed == Some(ChoiceRow::Model) {
+            content = content.child(self.save_failed_line(cx));
+        }
+        self.choice_row_base(cx)
+            .child(self.choice_row_label("Model", cx))
+            .child(content)
+    }
+
+    /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
+    /// quiet line that says what effort costs.
+    fn effort_row(&self, cx: &mut Context<Self>) -> Div {
+        let Some(choices) = self.choices.clone() else {
+            return div();
+        };
+        let colors = cx.theme().colors;
+        let (_, shown_effort) = self.shown_ai_choices();
+        let ai_name = self
+            .values
+            .ai
+            .as_ref()
+            .map(|ai| ai.name.clone())
+            .unwrap_or_else(|| "the AI".to_string());
+        let mut entries: Vec<(Option<String>, String)> =
+            Vec::with_capacity(choices.efforts.len() + 1);
+        entries.push((None, format!("Let {ai_name} choose")));
+        for effort in &choices.efforts {
+            entries.push((Some(effort.id.clone()), effort.name.clone()));
+        }
+        let handles: Vec<Option<FocusHandle>> = (0..entries.len())
+            .map(|index| self.effort_handles.get(index).cloned())
+            .collect();
+        let choices_row =
+            self.ai_choices_row(entries, shown_effort, ChoiceRow::Effort, handles, cx);
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(choices_row)
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(colors.ink_3)
+                    .child("More effort gives better work and takes longer."),
+            );
+        if self.failed == Some(ChoiceRow::Effort) {
+            content = content.child(self.save_failed_line(cx));
+        }
+        self.choice_row_base(cx)
+            .child(self.choice_row_label("Effort", cx))
+            .child(content)
     }
 
     /// A `Check again` button. While a look again is under way it reads `Checking` and is
@@ -586,8 +1002,20 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        self.ensure_handles(cx);
+        if !self.focus_placed {
+            let first = self
+                .model_handles
+                .first()
+                .or_else(|| self.effort_handles.first())
+                .cloned();
+            if let Some(first) = first {
+                self.focus_placed = true;
+                window.focus(&first, cx);
+            }
+        }
 
         let back = div().flex().flex_none().pt(px(16.0)).px(px(24.0)).child(
             BackLink::new("settings-back", self.back.clone())
@@ -607,7 +1035,17 @@ impl Render for SettingsView {
                     .truncate()
                     .child("Settings"),
             );
-        let body = div()
+        let model_row = self
+            .choices
+            .as_ref()
+            .is_some_and(|choices| !choices.models.is_empty())
+            .then(|| self.model_row(cx));
+        let effort_row = self
+            .choices
+            .as_ref()
+            .is_some_and(|choices| !choices.efforts.is_empty())
+            .then(|| self.effort_row(cx));
+        let mut body = div()
             .id("settings-body")
             .flex()
             .flex_col()
@@ -628,6 +1066,12 @@ impl Render for SettingsView {
                     .child(div().text_strong().text_color(colors.ink).child("Your AI")),
             )
             .child(self.row(cx));
+        if let Some(row) = model_row {
+            body = body.child(row);
+        }
+        if let Some(row) = effort_row {
+            body = body.child(row);
+        }
 
         div()
             .flex()
