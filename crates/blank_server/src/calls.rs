@@ -252,6 +252,29 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::Arrange::NAME => {
+            reply::<call::Arrange, _, _>(params, |asked: blank_protocol::Arrange| async move {
+                let list = asked.list;
+                let outcome = open(shared)?
+                    .arrange(list.clone(), asked.look)
+                    .await
+                    .map_err(failed)?;
+                if outcome.done {
+                    shared.tell(Notice::Changed);
+                } else {
+                    tracing::warn!(
+                        list = %list,
+                        kind = outcome.kind,
+                        "the workspace refused to arrange a list"
+                    );
+                }
+                Ok(blank_protocol::Arranged {
+                    done: outcome.done,
+                    refusal: outcome.refusal,
+                })
+            })
+            .await
+        }
         name if name == call::Values::NAME => {
             reply::<call::Values, _, _>(params, |asked: ValuesOf| async move {
                 let found = open(shared)?

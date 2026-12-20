@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Restarts, Setup};
+use blank_core::ListLook;
 use blank_core::ListQuery;
 use blank_core::{
     APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, PageSummary, Sheet,
@@ -752,6 +753,22 @@ impl Store {
         };
         let page = self.open_link()?.call::<call::Rows>(asked);
         Some(cx.background_spawn(page))
+    }
+
+    /// Keeps how a person arranged a list's columns for themselves. `None` while the
+    /// workspace is not open.
+    pub fn arrange(
+        &self,
+        list: &str,
+        look: ListLook,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<blank_protocol::Arranged>>> {
+        let asked = blank_protocol::Arrange {
+            list: list.to_string(),
+            look,
+        };
+        let answer = self.open_link()?.call::<call::Arrange>(asked);
+        Some(cx.background_spawn(answer))
     }
 
     /// Reads the different values of one shown column of a list, or its scope column, with

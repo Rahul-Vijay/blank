@@ -225,3 +225,12 @@ impl Method for SetAi {
     type Params = crate::AiChoice;
     type Answer = crate::Settings;
 }
+
+/// Keeps how a person arranged a list's columns for themselves.
+pub struct Arrange;
+
+impl Method for Arrange {
+    const NAME: &'static str = "arrange";
+    type Params = crate::Arrange;
+    type Answer = crate::Arranged;
+}
