@@ -1,7 +1,8 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use blank_core::{
-    ColumnKind, ColumnRoom, Json, JsonMap, ListPage, Origin, SheetRef, columns_that_fit,
+    ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListPage, Origin, SheetRef,
+    columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -19,7 +20,7 @@ use gpui::{
 use crate::{
     actions::OpenRow,
     list_form::{FormEvent, NewRowForm},
-    list_select::{self, SelectionBar, SelectionEvent},
+    list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     store::Store,
 };
 
@@ -72,6 +73,8 @@ enum ChangeOutcome {
     DeleteRow,
     /// Every ticked row deleted at once.
     DeleteSelection { count: usize },
+    /// One column set to one value on every ticked row.
+    SetSelection { count: usize },
 }
 
 impl ChangeOutcome {
@@ -79,7 +82,7 @@ impl ChangeOutcome {
     fn rows(self) -> usize {
         match self {
             Self::DeleteRow => 1,
-            Self::DeleteSelection { count } => count,
+            Self::DeleteSelection { count } | Self::SetSelection { count } => count,
         }
     }
 }
@@ -676,6 +679,45 @@ impl ListView {
         self.send_changes(changes, ChangeOutcome::DeleteSelection { count }, cx);
     }
 
+    /// Sets one column to one value on every ticked row as one hand change.
+    fn set_selected_value(&mut self, column: String, value: Json, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        let Some(edit) = page.edit.as_ref() else {
+            return;
+        };
+        let changes = list_select::set_changes(&edit.table, &column, &value, &self.selected);
+        let count = self.selected.len();
+        self.send_changes(changes, ChangeOutcome::SetSelection { count }, cx);
+    }
+
+    /// The columns whose edit kind a person can set on every ticked row.
+    fn selection_fields(&self) -> Vec<(String, FieldSpec)> {
+        let Some(page) = self.page.as_ref() else {
+            return Vec::new();
+        };
+        let Some(edit) = page.edit.as_ref() else {
+            return Vec::new();
+        };
+        let mut fields = Vec::new();
+        for (index, column) in page.columns.iter().enumerate() {
+            let Some(Some(spec)) = edit.fields.get(index) else {
+                continue;
+            };
+            if matches!(
+                spec.kind,
+                FieldKind::Choice | FieldKind::Flag | FieldKind::Link
+            ) {
+                fields.push((column.name.clone(), spec.clone()));
+            }
+        }
+        fields
+    }
+
     /// Drops the ticked rows and the line above the column names.
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selected.clear();
@@ -715,7 +757,9 @@ impl ListView {
         match result {
             Ok(changed) if changed.done => {
                 tracing::info!(rows = outcome.rows(), "a list change was done");
-                if let ChangeOutcome::DeleteSelection { .. } = outcome {
+                if let ChangeOutcome::DeleteSelection { .. } | ChangeOutcome::SetSelection { .. } =
+                    outcome
+                {
                     self.clear_selection(cx);
                 }
             }
@@ -943,10 +987,31 @@ impl Render for ListView {
                 .is_some_and(|edit| edit.can_delete);
             if self.selection_bar.is_none() {
                 let count = self.selected.len();
-                let bar = cx.new(|_| SelectionBar::new(window, count, can_delete));
-                let events = cx.subscribe(&bar, |this, _, _: &SelectionEvent, cx| {
-                    this.delete_selected(cx);
-                });
+                let table = self
+                    .page
+                    .as_ref()
+                    .and_then(|page| page.edit.as_ref())
+                    .map(|edit| edit.table.clone())
+                    .unwrap_or_default();
+                let fields = self.selection_fields();
+                let origin = Origin::List {
+                    list: self.list_id.clone().unwrap_or_default(),
+                };
+                let store = self.store.clone();
+                let target = SelectionTarget {
+                    origin,
+                    table,
+                    store,
+                };
+                let bar =
+                    cx.new(|cx| SelectionBar::new(window, count, can_delete, fields, target, cx));
+                let events =
+                    cx.subscribe(&bar, |this, _, event: &SelectionEvent, cx| match event {
+                        SelectionEvent::Set { column, value } => {
+                            this.set_selected_value(column.clone(), value.clone(), cx);
+                        }
+                        SelectionEvent::Delete => this.delete_selected(cx),
+                    });
                 self.selection_bar = Some(bar);
                 self.selection_events = Some(events);
             }

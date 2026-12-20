@@ -41,19 +41,19 @@ impl EventEmitter<FormEvent> for NewRowForm {}
 #[derive(Default)]
 pub(crate) struct LinkFeed {
     /// The rows last read.
-    choices: Vec<Choice>,
+    pub(crate) choices: Vec<Choice>,
     /// Whether the open list is laid over the window right now.
-    open: bool,
+    pub(crate) open: bool,
     /// Counts the reads asked for, so an old answer is left out.
-    generation: u64,
+    pub(crate) generation: u64,
     /// The pending read after a change to the search line.
-    debounce: Option<Task<()>>,
+    pub(crate) debounce: Option<Task<()>>,
     /// The words in the search line.
-    search_text: String,
+    pub(crate) search_text: String,
     /// The stored key of the chosen row.
-    chosen: Option<Json>,
+    pub(crate) chosen: Option<Json>,
     /// The key text of the chosen row.
-    chosen_text: Option<String>,
+    pub(crate) chosen_text: Option<String>,
 }
 
 impl LinkFeed {
