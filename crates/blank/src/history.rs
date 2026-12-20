@@ -8,9 +8,13 @@ use blank_core::{
     History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho, Origin, RowRef, Sheet, SheetRef,
 };
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::TextStyles;
-use gpui::{Context, Div, Entity, EntityId, Stateful, Window, div, prelude::*, px};
+use blank_ui::{Button, TextStyles};
+use gpui::{
+    Context, Div, Entity, EntityId, FocusHandle, Stateful, Window, div, prelude::*, px,
+    transparent_black,
+};
 
+use crate::actions::OpenRow;
 use crate::sheet::SheetView;
 use crate::store::Store;
 
@@ -24,7 +28,10 @@ thread_local! {
 /// Where reading a sheet's history stands.
 enum Load {
     Reading,
-    Ready { entries: Vec<HistoryEntry> },
+    Ready {
+        entries: Vec<HistoryEntry>,
+        more: bool,
+    },
     Failed,
 }
 
@@ -34,12 +41,35 @@ struct SheetHistory {
     /// Which read this state belongs to. An answer for an older read is dropped.
     epoch: u64,
     load: Load,
+    /// Where the history was asked from.
+    origin: Origin,
+    /// The row the sheet declares.
+    row: RowRef,
+    /// Where the next page of a long history is asked from.
+    store: Option<Entity<Store>>,
+    /// The focus stop of `Show more`.
+    focus: FocusHandle,
+    /// Whether the next page is being read.
+    loading_more: bool,
+    /// Whether reading the next page failed.
+    more_failed: bool,
 }
 
-/// What the section draws, left to right.
-enum Section {
+/// What the section draws after the sheet's Memory.
+enum SectionLoad {
     Failed,
-    Ready(Vec<HistoryEntry>),
+    Ready {
+        entries: Vec<HistoryEntry>,
+        more: bool,
+    },
+}
+
+/// What the section draws right now.
+struct Section {
+    load: SectionLoad,
+    focus: FocusHandle,
+    loading_more: bool,
+    more_failed: bool,
 }
 
 /// Reads a sheet's history from the newest, or clears it when the sheet has no row.
@@ -58,6 +88,7 @@ pub(crate) fn load(
         return;
     };
     let origin = Origin::Sheet { at: at.clone() };
+    let focus = cx.focus_handle().tab_stop(true);
     let epoch = HISTORIES.with(|histories| {
         let mut map = histories.borrow_mut();
         let epoch = map.get(&id).map_or(1, |state| state.epoch.wrapping_add(1));
@@ -66,6 +97,12 @@ pub(crate) fn load(
             SheetHistory {
                 epoch,
                 load: Load::Reading,
+                origin: origin.clone(),
+                row: row.clone(),
+                store: Some(store.clone()),
+                focus,
+                loading_more: false,
+                more_failed: false,
             },
         );
         epoch
@@ -106,9 +143,78 @@ fn finish_load(cx: &mut Context<SheetView>, epoch: u64, result: Option<History>)
         state.load = match result {
             Some(history) => Load::Ready {
                 entries: history.entries,
+                more: history.more,
             },
             None => Load::Failed,
         };
+        state.loading_more = false;
+        state.more_failed = false;
+        true
+    });
+    if updated {
+        cx.notify();
+    }
+}
+
+/// Asks for the next page of a long history and adds it below what is shown.
+fn start_more(cx: &mut Context<SheetView>) {
+    let id = cx.entity_id();
+    let request = HISTORIES.with(|histories| {
+        let mut map = histories.borrow_mut();
+        let state = map.get_mut(&id)?;
+        let Load::Ready { entries, more } = &state.load else {
+            return None;
+        };
+        if !*more || state.loading_more {
+            return None;
+        }
+        let store = state.store.clone()?;
+        let origin = state.origin.clone();
+        let row = state.row.clone();
+        let offset = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        let epoch = state.epoch;
+        state.loading_more = true;
+        state.more_failed = false;
+        Some((store, origin, row, offset, epoch))
+    });
+    let Some((store, origin, row, offset, epoch)) = request else {
+        return;
+    };
+    let Some(task) = store.read(cx).history(row, origin, PAGE, offset, cx) else {
+        finish_more(cx, epoch, None);
+        return;
+    };
+    cx.spawn(async move |this, cx| {
+        let result = task.await.ok();
+        this.update(cx, |_view, cx| finish_more(cx, epoch, result))
+            .ok();
+    })
+    .detach();
+    cx.notify();
+}
+
+/// Takes the answer to a request for more entries, dropping one for an older read.
+fn finish_more(cx: &mut Context<SheetView>, epoch: u64, result: Option<History>) {
+    let id = cx.entity_id();
+    let updated = HISTORIES.with(|histories| {
+        let mut map = histories.borrow_mut();
+        let Some(state) = map.get_mut(&id) else {
+            return false;
+        };
+        if state.epoch != epoch || !state.loading_more {
+            return false;
+        }
+        state.loading_more = false;
+        match result {
+            Some(history) => {
+                if let Load::Ready { entries, more } = &mut state.load {
+                    entries.extend(history.entries);
+                    *more = history.more;
+                }
+                state.more_failed = false;
+            }
+            None => state.more_failed = true,
+        }
         true
     });
     if updated {
@@ -121,7 +227,7 @@ fn finish_load(cx: &mut Context<SheetView>, epoch: u64, result: Option<History>)
 pub(crate) fn section(
     body: Stateful<Div>,
     sheet: &Sheet,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SheetView>,
 ) -> Stateful<Div> {
     if sheet.row.is_none() {
@@ -131,19 +237,28 @@ pub(crate) fn section(
     let snapshot = HISTORIES.with(|histories| {
         let map = histories.borrow();
         let state = map.get(&id)?;
-        match &state.load {
-            Load::Reading => None,
-            Load::Failed => Some(Section::Failed),
-            Load::Ready { entries } => Some(Section::Ready(entries.clone())),
-        }
+        let load = match &state.load {
+            Load::Reading => return None,
+            Load::Failed => SectionLoad::Failed,
+            Load::Ready { entries, more } => SectionLoad::Ready {
+                entries: entries.clone(),
+                more: *more,
+            },
+        };
+        Some(Section {
+            load,
+            focus: state.focus.clone(),
+            loading_more: state.loading_more,
+            more_failed: state.more_failed,
+        })
     });
     let Some(snapshot) = snapshot else {
         return body;
     };
     let colors = cx.theme().colors;
     let mut body = body.child(heading(colors));
-    match snapshot {
-        Section::Failed => body.child(
+    match snapshot.load {
+        SectionLoad::Failed => body.child(
             div()
                 .flex_none()
                 .py(px(10.0))
@@ -154,7 +269,7 @@ pub(crate) fn section(
                 .text_color(colors.ink_3)
                 .child("Blank could not read the history."),
         ),
-        Section::Ready(entries) if entries.is_empty() => body.child(
+        SectionLoad::Ready { entries, more } if entries.is_empty() && !more => body.child(
             div()
                 .flex_none()
                 .py(px(10.0))
@@ -165,13 +280,77 @@ pub(crate) fn section(
                 .text_color(colors.ink_3)
                 .child("Nothing has changed yet."),
         ),
-        Section::Ready(entries) => {
+        SectionLoad::Ready { entries, more } => {
             for entry in entries {
                 body = body.child(entry_row(&entry, colors));
+            }
+            if snapshot.more_failed {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .py(px(10.0))
+                        .px(px(24.0))
+                        .border_t_1()
+                        .border_color(colors.hairline)
+                        .text_body()
+                        .text_color(colors.ink_3)
+                        .child("Blank could not read the history."),
+                );
+            }
+            if more {
+                body = body.child(show_more_row(
+                    &snapshot.focus,
+                    snapshot.loading_more,
+                    window,
+                    colors,
+                    cx,
+                ));
             }
             body
         }
     }
+}
+
+/// The `Show more` text action under the last history line. It is a tab stop and Enter
+/// asks for the next page.
+fn show_more_row(
+    focus: &FocusHandle,
+    loading: bool,
+    window: &mut Window,
+    colors: ThemeColors,
+    cx: &mut Context<SheetView>,
+) -> Div {
+    let focused = focus.is_focused(window);
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .py(px(10.0))
+        .px(px(24.0))
+        .border_t_1()
+        .border_color(colors.hairline)
+        .child(
+            div()
+                .id("history-show-more")
+                .track_focus(focus)
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(if focused {
+                    colors.ink_3
+                } else {
+                    transparent_black()
+                })
+                .px(px(4.0))
+                .my(px(-1.0))
+                .ml(px(-5.0))
+                .on_action(cx.listener(|_, _: &OpenRow, _, cx| start_more(cx)))
+                .child(
+                    Button::new("history-show-more-button", "Show more")
+                        .text()
+                        .disabled(loading)
+                        .on_click(cx.listener(|_, _, _, cx| start_more(cx))),
+                ),
+        )
 }
 
 /// The History heading, matching the Memory heading.
