@@ -4,7 +4,7 @@ use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, ClickEvent, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     IntoElement, KeyBinding, Render, ScrollHandle, Subscription, Window, actions, div, prelude::*,
     px, relative,
 };
@@ -49,6 +49,19 @@ const MAX_COLUMN_WIDTH: f32 = 320.0;
 const COLUMN_GAP: f32 = 12.0;
 /// The gap between cards in a column.
 const CARD_GAP: f32 = 8.0;
+
+/// A card's move menu from the board shown before, kept when the card is still there
+/// with the same columns to move to.
+struct OldMenu {
+    /// The card the menu belonged to.
+    card: BoardCard,
+    /// The names and values of the columns it moves to.
+    targets: Vec<(String, String)>,
+    /// The menu itself.
+    menu: Entity<RowMenu>,
+    /// Keeps the menu's taken items connected.
+    subscription: Subscription,
+}
 
 /// Where the keys are on the board: which column and how far down it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,8 +245,8 @@ pub struct BoardView {
     column_scrolls: Vec<ScrollHandle>,
     /// Each card's menu of the other columns to move it to, when it has one.
     menus: Vec<Vec<Option<Entity<RowMenu>>>>,
-    /// Keeps the menu events connected to this board.
-    _menu_subscriptions: Vec<Subscription>,
+    /// Keeps the menu events connected to this board, by menu entity.
+    _menu_subscriptions: Vec<(EntityId, Subscription)>,
     /// Keeps the menu open-state observers connected to this board.
     _menu_observers: Vec<Subscription>,
     /// Whether the current menus still need their open-state observers.
@@ -279,74 +292,164 @@ impl BoardView {
         };
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
+        let old_columns = std::mem::replace(&mut self.columns, columns);
+        let old_menus = std::mem::take(&mut self.menus);
+        let old_move_to = std::mem::replace(&mut self.move_to, move_to);
+        let old_subscriptions = std::mem::take(&mut self._menu_subscriptions);
         self.title = title;
-        self.columns = columns;
-        self.move_to = move_to;
         self.cursor = cursor;
         self.column_scrolls = column_scrolls;
-        self.build_menus(cx);
+        self.build_menus(
+            &old_columns,
+            &old_menus,
+            old_move_to.as_ref(),
+            old_subscriptions,
+            cx,
+        );
         cx.notify();
     }
 
+    /// The other columns' names and values, in the board's order, for a card in the column
+    /// at `column_index`.
+    fn move_targets(columns: &[BoardColumn], column_index: usize) -> Vec<(String, String)> {
+        columns
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != column_index)
+            .map(|(_, other)| (other.name.clone(), other.value.clone()))
+            .collect()
+    }
+
     /// Makes the move menu of every card that can be moved, with the other columns in the
-    /// board's order.
-    fn build_menus(&mut self, cx: &mut Context<Self>) {
-        self._menu_subscriptions.clear();
+    /// board's order. A card that is still there with the same columns to move to keeps its
+    /// menu, so an open menu stays open.
+    fn build_menus(
+        &mut self,
+        old_columns: &[BoardColumn],
+        old_menus: &[Vec<Option<Entity<RowMenu>>>],
+        old_move_to: Option<&BoardMove>,
+        mut old_subscriptions: Vec<(EntityId, Subscription)>,
+        cx: &mut Context<Self>,
+    ) {
         self._menu_observers.clear();
         self.observe_menus = true;
         self.menus = Vec::new();
+        self._menu_subscriptions = Vec::new();
         let Some(move_to) = self.move_to.clone() else {
             return;
         };
+        let mut old_entries: Vec<OldMenu> = Vec::new();
+        if old_move_to == Some(&move_to) {
+            for (column_index, old_column_menus) in old_menus.iter().enumerate() {
+                let targets = Self::move_targets(old_columns, column_index);
+                for (card_index, menu) in old_column_menus.iter().enumerate() {
+                    let Some(menu) = menu else {
+                        continue;
+                    };
+                    let Some(card) = old_columns
+                        .get(column_index)
+                        .and_then(|column| column.cards.get(card_index))
+                    else {
+                        continue;
+                    };
+                    let Some(subscription_index) = old_subscriptions
+                        .iter()
+                        .position(|(id, _)| *id == menu.entity_id())
+                    else {
+                        continue;
+                    };
+                    let (_, subscription) = old_subscriptions.swap_remove(subscription_index);
+                    old_entries.push(OldMenu {
+                        card: card.clone(),
+                        targets: targets.clone(),
+                        menu: menu.clone(),
+                        subscription,
+                    });
+                }
+            }
+        }
         let can_move = self.columns.len() > 1;
         let mut menus = Vec::with_capacity(self.columns.len());
         let mut subscriptions = Vec::new();
         for (column_index, column) in self.columns.iter().enumerate() {
+            let targets = Self::move_targets(&self.columns, column_index);
             let mut column_menus = Vec::with_capacity(column.cards.len());
             for card in &column.cards {
                 if !can_move || card.row.is_none() {
                     column_menus.push(None);
                     continue;
                 }
-                let others: Vec<&BoardColumn> = self
-                    .columns
+                if let Some(index) = old_entries
                     .iter()
-                    .enumerate()
-                    .filter_map(|(index, other)| (index != column_index).then_some(other))
-                    .collect();
-                let items = others
+                    .position(|old| old.card.row == card.row && old.targets == targets)
+                {
+                    let old = old_entries.swap_remove(index);
+                    subscriptions.push((old.menu.entity_id(), old.subscription));
+                    column_menus.push(Some(old.menu));
+                    continue;
+                }
+                let items = targets
                     .iter()
-                    .map(|other| RowMenuItem::new(format!("Move to {}", other.name)))
-                    .collect::<Vec<_>>();
-                let values = others
-                    .iter()
-                    .map(|other| other.value.clone())
+                    .map(|(name, _)| RowMenuItem::new(format!("Move to {name}")))
                     .collect::<Vec<_>>();
                 let menu = cx.new(|cx| RowMenu::new(items, cx));
-                let table = move_to.table.clone();
-                let column = move_to.column.clone();
-                let moved_card = card.clone();
+                let menu_id = menu.entity_id();
                 let subscription =
-                    cx.subscribe(&menu, move |_this, _menu, event: &RowMenuEvent, cx| {
-                        if let RowMenuEvent::Taken(index) = event
-                            && let Some(value) = values.get(*index)
-                            && !value.is_empty()
-                        {
-                            cx.emit(BoardEvent::Moved {
-                                card: Box::new(moved_card.clone()),
-                                table: table.clone(),
-                                column: column.clone(),
-                                value: value.clone(),
-                            });
-                        }
+                    cx.subscribe(&menu, move |this, _menu, event: &RowMenuEvent, cx| {
+                        let RowMenuEvent::Taken(index) = event;
+                        this.menu_taken(menu_id, *index, cx);
                     });
-                subscriptions.push(subscription);
+                subscriptions.push((menu_id, subscription));
                 column_menus.push(Some(menu));
             }
             menus.push(column_menus);
         }
         self.menus = menus;
         self._menu_subscriptions = subscriptions;
+    }
+
+    /// The spot of the card whose menu is the one with `menu_id`.
+    fn menu_spot(&self, menu_id: EntityId) -> Option<Spot> {
+        for (column_index, column_menus) in self.menus.iter().enumerate() {
+            for (card_index, menu) in column_menus.iter().enumerate() {
+                if menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.entity_id() == menu_id)
+                {
+                    return Some(Spot {
+                        column: column_index,
+                        card: card_index,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    /// Tells the owner about the item at `index` taken from the menu with `menu_id`.
+    fn menu_taken(&mut self, menu_id: EntityId, index: usize, cx: &mut Context<Self>) {
+        let Some(spot) = self.menu_spot(menu_id) else {
+            return;
+        };
+        let targets = Self::move_targets(&self.columns, spot.column);
+        let Some((_, value)) = targets.get(index) else {
+            return;
+        };
+        if value.is_empty() {
+            return;
+        }
+        let Some(card) = self.card_at(spot).cloned() else {
+            return;
+        };
+        let Some(move_to) = self.move_to.clone() else {
+            return;
+        };
+        cx.emit(BoardEvent::Moved {
+            card: Box::new(card),
+            table: move_to.table,
+            column: move_to.column,
+            value: value.clone(),
+        });
     }
 
     /// Watches the open state of each menu of the current board so that closing one
