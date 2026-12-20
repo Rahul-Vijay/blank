@@ -1,10 +1,48 @@
 //! Running the actions a sheet or a page offers, and checking a page's board moves.
 
 use anyhow::Context;
-use blank_core::{AskField, Block, Json, Origin, Page, Sheet};
+use blank_core::{AskField, Block, Json, JsonMap, Origin, Page, Sheet, parse_json};
 use sqlx::PgConnection;
 
 use crate::Database;
+
+/// How running an action went.
+pub struct ActChanged {
+    /// True when the workspace did what the action asked.
+    pub done: bool,
+    /// One plain sentence for the person when it was refused.
+    pub refusal: Option<String>,
+    /// The id to give `undo_change` when something was changed.
+    pub change: Option<i64>,
+    /// One line the action wants shown to the person.
+    pub said: Option<String>,
+    /// A short fixed word for a log line that says how it stands.
+    pub kind: &'static str,
+}
+
+impl ActChanged {
+    /// An action that was done, with its change id and what it wanted said.
+    fn kept(change: Option<i64>, said: Option<String>) -> ActChanged {
+        ActChanged {
+            done: true,
+            refusal: None,
+            change,
+            said,
+            kind: "done",
+        }
+    }
+
+    /// A refusal, with one plain sentence and the fixed word for a log line.
+    fn refused(sentence: impl Into<String>, kind: &'static str) -> ActChanged {
+        ActChanged {
+            done: false,
+            refusal: Some(sentence.into()),
+            change: None,
+            said: None,
+            kind,
+        }
+    }
+}
 
 impl Database {
     /// Runs the workspace's function for an action by its name, in a read-only transaction
@@ -46,6 +84,69 @@ impl Database {
             crate::lists::read_only(&db, async |conn| offer_in(&mut *conn, &from, &act).await)
                 .await
                 .context("read what offers the action")
+        })
+    }
+
+    /// Runs an action that a sheet or a page offers, and applies what it returns as one
+    /// hand change.
+    pub fn act(
+        &self,
+        from: Origin,
+        act: String,
+        input: Json,
+    ) -> impl Future<Output = anyhow::Result<ActChanged>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let Some(ask) = db.act_offer(from.clone(), act.clone()).await? else {
+                return Ok(ActChanged::refused(
+                    "This could not be done, and nothing was changed.",
+                    "not_offered",
+                ));
+            };
+            let Ok(kept_input) = input_for(&ask, &input) else {
+                return Ok(ActChanged::refused(
+                    "This could not be done, and nothing was changed.",
+                    "missing",
+                ));
+            };
+            let key = match &from {
+                Origin::Sheet { at } => Some(at.key.clone()),
+                Origin::List { .. } | Origin::Page { .. } => None,
+            };
+            let built = match db.run_action(act, key, kept_input).await {
+                Ok(built) => built,
+                Err(error) => {
+                    if action_database_error(&error).is_some() {
+                        return Ok(ActChanged::refused(
+                            "This could not be done, and nothing was changed.",
+                            "other",
+                        ));
+                    }
+                    return Err(error);
+                }
+            };
+            match read_action_result(built) {
+                ActionResult::Invalid => Ok(ActChanged::refused(
+                    "This could not be done, and nothing was changed.",
+                    "other",
+                )),
+                ActionResult::Refused(words) => Ok(ActChanged::refused(words, "refused")),
+                ActionResult::SaidOnly(said) => Ok(ActChanged::kept(None, Some(said))),
+                ActionResult::Changes { changes, said } => {
+                    let applied = crate::edits::apply_hand_changes_locked(&db, changes).await?;
+                    if applied.done {
+                        Ok(ActChanged::kept(applied.change, said))
+                    } else {
+                        Ok(ActChanged::refused(
+                            applied.refusal.unwrap_or_else(|| {
+                                "This could not be done, and nothing was changed.".to_string()
+                            }),
+                            applied.kind,
+                        ))
+                    }
+                }
+            }
         })
     }
 }
@@ -142,4 +243,95 @@ async fn page_offer(
         }
     }
     Ok(None)
+}
+
+/// Keeps only the input names the offer declares, and refuses when a needed one is empty.
+fn input_for(ask: &[AskField], input: &Json) -> Result<Json, ()> {
+    let source = input.as_object();
+    let mut kept = JsonMap::new();
+    for field in ask {
+        let value = source.and_then(|object| object.get(&field.name));
+        let empty = match value {
+            None | Some(Json::Null) => true,
+            Some(Json::String(words)) => words.is_empty(),
+            _ => false,
+        };
+        if field.required && empty {
+            return Err(());
+        }
+        if let Some(value) = value {
+            kept.insert(field.name.clone(), value.clone());
+        }
+    }
+    Ok(Json::Object(kept))
+}
+
+/// What an action's function returned.
+enum ActionResult {
+    /// It refused with its own words.
+    Refused(String),
+    /// It asked for changes, with an optional line to show.
+    Changes {
+        changes: Vec<Json>,
+        said: Option<String>,
+    },
+    /// It asked for nothing and had a line to show.
+    SaidOnly(String),
+    /// It returned something else, or too many changes.
+    Invalid,
+}
+
+/// Reads what an action's function returned, leniently.
+fn read_action_result(built: Option<String>) -> ActionResult {
+    let Some(text) = built else {
+        return ActionResult::Invalid;
+    };
+    let Some(Json::Object(object)) = parse_json(&text) else {
+        return ActionResult::Invalid;
+    };
+    if let Some(value) = object.get("refused") {
+        return match value {
+            Json::String(words) => ActionResult::Refused(cut(words, 300)),
+            _ => ActionResult::Invalid,
+        };
+    }
+    let said = match object.get("said") {
+        Some(Json::String(words)) => Some(cut(words, 300)),
+        _ => None,
+    };
+    let changes = match object.get("changes") {
+        Some(Json::Array(items)) => items.clone(),
+        None => Vec::new(),
+        Some(_) => return ActionResult::Invalid,
+    };
+    if changes.len() > 200 {
+        return ActionResult::Invalid;
+    }
+    if changes.is_empty() {
+        return match said {
+            Some(said) => ActionResult::SaidOnly(said),
+            None => ActionResult::Invalid,
+        };
+    }
+    ActionResult::Changes { changes, said }
+}
+
+/// The database's own error behind an action call's error, if it has one.
+fn action_database_error(
+    error: &anyhow::Error,
+) -> Option<&(dyn sqlx::error::DatabaseError + 'static)> {
+    error.chain().find_map(|cause| {
+        let sqlx_error = cause.downcast_ref::<sqlx::Error>()?;
+        match sqlx_error {
+            sqlx::Error::Database(database) => {
+                Some(database.as_ref() as &(dyn sqlx::error::DatabaseError + 'static))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Cuts a text at `limit` characters.
+fn cut(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
 }

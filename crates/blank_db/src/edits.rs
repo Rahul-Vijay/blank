@@ -331,94 +331,7 @@ impl Database {
             if let Some(refusal) = check_changes(&declaration, &from, &changes) {
                 return Ok(HandChanged::refused(refusal));
             }
-            let count = i32::try_from(changes.len()).unwrap_or(i32::MAX);
-            let changes_json = Json::Array(changes).to_string();
-            let (id, token): (i64, String) = sqlx::query_as(
-                "INSERT INTO blank_core.hand_changes (token) \
-                 VALUES (gen_random_uuid()) RETURNING id, token::text",
-            )
-            .fetch_one(db.core())
-            .await
-            .context("issue the hand change's record")?;
-
-            let mut conn = match db.org().acquire().await {
-                Ok(conn) => conn,
-                Err(error) => {
-                    clear_pending(&db, id).await;
-                    return Err(error).context("take an org connection");
-                }
-            };
-            let outcome: anyhow::Result<Result<(), HandRefusal>> = async {
-                let mut tx = sqlx::Connection::begin(&mut *conn)
-                    .await
-                    .context("begin the hand change transaction")?;
-                sqlx::query("SET LOCAL statement_timeout = '30s'")
-                    .execute(&mut *tx)
-                    .await
-                    .context("set the hand change statement timeout")?;
-                let tried: Result<String, sqlx::Error> =
-                    sqlx::query_scalar("SELECT blank.apply_hand_changes($1::jsonb)::text")
-                        .bind(&changes_json)
-                        .fetch_one(&mut *tx)
-                        .await;
-                match tried {
-                    Ok(undo) => {
-                        let kept = sqlx::query(
-                            "SELECT blank.hand_change_kept($1, $2::uuid, $3::jsonb, $4)",
-                        )
-                        .bind(id)
-                        .bind(&token)
-                        .bind(&undo)
-                        .bind(count)
-                        .execute(&mut *tx)
-                        .await;
-                        match kept {
-                            Ok(_) => match tx.commit().await {
-                                Ok(()) => Ok(Ok(())),
-                                Err(sqlx::Error::Database(database)) => {
-                                    Ok(Err(refusal_from_database(database.as_ref(), false)))
-                                }
-                                Err(error) => {
-                                    Err(error).context("commit the hand change transaction")
-                                }
-                            },
-                            Err(sqlx::Error::Database(database)) => {
-                                tx.rollback()
-                                    .await
-                                    .context("roll back the refused hand change")?;
-                                Ok(Err(refusal_from_database(database.as_ref(), false)))
-                            }
-                            Err(error) => {
-                                let _ = tx.rollback().await;
-                                Err(error).context("record the hand change")
-                            }
-                        }
-                    }
-                    Err(sqlx::Error::Database(database)) => {
-                        tx.rollback()
-                            .await
-                            .context("roll back the refused hand change")?;
-                        Ok(Err(refusal_from_database(database.as_ref(), false)))
-                    }
-                    Err(error) => {
-                        let _ = tx.rollback().await;
-                        Err(error).context("apply the hand changes")
-                    }
-                }
-            }
-            .await;
-            crate::close_quietly(conn).await;
-            match outcome {
-                Ok(Ok(())) => Ok(HandChanged::kept(id)),
-                Ok(Err(refusal)) => {
-                    clear_pending(&db, id).await;
-                    Ok(HandChanged::refused(refusal))
-                }
-                Err(error) => {
-                    clear_pending(&db, id).await;
-                    Err(error)
-                }
-            }
+            apply_hand_changes_locked(&db, changes).await
         })
     }
 
@@ -552,6 +465,100 @@ impl Database {
                 }
             }
         })
+    }
+}
+
+/// Applies a list of changes as one hand change while the caller holds the org write
+/// lock. The rows and their record are kept or dropped together, and a refusal gives its
+/// plain sentence.
+pub(crate) async fn apply_hand_changes_locked(
+    db: &Database,
+    changes: Vec<Json>,
+) -> anyhow::Result<HandChanged> {
+    let count = i32::try_from(changes.len()).unwrap_or(i32::MAX);
+    let changes_json = Json::Array(changes).to_string();
+    let (id, token): (i64, String) = sqlx::query_as(
+        "INSERT INTO blank_core.hand_changes (token) \
+         VALUES (gen_random_uuid()) RETURNING id, token::text",
+    )
+    .fetch_one(db.core())
+    .await
+    .context("issue the hand change's record")?;
+
+    let mut conn = match db.org().acquire().await {
+        Ok(conn) => conn,
+        Err(error) => {
+            clear_pending(db, id).await;
+            return Err(error).context("take an org connection");
+        }
+    };
+    let outcome: anyhow::Result<Result<(), HandRefusal>> = async {
+        let mut tx = sqlx::Connection::begin(&mut *conn)
+            .await
+            .context("begin the hand change transaction")?;
+        sqlx::query("SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *tx)
+            .await
+            .context("set the hand change statement timeout")?;
+        let tried: Result<String, sqlx::Error> =
+            sqlx::query_scalar("SELECT blank.apply_hand_changes($1::jsonb)::text")
+                .bind(&changes_json)
+                .fetch_one(&mut *tx)
+                .await;
+        match tried {
+            Ok(undo) => {
+                let kept =
+                    sqlx::query("SELECT blank.hand_change_kept($1, $2::uuid, $3::jsonb, $4)")
+                        .bind(id)
+                        .bind(&token)
+                        .bind(&undo)
+                        .bind(count)
+                        .execute(&mut *tx)
+                        .await;
+                match kept {
+                    Ok(_) => match tx.commit().await {
+                        Ok(()) => Ok(Ok(())),
+                        Err(sqlx::Error::Database(database)) => {
+                            Ok(Err(refusal_from_database(database.as_ref(), false)))
+                        }
+                        Err(error) => Err(error).context("commit the hand change transaction"),
+                    },
+                    Err(sqlx::Error::Database(database)) => {
+                        tx.rollback()
+                            .await
+                            .context("roll back the refused hand change")?;
+                        Ok(Err(refusal_from_database(database.as_ref(), false)))
+                    }
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        Err(error).context("record the hand change")
+                    }
+                }
+            }
+            Err(sqlx::Error::Database(database)) => {
+                tx.rollback()
+                    .await
+                    .context("roll back the refused hand change")?;
+                Ok(Err(refusal_from_database(database.as_ref(), false)))
+            }
+            Err(error) => {
+                let _ = tx.rollback().await;
+                Err(error).context("apply the hand changes")
+            }
+        }
+    }
+    .await;
+    crate::close_quietly(conn).await;
+    match outcome {
+        Ok(Ok(())) => Ok(HandChanged::kept(id)),
+        Ok(Err(refusal)) => {
+            clear_pending(db, id).await;
+            Ok(HandChanged::refused(refusal))
+        }
+        Err(error) => {
+            clear_pending(db, id).await;
+            Err(error)
+        }
     }
 }
 
