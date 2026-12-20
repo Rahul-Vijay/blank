@@ -1,7 +1,7 @@
 //! Checks that turns are kept: stored once per request, taken in order and ended once.
 
 use blank_core::{Turn, TurnFailure, TurnState};
-use blank_db::{Database, DbConfig, MigrationProposal, NewTurn, Outcome, TurnEnd};
+use blank_db::{Database, DbConfig, MigrationProposal, NewTurn, Outcome, ReadOutcome, TurnEnd};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -396,6 +396,16 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         "as kim her turns are empty, she cannot go on in admin's thread and can start her own",
         kim_own,
     );
+    checks.result(
+        "as kim reading every conversation is refused",
+        db.block_on(async {
+            Ok::<_, anyhow::Error>(matches!(
+                db.read_rows("SELECT person, said FROM blank.conversations()", 100, None)
+                    .await?,
+                ReadOutcome::Refused(_)
+            ))
+        }),
+    );
     match db.stop() {
         Ok(()) => checks.record("database stops as kim", true),
         Err(error) => {
@@ -420,6 +430,25 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         Ok::<_, anyhow::Error>(ids == admin_turns)
     });
     checks.result("as admin only admin's turns are listed", only_admin);
+    checks.result(
+        "as admin reading every conversation gives admin's turns and kim's",
+        db.block_on(async {
+            let rows = match db
+                .read_rows("SELECT person, said FROM blank.conversations()", 100, None)
+                .await?
+            {
+                ReadOutcome::Rows(rows) => rows.rows,
+                ReadOutcome::Refused(_) => Vec::new(),
+            };
+            let admin = rows
+                .iter()
+                .any(|row| row.contains(r#""person":"admin""#) && row.contains(FIRST));
+            let kim = rows
+                .iter()
+                .any(|row| row.contains(r#""person":"kim""#) && row.contains("Her own question"));
+            Ok::<_, anyhow::Error>(admin && kim)
+        }),
+    );
 
     match db.stop() {
         Ok(()) => checks.record("database stops after returning to admin", true),

@@ -32,6 +32,19 @@ admin. Never look for a way around a refusal.
 A person who manages a group (see "Someone who adds people to a group") may add people to
 it and take them out. That change is theirs to approve.
 
+## What people asked you
+
+Each person has a conversation of their own with you. The admin may read what anyone
+asked you and what you answered, when they ask you about it:
+
+```sql
+SELECT person, asked_at, said, answer, state FROM blank.conversations()
+ WHERE person = 'priya' ORDER BY asked_at DESC LIMIT 20
+```
+
+`answer` is your last message for that request, and is empty while it runs or when it did
+not complete. Only the admin may read it; for anyone else Postgres refuses.
+
 ## Adding a person
 
 Adding someone is a change to the structure. Up makes the login and puts it in its
