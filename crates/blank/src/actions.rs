@@ -72,6 +72,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("enter", FormActivate, Some("SheetActionFormButton")),
         KeyBinding::new("space", FormActivate, Some("SheetActionFormButton")),
         KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
+        KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuClosed")),
+        KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuOpen")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -111,5 +113,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("enter", FormActivate, Some("SheetActionFormButton")),
         KeyBinding::new("space", FormActivate, Some("SheetActionFormButton")),
         KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
+        KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuClosed")),
+        KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuOpen")),
     ]);
 }

@@ -1,16 +1,18 @@
 //! A sheet's actions: its buttons and the form that asks before one runs.
 
+use std::cell::Cell;
+
 use blank_core::{ActionButton, AskField, FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
 use blank_protocol::Changed;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, NumberField,
-    NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput, TextInputEvent, TextStyles,
-    TickBox, TickBoxEvent, ToastTone,
+    NumberFieldEvent, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem,
+    TextInput, TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, Window, div, prelude::*, px, svg,
 };
 
 use crate::actions::{Dismiss, FormActivate, FormNext, FormPrev};
@@ -19,6 +21,9 @@ use crate::sheet_edit::{normalize_time, today_utc};
 
 /// How many actions a sheet shows as buttons before the rest go under a menu.
 const MOST_BUTTONS: usize = 3;
+
+/// The three dots inside the row menu's mark, used when the mark is switched off.
+const DOTS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.5" fill="#000"/><circle cx="8" cy="8" r="1.5" fill="#000"/><circle cx="12.5" cy="8" r="1.5" fill="#000"/></svg>"##;
 
 /// One action form open on a sheet.
 pub(crate) struct OpenActionForm {
@@ -42,6 +47,14 @@ pub struct SheetActions {
     form: Option<OpenActionForm>,
     /// Why an action was refused, when no form is open to show it in.
     refusal: Option<String>,
+    /// The actions beyond the first three, which stand under the menu.
+    menu_actions: Vec<ActionButton>,
+    /// The menu that holds the actions beyond the first three.
+    menu: Option<Entity<RowMenu>>,
+    /// Keeps the menu's events coming.
+    _menu_events: Option<Subscription>,
+    /// An action the menu took, for the next draw to start.
+    pending_menu: Cell<Option<usize>>,
 }
 
 impl Default for SheetActions {
@@ -59,6 +72,10 @@ impl SheetActions {
             running: false,
             form: None,
             refusal: None,
+            menu_actions: Vec::new(),
+            menu: None,
+            _menu_events: None,
+            pending_menu: Cell::new(None),
         }
     }
 
@@ -75,6 +92,36 @@ impl SheetActions {
         }
         self.handles.truncate(wanted);
         self.offered = actions.to_vec();
+        let rest: Vec<ActionButton> = self.offered.iter().skip(MOST_BUTTONS).cloned().collect();
+        let same = self.menu_actions.len() == rest.len()
+            && self
+                .menu_actions
+                .iter()
+                .zip(&rest)
+                .all(|(old, new)| old.label == new.label && old.act == new.act);
+        if !same {
+            self.menu = None;
+            self._menu_events = None;
+            self.menu_actions = rest;
+            if !self.menu_actions.is_empty() {
+                let items: Vec<RowMenuItem> = self
+                    .menu_actions
+                    .iter()
+                    .map(|action| RowMenuItem::new(action.label.clone()))
+                    .collect();
+                let menu = cx.new(|cx| RowMenu::new(items, cx));
+                let events = cx.subscribe(
+                    &menu,
+                    |this: &mut SheetView, _, event: &RowMenuEvent, cx| {
+                        let RowMenuEvent::Taken(local) = event;
+                        this.actions.pending_menu.set(Some(MOST_BUTTONS + *local));
+                        cx.notify();
+                    },
+                );
+                self.menu = Some(menu);
+                self._menu_events = Some(events);
+            }
+        }
     }
 
     /// The open action form, when one is open.
@@ -83,7 +130,13 @@ impl SheetActions {
     }
 
     /// The row of action buttons under the sheet's title, and why one was refused.
-    pub fn render_row(&self, _window: &mut Window, cx: &mut Context<SheetView>) -> AnyElement {
+    pub fn render_row(&self, window: &mut Window, cx: &mut Context<SheetView>) -> AnyElement {
+        if let Some(index) = self.pending_menu.take() {
+            let view = cx.entity();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |this, cx| this.click_action(index, window, cx));
+            });
+        }
         let colors = cx.theme().colors;
         let mut row = div().flex().items_center().gap(px(8.0));
         for (index, action) in self.offered.iter().take(MOST_BUTTONS).enumerate() {
@@ -115,6 +168,28 @@ impl SheetActions {
                         }));
             }
             row = row.child(slot.child(button));
+        }
+        if !self.menu_actions.is_empty() {
+            if self.running {
+                row = row.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.0))
+                        .rounded(px(6.0))
+                        .child(
+                            svg()
+                                .data(DOTS)
+                                .flex_none()
+                                .size(px(16.0))
+                                .text_color(colors.ink_4),
+                        ),
+                );
+            } else if let Some(menu) = &self.menu {
+                row = row.child(menu.clone());
+            }
         }
         if self.running {
             row = row.child(div().text_meta().text_color(colors.ink_3).child("Working"));
