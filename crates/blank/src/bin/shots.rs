@@ -6502,6 +6502,23 @@ mod macos {
         print_orders_window(page, window, cx).into()
     }
 
+    fn list_columns_arranged_toast(window: &mut Window, cx: &mut App) -> AnyView {
+        let page = arranged_print_orders(None, &["Website"]);
+        let view = print_orders_window(page, window, cx);
+        view.update(cx, |view, cx| {
+            view.show_toast(
+                "Hidden.",
+                ToastTone::Good,
+                Some(blank::attention::ToastAction::PutBack {
+                    list: "print_orders".to_string(),
+                    look: blank_core::ListLook::default(),
+                }),
+                cx,
+            );
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -7654,6 +7671,12 @@ mod macos {
                 name: "list-columns-renamed",
                 size: (1440.0, 900.0),
                 build: list_columns_renamed,
+                hover: None,
+            },
+            Scene {
+                name: "list-columns-arranged-toast",
+                size: (1440.0, 900.0),
+                build: list_columns_arranged_toast,
                 hover: None,
             },
         ]
