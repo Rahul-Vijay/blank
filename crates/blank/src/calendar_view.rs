@@ -1,5 +1,7 @@
 //! A calendar block drawn as a month, with each day's items and an opened day beneath it.
 
+use std::{cell::Cell, rc::Rc};
+
 use blank_core::{Block, CalendarItem, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
@@ -56,6 +58,10 @@ const MONTH_NAMES: [&str; 12] = [
 
 /// The least height of one week's row of cells.
 const MIN_WEEK_HEIGHT: f32 = 96.0;
+/// The height of one row of a day's items.
+const ITEM_HEIGHT: f32 = 20.0;
+/// The gap between rows of a day's items.
+const ITEM_GAP: f32 = 2.0;
 
 /// The chevron for the button that turns to the month before.
 const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -218,6 +224,21 @@ fn weeks_in_month(year: i32, month: u8) -> usize {
     (first_weekday(year, month) + len).div_ceil(7)
 }
 
+/// How many rows of items and a `more` line a week's cell holds whole when the grid is
+/// `grid_height` high.
+fn rows_that_fit(grid_height: f32, weeks: usize) -> usize {
+    if weeks == 0 {
+        return 0;
+    }
+    let row_height = (grid_height - 2.0) / weeks as f32;
+    let cell_height = row_height - 1.0;
+    let list_height = cell_height - 12.0 - 20.0 - 4.0;
+    if list_height < ITEM_HEIGHT {
+        return 0;
+    }
+    ((list_height + ITEM_GAP) / (ITEM_HEIGHT + ITEM_GAP)).floor() as usize
+}
+
 /// One item of the block, with its day already read. Items whose day cannot be read are
 /// left out.
 struct Entry {
@@ -276,6 +297,8 @@ pub struct CalendarView {
     row_handles: Vec<FocusHandle>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
+    /// The height the calendar was laid out at last time, shared with its prepaint listener.
+    layout_height: Rc<Cell<Option<f32>>>,
 }
 
 impl CalendarView {
@@ -303,6 +326,7 @@ impl CalendarView {
             row_handles: Vec::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
+            layout_height: Rc::new(Cell::new(None)),
         }
     }
 
@@ -485,6 +509,20 @@ impl Render for CalendarView {
         let first = first_weekday(year, month);
         let weeks = weeks_in_month(year, month);
         let min_grid_height = weeks as f32 * MIN_WEEK_HEIGHT + 2.0;
+        let layout_height = self
+            .layout_height
+            .get()
+            .unwrap_or_else(|| f32::from(_window.viewport_size().height));
+        let opened_height = match self.opened {
+            None => 0.0,
+            Some(day) => match self.entries.iter().filter(|entry| entry.day == day).count() {
+                0 => 16.0 + 20.0 + 8.0 + 20.0,
+                rows => 16.0 + 20.0 + 8.0 + 40.0 * rows as f32,
+            },
+        };
+        // The title, month line and weekday line take 84 above the grid.
+        let grid_height = (layout_height - 84.0 - opened_height).max(min_grid_height);
+        let row_capacity = rows_that_fit(grid_height, weeks);
 
         let title = div()
             .flex_none()
@@ -637,6 +675,8 @@ impl Render for CalendarView {
                         .flex_col()
                         .flex_1()
                         .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
                         .p(px(6.0))
                         .cursor_pointer()
                         .when(is_opened, |this| this.bg(colors.pressed))
@@ -667,21 +707,29 @@ impl Render for CalendarView {
                         .iter()
                         .filter(|entry| entry.day == day)
                         .collect();
-                    if !day_entries.is_empty() {
+                    if row_capacity > 0 && !day_entries.is_empty() {
+                        let total = day_entries.len();
+                        let shown = if total <= row_capacity {
+                            total
+                        } else {
+                            row_capacity.saturating_sub(1)
+                        };
                         let mut list = div()
                             .mt(px(4.0))
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .flex_none()
+                            .gap(px(ITEM_GAP))
                             .min_w_0()
-                            .min_h_0()
-                            .flex_shrink(1.0);
-                        for (slot, entry) in day_entries.iter().take(3).enumerate() {
+                            .min_h_0();
+                        for (slot, entry) in day_entries.iter().take(shown).enumerate() {
                             let mut line = div()
-                                .id(("calendar-item", index * 3 + slot))
-                                .flex_shrink(1.0)
-                                .min_h_0()
-                                .h(px(20.0))
+                                .id((
+                                    gpui::ElementId::from(("calendar-item", index)),
+                                    slot.to_string(),
+                                ))
+                                .flex_none()
+                                .h(px(ITEM_HEIGHT))
                                 .min_w_0()
                                 .flex()
                                 .items_center()
@@ -700,17 +748,16 @@ impl Render for CalendarView {
                             }
                             list = list.child(line);
                         }
-                        if day_entries.len() > 3 {
+                        if total > shown {
                             list = list.child(
                                 div()
-                                    .flex_shrink(1.0)
-                                    .min_h_0()
-                                    .h(px(20.0))
+                                    .flex_none()
+                                    .h(px(ITEM_HEIGHT))
                                     .flex()
                                     .items_center()
                                     .text_meta()
                                     .text_color(colors.ink_3)
-                                    .child(format!("{} more", day_entries.len() - 3)),
+                                    .child(format!("{} more", total - shown)),
                             );
                         }
                         inner = inner.child(list);
@@ -833,7 +880,21 @@ impl Render for CalendarView {
             content = content.child(section);
         }
 
+        let layout_height = self.layout_height.clone();
         div()
+            .on_children_prepainted(move |children, window, cx| {
+                let Some(bounds) = children.first() else {
+                    return;
+                };
+                let height = f32::from(bounds.size.height);
+                let changed = layout_height
+                    .get()
+                    .is_none_or(|old| (old - height).abs() > 0.01);
+                layout_height.set(Some(height));
+                if changed {
+                    window.defer(cx, |window, _cx| window.refresh());
+                }
+            })
             .id("calendar-view")
             .flex()
             .flex_col()
