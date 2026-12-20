@@ -333,6 +333,15 @@ impl ListView {
             .into_any_element()
     }
 
+    /// Puts the keyboard in the search field and selects what it holds.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.search_input.clone() {
+            let handle = input.focus_handle(cx);
+            handle.focus(window, cx);
+            input.update(cx, |input, cx| input.select_all(cx));
+        }
+    }
+
     /// Takes a change to the search field's text and reads the list again after a pause.
     fn search_changed(&mut self, input: Entity<TextInput>, cx: &mut Context<Self>) {
         let text = input.read(cx).text().to_string();

@@ -26,6 +26,7 @@ actions!(
         FormNext,
         FormPrev,
         FormActivate,
+        FocusListSearch,
         ListSearchDown,
         ListSearchEscape
     ]
@@ -61,6 +62,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("space", FormActivate, Some("ListFormButton")),
         KeyBinding::new("down", ListSearchDown, Some("ListSearch")),
         KeyBinding::new("escape", ListSearchEscape, Some("ListSearch")),
+        KeyBinding::new("cmd-f", FocusListSearch, Some("BlankWindow")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -91,5 +93,6 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("space", FormActivate, Some("ListFormButton")),
         KeyBinding::new("down", ListSearchDown, Some("ListSearch")),
         KeyBinding::new("escape", ListSearchEscape, Some("ListSearch")),
+        KeyBinding::new("ctrl-f", FocusListSearch, Some("BlankWindow")),
     ]);
 }

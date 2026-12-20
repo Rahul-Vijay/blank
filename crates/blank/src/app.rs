@@ -20,9 +20,9 @@ use gpui::{
 
 use crate::{
     actions::{
-        CloseWindow, Dismiss, FocusNext, FocusPrev, MoveDown, MovePageDown, MovePageUp,
-        MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
-        UndoHandChange,
+        CloseWindow, Dismiss, FocusListSearch, FocusNext, FocusPrev, MoveDown, MovePageDown,
+        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenRow, OpenSettings, PasteInBar,
+        Quit, UndoHandChange,
     },
     attention,
     bar::{Bar, BarEvent},
@@ -1469,6 +1469,23 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Cmd+F puts the keyboard in the open list's search field and selects its text.
+    fn focus_list_search(
+        &mut self,
+        _: &FocusListSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.is_some() || !self.sheets.is_empty() {
+            return;
+        }
+        if !matches!(self.current_place(), Place::List(_)) {
+            return;
+        }
+        self.list
+            .update(cx, |list, cx| list.focus_search(window, cx));
+    }
+
     /// Whether the open list is still being read.
     pub fn is_reading_list(&self) -> bool {
         self.list_load.is_some()
@@ -2217,6 +2234,7 @@ impl Render for BlankWindow {
             .on_action(cx.listener(Self::undo_hand_change_action))
             .on_action(cx.listener(Self::focus_next))
             .on_action(cx.listener(Self::focus_prev))
+            .on_action(cx.listener(Self::focus_list_search))
             .on_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()
