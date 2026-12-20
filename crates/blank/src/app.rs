@@ -980,7 +980,9 @@ impl BlankWindow {
                     context.push(row);
                 }
             }
-            Place::Page(_) => {}
+            Place::Page(page) => {
+                context.push(ContextItem::Page { page });
+            }
         }
         context
     }

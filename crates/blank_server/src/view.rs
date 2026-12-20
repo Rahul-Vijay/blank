@@ -67,6 +67,13 @@ enum Found {
         /// The process the list showed only, when it did and it is still one of its own.
         scope: Option<String>,
     },
+    /// The person was on a page. The name is `None` when the page is no longer there.
+    Page {
+        /// The page's id, as the map names it.
+        id: String,
+        /// The name people see. `None` when the page is no longer there.
+        name: Option<String>,
+    },
     /// The person had a sheet open. The title is `None` when the sheet is no longer there.
     Sheet {
         /// Which sheet it was.
@@ -188,6 +195,20 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
     } else {
         None
     };
+    let needs_pages = items
+        .iter()
+        .any(|item| matches!(item, ContextItem::Page { .. }));
+    let pages = if needs_pages {
+        match db.pages().await {
+            Ok(pages) => Some(pages),
+            Err(_) => {
+                incomplete = true;
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut found = Vec::with_capacity(items.len());
     for item in items {
         found.push(match item {
@@ -217,6 +238,13 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                         }
                     }
                 }
+            }
+            ContextItem::Page { page } => {
+                let name = pages
+                    .as_ref()
+                    .and_then(|pages| pages.iter().find(|known| known.id == page))
+                    .map(|summary| summary.name.clone());
+                Found::Page { id: page, name }
             }
             ContextItem::Sheet { at } => match db.sheet(at.kind.clone(), at.key.clone()).await {
                 Ok(Some(sheet)) => Found::Sheet {
@@ -314,6 +342,17 @@ fn line(found: &Found) -> String {
                     None => format!("{start}."),
                 }
             }
+        },
+        Found::Page { id, name } => match name {
+            Some(name) => format!(
+                "- They were on the page \"{}\" (the function org.page_{}).",
+                flat(name),
+                flat(id)
+            ),
+            None => format!(
+                "- They were on a page that is no longer there ({}).",
+                flat(id)
+            ),
         },
         Found::Sheet { at, title } => {
             let kind = flat(&at.kind);
@@ -672,6 +711,14 @@ mod tests {
                 cells: vec![cell("A", "one"), cell("B", "two")],
                 opens: Some(sheet("job", "7")),
             },
+            Found::Page {
+                id: "overview".to_string(),
+                name: Some("Overview".to_string()),
+            },
+            Found::Page {
+                id: "overview".to_string(),
+                name: None,
+            },
         ];
         let expected = [
             FIRST,
@@ -691,6 +738,8 @@ mod tests {
             "- They had marked this row of the list \"Leads\": Customer: Harbor Plumbing; Stage: New.",
             "- They had marked this row of the list \"Leads\": Only one.",
             "- They had marked this row of the list that is no longer there (gone): A: one; B: two. It opens a job sheet, key 7.",
+            "- They were on the page \"Overview\" (the function org.page_overview).",
+            "- They were on a page that is no longer there (overview).",
         ]
         .join("\n");
         assert_eq!(render(&found), expected);

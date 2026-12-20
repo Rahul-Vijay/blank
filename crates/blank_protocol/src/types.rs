@@ -112,6 +112,11 @@ pub enum ContextItem {
         #[serde(default)]
         scope: Option<String>,
     },
+    /// The person was on a page.
+    Page {
+        /// The page's id: the part after `page_` in its function's name.
+        page: String,
+    },
     /// The person had a sheet open.
     Sheet { at: SheetRef },
     /// The row of Today the person was on.
