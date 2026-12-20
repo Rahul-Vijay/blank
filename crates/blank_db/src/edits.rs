@@ -298,11 +298,31 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
-            let declaration = crate::lists::read_only(&db, async |conn| {
+            let declaration = match crate::lists::read_only(&db, async |conn| {
                 origin_declaration(&mut *conn, &from).await
             })
             .await
-            .context("read what the origin lets a person change")?;
+            {
+                Ok(declaration) => declaration,
+                Err(error) => {
+                    // A function that raises or runs out of time when read again is a
+                    // refusal in plain words, not a failure carrying database text.
+                    let from_database = error.chain().any(|cause| {
+                        matches!(
+                            cause.downcast_ref::<sqlx::Error>(),
+                            Some(sqlx::Error::Database(_))
+                        )
+                    });
+                    if from_database {
+                        return Ok(HandChanged::refused(HandRefusal {
+                            sentence: "This could not be saved, and nothing was changed."
+                                .to_string(),
+                            kind: "other",
+                        }));
+                    }
+                    return Err(error).context("read what the origin lets a person change");
+                }
+            };
             let Some(declaration) = declaration else {
                 return Ok(HandChanged::refused(cannot_by_hand()));
             };
@@ -351,12 +371,15 @@ impl Database {
                         .execute(&mut *tx)
                         .await;
                         match kept {
-                            Ok(_) => {
-                                tx.commit()
-                                    .await
-                                    .context("commit the hand change transaction")?;
-                                Ok(Ok(()))
-                            }
+                            Ok(_) => match tx.commit().await {
+                                Ok(()) => Ok(Ok(())),
+                                Err(sqlx::Error::Database(database)) => {
+                                    Ok(Err(refusal_from_database(database.as_ref(), false)))
+                                }
+                                Err(error) => {
+                                    Err(error).context("commit the hand change transaction")
+                                }
+                            },
                             Err(sqlx::Error::Database(database)) => {
                                 tx.rollback()
                                     .await
@@ -486,10 +509,13 @@ impl Database {
                             .execute(&mut *tx)
                             .await;
                         match kept {
-                            Ok(_) => {
-                                tx.commit().await.context("commit the undo transaction")?;
-                                Ok(Ok(()))
-                            }
+                            Ok(_) => match tx.commit().await {
+                                Ok(()) => Ok(Ok(())),
+                                Err(sqlx::Error::Database(database)) => {
+                                    Ok(Err(refusal_from_database(database.as_ref(), true)))
+                                }
+                                Err(error) => Err(error).context("commit the undo transaction"),
+                            },
                             Err(sqlx::Error::Database(database)) => {
                                 tx.rollback().await.context("roll back the refused undo")?;
                                 Ok(Err(refusal_from_database(database.as_ref(), true)))
