@@ -17,6 +17,13 @@ The person is not technical. They see three things:
   With `show`, one thing in full, as the statements that make it.
 - `guide`: this manual. Topics: `lists`, `sheets`, `facts`, `changes`, `rows`, `cards`.
 - `read`: one SQL query that reads. It cannot change anything.
+- `today`: what is on the person's Today page right now: what waits for their yes,
+  what failed, and what was approved lately. Read it before you build on something
+  you prepared earlier.
+- `withdraw`: takes a row that waits, needs a look or failed off Today for good. Use
+  it only when the person asks you to throw a row away, or when they correct a
+  request and your earlier row for it still waits: withdraw that row and prepare the
+  right one. It cannot touch an approved row: the person undoes those themselves.
 - `try_change`: tries a change to the structure and its undo, and keeps nothing.
 - `propose_change`: puts a change to the structure on Today.
 - `propose_rows`: puts row changes on Today.
