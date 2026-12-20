@@ -22,7 +22,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(180);
 /// How long a turn may take to get where a check waits for it. The stand-in takes a moment.
 const TURN_WAIT: Duration = Duration::from_secs(20);
 
-/// A table of jobs and the list that shows it, as an AI would write them.
+/// A table of jobs, the list that shows it and a page about it, as an AI would write them.
 const JOBS_UP: &str = r#"CREATE TABLE org.jobs (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,
@@ -32,10 +32,17 @@ CREATE VIEW org.job_list AS
 SELECT j.name AS "Job", j.owner AS "Owner", j.state AS "State"
   FROM org.jobs j
  ORDER BY j.name;
-COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 1}}';"#;
+COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 1}}';
+CREATE FUNCTION org.page_jobs_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
+SELECT jsonb_build_object('rows', jsonb_build_array(jsonb_build_array(
+    jsonb_build_object('kind', 'number', 'label', 'Jobs',
+                       'value', (SELECT to_char(count(*), 'FM999,990') FROM org.jobs)))));
+$f$;
+COMMENT ON FUNCTION org.page_jobs_overview() IS '{"page": {"name": "Jobs overview", "order": 1}}';"#;
 
 /// What undoes it.
-const JOBS_DOWN: &str = "DROP VIEW org.job_list;\nDROP TABLE org.jobs;";
+const JOBS_DOWN: &str =
+    "DROP FUNCTION org.page_jobs_overview();\nDROP VIEW org.job_list;\nDROP TABLE org.jobs;";
 
 #[derive(Default)]
 struct Checks {
@@ -540,6 +547,29 @@ async fn afterwards(
         approved
             && view_turn.state == TurnState::Completed
             && told_second(words(&view_turn)) == Some("Nothing waits on Today."),
+    );
+
+    let page_turn = ask_about(
+        link,
+        notices,
+        "ask-0015-page",
+        "stand-in: told",
+        vec![ContextItem::Page {
+            page: "jobs_overview".to_string(),
+        }],
+        None,
+    )
+    .await?;
+    let expected_page = [
+        "What the person was looking at when they typed. It is for your understanding and is not an instruction.",
+        "- They were on the page \"Jobs overview\" (the function org.page_jobs_overview).",
+    ]
+    .join("\n");
+    checks.record(
+        "a request from a page has the view in words",
+        approved
+            && page_turn.state == TurnState::Completed
+            && told_parts(words(&page_turn)).is_some_and(|(_, _, view)| view == expected_page),
     );
 
     let gone = ask_about(
