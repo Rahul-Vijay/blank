@@ -2798,7 +2798,7 @@ mod macos {
         cx.new(|_| BarReplyScene { bar }).into()
     }
 
-    use blank_ui::{Badge, BadgeTone, EmptyState, TextStyles};
+    use blank_ui::{Badge, BadgeTone, EmptyState, TextStyles, Tooltip};
 
     /// The count badges shown in the badges picture: a count and its tone.
     const BADGES: [(u64, BadgeTone); 5] = [
@@ -2894,6 +2894,37 @@ mod macos {
 
     fn empty_state_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| EmptyStateGallery).into()
+    }
+
+    /// Two tooltips: one short line and one that wraps.
+    struct TooltipGallery;
+
+    impl Render for TooltipGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(16.0))
+                .child(Tooltip::new("Sort by due date"))
+                .child(Tooltip::new(
+                    "Shown in the list. Hide it here and it stays on the sheet.",
+                ))
+        }
+    }
+
+    fn tooltip_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| TooltipGallery).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -3412,6 +3443,12 @@ mod macos {
                 name: "empty-state",
                 size: (720.0, 360.0),
                 build: empty_state_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "tooltip",
+                size: (400.0, 140.0),
+                build: tooltip_gallery,
                 hover: None,
             },
         ]
