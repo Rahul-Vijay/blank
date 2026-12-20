@@ -8,8 +8,9 @@ use blank_core::{
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    HeaderScope, Mark, MarkKind, StepState, TextStyles, TopBar, TopBarMark, TopBarNotice,
-    TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, ui_font_features,
+    HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastHolder, ToastTone, TopBar,
+    TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize,
+    ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
@@ -140,6 +141,10 @@ pub struct BlankWindow {
     pending_completion: Option<PendingCompletion>,
     /// Tells when the store has finished reading, to count what a turn prepared.
     completion_watch: Option<Subscription>,
+    /// The toast stack drawn above the bar on every view of the workspace.
+    toasts: Entity<ToastHolder>,
+    /// The next id to give a toast.
+    next_toast: u64,
 }
 
 impl BlankWindow {
@@ -204,6 +209,8 @@ impl BlankWindow {
             asking_before: Vec::new(),
             pending_completion: None,
             completion_watch: None,
+            toasts: cx.new(ToastHolder::new),
+            next_toast: 0,
         }
     }
 
@@ -273,6 +280,20 @@ impl BlankWindow {
     /// The bar at the bottom of the window.
     pub fn bar(&self) -> &Entity<Bar> {
         &self.bar
+    }
+
+    /// Shows a toast above the bar with its words and its tone.
+    pub fn show_toast(
+        &mut self,
+        words: impl Into<String>,
+        tone: ToastTone,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_toast;
+        self.next_toast = self.next_toast.wrapping_add(1);
+        self.toasts.update(cx, |holder, cx| {
+            holder.push(Toast::new(id, words.into()).tone(tone), cx)
+        });
     }
 
     /// Gives a window without a store the AI standing a store would hold.
@@ -1770,11 +1791,18 @@ impl Render for BlankWindow {
             .child(top_bar)
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .when_some(settings, |this, view| this.child(view))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .when_some(settings, |this, view| this.child(view))
                     .when(!settings_open, |this| {
                         if first_run_showing {
                             this.child(self.first_run.clone())
@@ -1874,6 +1902,19 @@ impl Render for BlankWindow {
                                 .when(active_list.is_some(), |this| this.child(self.list.clone()))
                             })
                         }
+                    }),
+                    )
+                    .when(!first_run_showing, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom(px(12.0))
+                                .flex()
+                                .justify_center()
+                                .child(self.toasts.clone()),
+                        )
                     }),
             )
             .when(
