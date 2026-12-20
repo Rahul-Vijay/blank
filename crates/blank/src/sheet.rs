@@ -17,8 +17,8 @@ use gpui::{
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
 use crate::quote::quoted;
 use crate::sheet_edit::{
-    key_text, money_sign, normalize_time, read_moment, shown_number, stored_text, today_utc,
-    value_equal,
+    cleared_text, key_text, money_sign, normalize_time, read_moment, shown_number, stored_text,
+    today_utc, value_equal,
 };
 use crate::store::Store;
 
@@ -118,7 +118,7 @@ impl Control {
 }
 
 /// The values a control holds, as editing moves from one phase to the next.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct ControlValues {
     text: String,
     number: Option<String>,
@@ -250,6 +250,8 @@ struct Editing {
     /// The field's shown value before editing, for keeping it steady after a save.
     shown: String,
     stored: Json,
+    /// The values the control held when editing began, to tell an untouched field.
+    original: ControlValues,
     phase: Phase,
     control: Control,
     /// The link keys and labels the options call has given, by the key's text.
@@ -842,6 +844,7 @@ impl SheetView {
             values.link_key = Some(stored.clone());
             values.link_label = Some(label);
         }
+        let original = values.clone();
         let built = self.build_control(
             ControlRequest {
                 id,
@@ -859,6 +862,7 @@ impl SheetView {
             spec,
             shown,
             stored,
+            original: original.clone(),
             phase,
             control: built.control,
             link_keys,
@@ -1402,6 +1406,7 @@ impl SheetView {
             spec,
             shown,
             stored: Json::Null,
+            original: ControlValues::default(),
             phase: Phase::Reading,
             control: built.control,
             link_keys: HashMap::new(),
@@ -1497,6 +1502,7 @@ impl SheetView {
             values.link_key = Some(stored.clone());
             values.link_label = Some(label);
         }
+        editing.original = values.clone();
         let built = self.build_control(
             ControlRequest {
                 id,
@@ -1620,10 +1626,17 @@ impl SheetView {
                 .map(|key| link_labels.get(key).cloned().unwrap_or_else(|| key.clone()));
         }
         let required = editing.spec.required;
+        let original = editing.original.clone();
         let stored = editing.stored.clone();
         let column = editing.spec.column.clone();
         let index = editing.index;
         let old_shown = editing.shown.clone();
+        if values == original {
+            let focus_back = matches!(cause, CommitCause::Enter);
+            self.finish_editing(focus_back, window, cx);
+            self.start_pending(window, cx);
+            return;
+        }
         let mut unchanged_moment = false;
         let (new_json, new_shown) = match kind {
             FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
@@ -1739,7 +1752,7 @@ impl SheetView {
                     return;
                 }
                 let new_json = if values.text.is_empty() {
-                    Json::Null
+                    cleared_text(&stored)
                 } else {
                     Json::String(values.text.clone())
                 };

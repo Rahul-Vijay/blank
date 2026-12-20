@@ -33,6 +33,15 @@ pub fn stored_text(value: &Json) -> String {
     }
 }
 
+/// The stored value a cleared text is sent as: `null` where the stored value was already
+/// `null`, and an empty text otherwise, which a column that takes no null also takes.
+pub fn cleared_text(stored: &Json) -> Json {
+    match stored {
+        Json::Null => Json::Null,
+        _ => Json::String(String::new()),
+    }
+}
+
 /// What stands before the first digit of a shown money value, such as `£` or `-$`.
 pub fn money_sign(shown: &str) -> Option<String> {
     let index = shown.find(|ch: char| ch.is_ascii_digit())?;
@@ -170,6 +179,13 @@ mod tests {
         assert!(!value_equal(&Json::Null, &json("\"\"")));
         assert!(!value_equal(&json("6500"), &json("6501")));
         assert!(!value_equal(&json("1"), &json("\"1\"")));
+    }
+
+    #[test]
+    fn clearing_text_never_sends_null_to_a_column_that_held_text() {
+        assert_eq!(cleared_text(&json("\"old\"")), Json::String(String::new()));
+        assert_eq!(cleared_text(&json("\"\"")), Json::String(String::new()));
+        assert_eq!(cleared_text(&Json::Null), Json::Null);
     }
 
     #[test]
