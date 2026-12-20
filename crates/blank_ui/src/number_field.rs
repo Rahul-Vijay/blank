@@ -20,6 +20,10 @@ actions!(
         Delete,
         Left,
         Right,
+        Up,
+        Down,
+        PageUp,
+        PageDown,
         SelectLeft,
         SelectRight,
         SelectAll,
@@ -269,6 +273,14 @@ impl NumberField {
             self.move_to(self.selected_range.end, window, cx)
         }
     }
+
+    fn up(&mut self, _: &Up, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    fn down(&mut self, _: &Down, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    fn page_up(&mut self, _: &PageUp, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    fn page_down(&mut self, _: &PageDown, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
         self.select_to(self.previous_boundary(self.cursor_offset()), window, cx);
@@ -887,6 +899,10 @@ impl Render for NumberField {
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::on_select_all))
@@ -1181,6 +1197,10 @@ pub(crate) fn bind_number_field_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, Some("NumberField")),
         KeyBinding::new("left", Left, Some("NumberField")),
         KeyBinding::new("right", Right, Some("NumberField")),
+        KeyBinding::new("up", Up, Some("NumberField")),
+        KeyBinding::new("down", Down, Some("NumberField")),
+        KeyBinding::new("pageup", PageUp, Some("NumberField")),
+        KeyBinding::new("pagedown", PageDown, Some("NumberField")),
         KeyBinding::new("shift-left", SelectLeft, Some("NumberField")),
         KeyBinding::new("shift-right", SelectRight, Some("NumberField")),
         KeyBinding::new("cmd-a", SelectAll, Some("NumberField")),
@@ -1200,6 +1220,10 @@ pub(crate) fn bind_number_field_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, Some("NumberField")),
         KeyBinding::new("left", Left, Some("NumberField")),
         KeyBinding::new("right", Right, Some("NumberField")),
+        KeyBinding::new("up", Up, Some("NumberField")),
+        KeyBinding::new("down", Down, Some("NumberField")),
+        KeyBinding::new("pageup", PageUp, Some("NumberField")),
+        KeyBinding::new("pagedown", PageDown, Some("NumberField")),
         KeyBinding::new("shift-left", SelectLeft, Some("NumberField")),
         KeyBinding::new("shift-right", SelectRight, Some("NumberField")),
         KeyBinding::new("ctrl-a", SelectAll, Some("NumberField")),
