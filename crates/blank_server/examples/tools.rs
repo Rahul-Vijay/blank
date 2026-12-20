@@ -309,13 +309,25 @@ async fn use_guide(
         "the guide has the topic on actions",
         actions.starts_with("# Actions\n"),
     );
+    let people = tool(
+        link,
+        notices,
+        "tools-guide-people",
+        "guide",
+        json!({"about": "people"}),
+    )
+    .await?;
+    checks.record(
+        "the guide has the topic on people and who sees what",
+        people.starts_with("# People and who sees what\n"),
+    );
     let asked = json!({"about": "prices"});
     let absent = tool(link, notices, "tools-guide-absent", "guide", asked).await?;
     checks.record(
         "a topic the manual does not have is refused",
         absent
             == "The tool said no: The guide has no topic named prices. Its topics are lists, \
-                sheets, facts, changes, rows, cards, editing, pages, actions.",
+                sheets, facts, changes, rows, cards, editing, pages, actions, people.",
     );
     Ok(())
 }

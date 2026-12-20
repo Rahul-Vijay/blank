@@ -7,14 +7,16 @@ COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 2}}';
 ```
 
 Make a view for a list, not the bare table. The view names its columns the way people
-read them, brings in the names of related things, and sorts the rows:
+read them, brings in the names of related things, and sorts the rows. Every view runs
+with the rights of whoever reads it, and joins with `LEFT JOIN`, so that a person sees
+every row of theirs even when they may not see what it links to (the guide on `people`):
 
 ```sql
-CREATE VIEW org.job_list AS
+CREATE VIEW org.job_list WITH (security_invoker = true) AS
 SELECT j.title AS "Job", c.name AS "Customer", j.starts_on AS "Starts",
        j.price AS "Price", j.stage AS "Stage",
        j.id AS job_id, j.customer_id AS customer_id
-  FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
+  FROM org.jobs j LEFT JOIN org.customers c ON c.id = j.customer_id
  ORDER BY j.starts_on DESC NULLS LAST, j.id DESC;
 COMMENT ON VIEW org.job_list IS
     '{"list": {"name": "Jobs", "order": 2, "scope": "Stage", "aside": "job_aside",
@@ -84,10 +86,10 @@ list.
 
 ```sql
 DROP VIEW org.job_list;
-CREATE VIEW org.job_list AS
+CREATE VIEW org.job_list WITH (security_invoker = true) AS
 SELECT j.title AS "Job", c.name AS "Customer", j.price AS "Price",
        j.id AS job_id, j.customer_id AS customer_id
-  FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
+  FROM org.jobs j LEFT JOIN org.customers c ON c.id = j.customer_id
  ORDER BY j.id DESC;
 COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 2}}';
 ```

@@ -48,8 +48,8 @@ It returns one JSON object for each row it wants on Today:
 
 Returning nothing prepares nothing.
 
-Blank calls a rule inside a read-only transaction: it reads anything in `org` and
-changes nothing itself. Mark it `STABLE`. Give it a comment that says which values it
+Blank calls a rule inside a read-only transaction, as the person you work for: it
+reads what they may read and changes nothing itself. Mark it `STABLE`. Give it a comment that says which values it
 reads, because the map shows that comment:
 
 ```sql

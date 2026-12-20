@@ -8,19 +8,19 @@ They can do it only where a list or a sheet says which table and which column a 
 value comes from. A list or a sheet that does not say so can only be looked at. So say
 it in every list and every sheet you make, in the same change that makes them.
 
-A change by hand runs as the workspace's own role. Every check, trigger and rule of the
-table holds for it, exactly as for a row you prepare.
+A change by hand runs as the person who makes it, with their own rights. Every check,
+trigger and rule of the table holds for it, exactly as for a row you prepare.
 
 ## In a list
 
 The list's comment names the table behind a row and the column behind each value:
 
 ```sql
-CREATE VIEW org.job_list AS
+CREATE VIEW org.job_list WITH (security_invoker = true) AS
 SELECT j.title AS "Job", c.name AS "Customer", j.starts_on AS "Starts",
        j.price AS "Price", j.stage AS "Stage",
        j.id AS job_id, j.customer_id AS customer_id
-  FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
+  FROM org.jobs j LEFT JOIN org.customers c ON c.id = j.customer_id
  ORDER BY j.starts_on DESC NULLS LAST, j.id DESC;
 COMMENT ON VIEW org.job_list IS
     '{"list": {"name": "Jobs", "order": 2,

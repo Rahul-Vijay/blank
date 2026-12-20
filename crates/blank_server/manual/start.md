@@ -1,7 +1,8 @@
 # Working in a Blank workspace
 
 A workspace is one business's own database. Its tables, lists, sheets, pages and rules
-live in the Postgres schema `org`. You can read all of it. You change nothing directly:
+live in the Postgres schema `org`. You read it as the person you work for, so you see
+what they may see. You change nothing directly:
 you prepare a change, it shows as a row on Today, and it happens when a person approves
 it. They can undo it afterwards.
 
@@ -21,8 +22,9 @@ you. It works only where you declared it (the topics `editing` and `actions`).
 - `workspace`: the map of what the workspace has. Read it before you do anything else.
   With `show`, one thing in full, as the statements that make it.
 - `guide`: this manual. Topics: `lists`, `sheets`, `facts`, `changes`, `rows`, `cards`,
-  `editing`, `pages`, `actions`.
-- `read`: one SQL query that reads. It cannot change anything.
+  `editing`, `pages`, `actions`, `people`.
+- `read`: one SQL query that reads, as the person you work for, or with `as` as
+  someone else. It cannot change anything.
 - `today`: what is on the person's Today page right now: what waits for their yes,
   what failed, and what was approved lately. Read it before you build on something
   you prepared earlier.
@@ -31,7 +33,8 @@ you. It works only where you declared it (the topics `editing` and `actions`).
   request and your earlier row for it still waits: withdraw that row and prepare the
   right one. It cannot touch an approved row: the person undoes those themselves.
 - `try_change`: tries a change to the structure and its undo, and keeps nothing. When
-  the change passes, it gives you a number for what was tried.
+  the change passes, it gives you a number for what was tried. With `checks` it also
+  runs queries as other people after the change: read the guide on `people`.
 - `propose_change`: puts a change to the structure on Today. Give it the number
   `try_change` gave you, not the scripts a second time.
 - `propose_rows`: puts row changes on Today.

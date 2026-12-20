@@ -23,6 +23,7 @@ into what the change made, so that nothing a person entered is lost.
 - Write every name with its schema: `CREATE TABLE org.suppliers`, never `CREATE TABLE
   suppliers`.
 - Everything lives in `org`. A script cannot reach another schema, a file or a setting.
+  It may make people and groups, and say who sees what: read the guide on `people`.
   It cannot begin or commit a transaction, make a temporary table, or use `CREATE INDEX
   CONCURRENTLY`.
 - down undoes up in reverse: what was made last is dropped first.
@@ -51,7 +52,7 @@ CREATE TABLE org.suppliers (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,
     phone text);
-CREATE VIEW org.supplier_list AS
+CREATE VIEW org.supplier_list WITH (security_invoker = true) AS
 SELECT s.name AS "Supplier", s.phone AS "Phone", s.id AS supplier_id
   FROM org.suppliers s
  ORDER BY s.name;
