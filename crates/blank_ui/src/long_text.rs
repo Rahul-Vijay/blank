@@ -364,12 +364,12 @@ impl LongTextInput {
     }
 
     fn logical_home(&mut self, _: &LogicalHome, window: &mut Window, cx: &mut Context<Self>) {
-        let offset = line_start(self.content.as_str(), self.cursor_offset());
+        let offset = self.row_start_at_cursor();
         self.move_to(offset, window, cx);
     }
 
     fn logical_end(&mut self, _: &LogicalEnd, window: &mut Window, cx: &mut Context<Self>) {
-        let offset = line_end(self.content.as_str(), self.cursor_offset());
+        let offset = self.row_end_at_cursor();
         self.move_to(offset, window, cx);
     }
 
@@ -379,7 +379,7 @@ impl LongTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offset = line_start(self.content.as_str(), self.cursor_offset());
+        let offset = self.row_start_at_cursor();
         self.select_to(offset, window, cx);
     }
 
@@ -389,7 +389,7 @@ impl LongTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offset = line_end(self.content.as_str(), self.cursor_offset());
+        let offset = self.row_end_at_cursor();
         self.select_to(offset, window, cx);
     }
 
@@ -447,34 +447,22 @@ impl LongTextInput {
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
-        let cursor = self.cursor_offset();
-        let offset = self
-            .visual_row_offset(cursor, false)
-            .unwrap_or_else(|| line_start(self.content.as_str(), cursor));
+        let offset = self.row_start_at_cursor();
         self.move_to(offset, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        let cursor = self.cursor_offset();
-        let offset = self
-            .visual_row_offset(cursor, true)
-            .unwrap_or_else(|| line_end(self.content.as_str(), cursor));
+        let offset = self.row_end_at_cursor();
         self.move_to(offset, window, cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
-        let cursor = self.cursor_offset();
-        let offset = self
-            .visual_row_offset(cursor, false)
-            .unwrap_or_else(|| line_start(self.content.as_str(), cursor));
+        let offset = self.row_start_at_cursor();
         self.select_to(offset, window, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
-        let cursor = self.cursor_offset();
-        let offset = self
-            .visual_row_offset(cursor, true)
-            .unwrap_or_else(|| line_end(self.content.as_str(), cursor));
+        let offset = self.row_end_at_cursor();
         self.select_to(offset, window, cx);
     }
 
@@ -664,6 +652,20 @@ impl LongTextInput {
         };
         let total_height = px(rows as f32 * LINE_HEIGHT);
         (total_height - bounds.size.height).max(px(0.0))
+    }
+
+    /// The start of the visual row holding the caret, as wrapped on screen.
+    fn row_start_at_cursor(&self) -> usize {
+        let cursor = self.cursor_offset();
+        self.visual_row_offset(cursor, false)
+            .unwrap_or_else(|| line_start(self.content.as_str(), cursor))
+    }
+
+    /// The end of the visual row holding the caret, as wrapped on screen.
+    fn row_end_at_cursor(&self) -> usize {
+        let cursor = self.cursor_offset();
+        self.visual_row_offset(cursor, true)
+            .unwrap_or_else(|| line_end(self.content.as_str(), cursor))
     }
 
     /// The start or end of the visual row the offset sits on, as wrapped on screen.
@@ -1444,7 +1446,7 @@ fn caret_place(lines: &[WrappedLine], text: &str, offset: usize) -> Option<Caret
         if offset <= end || p == paras.len() - 1 {
             let local = offset.saturating_sub(*start).min(*len);
             let starts = row_starts(&lines[p]);
-            let local_row = starts.iter().rposition(|s| *s <= local).unwrap_or(0);
+            let local_row = starts.iter().rposition(|s| *s < local).unwrap_or(0);
             let row_start = starts[local_row];
             let base_x = lines[p].unwrapped_layout.x_for_index(row_start);
             let x = (lines[p].unwrapped_layout.x_for_index(local) - base_x).max(px(0.0));
