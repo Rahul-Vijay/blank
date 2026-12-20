@@ -13,6 +13,7 @@ mod history;
 pub mod list;
 pub mod list_form;
 pub mod list_select;
+pub mod list_tiles;
 pub mod page;
 pub mod quote;
 pub mod settings;

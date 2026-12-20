@@ -5,7 +5,7 @@ use std::{
 };
 
 use blank_core::{
-    ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListPage, Origin, SheetRef,
+    Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListPage, Origin, SheetRef,
     columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
@@ -25,6 +25,7 @@ use crate::{
     actions::OpenRow,
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
+    list_tiles,
     store::Store,
 };
 
@@ -160,6 +161,8 @@ pub struct ListView {
     selection_events: Option<Subscription>,
     /// A row whose menu the picture tool asks to see open.
     open_menu_row: StateCell<Option<usize>>,
+    /// The figures the list shows above its rows, from the chosen process or the list.
+    tiles: Vec<Block>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -195,6 +198,7 @@ impl Default for ListView {
             selection_bar: None,
             selection_events: None,
             open_menu_row: StateCell::new(None),
+            tiles: Vec::new(),
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -230,6 +234,14 @@ impl ListView {
     /// The id of the list this view shows, when it has been told.
     pub fn list_id(&self) -> Option<&str> {
         self.list_id.as_deref()
+    }
+
+    /// Tells the view which figures to show above its rows.
+    pub fn set_tiles(&mut self, tiles: Vec<Block>, cx: &mut Context<Self>) {
+        if self.tiles != tiles {
+            self.tiles = tiles;
+            cx.notify();
+        }
     }
 
     /// Hands the view the workspace's store, so it can read link choices and change rows.
@@ -275,6 +287,7 @@ impl ListView {
         self.selection_bar = None;
         self.selection_events = None;
         self.hovered_row = None;
+        self.tiles.clear();
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -1047,7 +1060,11 @@ fn cell(room: ColumnRoom, is_name: bool) -> Div {
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let root = div().flex().flex_col().flex_1().min_h_0();
+        let mut root = div().flex().flex_col().flex_1().min_h_0();
+        let viewport_width = f32::from(window.viewport_size().width);
+        if let Some(strip) = list_tiles::tiles_strip(&self.tiles, viewport_width, cx) {
+            root = root.child(strip);
+        }
 
         if let Some(problem) = self.problem.as_ref() {
             return root.child(
@@ -1091,7 +1108,6 @@ impl Render for ListView {
         let chars = (window.viewport_size().width / px(8.0)) as u32;
         self.shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
 
-        let mut root = root;
         if self.selected.is_empty() {
             self.selection_bar = None;
             self.selection_events = None;

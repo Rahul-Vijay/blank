@@ -1223,12 +1223,28 @@ impl BlankWindow {
         let Place::List(id) = self.current_place() else {
             return;
         };
+        let scope = self.current_scope();
+        let tiles = self
+            .workspace
+            .lists
+            .iter()
+            .find(|list| list.id == id)
+            .map(|list| match scope.as_deref() {
+                Some(chosen) => list
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.name == chosen)
+                    .map(|scope| scope.tiles.clone())
+                    .unwrap_or_default(),
+                None => list.tiles.clone(),
+            })
+            .unwrap_or_default();
+        self.list.update(cx, |list, cx| list.set_tiles(tiles, cx));
         let Some(store) = self.store.clone() else {
             return;
         };
         self.list
             .update(cx, |list, cx| list.set_store(store.clone(), cx));
-        let scope = self.current_scope();
         let rows = self.list_rows;
         let Some(read) = store.read(cx).list_page(&id, scope.as_deref(), rows, 0, cx) else {
             return;
