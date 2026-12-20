@@ -838,17 +838,26 @@ impl SheetView {
         cx.notify();
     }
 
-    /// Whether a field on the sheet being edited has the keyboard for typing.
+    /// Whether the focused thing on the sheet takes typed text: a one-line field, a number
+    /// field, a multi-line field, or a link pick-list's open search line.
     pub fn has_text_keyboard(&self, window: &Window, cx: &App) -> bool {
         let Some(editing) = self.editing.as_ref() else {
             return false;
         };
-        editing.phase == Phase::Editing
-            && (editing.control.search_open(cx)
-                || window
-                    .focused(cx)
-                    .as_ref()
-                    .is_some_and(|focused| editing.control.owns_handle(focused, cx)))
+        if editing.phase != Phase::Editing {
+            return false;
+        }
+        let Some(focused) = window.focused(cx) else {
+            return false;
+        };
+        match &editing.control {
+            Control::Text(input) => input.focus_handle(cx) == focused,
+            Control::LongText(input) => input.focus_handle(cx) == focused,
+            Control::Number(input) => input.focus_handle(cx) == focused,
+            Control::Moment { time, .. } => time.focus_handle(cx) == focused,
+            Control::Link(picker) => picker.read(cx).is_open(),
+            Control::Date(_) | Control::Choice(_) => false,
+        }
     }
 
     /// Puts the keyboard on the control of the field being edited.

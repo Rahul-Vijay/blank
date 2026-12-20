@@ -1685,9 +1685,9 @@ impl BlankWindow {
         if self.bar.read(cx).has_keyboard(window, cx) {
             return;
         }
-        if window
-            .focused(cx)
-            .is_some_and(|focused| focused != self.focus_handle)
+        if self
+            .sheet()
+            .is_some_and(|sheet| sheet.read(cx).has_text_keyboard(window, cx))
         {
             return;
         }
