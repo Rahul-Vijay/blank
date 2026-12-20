@@ -220,6 +220,7 @@ async fn use_tools(
     use_try_change(link, notices, checks).await?;
     use_propose_change(link, notices, checks).await?;
     use_propose_rows(link, notices, checks).await?;
+    use_withdraw(link, notices, checks).await?;
     use_fact(link, notices, checks).await
 }
 
@@ -462,6 +463,82 @@ async fn use_propose_rows(
         said == "The tool said no: Row change 1 has \"exact\", which a row change cannot \
                  have. It can have op, table, row, key, set, as, expect."
             && today(link).await?.len() == 2,
+    );
+    Ok(())
+}
+
+/// Has the stand-in read Today, withdraw a waiting row, and see it gone.
+async fn use_withdraw(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let asked = json!({
+        "card": {
+            "name": "Rex",
+            "plan": "Add Rex.",
+        },
+        "changes": [
+            {"op": "insert", "table": "pets", "row": {"name": "Rex", "owner": "Sam"}},
+        ],
+    });
+    let said = tool(link, notices, "tools-withdraw-waits", "propose_rows", asked).await?;
+    let rows = today(link).await?;
+    let row = rows
+        .iter()
+        .find(|row| row.name == "Rex" && row.state == ItemState::Waiting)
+        .map(|row| row.id)
+        .unwrap_or(0);
+    let seen = tool(link, notices, "tools-withdraw-today", "today", json!({})).await?;
+    println!("the today tool: {seen}");
+    checks.record(
+        "the AI reads Today and sees the row it just prepared",
+        said == "The row changes now wait on Today for a person's yes. Nothing changes until then."
+            && row != 0
+            && seen.contains(&format!("#{row} waiting: Rex — Add Rex.")),
+    );
+    let withdrew = tool(
+        link,
+        notices,
+        "tools-withdraw-do",
+        "withdraw",
+        json!({"row": row}),
+    )
+    .await?;
+    let after = tool(link, notices, "tools-withdraw-gone", "today", json!({})).await?;
+    let app_after = today(link).await?;
+    checks.record(
+        "a row the AI withdraws leaves Today for the AI and for the app",
+        withdrew == format!("Row {row} is off Today for good. It cannot be approved or undone.")
+            && !after.contains(&format!("#{row} "))
+            && app_after.iter().all(|item| item.id != row)
+            && app_after.len() == 2,
+    );
+    let approved = app_after
+        .iter()
+        .find(|item| item.state == ItemState::Approved)
+        .map(|item| item.id);
+    let refused = match approved {
+        Some(id) => {
+            tool(
+                link,
+                notices,
+                "tools-withdraw-approved",
+                "withdraw",
+                json!({"row": id}),
+            )
+            .await?
+        }
+        None => String::new(),
+    };
+    checks.record(
+        "an approved row cannot be withdrawn by the AI",
+        approved.is_some_and(|id| {
+            refused
+                == format!(
+                    "The tool said no: Row {id} is approved. The person undoes approved rows themselves."
+                )
+        }),
     );
     Ok(())
 }

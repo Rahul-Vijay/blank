@@ -362,6 +362,118 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         check_today,
     );
 
+    let mut cancel_id = 0i64;
+    let check_withdraw = db.block_on(async {
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Second customer","plan":"Change the first customer's name."}"#.to_string(),
+                    changes: r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"name":"Wrong name"}}]"#.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        cancel_id = proposal.id;
+        let before = rows_fingerprint(&db).await?;
+        let outcome = db.withdraw_proposal(cancel_id, "ai").await?;
+        let after = rows_fingerprint(&db).await?;
+        let today = db.today().await?;
+        let gone = today.iter().all(|row| row.id != cancel_id);
+        let proposals = db.proposals().await?;
+        let mine = proposals.iter().find(|proposal| proposal.id == cancel_id);
+        let marked: Option<bool> = sqlx::query_scalar(
+            "SELECT withdrawn_at IS NOT NULL FROM blank_core.proposals WHERE id = $1",
+        )
+        .bind(cancel_id)
+        .fetch_optional(db.core())
+        .await?;
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done
+                && gone
+                && before == after
+                && marked == Some(true)
+                && mine.is_some_and(|proposal| {
+                    proposal.status == ProposalStatus::Withdrawn
+                        && proposal.changes.contains("Wrong name")
+                }),
+        )
+    });
+    checks.result(
+        "a waiting row is withdrawn, leaves Today, and changes no table",
+        check_withdraw,
+    );
+
+    let check_withdraw_decided = db.block_on(async {
+        let before = rows_fingerprint(&db).await?;
+        let approve = db.approve_proposal(cancel_id, "owner").await;
+        let undo = db.undo_proposal(cancel_id, "owner").await;
+        let after = rows_fingerprint(&db).await?;
+        let refused_plainly = |result: Result<Outcome, anyhow::Error>| match result {
+            Err(error) => format!("{error:#}").contains("withdrawn"),
+            Ok(_) => false,
+        };
+        let status = status_of(&db, cancel_id).await?;
+        Ok::<_, anyhow::Error>(
+            refused_plainly(approve)
+                && refused_plainly(undo)
+                && status == Some(ProposalStatus::Withdrawn)
+                && before == after,
+        )
+    });
+    checks.result(
+        "a withdrawn row can never be approved or undone",
+        check_withdraw_decided,
+    );
+
+    let check_withdraw_approved = db.block_on(async {
+        let outcome = db.withdraw_proposal(first_id, "ai").await?;
+        let today = db.today().await?;
+        let reason = match outcome {
+            Outcome::Failed(reason) => reason.contains("approved"),
+            Outcome::Done => false,
+        };
+        Ok::<_, anyhow::Error>(
+            reason
+                && status_of(&db, first_id).await? == Some(ProposalStatus::Approved)
+                && today.iter().any(|row| row.id == first_id),
+        )
+    });
+    checks.result(
+        "an approved row cannot be withdrawn",
+        check_withdraw_approved,
+    );
+
+    let check_withdraw_refusals = db.block_on(async {
+        let held = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Second customer"}"#.to_string(),
+                    changes: "[]".to_string(),
+                    held: true,
+                },
+            )
+            .await?;
+        let held_outcome = db.withdraw_proposal(held.id, "ai").await?;
+        let held_ok = matches!(&held_outcome, Outcome::Failed(reason) if reason.contains("held"));
+        let again = db.withdraw_proposal(cancel_id, "ai").await?;
+        let again_ok =
+            matches!(&again, Outcome::Failed(reason) if reason.contains("already withdrawn"));
+        let missing = db.withdraw_proposal(999_999, "ai").await?;
+        let missing_ok = matches!(&missing, Outcome::Failed(reason) if reason.contains("no row"));
+        Ok::<_, anyhow::Error>(
+            held_ok
+                && again_ok
+                && missing_ok
+                && status_of(&db, held.id).await? == Some(ProposalStatus::Held),
+        )
+    });
+    checks.result(
+        "a held row, one already withdrawn and a number that is not there are refused",
+        check_withdraw_refusals,
+    );
+
     let check_earlier = db.block_on(async {
         sqlx::query(
             "UPDATE blank_core.proposals SET decided_at = now() - interval '2 days' WHERE status IN ('approved', 'failed')",
