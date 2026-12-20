@@ -58,6 +58,24 @@ COMMENT ON FUNCTION org.on_pet_arrived(jsonb) IS
 /// What undoes it.
 const RULE_DOWN: &str = "DROP FUNCTION org.on_pet_arrived(jsonb);";
 
+/// A change that adds the breed of a pet and shows it in the pets list.
+const BREED_UP: &str = r#"ALTER TABLE org.pets ADD COLUMN breed text;
+DROP VIEW org.pet_list;
+CREATE VIEW org.pet_list AS
+SELECT p.name AS "Pet", p.owner AS "Owner", p.breed AS "Breed", p.id AS pet_id
+  FROM org.pets p
+ ORDER BY p.name;
+COMMENT ON VIEW org.pet_list IS '{"list": {"name": "Pets", "order": 1}}';"#;
+
+/// What undoes it.
+const BREED_DOWN: &str = r#"DROP VIEW org.pet_list;
+CREATE VIEW org.pet_list AS
+SELECT p.name AS "Pet", p.owner AS "Owner", p.id AS pet_id
+  FROM org.pets p
+ ORDER BY p.name;
+COMMENT ON VIEW org.pet_list IS '{"list": {"name": "Pets", "order": 1}}';
+ALTER TABLE org.pets DROP COLUMN breed;"#;
+
 #[derive(Default)]
 struct Checks {
     failed: bool,
@@ -221,7 +239,8 @@ async fn use_tools(
     use_propose_change(link, notices, checks).await?;
     use_propose_rows(link, notices, checks).await?;
     use_withdraw(link, notices, checks).await?;
-    use_fact(link, notices, checks).await
+    use_fact(link, notices, checks).await?;
+    use_change_with_rows(link, notices, checks).await
 }
 
 /// Has the stand-in read the manual.
@@ -616,6 +635,88 @@ async fn use_fact(
         approved
             && read
                 == "{\"name\":\"Biscuit\",\"owner\":\"Dana\"}\n{\"name\":\"Miso\",\"owner\":\"Lee\"}",
+    );
+    Ok(())
+}
+
+/// Has the stand-in propose a new column together with the values that fill it in one
+/// call, approves it once as the app does, and reads the list.
+async fn use_change_with_rows(
+    link: &Connection,
+    notices: &mut Notices,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let rows = json!([
+        {"op": "update", "table": "pets", "key": {"id": 1}, "set": {"breed": "Corgi"}},
+        {"op": "update", "table": "pets", "key": {"id": 2}, "set": {"breed": "Shorthair"}},
+    ]);
+    let trial = tool(
+        link,
+        notices,
+        "tools-rows-try",
+        "try_change",
+        json!({
+            "up": BREED_UP,
+            "down": BREED_DOWN,
+            "rows": rows.clone(),
+        }),
+    )
+    .await?;
+    let unlisted = tool(
+        link,
+        notices,
+        "tools-rows-try-map",
+        "workspace",
+        json!({"show": "pets"}),
+    )
+    .await?;
+    checks.record(
+        "a change with its rows is tried and keeps nothing",
+        trial.starts_with("The change works, and its undo puts everything back.\nIt would:\n- ")
+            && trial.contains("\n- add column pets.breed")
+            && !unlisted.contains("breed"),
+    );
+    let today_before = today(link).await?.len();
+    let asked = json!({
+        "title": "Record the breed of each pet",
+        "up": BREED_UP,
+        "down": BREED_DOWN,
+        "rows": rows,
+        "card": {
+            "name": "Pets",
+            "meta": "You asked",
+            "plan": "Add the breed of each pet and fill it in for Biscuit and Miso.",
+            "done": "Pets show their breed.",
+        },
+    });
+    let said = tool(link, notices, "tools-rows-change", "propose_change", asked).await?;
+    let rows_now = today(link).await?;
+    let waits = rows_now
+        .iter()
+        .find(|row| row.name == "Pets" && row.state == ItemState::Waiting);
+    checks.record(
+        "a change with its rows waits on Today as one row",
+        said == "The change now waits on Today for a person's yes. Nothing changes until then."
+            && rows_now.len() == today_before + 1
+            && waits.is_some(),
+    );
+    let approved = match waits {
+        Some(row) => approve(link, row.id).await?,
+        None => false,
+    };
+    let read = tool(
+        link,
+        notices,
+        "tools-rows-change-read",
+        "read",
+        json!({"sql": "SELECT \"Pet\", \"Breed\" FROM org.pet_list ORDER BY \"Pet\""}),
+    )
+    .await?;
+    checks.record(
+        "approving it once gives the column and the list shows the values",
+        approved
+            && read
+                == "{\"Pet\":\"Biscuit\",\"Breed\":\"Corgi\"}\n{\"Pet\":\"Miso\",\"Breed\":\"Shorthair\"}",
     );
     Ok(())
 }
