@@ -51,8 +51,9 @@ const ROWS_AHEAD: usize = 100;
 pub enum ListNotice {
     /// Something on the list was clicked and points to a place to open.
     Opened(blank_core::Open),
-    /// What a person chose to order the list by changed, so the list is read again.
-    FindChanged,
+    /// What a person chose to find rows by changed, so the list is read again. The
+    /// selection is cleared when `clear_selection` is true.
+    FindChanged { clear_selection: bool },
 }
 
 impl EventEmitter<ListNotice> for ListView {}
@@ -390,7 +391,9 @@ impl ListView {
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
             this.update(cx, |_this, cx| {
-                cx.emit(ListNotice::FindChanged);
+                cx.emit(ListNotice::FindChanged {
+                    clear_selection: true,
+                });
                 cx.notify();
             })
             .ok();
@@ -426,7 +429,9 @@ impl ListView {
             if let Some(input) = self.search_input.clone() {
                 input.update(cx, |input, cx| input.clear(cx));
             }
-            cx.emit(ListNotice::FindChanged);
+            cx.emit(ListNotice::FindChanged {
+                clear_selection: true,
+            });
             cx.notify();
         } else if let Some(handle) = self.window_focus.clone() {
             window.focus(&handle, cx);
@@ -480,7 +485,9 @@ impl ListView {
             choices.sort = view.sort.clone();
         });
         self.sync_filter_bar(cx);
-        cx.emit(ListNotice::FindChanged);
+        cx.emit(ListNotice::FindChanged {
+            clear_selection: true,
+        });
         cx.notify();
     }
 
@@ -495,7 +502,9 @@ impl ListView {
             input.update(cx, |input, cx| input.clear(cx));
         }
         self.sync_filter_bar(cx);
-        cx.emit(ListNotice::FindChanged);
+        cx.emit(ListNotice::FindChanged {
+            clear_selection: true,
+        });
         cx.notify();
     }
 
@@ -507,7 +516,9 @@ impl ListView {
             choices.sort = None;
         });
         self.sync_filter_bar(cx);
-        cx.emit(ListNotice::FindChanged);
+        cx.emit(ListNotice::FindChanged {
+            clear_selection: true,
+        });
         cx.notify();
     }
 
@@ -554,7 +565,9 @@ impl ListView {
         let FilterBarEvent::Filters(filters) = event;
         let filters = filters.clone();
         self.change_choices(|choices| choices.filters = filters);
-        cx.emit(ListNotice::FindChanged);
+        cx.emit(ListNotice::FindChanged {
+            clear_selection: true,
+        });
         cx.notify();
     }
 
@@ -581,15 +594,23 @@ impl ListView {
             }),
         };
         self.change_choices(|choices| choices.sort = next);
-        cx.emit(ListNotice::FindChanged);
+        cx.emit(ListNotice::FindChanged {
+            clear_selection: false,
+        });
         cx.notify();
     }
 
     /// Puts the list back at its top and drops what belonged to the rows shown before it is
-    /// read again, keeping the ticked rows and an open new-row form.
-    pub fn restart(&mut self, cx: &mut Context<Self>) {
+    /// read again, keeping the ticked rows and an open new-row form unless `clear_selection`
+    /// is true.
+    pub fn restart(&mut self, clear_selection: bool, cx: &mut Context<Self>) {
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
+        if clear_selection {
+            self.selected.clear();
+            self.selection_bar = None;
+            self.selection_events = None;
+        }
         self.hovered_row = None;
         self.cursor = None;
         self.matching.set(None);
