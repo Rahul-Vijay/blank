@@ -120,6 +120,29 @@ pub struct AiChoice {
     pub effort: Option<String>,
 }
 
+/// The AI's model and effort as chosen, with the choices its adapter offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    /// The chosen model's id, or `None` for the AI's own choice.
+    pub model: Option<String>,
+    /// The chosen effort's id, or `None` for the AI's own choice.
+    pub effort: Option<String>,
+    /// The models the adapter offers to choose from.
+    pub models: Vec<Named>,
+    /// The efforts the adapter offers to choose from.
+    pub efforts: Vec<Named>,
+}
+
+/// What Settings shows about the AI, and the server's own package version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// The AI's model and effort and the lists to choose from.
+    pub ai: AiSettings,
+    /// The server's own package version, such as `0.1.0`.
+    pub version: String,
+}
+
 /// How setting the AI up stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

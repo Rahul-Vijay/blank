@@ -20,8 +20,8 @@ pub use start::{Boot, Ready, SERVER_FLAG};
 pub use pages::{PageFound, PageRef, Pages};
 
 pub use types::{
-    Ask, Asked, Cell, ContextItem, Decided, Decision, Halt, Lists, Nothing, Notice, RowsOf,
-    SheetFound, Status, TodayRows, WorkspacePhase,
+    AiChoice, AiSettings, Ask, Asked, Cell, ContextItem, Decided, Decision, Halt, Lists, Named,
+    Nothing, Notice, RowsOf, Settings, SheetFound, Status, TodayRows, WorkspacePhase,
 };
 
 /// The version of the protocol this crate speaks. The app names it when it connects, and a

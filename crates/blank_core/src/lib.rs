@@ -15,7 +15,10 @@ mod turn;
 
 use serde::{Deserialize, Serialize};
 
-pub use ai::{AiChoice, AiSetup, AiStanding, AiState, FailedSetup, Named, SetupFailure, SetupStep};
+pub use ai::{
+    AiChoice, AiSettings, AiSetup, AiStanding, AiState, FailedSetup, Named, Settings, SetupFailure,
+    SetupStep,
+};
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
 pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 

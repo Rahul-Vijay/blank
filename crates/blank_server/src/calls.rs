@@ -133,10 +133,62 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::Settings::NAME => {
+            reply::<call::Settings, _, _>(params, |_: Nothing| async move {
+                let db = open(shared)?;
+                let choice = db.ai_choice().await.map_err(failed)?;
+                Ok(settings_of(shared, choice))
+            })
+            .await
+        }
+        name if name == call::SetAi::NAME => {
+            reply::<call::SetAi, _, _>(params, |choice: blank_core::AiChoice| async move {
+                let offered = blank_agent::choices(shared.agent());
+                if let Some(model) = &choice.model
+                    && !offered.models.iter().any(|known| &known.id == model)
+                {
+                    return Err(Failure::new(
+                        code::INVALID_PARAMS,
+                        "That model is not one this AI offers.".to_string(),
+                    ));
+                }
+                if let Some(effort) = &choice.effort
+                    && !offered.efforts.iter().any(|known| &known.id == effort)
+                {
+                    return Err(Failure::new(
+                        code::INVALID_PARAMS,
+                        "That effort is not one this AI offers.".to_string(),
+                    ));
+                }
+                let db = open(shared)?;
+                let kept = db.set_ai_choice(choice).await.map_err(failed)?;
+                tracing::info!(
+                    model = kept.model.as_deref().unwrap_or("none"),
+                    effort = kept.effort.as_deref().unwrap_or("none"),
+                    "the AI choice is kept"
+                );
+                Ok(settings_of(shared, kept))
+            })
+            .await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
         )),
+    }
+}
+
+/// The answer to a settings call from the AI's stored choice and what its adapter offers.
+fn settings_of(shared: &Shared, choice: blank_core::AiChoice) -> blank_core::Settings {
+    let offered = blank_agent::choices(shared.agent());
+    blank_core::Settings {
+        ai: blank_core::AiSettings {
+            model: choice.model,
+            effort: choice.effort,
+            models: offered.models,
+            efforts: offered.efforts,
+        },
+        version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
 

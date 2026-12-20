@@ -144,3 +144,21 @@ impl Method for StopSetUp {
     type Params = Nothing;
     type Answer = crate::Status;
 }
+
+/// The AI's model and effort, the choices its adapter offers, and the server's own version.
+pub struct Settings;
+
+impl Method for Settings {
+    const NAME: &'static str = "settings";
+    type Params = Nothing;
+    type Answer = crate::Settings;
+}
+
+/// Keeps the AI's chosen model and effort. `None` for either lets the AI choose.
+pub struct SetAi;
+
+impl Method for SetAi {
+    const NAME: &'static str = "set_ai";
+    type Params = crate::AiChoice;
+    type Answer = crate::Settings;
+}

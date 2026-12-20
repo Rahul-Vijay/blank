@@ -4,6 +4,8 @@ use blank_core::{AiSetup, AiStanding, ListSummary, Sheet, SheetRef, TodayItem, T
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use blank_core::{AiChoice, AiSettings, Named, Settings};
+
 /// Asked with nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Nothing {}
