@@ -437,7 +437,9 @@ impl SettingsView {
         handles.truncate(count);
     }
 
-    /// The box of a Settings row that shows a label and its choices.
+    /// The box of a Settings row that shows a label and its choices. Its room above and
+    /// below is equal, so a single-line row stands 68 pt tall and the second line of Effort
+    /// makes that row taller by itself.
     fn choice_row_base(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         div()
@@ -446,20 +448,22 @@ impl SettingsView {
             .items_start()
             .gap(px(24.0))
             .min_h(px(68.0))
-            .py(px(14.0))
+            .py(px(17.5))
             .px(px(24.0))
             .border_t_1()
             .border_color(colors.hairline)
     }
 
     /// The strong label at the left of a Settings row, filling one fixed column so every
-    /// row's value starts at the same line.
+    /// row's value starts at the same line. Its top margin drops it onto the first line of a
+    /// value block beside it.
     fn choice_row_label(&self, label: &str, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         div()
             .flex_none()
             .w(px(LABEL_COLUMN_WIDTH))
             .whitespace_nowrap()
+            .mt(px(6.0))
             .text_strong()
             .text_color(colors.ink)
             .child(label.to_string())
@@ -508,7 +512,8 @@ impl SettingsView {
     }
 
     /// The box around one choice: the pick-list's focus border and colour when it holds the
-    /// keyboard, and no box at all otherwise.
+    /// keyboard, and no box at all otherwise. Its room above and below the words is equal,
+    /// counting the line under a chosen word.
     fn choice_box(&self, chosen: bool, focused: bool, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         div()
@@ -516,7 +521,8 @@ impl SettingsView {
             .flex()
             .items_center()
             .px(px(8.0))
-            .py(px(4.0))
+            .pt(px(5.0))
+            .pb(px(4.0))
             .rounded(px(6.0))
             .border_1()
             .border_color(if focused {
@@ -737,6 +743,9 @@ impl SettingsView {
             .child(self.choice_row_label("Blank", cx))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .min_h(px(32.0))
                     .text_body()
                     .text_color(colors.ink_2)
                     .child(format!("Version {version}")),
