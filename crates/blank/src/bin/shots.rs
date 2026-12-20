@@ -4710,7 +4710,7 @@ mod macos {
                 Modifiers::default(),
             );
             let heard = format!(
-                "The stand-in heard {} characters. Things in view: 0.",
+                "The stand-in heard {} characters. Things in view: 0. Turn 2 of stand-in-1.",
                 FIRST_RUN_HELD_ASK.chars().count()
             );
             wait_for_setup(
