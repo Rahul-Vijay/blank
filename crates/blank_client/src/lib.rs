@@ -5,4 +5,4 @@ mod connection;
 mod local;
 
 pub use connection::{Connection, Notices};
-pub use local::{LocalServer, Setup};
+pub use local::{Ended, LocalServer, Restarts, Setup};

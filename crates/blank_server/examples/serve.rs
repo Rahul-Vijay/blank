@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::TcpStream,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -147,6 +147,44 @@ fn run(state_dir: &Path, sample: bool, checks: &mut Checks) -> anyhow::Result<()
     checks.record(
         "the first server still has the workspace open",
         still.is_ok(),
+    );
+    drop(link);
+
+    // End this check's own server child on purpose, by the process id it holds, and see the
+    // client notice that it ended and start it again.
+    let ended = server.ended();
+    let pid = server.pid();
+    let killed = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status()
+        .is_ok_and(|status| status.success());
+    checks.record("the check ends its own server child", killed);
+    let noticed = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), ended.wait())
+            .await
+            .is_ok()
+    });
+    checks.record("the client notices that its server child ended", noticed);
+    let restarted = server.restart();
+    checks.record(
+        "the client starts the server again and connects to it",
+        restarted.is_ok(),
+    );
+    let (link, mut notices) = restarted?;
+    let working = runtime.block_on(async {
+        let opened = tokio::time::timeout(OPEN_WAIT, opened(&link, &mut notices)).await;
+        match opened {
+            Ok(Ok(status)) => {
+                status.workspace == WorkspacePhase::Open
+                    && link.call::<call::Today>(Nothing {}).await.is_ok()
+            }
+            _ => false,
+        }
+    });
+    checks.record(
+        "the server that started again has the workspace open and answers",
+        working,
     );
     drop(link);
 
