@@ -88,6 +88,7 @@ pub struct PickList {
     size: PickListSize,
     open: bool,
     highlighted: Option<usize>,
+    scroll_to_highlight: bool,
     typed: String,
     last_typed: Option<Instant>,
     list_scroll: UniformListScrollHandle,
@@ -151,6 +152,7 @@ impl PickList {
             size: PickListSize::Regular,
             open: false,
             highlighted: None,
+            scroll_to_highlight: false,
             typed: String::new(),
             last_typed: None,
             list_scroll: UniformListScrollHandle::new(),
@@ -247,7 +249,8 @@ impl PickList {
     pub fn set_choices(&mut self, choices: Vec<PickChoice>, cx: &mut Context<Self>) {
         self.choices = choices;
         if self.open {
-            self.highlighted = self.starting_highlight(cx);
+            let row = self.starting_highlight(cx);
+            self.set_highlight(row);
         }
         cx.notify();
     }
@@ -272,9 +275,10 @@ impl PickList {
     pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
         self.loading = loading;
         if self.open && loading {
-            self.highlighted = None;
+            self.set_highlight(None);
         } else if self.open {
-            self.highlighted = self.starting_highlight(cx);
+            let row = self.starting_highlight(cx);
+            self.set_highlight(row);
         }
         cx.notify();
     }
@@ -285,7 +289,8 @@ impl PickList {
             return;
         }
         self.open = true;
-        self.highlighted = self.initial_highlight();
+        let row = self.initial_highlight();
+        self.set_highlight(row);
         if self.searchable {
             self.search.update(cx, |search, cx| search.clear(cx));
             self.search_handle.focus(window, cx);
@@ -359,6 +364,12 @@ impl PickList {
         Some(0)
     }
 
+    /// Puts the keys on `row` and asks the next paint to bring it into view.
+    fn set_highlight(&mut self, row: Option<usize>) {
+        self.highlighted = row;
+        self.scroll_to_highlight = row.is_some();
+    }
+
     /// Moves the keys one row up or down, stopping at the ends.
     fn move_highlight(&mut self, up: bool, cx: &mut Context<Self>) {
         let Some(current) = self.highlighted else {
@@ -374,7 +385,7 @@ impl PickList {
             (current + 1).min(count - 1)
         };
         if next != current {
-            self.highlighted = Some(next);
+            self.set_highlight(Some(next));
             cx.notify();
         }
     }
@@ -386,7 +397,7 @@ impl PickList {
         }
         let next = if last { self.rows().len() - 1 } else { 0 };
         if self.highlighted != Some(next) {
-            self.highlighted = Some(next);
+            self.set_highlight(Some(next));
             cx.notify();
         }
     }
@@ -414,7 +425,7 @@ impl PickList {
         };
         self.selected = picked.clone();
         self.open = false;
-        self.highlighted = None;
+        self.set_highlight(None);
         self.typed.clear();
         self.last_typed = None;
         self.focus_handle.focus(window, cx);
@@ -433,7 +444,7 @@ impl PickList {
             return;
         }
         self.open = false;
-        self.highlighted = None;
+        self.set_highlight(None);
         self.typed.clear();
         self.last_typed = None;
         if focus_field {
@@ -610,7 +621,7 @@ impl PickList {
         if self.typed.len() != before {
             self.last_typed = Some(now);
             if let Some(index) = self.matching_row(&self.typed) {
-                self.highlighted = Some(index);
+                self.set_highlight(Some(index));
                 cx.notify();
             }
         }
@@ -782,9 +793,12 @@ impl Render for PickList {
                 .filter(|width| *width > px(0.0))
                 .unwrap_or(px(240.0));
             let rows = self.rows();
-            if let Some(index) = self.highlighted {
-                self.list_scroll
-                    .scroll_to_item(index, ScrollStrategy::Nearest);
+            if self.scroll_to_highlight {
+                self.scroll_to_highlight = false;
+                if let Some(index) = self.highlighted {
+                    self.list_scroll
+                        .scroll_to_item(index, ScrollStrategy::Nearest);
+                }
             }
             let visible = rows.len().clamp(1, VISIBLE_ROWS);
             let viewport_height = px(visible as f32 * ROW_HEIGHT);
