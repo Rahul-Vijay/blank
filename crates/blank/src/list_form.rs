@@ -185,6 +185,8 @@ pub struct NewRowForm {
     saving: bool,
     /// Whether the controls were last made switched off.
     controls_disabled: bool,
+    /// How many value changes made by the picture tool are still to be left out.
+    ignore_changes: usize,
     /// Field event subscriptions.
     _subscriptions: Vec<Subscription>,
     /// Wrapper focus subscriptions for text fields.
@@ -213,6 +215,7 @@ impl NewRowForm {
             refusal: None,
             saving: false,
             controls_disabled: false,
+            ignore_changes: 0,
             _subscriptions: Vec::new(),
             _focus_links: Vec::new(),
         };
@@ -319,6 +322,10 @@ impl NewRowForm {
 
     /// Remembers that a person changed a value, so a refusal or needed note goes away.
     fn value_changed(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.ignore_changes > 0 {
+            self.ignore_changes -= 1;
+            return;
+        }
         let missing_cleared = if let Some(field) = self.fields.get_mut(index) {
             let had = field.missing;
             field.missing = false;
@@ -367,6 +374,90 @@ impl NewRowForm {
             self._subscriptions.append(&mut subscriptions);
             self._focus_links.append(&mut focus_links);
             field.control = control;
+        }
+    }
+
+    /// Fills the field that writes `column` with `value`, for pictures and tests.
+    pub fn fill_for_scene(&mut self, column: &str, value: &str, cx: &mut Context<Self>) {
+        let Some(field) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.spec.column == column)
+        else {
+            return;
+        };
+        let mut ignore = 0;
+        match &mut field.control {
+            FormControl::Text { input, .. } => {
+                if input.read(cx).text() != value {
+                    ignore += 1;
+                }
+                input.update(cx, |input, cx| input.set_text(value, cx));
+            }
+            FormControl::LongText { input } => {
+                if input.read(cx).text() != value {
+                    ignore += 1;
+                }
+                input.update(cx, |input, cx| input.set_text(value, cx));
+            }
+            FormControl::Number { input } => {
+                if input.read(cx).text() != value {
+                    ignore += 1;
+                }
+                input.update(cx, |input, cx| {
+                    input.set_value((!value.is_empty()).then_some(value), cx)
+                });
+            }
+            FormControl::Date { picker } => {
+                picker.update(cx, |picker, cx| {
+                    picker.set_day((!value.is_empty()).then_some(value), cx)
+                });
+            }
+            FormControl::Moment { picker, .. } => {
+                picker.update(cx, |picker, cx| {
+                    picker.set_day((!value.is_empty()).then_some(value), cx)
+                });
+            }
+            FormControl::Flag { tick } => {
+                tick.update(cx, |tick, cx| tick.set_ticked(value == "true", cx));
+            }
+            FormControl::Choice { pick } => {
+                pick.update(cx, |pick, cx| {
+                    pick.set_chosen(
+                        (!value.is_empty()).then(|| SharedString::from(value.to_string())),
+                        cx,
+                    )
+                });
+            }
+            FormControl::Link { pick, feed } => {
+                feed.choose((!value.is_empty()).then_some(value));
+                pick.update(cx, |pick, cx| {
+                    pick.set_chosen(
+                        (!value.is_empty()).then(|| SharedString::from(value.to_string())),
+                        cx,
+                    )
+                });
+            }
+        }
+        self.ignore_changes += ignore;
+        cx.notify();
+    }
+
+    /// Shows a refusal over the buttons, for pictures and tests.
+    pub fn show_refusal(&mut self, words: impl Into<String>, cx: &mut Context<Self>) {
+        self.refusal = Some(words.into());
+        cx.notify();
+    }
+
+    /// Marks the field that writes `column` as needing a value, for pictures and tests.
+    pub fn mark_missing(&mut self, column: &str, cx: &mut Context<Self>) {
+        if let Some(field) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.spec.column == column)
+        {
+            field.missing = true;
+            cx.notify();
         }
     }
 

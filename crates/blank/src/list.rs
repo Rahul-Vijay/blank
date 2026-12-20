@@ -1,4 +1,8 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell as StateCell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use blank_core::{
     ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListPage, Origin, SheetRef,
@@ -11,7 +15,7 @@ use blank_ui::{
     TickBoxEvent, ToastTone,
 };
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
+    AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
     ScrollStrategy, Subscription, UniformListScrollHandle, Window, canvas, div, prelude::*, px,
     relative, uniform_list,
@@ -154,6 +158,8 @@ pub struct ListView {
     selection_bar: Option<Entity<SelectionBar>>,
     /// The subscription to the selection line's events.
     selection_events: Option<Subscription>,
+    /// A row whose menu the picture tool asks to see open.
+    open_menu_row: StateCell<Option<usize>>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -188,6 +194,7 @@ impl Default for ListView {
             tick_boxes: Rc::new(RefCell::new(HashMap::new())),
             selection_bar: None,
             selection_events: None,
+            open_menu_row: StateCell::new(None),
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -237,6 +244,7 @@ impl ListView {
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
+        self.open_menu_row.set(None);
         list_select::prune(&mut self.selected, &page.row_keys);
         if self.selected.is_empty() {
             self.selection_bar = None;
@@ -512,6 +520,23 @@ impl ListView {
         if let Some(at) = opens {
             cx.emit(ListEvent::Opened(at));
         }
+    }
+
+    /// The form for a new row, when it is open.
+    pub fn form(&self) -> Option<&Entity<NewRowForm>> {
+        self.form.as_ref()
+    }
+
+    /// Ticks a row by its place, for pictures and tests.
+    pub fn tick_row(&mut self, row_index: usize, cx: &mut Context<Self>) {
+        self.set_row_ticked(row_index, true, cx);
+    }
+
+    /// Puts the pointer's row and opens its menu, for pictures.
+    pub fn open_row_menu_for_scene(&mut self, row_index: usize, cx: &mut Context<Self>) {
+        self.hovered_row = Some(row_index);
+        self.open_menu_row.set(Some(row_index));
+        cx.notify();
     }
 
     /// Whether the row at `row_index` is ticked.
@@ -859,7 +884,7 @@ impl ListView {
     fn render_row(
         &self,
         row_index: usize,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
@@ -975,6 +1000,14 @@ impl ListView {
             );
         }
         if let Some(menu) = menu {
+            if self.open_menu_row.get() == Some(row_index) {
+                self.open_menu_row.set(None);
+                let handle = menu.focus_handle(cx);
+                window.defer(cx, move |window, cx| {
+                    handle.focus(window, cx);
+                    handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
+                });
+            }
             element = element.child(
                 div()
                     .absolute()

@@ -5091,6 +5091,343 @@ mod macos {
         view.into()
     }
 
+    /// The made-up business's list that a person adds to, deletes from and selects rows in.
+    fn print_orders_workspace() -> Workspace {
+        Workspace {
+            lists: vec![ListSummary {
+                id: "print_orders".to_string(),
+                name: "Print orders".to_string(),
+                count: Some(4),
+                aside: None,
+                scopes: Vec::new(),
+                tiles: Vec::new(),
+                views: Vec::new(),
+            }],
+            pages: Vec::new(),
+            day: None,
+        }
+    }
+
+    /// The columns of the print orders list, one for each kind of edit.
+    fn print_order_columns() -> Vec<ListColumn> {
+        let text = |name: &str| ListColumn {
+            name: name.to_string(),
+            kind: ColumnKind::Text,
+            sheet: None,
+        };
+        let number = |name: &str| ListColumn {
+            name: name.to_string(),
+            kind: ColumnKind::Number,
+            sheet: None,
+        };
+        vec![
+            text("Order"),
+            text("Notes"),
+            text("Email"),
+            text("Phone"),
+            text("Website"),
+            number("Deposit"),
+            number("Progress"),
+            number("Copies"),
+            ListColumn {
+                name: "Due".to_string(),
+                kind: ColumnKind::Date,
+                sheet: None,
+            },
+            ListColumn {
+                name: "Remind".to_string(),
+                kind: ColumnKind::Date,
+                sheet: None,
+            },
+            ListColumn {
+                name: "Rush".to_string(),
+                kind: ColumnKind::Flag,
+                sheet: None,
+            },
+            text("Stage"),
+            text("Account"),
+        ]
+    }
+
+    /// What a person may change by hand in the print orders list.
+    fn print_order_edit() -> blank_core::ListEdit {
+        let spec = |column: &str,
+                    kind: blank_core::FieldKind,
+                    required: bool,
+                    choices: &[&str]|
+         -> Option<blank_core::FieldSpec> {
+            Some(blank_core::FieldSpec {
+                column: column.to_string(),
+                kind,
+                required,
+                choices: choices.iter().map(|choice| choice.to_string()).collect(),
+            })
+        };
+        blank_core::ListEdit {
+            table: "print_orders".to_string(),
+            fields: vec![
+                spec("order", blank_core::FieldKind::Text, true, &[]),
+                spec("notes", blank_core::FieldKind::LongText, false, &[]),
+                spec("email", blank_core::FieldKind::Email, false, &[]),
+                spec("phone", blank_core::FieldKind::Phone, false, &[]),
+                spec("website", blank_core::FieldKind::Web, false, &[]),
+                spec("deposit", blank_core::FieldKind::Money, false, &[]),
+                spec("progress", blank_core::FieldKind::Percent, false, &[]),
+                spec("copies", blank_core::FieldKind::Number, false, &[]),
+                spec("due_on", blank_core::FieldKind::Date, false, &[]),
+                spec("remind_at", blank_core::FieldKind::Moment, false, &[]),
+                spec("rush", blank_core::FieldKind::Flag, false, &[]),
+                spec(
+                    "stage",
+                    blank_core::FieldKind::Choice,
+                    false,
+                    &["Quote", "Proof", "Press", "Done"],
+                ),
+                spec("account_id", blank_core::FieldKind::Link, false, &[]),
+            ],
+            can_add: true,
+            can_delete: true,
+        }
+    }
+
+    /// The sample print orders list, with rows of a made-up business.
+    fn sample_print_orders() -> ListPage {
+        let cell = |value: &str| Some(value.to_string());
+        let row = |order: &str,
+                   notes: &str,
+                   email: &str,
+                   phone: &str,
+                   website: &str,
+                   deposit: &str,
+                   progress: &str,
+                   copies: &str,
+                   due: &str,
+                   remind: &str,
+                   rush: &str,
+                   stage: &str,
+                   account: &str| {
+            vec![
+                cell(order),
+                cell(notes),
+                cell(email),
+                cell(phone),
+                cell(website),
+                cell(deposit),
+                cell(progress),
+                cell(copies),
+                cell(due),
+                cell(remind),
+                cell(rush),
+                cell(stage),
+                cell(account),
+            ]
+        };
+        ListPage {
+            columns: print_order_columns(),
+            rows: vec![
+                row(
+                    "Menu cards for Marlow Bakery",
+                    "Two colours, matte finish",
+                    "hello@marlowbakery.test",
+                    "555-0142",
+                    "marlowbakery.test",
+                    "120.00",
+                    "25",
+                    "500",
+                    "Dec 22",
+                    "Dec 21",
+                    "false",
+                    "Proof",
+                    "Marlow Bakery",
+                ),
+                row(
+                    "Table signs for Kestrel Foods",
+                    "Folded card, one colour",
+                    "ops@kestrelfoods.test",
+                    "555-0188",
+                    "kestrelfoods.test",
+                    "80.00",
+                    "50",
+                    "120",
+                    "Dec 23",
+                    "Dec 22",
+                    "true",
+                    "Press",
+                    "Kestrel Foods",
+                ),
+                row(
+                    "Window banner for Redwood Solar",
+                    "Vinyl, hemmed edges",
+                    "studio@redwoodsolar.test",
+                    "555-0104",
+                    "redwoodsolar.test",
+                    "60.00",
+                    "0",
+                    "1",
+                    "Dec 28",
+                    "Dec 24",
+                    "false",
+                    "Quote",
+                    "Redwood Solar",
+                ),
+                row(
+                    "Flyers for Summit HVAC",
+                    "A5 double sided",
+                    "team@summithvac.test",
+                    "555-0177",
+                    "summithvac.test",
+                    "90.00",
+                    "75",
+                    "1000",
+                    "Dec 30",
+                    "Dec 28",
+                    "false",
+                    "Press",
+                    "Summit HVAC",
+                ),
+            ],
+            keys: Vec::new(),
+            edit: Some(print_order_edit()),
+            row_keys: vec![
+                blank_core::Json::Object(
+                    [("id".to_string(), blank_core::Json::from(1))]
+                        .into_iter()
+                        .collect(),
+                ),
+                blank_core::Json::Object(
+                    [("id".to_string(), blank_core::Json::from(2))]
+                        .into_iter()
+                        .collect(),
+                ),
+                blank_core::Json::Object(
+                    [("id".to_string(), blank_core::Json::from(3))]
+                        .into_iter()
+                        .collect(),
+                ),
+                blank_core::Json::Object(
+                    [("id".to_string(), blank_core::Json::from(4))]
+                        .into_iter()
+                        .collect(),
+                ),
+            ],
+            matching: None,
+        }
+    }
+
+    /// The sample print orders list with no rows yet.
+    fn empty_print_orders() -> ListPage {
+        ListPage {
+            columns: print_order_columns(),
+            rows: Vec::new(),
+            keys: Vec::new(),
+            edit: Some(print_order_edit()),
+            row_keys: Vec::new(),
+            matching: None,
+        }
+    }
+
+    /// Opens the sample print orders list in a window without a store.
+    fn print_orders_window(
+        page: ListPage,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view =
+            cx.new(|cx| BlankWindow::new(print_orders_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("print_orders".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_list("print_orders", cx);
+                list.show(page, cx);
+            });
+        });
+        view
+    }
+
+    /// Opens the new-row form in the print orders list and gives it to `with`.
+    fn print_orders_form(
+        page: ListPage,
+        window: &mut Window,
+        cx: &mut App,
+        with: impl FnOnce(&Entity<blank::list_form::NewRowForm>, &mut App),
+    ) -> AnyView {
+        let view = print_orders_window(page, window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            let form = list.update(cx, |list, cx| {
+                list.open_new_row(window, cx);
+                list.form().cloned()
+            });
+            if let Some(form) = form {
+                with(&form, cx);
+            }
+        });
+        view.into()
+    }
+
+    fn print_orders_rest(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_window(sample_print_orders(), window, cx).into()
+    }
+
+    fn print_orders_form_open(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_form(sample_print_orders(), window, cx, |form, cx| {
+            form.update(cx, |form, cx| {
+                form.fill_for_scene("order", "Business cards for Marlow Bakery", cx);
+                form.fill_for_scene("notes", "Two colours, matte finish", cx);
+            });
+        })
+    }
+
+    fn print_orders_form_refused(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_form(sample_print_orders(), window, cx, |form, cx| {
+            form.update(cx, |form, cx| {
+                form.fill_for_scene("order", "Menu cards for Marlow Bakery", cx);
+                form.fill_for_scene("notes", "Two colours, matte finish", cx);
+                form.show_refusal("Another row already has that value. Nothing was saved.", cx);
+            });
+        })
+    }
+
+    fn print_orders_form_needed(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_form(sample_print_orders(), window, cx, |form, cx| {
+            form.update(cx, |form, cx| {
+                form.fill_for_scene("notes", "Two colours, matte finish", cx);
+                form.mark_missing("order", cx);
+            });
+        })
+    }
+
+    fn print_orders_menu_open(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| list.open_row_menu_for_scene(0, cx));
+        });
+        view.into()
+    }
+
+    fn print_orders_selected(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.tick_row(0, cx);
+                list.tick_row(1, cx);
+                list.tick_row(2, cx);
+            });
+        });
+        view.into()
+    }
+
+    fn print_orders_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_window(empty_print_orders(), window, cx).into()
+    }
+
+    fn print_orders_empty_form(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_form(empty_print_orders(), window, cx, |_, _| {})
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -5985,6 +6322,60 @@ mod macos {
                 name: "window-sheet-edit-900",
                 size: (900.0, 640.0),
                 build: window_sheet_edit_900,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-rest",
+                size: (1440.0, 900.0),
+                build: print_orders_rest,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-form",
+                size: (1440.0, 900.0),
+                build: print_orders_form_open,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-form-refusal",
+                size: (1440.0, 900.0),
+                build: print_orders_form_refused,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-form-needed",
+                size: (1440.0, 900.0),
+                build: print_orders_form_needed,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-menu-open",
+                size: (1440.0, 900.0),
+                build: print_orders_menu_open,
+                hover: Some((400.0, 150.0)),
+            },
+            Scene {
+                name: "list-hand-selected",
+                size: (1440.0, 900.0),
+                build: print_orders_selected,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-empty",
+                size: (1440.0, 900.0),
+                build: print_orders_empty,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-empty-form",
+                size: (1440.0, 900.0),
+                build: print_orders_empty_form,
+                hover: None,
+            },
+            Scene {
+                name: "list-hand-form-900",
+                size: (900.0, 900.0),
+                build: print_orders_form_open,
                 hover: None,
             },
         ]
