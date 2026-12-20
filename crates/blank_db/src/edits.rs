@@ -149,6 +149,35 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
             .iter()
             .any(|declared| declared.table_column == column)
     };
+    // Holds the values a change sets to the choices their column declares. An empty
+    // value is left to the table's own rules for a needed value.
+    let check_choices = |values: &blank_core::JsonMap<String, Json>| -> Option<HandRefusal> {
+        for (column, value) in values {
+            let Some(declared) = decl
+                .columns
+                .iter()
+                .find(|declared| declared.table_column == *column)
+            else {
+                continue;
+            };
+            if declared.spec.kind != FieldKind::Choice || declared.spec.choices.is_empty() {
+                continue;
+            }
+            let allowed = match value {
+                Json::Null => true,
+                Json::String(text) if text.is_empty() => true,
+                Json::String(text) => declared.spec.choices.iter().any(|choice| choice == text),
+                _ => false,
+            };
+            if !allowed {
+                return Some(HandRefusal {
+                    sentence: "That value is not allowed here. Nothing was saved.".to_string(),
+                    kind: "value",
+                });
+            }
+        }
+        None
+    };
     match from {
         Origin::Sheet { .. } => {
             if changes.len() != 1 {
@@ -175,6 +204,9 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
             if set.keys().any(|column| !declared(column)) {
                 return Some(cannot_by_hand());
             }
+            if let Some(refusal) = check_choices(set) {
+                return Some(refusal);
+            }
             None
         }
         Origin::List { .. } => {
@@ -196,6 +228,9 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
                         if row.keys().any(|column| !declared(column)) {
                             return Some(cannot_by_hand());
                         }
+                        if let Some(refusal) = check_choices(row) {
+                            return Some(refusal);
+                        }
                     }
                     Some("update") => {
                         if !matches!(change.get("key"), Some(Json::Object(_))) {
@@ -206,6 +241,9 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
                         };
                         if set.keys().any(|column| !declared(column)) {
                             return Some(cannot_by_hand());
+                        }
+                        if let Some(refusal) = check_choices(set) {
+                            return Some(refusal);
                         }
                     }
                     Some("delete") => {
