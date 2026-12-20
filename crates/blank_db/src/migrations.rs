@@ -221,6 +221,63 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// Checks a change and its row changes, if any, and stores the change waiting for approval.
+async fn propose_migration_work(
+    db: &Database,
+    actor: String,
+    title: String,
+    up: String,
+    down: String,
+    rows: Option<String>,
+) -> anyhow::Result<MigrationProposal> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        anyhow::bail!("the title is empty");
+    }
+    let up = up.trim().to_string();
+    let down = down.trim().to_string();
+    let report = dry_run::check(db, &up, &down, rows.as_deref()).await?;
+    if report.problem().is_some() {
+        return Ok(MigrationProposal::Refused(report));
+    }
+
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the proposal transaction")?;
+    let (id,): (i64,) = sqlx::query_as(
+        "INSERT INTO blank_core.migrations (title, up_sql, down_sql, preview) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(&title)
+    .bind(&up)
+    .bind(&down)
+    .bind(Json(&report))
+    .fetch_one(&mut *tx)
+    .await
+    .context("insert the migration")?;
+    audit::record(
+        &mut tx,
+        &actor,
+        "migration.proposed",
+        &format!("migration:{id}"),
+        Some(&title),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .context("commit the proposal transaction")?;
+    Ok(MigrationProposal::Recorded(Migration {
+        id,
+        title,
+        up_sql: up,
+        down_sql: down,
+        status: MigrationStatus::Proposed,
+        preview: report,
+        error: None,
+    }))
+}
+
 impl Database {
     pub fn apply_migration(
         &self,
@@ -350,54 +407,28 @@ impl Database {
         let up = up.into();
         let down = down.into();
         let db = self.clone();
-        self.run(async move {
-            let title = title.trim().to_string();
-            if title.is_empty() {
-                anyhow::bail!("the title is empty");
-            }
-            let up = up.trim().to_string();
-            let down = down.trim().to_string();
-            let report = dry_run::check(&db, &up, &down, None).await?;
-            if report.problem().is_some() {
-                return Ok(MigrationProposal::Refused(report));
-            }
+        self.run(async move { propose_migration_work(&db, actor, title, up, down, None).await })
+    }
 
-            let mut tx = db
-                .core()
-                .begin()
-                .await
-                .context("begin the proposal transaction")?;
-            let (id,): (i64,) = sqlx::query_as(
-                "INSERT INTO blank_core.migrations (title, up_sql, down_sql, preview) VALUES ($1, $2, $3, $4) RETURNING id",
-            )
-            .bind(&title)
-            .bind(&up)
-            .bind(&down)
-            .bind(Json(&report))
-            .fetch_one(&mut *tx)
-            .await
-            .context("insert the migration")?;
-            audit::record(
-                &mut tx,
-                &actor,
-                "migration.proposed",
-                &format!("migration:{id}"),
-                Some(&title),
-            )
-            .await?;
-            tx.commit()
-                .await
-                .context("commit the proposal transaction")?;
-            Ok(MigrationProposal::Recorded(Migration {
-                id,
-                title,
-                up_sql: up,
-                down_sql: down,
-                status: MigrationStatus::Proposed,
-                preview: report,
-                error: None,
-            }))
-        })
+    /// Stores a change to the workspace's structure together with the row changes that go
+    /// with it, if its trial and theirs pass. Returns why they cannot be used otherwise.
+    pub fn propose_migration_with_rows(
+        &self,
+        actor: impl Into<String>,
+        title: impl Into<String>,
+        up: impl Into<String>,
+        down: impl Into<String>,
+        rows: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<MigrationProposal>> + Send + 'static {
+        let actor = actor.into();
+        let title = title.into();
+        let up = up.into();
+        let down = down.into();
+        let rows = rows.into();
+        let db = self.clone();
+        self.run(
+            async move { propose_migration_work(&db, actor, title, up, down, Some(rows)).await },
+        )
     }
 
     pub fn reject_migration(

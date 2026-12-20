@@ -294,6 +294,67 @@ async fn record_undo_failure(
     Ok(())
 }
 
+/// Stores a proposed structure change on Today as a row, with the row changes that go
+/// with it as JSON text.
+async fn add_rule_work(
+    db: &Database,
+    actor: String,
+    migration_id: i64,
+    card: String,
+    changes: String,
+) -> anyhow::Result<Proposal> {
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin the rule transaction")?;
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM blank_core.migrations WHERE id = $1 FOR UPDATE")
+            .bind(migration_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("read the migration's status")?;
+    if status.as_deref() != Some("proposed") {
+        anyhow::bail!("migration {migration_id} is not waiting for approval");
+    }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blank_core.proposals WHERE migration_id = $1)",
+    )
+    .bind(migration_id)
+    .fetch_one(&mut *tx)
+    .await
+    .context("check for an existing row")?;
+    if taken {
+        anyhow::bail!("migration {migration_id} already has a row on Today");
+    }
+    let (id, status, card, changes, error, migration): ProposalDbRow = sqlx::query_as(
+        "INSERT INTO blank_core.proposals (card, changes, status, migration_id) VALUES ($1::jsonb, $2::jsonb, 'waiting', $3) RETURNING id, status, card::text, changes::text, error, migration_id",
+    )
+    .bind(&card)
+    .bind(&changes)
+    .bind(migration_id)
+    .fetch_one(&mut *tx)
+    .await
+    .context("store the rule")?;
+    audit::record(
+        &mut tx,
+        &actor,
+        "proposal.added",
+        &format!("proposal:{id}"),
+        Some(&format!("migration:{migration_id}")),
+    )
+    .await?;
+    tx.commit().await.context("commit the rule transaction")?;
+    Ok(Proposal {
+        id,
+        status: ProposalStatus::from_db(&status)?,
+        card,
+        changes,
+        error,
+        migration,
+    })
+}
+
 impl Database {
     /// Stores a proposal. `actor` is who prepared it.
     pub fn add_proposal(
@@ -353,60 +414,27 @@ impl Database {
         let actor = actor.into();
         let card = card.into();
         let db = self.clone();
-        self.run(async move {
-            let mut tx = db
-                .core()
-                .begin()
-                .await
-                .context("begin the rule transaction")?;
-            let status: Option<String> = sqlx::query_scalar(
-                "SELECT status FROM blank_core.migrations WHERE id = $1 FOR UPDATE",
-            )
-            .bind(migration_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .context("read the migration's status")?;
-            if status.as_deref() != Some("proposed") {
-                anyhow::bail!("migration {migration_id} is not waiting for approval");
-            }
-            let taken: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM blank_core.proposals WHERE migration_id = $1)",
-            )
-            .bind(migration_id)
-            .fetch_one(&mut *tx)
-            .await
-            .context("check for an existing row")?;
-            if taken {
-                anyhow::bail!("migration {migration_id} already has a row on Today");
-            }
-            let (id, status, card, changes, error, migration): ProposalDbRow = sqlx::query_as(
-                "INSERT INTO blank_core.proposals (card, changes, status, migration_id) VALUES ($1::jsonb, '[]'::jsonb, 'waiting', $2) RETURNING id, status, card::text, changes::text, error, migration_id",
-            )
-            .bind(&card)
-            .bind(migration_id)
-            .fetch_one(&mut *tx)
-            .await
-            .context("store the rule")?;
-            audit::record(
-                &mut tx,
-                &actor,
-                "proposal.added",
-                &format!("proposal:{id}"),
-                Some(&format!("migration:{migration_id}")),
-            )
-            .await?;
-            tx.commit()
-                .await
-                .context("commit the rule transaction")?;
-            Ok(Proposal {
-                id,
-                status: ProposalStatus::from_db(&status)?,
-                card,
-                changes,
-                error,
-                migration,
-            })
-        })
+        self.run(
+            async move { add_rule_work(&db, actor, migration_id, card, "[]".to_string()).await },
+        )
+    }
+
+    /// Shows a proposed structure change on Today as a row, with the row changes that go
+    /// with it. `card` is what the row says, as JSON text (an object), and `rows` is the
+    /// list of row changes as JSON text. Approving the row applies the change and then
+    /// the row changes; undoing the row takes the row changes back and then the change.
+    pub fn add_rule_with_rows(
+        &self,
+        actor: impl Into<String>,
+        migration_id: i64,
+        card: impl Into<String>,
+        rows: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<Proposal>> + Send + 'static {
+        let actor = actor.into();
+        let card = card.into();
+        let rows = rows.into();
+        let db = self.clone();
+        self.run(async move { add_rule_work(&db, actor, migration_id, card, rows).await })
     }
 
     /// Tries a list of row changes the way approving would apply them, and keeps none.
