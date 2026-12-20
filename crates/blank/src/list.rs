@@ -8,7 +8,7 @@ use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, TickBox,
-    TickBoxEvent,
+    TickBoxEvent, ToastTone,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
@@ -37,6 +37,12 @@ pub enum ListEvent {
     Opened(SheetRef),
     /// The rows on screen are close to the last row that has been read, and the list holds more.
     NearEnd,
+    /// Something changed or was refused; the window may show these words and take back `undo`.
+    Told {
+        words: String,
+        tone: ToastTone,
+        undo: Option<i64>,
+    },
 }
 
 impl EventEmitter<ListEvent> for ListView {}
@@ -83,6 +89,39 @@ impl ChangeOutcome {
         match self {
             Self::DeleteRow => 1,
             Self::DeleteSelection { count } | Self::SetSelection { count } => count,
+        }
+    }
+
+    /// The words told when the change was done.
+    fn done_words(self) -> String {
+        match self {
+            Self::DeleteRow => "Deleted".to_string(),
+            Self::DeleteSelection { count: 1 } => "Deleted 1 row".to_string(),
+            Self::DeleteSelection { count } => format!("Deleted {count} rows"),
+            Self::SetSelection { count: 1 } => "Changed 1 row".to_string(),
+            Self::SetSelection { count } => format!("Changed {count} rows"),
+        }
+    }
+
+    /// The words told when the change was refused.
+    fn refused_words(self, refusal: Option<String>) -> String {
+        refusal.unwrap_or_else(|| match self {
+            Self::DeleteRow | Self::DeleteSelection { .. } => {
+                "This could not be deleted, and nothing was changed.".to_string()
+            }
+            Self::SetSelection { .. } => {
+                "This could not be saved, and nothing was changed.".to_string()
+            }
+        })
+    }
+
+    /// The words told when the call itself failed.
+    fn failed_words(self) -> &'static str {
+        match self {
+            Self::DeleteRow | Self::DeleteSelection { .. } => {
+                "Blank could not delete this. Nothing was changed."
+            }
+            Self::SetSelection { .. } => "Blank could not save this. Nothing was changed.",
         }
     }
 }
@@ -290,7 +329,13 @@ impl ListView {
         let store = self.store.clone();
         let form = cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx));
         let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
-            FormEvent::Added { .. } | FormEvent::Closed => {
+            FormEvent::Added { change } => {
+                let change = *change;
+                this.close_form();
+                this.tell("Added", ToastTone::Good, change, cx);
+                cx.notify();
+            }
+            FormEvent::Closed => {
                 this.close_form();
                 cx.notify();
             }
@@ -718,6 +763,21 @@ impl ListView {
         fields
     }
 
+    /// Tells the window a few words about a change, and the change id that undoes it.
+    fn tell(
+        &self,
+        words: impl Into<String>,
+        tone: ToastTone,
+        undo: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(ListEvent::Told {
+            words: words.into(),
+            tone,
+            undo,
+        });
+    }
+
     /// Esc gives way to the nearest thing first: the form, then the ticked rows.
     /// Returns whether anything was closed or cleared.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
@@ -777,12 +837,20 @@ impl ListView {
                 {
                     self.clear_selection(cx);
                 }
+                self.tell(outcome.done_words(), ToastTone::Good, changed.change, cx);
             }
-            Ok(_) => {
+            Ok(changed) => {
                 tracing::info!("a list change was refused");
+                self.tell(
+                    outcome.refused_words(changed.refusal),
+                    ToastTone::Bad,
+                    None,
+                    cx,
+                );
             }
             Err(_) => {
                 tracing::warn!("a list change did not go through");
+                self.tell(outcome.failed_words(), ToastTone::Bad, None, cx);
             }
         }
     }

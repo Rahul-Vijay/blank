@@ -180,6 +180,9 @@ impl BlankWindow {
         let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
+            // The toast holder and Cmd+Z belong to another piece; this arm calls the
+            // window's `told` once the window has it.
+            ListEvent::Told { .. } => {}
         });
         let page = cx.new(|_| PageView::new());
         let page_events = cx.subscribe(&page, |this, _, event: &PageEvent, cx| match event {
