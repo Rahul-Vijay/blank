@@ -40,6 +40,23 @@ impl Database {
                     if let Some(built) = built.as_deref() {
                         crate::edits::resolve_sheet(&mut *conn, built, sheet).await?;
                     }
+                    let adds: Vec<(usize, String)> = sheet
+                        .groups
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, group)| {
+                            group.add.as_ref().map(|add| (index, add.list.clone()))
+                        })
+                        .collect();
+                    for (index, list) in adds {
+                        let keeps = match crate::edits::list_declaration(&mut *conn, &list).await? {
+                            Some(declaration) => declaration.can_add,
+                            None => false,
+                        };
+                        if !keeps && let Some(group) = sheet.groups.get_mut(index) {
+                            group.add = None;
+                        }
+                    }
                 }
                 Ok(sheet)
             })
