@@ -1069,8 +1069,15 @@ fn insert_number(
     }
     let prefix = &content[..range.start];
     let suffix = &content[range.end..];
+    let existing_point = prefix.contains('.') || suffix.contains('.');
+    if decimals > 0 {
+        let points = new_text.chars().filter(|ch| *ch == '.').count();
+        if points > 1 || (points == 1 && existing_point) {
+            return None;
+        }
+    }
     let allow_minus = allow_negative && prefix.is_empty() && !suffix.starts_with('-');
-    let allow_point = decimals > 0 && !prefix.contains('.') && !suffix.contains('.');
+    let allow_point = decimals > 0 && !existing_point;
     let inserted = clean_inserted(new_text, decimals, allow_minus, allow_point);
     if !new_text.is_empty() && inserted.is_empty() {
         return None;
@@ -1332,6 +1339,12 @@ mod tests {
         assert_eq!(insert_number("12", 0..2, "a", 6, true), None);
         assert_eq!(insert_number("1.25", 2..4, ".", 2, true), None);
         assert_eq!(insert_number("12", 0..2, "-", 6, false), None);
+        assert_eq!(inserted("1.", 2, "1.5", 2), None);
+        assert_eq!(inserted("", 0, "1.2.3", 6), None);
+        assert_eq!(
+            insert_number("1.25", 1..4, "2.5", 2, true),
+            Some(("12.5".to_string(), 4))
+        );
     }
 
     #[test]
