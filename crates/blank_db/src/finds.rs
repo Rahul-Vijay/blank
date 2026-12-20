@@ -92,7 +92,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             crate::lists::read_only(&db, async |conn| {
-                let (columns, edit) = crate::lists::list_columns_and_edit(&mut *conn, &id).await?;
+                let read_columns = crate::lists::list_columns_and_edit(&mut *conn, &id).await?;
                 let read: Vec<FoundRow> = sqlx::query_as(
                     "SELECT cells, keys, row_key::text, matching \
                        FROM blank.find_list_rows($1, $2, $3, $4, $5, $6, $7::text[], $8::jsonb)",
@@ -119,8 +119,12 @@ impl Database {
                     let Some(cells) = cells else {
                         continue;
                     };
-                    rows.push(cells);
-                    keys.push(cell_keys.unwrap_or_default());
+                    rows.push(crate::looks::ordered_cells(&read_columns.places, &cells));
+                    let cell_keys = cell_keys.unwrap_or_default();
+                    keys.push(crate::looks::ordered_cells(
+                        &read_columns.places,
+                        &cell_keys,
+                    ));
                     if let Some(key) = crate::edits::parse_row_key(key.as_deref())? {
                         row_keys.push(key);
                     }
@@ -129,12 +133,13 @@ impl Database {
                     row_keys.clear();
                 }
                 Ok(ListPage {
-                    columns,
+                    columns: read_columns.columns,
                     rows,
                     keys,
-                    edit,
+                    edit: read_columns.edit,
                     row_keys,
                     matching: if wants_matching { matching } else { None },
+                    look: read_columns.look,
                 })
             })
             .await

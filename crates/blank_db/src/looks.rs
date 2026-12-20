@@ -1,9 +1,47 @@
 //! How a person arranges a list's columns for themselves.
 
 use anyhow::Context;
-use blank_core::ListLook;
+use blank_core::{Json, ListLook, parse_json};
+use sqlx::PgConnection;
 
 use crate::Database;
+
+/// Reads one list's look, or the empty look when the person has not arranged it.
+pub(crate) async fn read_look(conn: &mut PgConnection, list_id: &str) -> anyhow::Result<ListLook> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT blank.list_look($1)::text")
+        .bind(list_id)
+        .fetch_one(&mut *conn)
+        .await
+        .context("read the list's look")?;
+    let value: Option<Json> = raw.as_deref().and_then(parse_json);
+    Ok(ListLook::from_json(value.as_ref()))
+}
+
+/// The indices of the view's shown columns in the order the person reads them.
+pub(crate) fn places(look: &ListLook, columns: &[String]) -> Vec<usize> {
+    let mut places = Vec::with_capacity(columns.len());
+    for name in &look.order {
+        if let Some(index) = columns.iter().position(|column| column == name)
+            && !places.contains(&index)
+        {
+            places.push(index);
+        }
+    }
+    for index in 0..columns.len() {
+        if !places.contains(&index) {
+            places.push(index);
+        }
+    }
+    places
+}
+
+/// Puts one row's cells or keys in the order the person sees the columns.
+pub(crate) fn ordered_cells(places: &[usize], cells: &[Option<String>]) -> Vec<Option<String>> {
+    places
+        .iter()
+        .map(|&place| cells.get(place).cloned().unwrap_or(None))
+        .collect()
+}
 
 /// How arranging a list's columns went.
 pub struct LookArranged {

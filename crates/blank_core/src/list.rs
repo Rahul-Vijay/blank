@@ -123,6 +123,41 @@ impl ListLook {
         serde_json::to_value(self)
     }
 
+    /// Reads a look from JSON leniently, giving the empty look when it is not one.
+    pub fn from_json(value: Option<&Json>) -> ListLook {
+        let Some(Json::Object(object)) = value else {
+            return ListLook::default();
+        };
+        let names = |key: &str| -> Vec<String> {
+            match object.get(key) {
+                Some(Json::Array(items)) => items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Json::String(text) if !text.is_empty() => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+        let mut labels = BTreeMap::new();
+        if let Some(Json::Object(named)) = object.get("labels") {
+            for (column, label) in named {
+                if let Json::String(label) = label
+                    && !column.is_empty()
+                    && !label.is_empty()
+                {
+                    labels.insert(column.clone(), label.clone());
+                }
+            }
+        }
+        ListLook {
+            order: names("order"),
+            hidden: names("hidden"),
+            labels,
+        }
+    }
+
     /// Cleans the look against the view's columns and checks that the arrangement can be
     /// used: not every column hidden, and no two columns the person sees under one name.
     pub fn arrange(&self, columns: &[String]) -> Result<ListLook, LookRefusal> {
@@ -157,8 +192,12 @@ pub enum ColumnKind {
 /// One column of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListColumn {
-    /// The column's own name, which is also what people see above it.
+    /// The column's own name, which is also what people see above it unless they gave it
+    /// another name in their look.
     pub name: String,
+    /// What stands above the column: the person's own name for it, or its own name.
+    #[serde(default)]
+    pub label: String,
     pub kind: ColumnKind,
     /// The kind of sheet a cell in this column opens, if it opens one.
     pub sheet: Option<String>,
@@ -184,6 +223,10 @@ pub struct ListPage {
     /// filters were given.
     #[serde(default)]
     pub matching: Option<u64>,
+    /// How the person arranged this list's columns for themselves, cleaned to the columns
+    /// the view has now. Empty when they never arranged it.
+    #[serde(default)]
+    pub look: ListLook,
 }
 
 /// How much room a column asks for across the window.
@@ -250,7 +293,7 @@ impl ListPage {
     /// Adds the rows that follow these. Returns false, and adds nothing, when `more` does
     /// not have the same columns.
     pub fn append(&mut self, more: ListPage) -> bool {
-        if more.columns != self.columns {
+        if more.columns != self.columns || more.look != self.look {
             return false;
         }
         // `keys` may be shorter than `rows`. Line them up, so the new keys stay with the new rows.
@@ -389,41 +432,49 @@ mod tests {
             columns: vec![
                 ListColumn {
                     name: "id".to_string(),
+                    label: "id".to_string(),
                     kind: ColumnKind::Number,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Customer".to_string(),
+                    label: "Customer".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Stage".to_string(),
+                    label: "Stage".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Last note".to_string(),
+                    label: "Last note".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Value".to_string(),
+                    label: "Value".to_string(),
                     kind: ColumnKind::Number,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Signed".to_string(),
+                    label: "Signed".to_string(),
                     kind: ColumnKind::Flag,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Due".to_string(),
+                    label: "Due".to_string(),
                     kind: ColumnKind::Date,
                     sheet: None,
                 },
                 ListColumn {
                     name: "Seen".to_string(),
+                    label: "Seen".to_string(),
                     kind: ColumnKind::Date,
                     sheet: None,
                 },
@@ -452,6 +503,7 @@ mod tests {
             edit: None,
             row_keys: Vec::new(),
             matching: None,
+            look: Default::default(),
         };
 
         assert_eq!(page.name_column(), Some(1));
@@ -495,6 +547,7 @@ mod tests {
     fn appended_rows_keep_their_own_keys() {
         let columns = vec![ListColumn {
             name: "Customer".to_string(),
+            label: "Customer".to_string(),
             kind: ColumnKind::Text,
             sheet: Some("customer".to_string()),
         }];
@@ -506,6 +559,7 @@ mod tests {
             edit: None,
             row_keys: Vec::new(),
             matching: None,
+            look: Default::default(),
         };
 
         assert!(page.append(ListPage {
@@ -515,6 +569,7 @@ mod tests {
             edit: None,
             row_keys: Vec::new(),
             matching: None,
+            look: Default::default(),
         }));
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.opens(0, 0), None);
@@ -528,6 +583,7 @@ mod tests {
 
         let other = vec![ListColumn {
             name: "Job".to_string(),
+            label: "Job".to_string(),
             kind: ColumnKind::Text,
             sheet: None,
         }];
@@ -538,6 +594,7 @@ mod tests {
             edit: None,
             row_keys: Vec::new(),
             matching: None,
+            look: Default::default(),
         }));
         assert_eq!(page.rows.len(), 2);
     }
@@ -546,6 +603,7 @@ mod tests {
     fn appended_rows_keep_their_row_keys_in_step() {
         let columns = vec![ListColumn {
             name: "Customer".to_string(),
+            label: "Customer".to_string(),
             kind: ColumnKind::Text,
             sheet: None,
         }];
@@ -557,6 +615,7 @@ mod tests {
             edit: None,
             row_keys: vec![serde_json::json!({"id": 1})],
             matching: None,
+            look: Default::default(),
         };
         assert!(page.append(ListPage {
             columns: columns.clone(),
@@ -565,6 +624,7 @@ mod tests {
             edit: None,
             row_keys: vec![serde_json::json!({"id": 2})],
             matching: None,
+            look: Default::default(),
         }));
         assert_eq!(page.row_keys.len(), 2);
         assert_eq!(page.row_keys[1], serde_json::json!({"id": 2}));
@@ -575,10 +635,12 @@ mod tests {
             edit: None,
             row_keys: Vec::new(),
             matching: None,
+            look: Default::default(),
         };
         assert!(plain.append(ListPage {
             columns: vec![ListColumn {
                 name: "Customer".to_string(),
+                label: "Customer".to_string(),
                 kind: ColumnKind::Text,
                 sheet: None,
             }],
@@ -587,6 +649,7 @@ mod tests {
             edit: None,
             row_keys: Vec::new(),
             matching: None,
+            look: Default::default(),
         }));
         assert!(plain.row_keys.is_empty());
     }

@@ -290,6 +290,7 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
         let expected_columns = vec![
             ListColumn {
                 name: "Customer".to_string(),
+                label: "Customer".to_string(),
                 kind: ColumnKind::Text,
                 sheet: Some("customer".to_string()),
             },
@@ -1188,6 +1189,7 @@ COMMENT ON VIEW org.tile_success_list IS '{"list": {"name": "Tile success", "ord
 fn column(name: &str, kind: ColumnKind) -> ListColumn {
     ListColumn {
         name: name.to_string(),
+        label: name.to_string(),
         kind,
         sheet: None,
     }

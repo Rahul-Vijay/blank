@@ -1,7 +1,7 @@
 use crate::Database;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
-use blank_core::{ColumnKind, ListColumn, ListEdit, ListPage, ListScope, ListSummary};
+use blank_core::{ColumnKind, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary};
 use sqlx::PgConnection;
 
 type PageRow = (Vec<Option<String>>, Vec<Option<String>>, Option<String>);
@@ -91,29 +91,60 @@ pub(crate) async fn read_only<T>(
     result
 }
 
+/// A list's columns and what its window is told about changing rows by hand, as the person
+/// arranged them.
+pub(crate) struct ListColumns {
+    /// The columns shown, in the person's order and under their names.
+    pub columns: Vec<ListColumn>,
+    /// What a person may change by hand, lined up with `columns`.
+    pub edit: Option<ListEdit>,
+    /// The person's look, cleaned to the columns the view has now.
+    pub look: ListLook,
+    /// For each column shown, its place among the view's own shown columns.
+    pub places: Vec<usize>,
+}
+
 /// A list's shown columns and what its window is told about changing rows by hand.
 pub(crate) async fn list_columns_and_edit(
     conn: &mut PgConnection,
     id: &str,
-) -> anyhow::Result<(Vec<ListColumn>, Option<ListEdit>)> {
+) -> anyhow::Result<ListColumns> {
     let kinds = sheet_kinds(&mut *conn).await?;
-    let columns: Vec<(String, String, Option<String>)> =
+    let shape: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
             .bind(id)
             .fetch_all(&mut *conn)
             .await?;
-    let columns = columns
+    let names: Vec<String> = shape.iter().map(|(name, _, _)| name.clone()).collect();
+    let look = crate::looks::read_look(&mut *conn, id).await?;
+    let look = look.clean(&names);
+    let places = crate::looks::places(&look, &names);
+    let all_columns = shape
         .into_iter()
         .map(|(name, kind, sheet)| {
             Ok(ListColumn {
+                label: name.clone(),
                 name,
                 kind: column_kind(&kind)?,
                 sheet: sheet.filter(|sheet| kinds.contains(sheet)),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    let columns: Vec<ListColumn> = places
+        .iter()
+        .map(|&place| {
+            let mut column = all_columns[place].clone();
+            column.label = look.label_of(&column.name);
+            column
+        })
+        .collect();
     let edit = crate::edits::list_edit(&mut *conn, id, &columns).await?;
-    Ok((columns, edit))
+    Ok(ListColumns {
+        columns,
+        edit,
+        look,
+        places,
+    })
 }
 
 impl Database {
@@ -224,7 +255,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             read_only(&db, async |conn| {
-                let (columns, edit) = list_columns_and_edit(&mut *conn, &id).await?;
+                let read_columns = list_columns_and_edit(&mut *conn, &id).await?;
                 let read: Vec<PageRow> = sqlx::query_as(
                     "SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)",
                 )
@@ -238,8 +269,11 @@ impl Database {
                 let mut keys = Vec::with_capacity(read.len());
                 let mut row_keys = Vec::with_capacity(read.len());
                 for (cells, cell_keys, key) in read {
-                    rows.push(cells);
-                    keys.push(cell_keys);
+                    rows.push(crate::looks::ordered_cells(&read_columns.places, &cells));
+                    keys.push(crate::looks::ordered_cells(
+                        &read_columns.places,
+                        &cell_keys,
+                    ));
                     if let Some(key) = crate::edits::parse_row_key(key.as_deref())? {
                         row_keys.push(key);
                     }
@@ -248,12 +282,13 @@ impl Database {
                     row_keys.clear();
                 }
                 Ok(ListPage {
-                    columns,
+                    columns: read_columns.columns,
                     rows,
                     keys,
-                    edit,
+                    edit: read_columns.edit,
                     row_keys,
                     matching: None,
+                    look: read_columns.look,
                 })
             })
             .await
