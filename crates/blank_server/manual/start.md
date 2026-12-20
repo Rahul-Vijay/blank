@@ -16,7 +16,7 @@ The person is not technical. They see three things:
 - `workspace`: the map of what the workspace has. Read it before you do anything else.
   With `show`, one thing in full, as the statements that make it.
 - `guide`: this manual. Topics: `lists`, `sheets`, `facts`, `changes`, `rows`, `cards`,
-  `editing`, `pages`.
+  `editing`, `pages`, `actions`.
 - `read`: one SQL query that reads. It cannot change anything.
 - `today`: what is on the person's Today page right now: what waits for their yes,
   what failed, and what was approved lately. Read it before you build on something
