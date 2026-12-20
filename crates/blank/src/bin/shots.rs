@@ -3297,7 +3297,9 @@ mod macos {
         cx.new(|_| ControlsPickListSingle { list }).into()
     }
 
-    use blank_ui::{BarChart, ChartSeries, FigureFormat, NumberTile, ProgressBar, TileTone};
+    use blank_ui::{
+        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, TileTone,
+    };
 
     /// Four number tiles side by side, the first one under the pointer.
     struct NumberTilesScene;
@@ -3524,6 +3526,50 @@ mod macos {
     fn chart_empty(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| ChartScene {
             build: || BarChart::new("Sales by month").into_any_element(),
+        })
+        .into()
+    }
+
+    fn chart_line(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                LineChart::new("Money in and out")
+                    .labels(vec!["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
+                    .series(vec![
+                        ChartSeries::new(
+                            "In",
+                            vec![8200.0, 9100.0, 7600.0, 10400.0, 11800.0, 12400.0],
+                        ),
+                        ChartSeries::new(
+                            "Out",
+                            vec![6900.0, 7200.0, 7900.0, 8100.0, 8600.0, 9300.0],
+                        ),
+                    ])
+                    .format(FigureFormat::new().prefix("£"))
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    fn chart_line_awkward(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartGridScene {
+            build: || {
+                vec![vec![
+                    LineChart::new("Sign-ups")
+                        .labels(vec!["Dec 20"])
+                        .series(vec![ChartSeries::new("Sign-ups", vec![7.0])])
+                        .into_any_element(),
+                    LineChart::new("Hours logged")
+                        .labels(vec!["Mon", "Tue", "Wed", "Thu", "Fri"])
+                        .series(vec![ChartSeries::new(
+                            "Hours",
+                            vec![6.5, 7.0, f64::NAN, 8.0, 5.5],
+                        )])
+                        .format(FigureFormat::new().decimals(1))
+                        .into_any_element(),
+                ]]
+            },
         })
         .into()
     }
@@ -4122,6 +4168,18 @@ mod macos {
                 name: "chart-empty",
                 size: (480.0, 240.0),
                 build: chart_empty,
+                hover: None,
+            },
+            Scene {
+                name: "chart-line",
+                size: (720.0, 360.0),
+                build: chart_line,
+                hover: None,
+            },
+            Scene {
+                name: "chart-line-awkward",
+                size: (960.0, 320.0),
+                build: chart_line_awkward,
                 hover: None,
             },
         ]
