@@ -20,6 +20,9 @@ use blank_protocol::{
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use rand::{RngExt, distr::Alphanumeric};
 
+use blank_core::Page;
+use blank_protocol::{PageRef, Pages};
+
 /// How many rows of a list a window reads at once.
 pub const LIST_ROWS: u32 = 500;
 
@@ -627,6 +630,22 @@ impl Store {
         };
         let page = self.open_link()?.call::<call::Rows>(asked);
         Some(cx.background_spawn(page))
+    }
+
+    /// Reads the workspace's pages, in the order the top bar shows them. `None` while the
+    /// workspace is not open.
+    pub fn pages(&self, cx: &App) -> Option<Task<anyhow::Result<Pages>>> {
+        let asked = self.open_link()?.call::<call::Pages>(Nothing {});
+        Some(cx.background_spawn(asked))
+    }
+
+    /// Reads one page of blocks. `None` while the workspace is not open; the answer
+    /// itself is `None` when there is no such page.
+    pub fn page(&self, id: &str, cx: &App) -> Option<Task<anyhow::Result<Option<Page>>>> {
+        let found = self.open_link()?.call::<call::Page>(PageRef {
+            page: id.to_string(),
+        });
+        Some(cx.background_spawn(async move { Ok(found.await?.page) }))
     }
 
     /// Reads one thing's sheet. `None` while the workspace is not open.
