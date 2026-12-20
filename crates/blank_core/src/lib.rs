@@ -73,9 +73,12 @@ impl WorkspaceSession {
     }
 }
 
-/// What a window shows about a workspace besides Today's rows: its lists and the day.
+/// What a window shows about a workspace besides Today's rows: its pages, its lists and the
+/// day.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
+    /// The workspace's own pages, in the order the top bar shows them.
+    pub pages: Vec<PageSummary>,
     /// The workspace's own lists, in the order the top bar shows them.
     pub lists: Vec<ListSummary>,
     /// The day as Today's title says it: `Friday, December 18`. `None` until it is known.

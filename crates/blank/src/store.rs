@@ -10,8 +10,8 @@ use std::{
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Restarts, Setup};
 use blank_core::{
-    APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, Sheet, SheetRef,
-    TodayItem, Turn, TurnState,
+    APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, PageSummary, Sheet,
+    SheetRef, TodayItem, Turn, TurnState,
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
@@ -134,6 +134,7 @@ pub struct Store {
     fresh: bool,
     phase: Phase,
     lists: Vec<ListSummary>,
+    pages: Vec<PageSummary>,
     today: Vec<TodayItem>,
     /// The day as Today's title says it. `None` until it has been read.
     day: Option<String>,
@@ -238,6 +239,7 @@ impl Store {
             fresh: false,
             phase,
             lists: Vec::new(),
+            pages: Vec::new(),
             today: Vec::new(),
             day: None,
             ai: None,
@@ -438,14 +440,16 @@ impl Store {
         let Some(link) = self.open_link().cloned() else {
             return;
         };
-        // Both are asked at once, and the server works on them side by side.
+        // All three are asked at once, and the server works on them side by side.
         let lists = link.call::<call::Lists>(Nothing {});
         let today = link.call::<call::Today>(Nothing {});
+        let pages = link.call::<call::Pages>(Nothing {});
         self.reading = Some(cx.spawn(async move |this, cx| {
             let lists = lists.await;
             let today = today.await;
+            let pages = pages.await;
             this.update(cx, |store: &mut Store, cx| {
-                store.read_done(lists, today, cx)
+                store.read_done(lists, today, pages, cx)
             })
             .ok();
         }));
@@ -455,6 +459,7 @@ impl Store {
         &mut self,
         lists: anyhow::Result<Lists>,
         today: anyhow::Result<TodayRows>,
+        pages: anyhow::Result<Pages>,
         cx: &mut Context<Self>,
     ) {
         self.reading = None;
@@ -463,6 +468,13 @@ impl Store {
                 self.lists = lists.lists;
                 self.today = today.items;
                 self.day = today.day;
+                self.pages = match pages {
+                    Ok(pages) => pages.pages,
+                    Err(_) => {
+                        tracing::warn!("the workspace's pages could not be read");
+                        Vec::new()
+                    }
+                };
                 self.phase = Phase::Open;
             }
             (Err(error), _) | (_, Err(error)) => {
@@ -591,6 +603,11 @@ impl Store {
     /// The workspace's lists, in the order the top bar shows them.
     pub fn lists(&self) -> &[ListSummary] {
         &self.lists
+    }
+
+    /// The workspace's pages, in the order the top bar shows them.
+    pub fn page_summaries(&self) -> &[PageSummary] {
+        &self.pages
     }
 
     /// Today's rows, as last read.

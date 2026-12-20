@@ -114,6 +114,7 @@ mod macos {
 
     fn sample_workspace() -> Workspace {
         Workspace {
+            pages: Vec::new(),
             lists: vec![
                 ListSummary {
                     id: "leads".to_string(),
