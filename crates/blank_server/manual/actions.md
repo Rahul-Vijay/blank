@@ -94,6 +94,10 @@ Return the button only while it makes sense: leave "Mark as paid" off the sheet 
 invoice that is paid. The function still refuses by itself, because a sheet can be out
 of date. One or two buttons on a sheet, never a row of them.
 
+A sheet shows its first three actions as buttons and keeps any more under a menu, so put
+the one a person uses most first. When an action is done, the person sees what it returned
+in `"said"` and can take it back with one click.
+
 ## Putting the button on a page
 
 An `action` block has the same keys (the guide on `pages`). The function is then
