@@ -26,7 +26,7 @@ const MOST_SAID: usize = 200;
 
 /// How to call the program, printed when the arguments are not as it takes them.
 const USAGE: &str = "usage: cargo run -q -p blank_server --example say -- <agent> <folder> \
-                     <words> [<seconds>]";
+                     <words> [<seconds>] [<conversation>]";
 
 /// What the program was asked to do.
 struct Invocation {
@@ -38,6 +38,8 @@ struct Invocation {
     words: String,
     /// How long to wait for the turn at most, in seconds.
     seconds: u64,
+    /// The conversation to go on in, or `None` to start a new one.
+    conversation: Option<i64>,
 }
 
 /// What of a turn was already printed, so nothing is printed twice.
@@ -80,7 +82,7 @@ fn main() -> ExitCode {
     }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 3 && args.len() != 4 {
+    if args.len() < 3 || args.len() > 5 {
         println!("{USAGE}");
         return ExitCode::FAILURE;
     }
@@ -94,11 +96,22 @@ fn main() -> ExitCode {
         },
         None => DEFAULT_SECONDS,
     };
+    let conversation = match args.get(4) {
+        Some(text) => match text.parse::<i64>() {
+            Ok(conversation) => Some(conversation),
+            Err(_) => {
+                println!("FAIL say: the conversation must be a whole number");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
     let invocation = Invocation {
         agent: args[0].clone(),
         folder: PathBuf::from(&args[1]),
         words: args[2].clone(),
         seconds,
+        conversation,
     };
     match run(invocation) {
         Ok(true) => ExitCode::SUCCESS,
@@ -156,7 +169,7 @@ async fn one_turn(
             request: request_id(),
             text: invocation.words.clone(),
             context: Vec::new(),
-            thread: None,
+            thread: invocation.conversation,
         })
         .await?;
     println!("asked: turn {}, conversation {}", asked.turn, asked.thread);
