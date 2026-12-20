@@ -29,7 +29,7 @@ use crate::{
     first_run::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
-    list::{ListEvent, ListView},
+    list::{ListEvent, ListNotice, ListView},
     page::{PageEvent, PageView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -125,6 +125,9 @@ pub struct BlankWindow {
     /// The process chosen in each list, by the list's id. A list that is not here shows
     /// all its rows.
     chosen_scopes: HashMap<String, String>,
+    /// Tells when a tile on the open list opens something, or when what a person chose
+    /// in the list changes.
+    list_notices: Option<Subscription>,
     /// The open sheets. The last one is on top.
     sheets: Vec<OpenSheet>,
     /// Settings, when it is open over what the window shows.
@@ -224,6 +227,7 @@ impl BlankWindow {
             _page_events: page_events,
             page_load: None,
             chosen_scopes: HashMap::new(),
+            list_notices: None,
             sheets: Vec::new(),
             settings: None,
             standing: None,
@@ -1220,6 +1224,14 @@ impl BlankWindow {
         self.list_load = None;
         // Rows that are on their way would be added to rows that are about to be replaced.
         self.list_more = None;
+        if self.list_notices.is_none() {
+            self.list_notices = Some(cx.subscribe(
+                &self.list,
+                |this, _, event: &ListNotice, cx| match event {
+                    ListNotice::Opened(open) => this.open_page_target(open.clone(), cx),
+                },
+            ));
+        }
         let Place::List(id) = self.current_place() else {
             return;
         };

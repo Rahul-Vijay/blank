@@ -5,7 +5,10 @@ use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{NumberTile, ProgressBar, TileTone};
 use gpui::{AnyElement, Context, Div, IntoElement, div, prelude::*, px};
 
-use crate::list::ListView;
+use crate::{
+    actions::OpenRow,
+    list::{ListNotice, ListView},
+};
 
 /// The space between two tiles.
 const GAP: f32 = 12.0;
@@ -38,14 +41,19 @@ fn frame(colors: ThemeColors, content: impl IntoElement) -> Div {
 }
 
 /// One tile of the strip, or nothing when the block is not a number or a progress bar.
-fn tile(block: &Block, index: usize, colors: ThemeColors) -> Option<Div> {
+fn tile(
+    block: &Block,
+    index: usize,
+    colors: ThemeColors,
+    cx: &mut Context<ListView>,
+) -> Option<AnyElement> {
     match block {
         Block::Number {
             label,
             value,
             note,
             tone,
-            ..
+            opens,
         } => {
             let mut tile = NumberTile::new(("list-number", index), label.clone(), value.clone());
             if let Some(note) = note {
@@ -57,7 +65,23 @@ fn tile(block: &Block, index: usize, colors: ThemeColors) -> Option<Div> {
                     Tone::Bad => TileTone::Bad,
                 });
             }
-            Some(div().flex().flex_col().flex_1().min_w_0().child(tile))
+            let cell = div().flex().flex_row().items_stretch().flex_1().min_w_0();
+            Some(match opens {
+                Some(open) => {
+                    let pointer_open = open.clone();
+                    let enter_open = open.clone();
+                    let tile = tile.on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ListNotice::Opened(pointer_open.clone()))
+                    }));
+                    cell.id(("list-number-open", index))
+                        .on_action(cx.listener(move |_, _: &OpenRow, _, cx| {
+                            cx.emit(ListNotice::Opened(enter_open.clone()))
+                        }))
+                        .child(tile)
+                        .into_any_element()
+                }
+                None => cell.child(tile).into_any_element(),
+            })
         }
         Block::Progress {
             label,
@@ -80,7 +104,8 @@ fn tile(block: &Block, index: usize, colors: ThemeColors) -> Option<Div> {
                     .items_stretch()
                     .flex_1()
                     .min_w_0()
-                    .child(frame(colors, bar)),
+                    .child(frame(colors, bar))
+                    .into_any_element(),
             )
         }
         _ => None,
@@ -109,7 +134,7 @@ pub(crate) fn tiles_strip(
     for chunk in shown.chunks(per_line) {
         let mut line = div().flex().flex_row().items_stretch().gap(px(GAP));
         for (index, block) in chunk {
-            if let Some(cell) = tile(block, *index, colors) {
+            if let Some(cell) = tile(block, *index, colors, cx) {
                 line = line.child(cell);
             }
         }

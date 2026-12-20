@@ -35,6 +35,15 @@ const ROW_HEIGHT: f32 = 40.0;
 /// rows after it are asked for.
 const ROWS_AHEAD: usize = 100;
 
+/// What a list tells the window besides a sheet, the next rows or a toast.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListNotice {
+    /// Something on the list was clicked and points to a place to open.
+    Opened(blank_core::Open),
+}
+
+impl EventEmitter<ListNotice> for ListView {}
+
 /// What a person did in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListEvent {
