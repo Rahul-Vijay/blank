@@ -471,6 +471,7 @@ mod macos {
             columns: leads_columns(),
             keys: Vec::new(),
             edit: None,
+            row_keys: Vec::new(),
             rows: vec![
                 vec![
                     cell("Crestline Roof"),
@@ -704,6 +705,7 @@ mod macos {
         };
         ListPage {
             edit: None,
+            row_keys: Vec::new(),
             columns: vec![
                 ListColumn {
                     name: "Job".to_string(),
@@ -1160,6 +1162,7 @@ mod macos {
                         rows: Vec::new(),
                         keys: Vec::new(),
                         edit: None,
+                        row_keys: Vec::new(),
                     },
                     cx,
                 )
@@ -1197,6 +1200,7 @@ mod macos {
             rows,
             keys: Vec::new(),
             edit: None,
+            row_keys: Vec::new(),
         }
     }
 

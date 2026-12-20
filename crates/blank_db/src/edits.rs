@@ -232,3 +232,14 @@ async fn column_spec(
         choices,
     }))
 }
+
+/// The key object of a row, from the JSON text `blank.list_rows` returned for it.
+pub(crate) fn parse_row_key(text: Option<&str>) -> anyhow::Result<Option<Json>> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    match parse_json(text) {
+        Some(Json::Object(key)) => Ok(Some(Json::Object(key))),
+        _ => anyhow::bail!("a list row key is not an object"),
+    }
+}

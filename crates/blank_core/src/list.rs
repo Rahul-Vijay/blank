@@ -37,6 +37,10 @@ pub struct ListPage {
     /// What a person may change by hand in the list. `None` when it declares nothing.
     #[serde(default)]
     pub edit: Option<ListEdit>,
+    /// For each row, its key object: every column of its table's primary key and its
+    /// value. Empty when the list declares nothing.
+    #[serde(default)]
+    pub row_keys: Vec<serde_json::Value>,
 }
 
 /// How much room a column asks for across the window.
@@ -107,9 +111,21 @@ impl ListPage {
             return false;
         }
         // `keys` may be shorter than `rows`. Line them up, so the new keys stay with the new rows.
+        let keep_row_keys = !self.row_keys.is_empty() || !more.row_keys.is_empty();
         self.keys.resize(self.rows.len(), Vec::new());
+        if keep_row_keys {
+            self.row_keys
+                .resize(self.rows.len(), serde_json::Value::Null);
+        }
         self.rows.extend(more.rows);
         self.keys.extend(more.keys);
+        if keep_row_keys {
+            self.row_keys.extend(more.row_keys);
+            self.row_keys
+                .resize(self.rows.len(), serde_json::Value::Null);
+        } else {
+            self.row_keys.clear();
+        }
         true
     }
 
@@ -235,6 +251,7 @@ mod tests {
             ],
             keys: Vec::new(),
             edit: None,
+            row_keys: Vec::new(),
         };
 
         assert_eq!(page.name_column(), Some(1));
@@ -287,6 +304,7 @@ mod tests {
             rows: vec![row("Crestline Roof")],
             keys: Vec::new(),
             edit: None,
+            row_keys: Vec::new(),
         };
 
         assert!(page.append(ListPage {
@@ -294,6 +312,7 @@ mod tests {
             rows: vec![row("Harbor Plumbing")],
             keys: vec![row("7")],
             edit: None,
+            row_keys: Vec::new(),
         }));
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.opens(0, 0), None);
@@ -315,7 +334,53 @@ mod tests {
             rows: vec![row("Storm check")],
             keys: Vec::new(),
             edit: None,
+            row_keys: Vec::new(),
         }));
         assert_eq!(page.rows.len(), 2);
+    }
+
+    #[test]
+    fn appended_rows_keep_their_row_keys_in_step() {
+        let columns = vec![ListColumn {
+            name: "Customer".to_string(),
+            kind: ColumnKind::Text,
+            sheet: None,
+        }];
+        let row = |text: &str| vec![Some(text.to_string())];
+        let mut page = ListPage {
+            columns: columns.clone(),
+            rows: vec![row("Crestline Roof")],
+            keys: Vec::new(),
+            edit: None,
+            row_keys: vec![serde_json::json!({"id": 1})],
+        };
+        assert!(page.append(ListPage {
+            columns: columns.clone(),
+            rows: vec![row("Harbor Plumbing")],
+            keys: Vec::new(),
+            edit: None,
+            row_keys: vec![serde_json::json!({"id": 2})],
+        }));
+        assert_eq!(page.row_keys.len(), 2);
+        assert_eq!(page.row_keys[1], serde_json::json!({"id": 2}));
+        let mut plain = ListPage {
+            columns,
+            rows: vec![row("A")],
+            keys: Vec::new(),
+            edit: None,
+            row_keys: Vec::new(),
+        };
+        assert!(plain.append(ListPage {
+            columns: vec![ListColumn {
+                name: "Customer".to_string(),
+                kind: ColumnKind::Text,
+                sheet: None,
+            }],
+            rows: vec![row("B")],
+            keys: Vec::new(),
+            edit: None,
+            row_keys: Vec::new(),
+        }));
+        assert!(plain.row_keys.is_empty());
     }
 }

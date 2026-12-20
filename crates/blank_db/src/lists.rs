@@ -4,7 +4,7 @@ use anyhow::Context;
 use blank_core::{ColumnKind, ListColumn, ListPage, ListScope, ListSummary};
 use sqlx::PgConnection;
 
-type PageRow = (Vec<Option<String>>, Vec<Option<String>>);
+type PageRow = (Vec<Option<String>>, Vec<Option<String>>, Option<String>);
 type ListRow = (
     String,
     String,
@@ -203,20 +203,34 @@ impl Database {
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
                 let edit = crate::edits::list_edit(&mut *conn, &id, &columns).await?;
-                let read: Vec<PageRow> =
-                    sqlx::query_as("SELECT cells, keys FROM blank.list_rows($1, $2, $3, $4)")
-                        .bind(&id)
-                        .bind(limit)
-                        .bind(offset)
-                        .bind(scope.as_deref())
-                        .fetch_all(&mut *conn)
-                        .await?;
-                let (rows, keys) = read.into_iter().unzip();
+                let read: Vec<PageRow> = sqlx::query_as(
+                    "SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)",
+                )
+                .bind(&id)
+                .bind(limit)
+                .bind(offset)
+                .bind(scope.as_deref())
+                .fetch_all(&mut *conn)
+                .await?;
+                let mut rows = Vec::with_capacity(read.len());
+                let mut keys = Vec::with_capacity(read.len());
+                let mut row_keys = Vec::with_capacity(read.len());
+                for (cells, cell_keys, key) in read {
+                    rows.push(cells);
+                    keys.push(cell_keys);
+                    if let Some(key) = crate::edits::parse_row_key(key.as_deref())? {
+                        row_keys.push(key);
+                    }
+                }
+                if row_keys.len() != rows.len() {
+                    row_keys.clear();
+                }
                 Ok(ListPage {
                     columns,
                     rows,
                     keys,
                     edit,
+                    row_keys,
                 })
             })
             .await
