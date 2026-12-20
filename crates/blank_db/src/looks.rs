@@ -17,22 +17,10 @@ pub(crate) async fn read_look(conn: &mut PgConnection, list_id: &str) -> anyhow:
     Ok(ListLook::from_json(value.as_ref()))
 }
 
-/// The indices of the view's shown columns in the order the person reads them.
+/// The indices of the view's shown columns in the order the person reads them, without
+/// the columns they hid.
 pub(crate) fn places(look: &ListLook, columns: &[String]) -> Vec<usize> {
-    let mut places = Vec::with_capacity(columns.len());
-    for name in &look.order {
-        if let Some(index) = columns.iter().position(|column| column == name)
-            && !places.contains(&index)
-        {
-            places.push(index);
-        }
-    }
-    for index in 0..columns.len() {
-        if !places.contains(&index) {
-            places.push(index);
-        }
-    }
-    places
+    look.shown(columns)
 }
 
 /// Puts one row's cells or keys in the order the person sees the columns.
