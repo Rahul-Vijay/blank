@@ -1,9 +1,9 @@
-use blank_core::{Sheet, SheetRef};
+use blank_core::{FieldKind, Sheet, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, EventEmitter, IntoElement, Render, ScrollHandle, SharedString, Window, div,
-    prelude::*, px, relative,
+    Context, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle, SharedString, Window,
+    div, prelude::*, px, relative, transparent_black,
 };
 
 use crate::quote::quoted;
@@ -27,12 +27,20 @@ enum State {
     Failed(String),
 }
 
+/// The focus stops of one editable field: its value and the quiet word beside it.
+struct FieldHandles {
+    value: FocusHandle,
+    action: FocusHandle,
+}
+
 /// One thing's sheet: its details, what it is linked to and the words captured about it.
 pub struct SheetView {
     /// The name of the place the back link returns to.
     back: SharedString,
     state: State,
     scroll: ScrollHandle,
+    /// The focus stops of each field.
+    field_handles: Vec<FieldHandles>,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -44,11 +52,19 @@ impl SheetView {
             back: back.into(),
             state: State::Reading,
             scroll: ScrollHandle::new(),
+            field_handles: Vec::new(),
         }
     }
 
     /// Shows what was read.
     pub fn show(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
+        while self.field_handles.len() < sheet.fields.len() {
+            self.field_handles.push(FieldHandles {
+                value: cx.focus_handle().tab_stop(true),
+                action: cx.focus_handle().tab_stop(true),
+            });
+        }
+        self.field_handles.truncate(sheet.fields.len());
         self.state = State::Shown(Box::new(sheet));
         cx.notify();
     }
@@ -75,7 +91,7 @@ impl SheetView {
 }
 
 impl Render for SheetView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
 
         let back = div().flex().flex_none().pt(px(16.0)).px(px(24.0)).child(
@@ -180,41 +196,129 @@ impl Render for SheetView {
                         .border_t_1()
                         .border_color(colors.hairline);
                     for (line_index, line) in sheet.fields.chunks(2).enumerate() {
-                        let mut field_line = div().flex().gap(px(48.0));
+                        let line_group: SharedString =
+                            format!("sheet-field-line-{}", line_index).into();
+                        let mut field_line = div()
+                            .id(("sheet-field-line", line_index))
+                            .group(line_group.clone())
+                            .flex()
+                            .gap(px(48.0));
                         for (offset, field) in line.iter().enumerate() {
                             let index = line_index * 2 + offset;
-                            let mut value = div()
-                                .id(("sheet-field", index))
-                                .min_w_0()
-                                .text_body()
-                                .text_color(colors.ink)
-                                .child(field.value.clone());
-                            if let Some(opens) = field.opens.clone() {
-                                value = value
+                            let mut value_row =
+                                div().flex().items_center().min_h(px(32.0)).min_w_0();
+                            if field.edit.is_some() {
+                                let handles = &self.field_handles[index];
+                                let focused = handles.value.is_focused(window);
+                                let empty = field.value.is_empty();
+                                let text = if empty {
+                                    "Add".to_string()
+                                } else {
+                                    field.value.clone()
+                                };
+                                let value = div()
+                                    .id(("sheet-field", index))
+                                    .key_context("SheetField")
+                                    .track_focus(&handles.value)
                                     .cursor_pointer()
-                                    .hover(|style| style.underline())
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(SheetEvent::Opened(opens.clone()))
-                                    }));
+                                    .min_w_0()
+                                    .rounded(px(if focused { 6.0 } else { 4.0 }))
+                                    .border_1()
+                                    .border_color(if focused {
+                                        colors.ink_3
+                                    } else {
+                                        transparent_black()
+                                    })
+                                    .ml(px(-5.0))
+                                    .px(px(4.0))
+                                    .my(px(-1.0))
+                                    .text_body()
+                                    .text_color(if empty { colors.ink_4 } else { colors.ink })
+                                    .when(focused, |this| this.bg(colors.raised))
+                                    .when(!focused, |this| {
+                                        this.hover(move |style| style.bg(colors.raised))
+                                    })
+                                    .child(text);
+                                value_row = value_row.child(value);
+
+                                let quiet = if let Some(opens) = field.opens.clone() {
+                                    Some(("Open", Some(opens)))
+                                } else {
+                                    match field.edit.as_ref().map(|spec| spec.kind) {
+                                        Some(FieldKind::Email) if !empty => Some(("Write", None)),
+                                        Some(FieldKind::Phone) if !empty => Some(("Call", None)),
+                                        Some(FieldKind::Web) if !empty => Some(("Open", None)),
+                                        _ => None,
+                                    }
+                                };
+                                if let Some((word, opens)) = quiet {
+                                    let action_focused = handles.action.is_focused(window);
+                                    let word_color = if action_focused {
+                                        colors.ink_3
+                                    } else {
+                                        colors.ink_3.opacity(0.0)
+                                    };
+                                    let mut word_element = div()
+                                        .id(("sheet-field-word", index))
+                                        .key_context("SheetField")
+                                        .track_focus(&handles.action)
+                                        .flex_none()
+                                        .ml(px(8.0))
+                                        .cursor_pointer()
+                                        .text_meta()
+                                        .text_color(word_color)
+                                        .group_hover(line_group.clone(), move |style| {
+                                            style.text_color(colors.ink_3)
+                                        })
+                                        .hover(|style| style.underline())
+                                        .child(word);
+                                    if let Some(opens) = opens {
+                                        word_element = word_element.on_click(cx.listener(
+                                            move |_, _, _, cx| {
+                                                cx.emit(SheetEvent::Opened(opens.clone()))
+                                            },
+                                        ));
+                                    }
+                                    value_row = value_row.child(word_element);
+                                }
+                            } else {
+                                let mut value = div()
+                                    .id(("sheet-field", index))
+                                    .min_w_0()
+                                    .text_body()
+                                    .text_color(colors.ink)
+                                    .child(field.value.clone());
+                                if let Some(opens) = field.opens.clone() {
+                                    value = value
+                                        .cursor_pointer()
+                                        .hover(|style| style.underline())
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(SheetEvent::Opened(opens.clone()))
+                                        }));
+                                }
+                                value_row = value_row.child(value);
                             }
+                            let value_col =
+                                div().flex().flex_col().flex_1().min_w_0().child(value_row);
                             field_line = field_line.child(
                                 div()
                                     .flex()
-                                    .items_center()
+                                    .items_start()
                                     .gap(px(12.0))
                                     .flex_1()
                                     .min_w_0()
-                                    .min_h(px(32.0))
-                                    .py(px(6.0))
                                     .child(
                                         div()
+                                            .flex()
                                             .flex_none()
+                                            .items_center()
+                                            .h(px(32.0))
                                             .w(px(104.0))
                                             .text_body()
                                             .text_color(colors.ink_3)
                                             .child(field.label.clone()),
                                     )
-                                    .child(value),
+                                    .child(value_col),
                             );
                         }
                         if line.len() == 1 {
