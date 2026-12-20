@@ -197,6 +197,14 @@ fn run(state_dir: &Path, sample: bool, checks: &mut Checks) -> anyhow::Result<()
                 && settings.ai.effort.as_deref() == Some(effort.as_str())
         }),
     );
+    let cleared = runtime.block_on(link.call::<call::SetAi>(AiChoice {
+        model: None,
+        effort: None,
+    }));
+    checks.record(
+        "the choice is put back to none before the check ends",
+        cleared.is_ok_and(|settings| settings.ai.model.is_none() && settings.ai.effort.is_none()),
+    );
     drop(link);
 
     checks.record("the server stops when the app leaves", server.stop());
