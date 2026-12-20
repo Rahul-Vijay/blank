@@ -4610,6 +4610,7 @@ mod macos {
             blank_ui::bind_text_input_keys(cx);
             bind_row_menu_keys(cx);
             blank_ui::bind_control_keys(cx);
+            blank_ui::bind_field_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 

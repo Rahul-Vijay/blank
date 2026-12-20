@@ -32,6 +32,7 @@ pub fn run() {
         bind_default_keys(cx);
         blank_ui::bind_text_input_keys(cx);
         blank_ui::bind_control_keys(cx);
+        blank_ui::bind_field_keys(cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &NewWindow, cx| open_blank_window(cx));
