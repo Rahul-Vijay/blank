@@ -48,4 +48,5 @@ pub(crate) fn field_frame(cx: &App, focused: bool, disabled: bool) -> Div {
 /// Registers the key bindings of the round's fields. Call once at start-up.
 pub fn bind_field_keys(cx: &mut App) {
     crate::number_field::bind_number_field_keys(cx);
+    crate::long_text::bind_long_text_keys(cx);
 }

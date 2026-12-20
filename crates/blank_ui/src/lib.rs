@@ -6,6 +6,7 @@ pub mod chip;
 pub mod field;
 pub mod fonts;
 pub mod key_hint;
+pub mod long_text;
 pub mod mark;
 pub mod number_field;
 pub mod pick_list;
@@ -38,6 +39,7 @@ pub use chip::{Chip, ChipTone};
 pub use field::{FieldSize, bind_field_keys};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;
+pub use long_text::{LongTextInput, LongTextInputEvent};
 pub use mark::{Mark, MarkKind};
 pub use number_field::{NumberField, NumberFieldEvent};
 pub use pick_list::{PickChoice, PickList, PickListEvent, PickListSize};
@@ -75,10 +77,11 @@ pub mod prelude {
         TileTone,
     };
     pub use crate::{
-        Button, ButtonVariant, FieldSize, HeaderScope, KeyHint, Mark, MarkKind, NumberField,
-        NumberFieldEvent, StepState, TextInput, TextInputEvent, TextStyles, TopBar, TopBarMark,
-        TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize,
-        bind_field_keys, bind_text_input_keys, field_box, load_fonts, ui_font_features,
+        Button, ButtonVariant, FieldSize, HeaderScope, KeyHint, LongTextInput, LongTextInputEvent,
+        Mark, MarkKind, NumberField, NumberFieldEvent, StepState, TextInput, TextInputEvent,
+        TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
+        WorkingRingSize, bind_field_keys, bind_text_input_keys, field_box, load_fonts,
+        ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
