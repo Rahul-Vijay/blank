@@ -3118,6 +3118,185 @@ mod macos {
         .into()
     }
 
+    fn pick_list_basic_choices() -> Vec<blank_ui::PickChoice> {
+        vec![
+            blank_ui::PickChoice::new("low", "Low"),
+            blank_ui::PickChoice::new("medium", "Medium"),
+            blank_ui::PickChoice::new("high", "High"),
+            blank_ui::PickChoice::new("urgent", "Urgent"),
+        ]
+    }
+
+    fn pick_list_many_choices() -> Vec<blank_ui::PickChoice> {
+        (1..=20)
+            .map(|number| {
+                blank_ui::PickChoice::new(format!("choice-{number}"), format!("Choice {number}"))
+            })
+            .collect()
+    }
+
+    struct ControlsPickListClosedGallery {
+        chosen: Entity<blank_ui::PickList>,
+        empty: Entity<blank_ui::PickList>,
+        disabled: Entity<blank_ui::PickList>,
+        compact: Entity<blank_ui::PickList>,
+    }
+
+    impl Render for ControlsPickListClosedGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            let label = |words: &'static str| {
+                div()
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
+                    .text_color(colors.ink_3)
+                    .child(words)
+            };
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.0))
+                        .child(div().w(px(240.0)).child(self.chosen.clone()))
+                        .child(label("Regular, chosen")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.0))
+                        .child(div().w(px(240.0)).child(self.empty.clone()))
+                        .child(label("Nothing chosen")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.0))
+                        .child(div().w(px(240.0)).child(self.disabled.clone()))
+                        .child(label("Disabled")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.0))
+                        .child(div().w(px(240.0)).child(self.compact.clone()))
+                        .child(label("Compact")),
+                )
+        }
+    }
+
+    fn controls_pick_list(window: &mut Window, cx: &mut App) -> AnyView {
+        let chosen = cx.new(|cx| {
+            blank_ui::PickList::new(window, cx)
+                .with_choices(pick_list_basic_choices())
+                .with_chosen("high")
+        });
+        let empty = cx
+            .new(|cx| blank_ui::PickList::new(window, cx).with_choices(pick_list_basic_choices()));
+        let disabled = cx.new(|cx| {
+            blank_ui::PickList::new(window, cx)
+                .with_choices(pick_list_basic_choices())
+                .with_chosen("high")
+                .with_disabled(true)
+        });
+        let compact = cx.new(|cx| {
+            blank_ui::PickList::new(window, cx)
+                .with_choices(pick_list_basic_choices())
+                .with_chosen("high")
+                .compact()
+        });
+        cx.new(|_| ControlsPickListClosedGallery {
+            chosen,
+            empty,
+            disabled,
+            compact,
+        })
+        .into()
+    }
+
+    struct ControlsPickListSingle {
+        list: Entity<blank_ui::PickList>,
+    }
+
+    impl Render for ControlsPickListSingle {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .child(div().w(px(240.0)).child(self.list.clone()))
+        }
+    }
+
+    fn controls_pick_list_open(window: &mut Window, cx: &mut App) -> AnyView {
+        let list = cx.new(|cx| {
+            blank_ui::PickList::new(window, cx)
+                .with_choices(pick_list_basic_choices())
+                .with_chosen("high")
+        });
+        list.focus_handle(cx).focus(window, cx);
+        cx.new(|_| ControlsPickListSingle { list }).into()
+    }
+
+    fn controls_pick_list_search(window: &mut Window, cx: &mut App) -> AnyView {
+        let list = cx.new(|cx| {
+            blank_ui::PickList::new(window, cx)
+                .with_choices(vec![
+                    blank_ui::PickChoice::new("referred", "Referred"),
+                    blank_ui::PickChoice::new("returned", "Returned"),
+                    blank_ui::PickChoice::new("review", "Review"),
+                ])
+                .with_no_none()
+                .with_search(true)
+        });
+        list.update(cx, |list, cx| {
+            list.open(window, cx);
+            list.set_search_text("re", cx);
+        });
+        cx.new(|_| ControlsPickListSingle { list }).into()
+    }
+
+    fn controls_pick_list_nothing(window: &mut Window, cx: &mut App) -> AnyView {
+        let list = cx.new(|cx| {
+            blank_ui::PickList::new(window, cx)
+                .with_choices(Vec::new())
+                .with_search(true)
+        });
+        list.update(cx, |list, cx| list.open(window, cx));
+        cx.new(|_| ControlsPickListSingle { list }).into()
+    }
+
+    fn controls_pick_list_long(window: &mut Window, cx: &mut App) -> AnyView {
+        let list =
+            cx.new(|cx| blank_ui::PickList::new(window, cx).with_choices(pick_list_many_choices()));
+        list.update(cx, |list, cx| list.open(window, cx));
+        cx.new(|_| ControlsPickListSingle { list }).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -3505,6 +3684,24 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "controls-pick-list",
+                size: (640.0, 420.0),
+                build: controls_pick_list,
+                hover: None,
+            },
+            Scene {
+                name: "controls-pick-list-search",
+                size: (640.0, 420.0),
+                build: controls_pick_list_search,
+                hover: None,
+            },
+            Scene {
+                name: "controls-pick-list-nothing",
+                size: (640.0, 420.0),
+                build: controls_pick_list_nothing,
+                hover: None,
+            },
+            Scene {
                 name: "first-run-connect-checking",
                 size: (1440.0, 900.0),
                 build: first_run_connect_checking,
@@ -3671,6 +3868,18 @@ mod macos {
 
     fn key_scenes() -> Vec<KeyScene> {
         vec![
+            KeyScene {
+                name: "controls-pick-list-open",
+                size: (640.0, 420.0),
+                build: controls_pick_list_open,
+                keys: "down down",
+            },
+            KeyScene {
+                name: "controls-pick-list-long",
+                size: (640.0, 420.0),
+                build: controls_pick_list_long,
+                keys: "end",
+            },
             KeyScene {
                 name: "window-typed-anywhere",
                 size: (1440.0, 900.0),
