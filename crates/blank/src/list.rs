@@ -12,8 +12,8 @@ use blank_core::{
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent,
-    TextStyles, TickBox, TickBoxEvent, ToastTone,
+    Button, EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
+    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -479,6 +479,21 @@ impl ListView {
             choices.filters = view.filters.clone();
             choices.sort = view.sort.clone();
         });
+        self.sync_filter_bar(cx);
+        cx.emit(ListNotice::FindChanged);
+        cx.notify();
+    }
+
+    /// Clears the search text and every filter, keeping the sort, and reads the list again.
+    pub fn clear_search_and_filters(&mut self, cx: &mut Context<Self>) {
+        self.search_debounce = None;
+        self.change_choices(|choices| {
+            choices.search.clear();
+            choices.filters.clear();
+        });
+        if let Some(input) = self.search_input.clone() {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
         self.sync_filter_bar(cx);
         cx.emit(ListNotice::FindChanged);
         cx.notify();
@@ -1534,7 +1549,9 @@ impl Render for ListView {
             return root;
         };
 
-        let sort = self.current_choices().sort;
+        let choices = self.current_choices();
+        let sort = choices.sort.clone();
+        let finding = choices.is_finding();
         let mut header = div()
             .flex()
             .flex_none()
@@ -1602,6 +1619,42 @@ impl Render for ListView {
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if page.rows.is_empty() {
+            if finding {
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .pt(px(14.0))
+                            .px(px(24.0))
+                            .text_body()
+                            .child(div().text_color(colors.ink_3).child("Nothing matches."))
+                            .child(Button::new("list-nothing-clear", "Clear").text().on_click(
+                                cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
+                            )),
+                    );
+                if let Some(form) = self.form.clone() {
+                    body = body.child(
+                        div()
+                            .id("list-nothing-form")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.form_scroll)
+                            .child(form),
+                    );
+                }
+                return root.child(header).child(body);
+            }
             if let Some(form) = self.form.clone() {
                 return root.child(header).child(
                     div()
