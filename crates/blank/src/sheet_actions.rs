@@ -129,6 +129,11 @@ impl SheetActions {
         self.form.as_ref().map(|open| open.form.clone())
     }
 
+    /// Whether an action is running right now.
+    pub(crate) fn is_running(&self) -> bool {
+        self.running
+    }
+
     /// The row of action buttons under the sheet's title, and why one was refused.
     pub fn render_row(&self, window: &mut Window, cx: &mut Context<SheetView>) -> AnyElement {
         if let Some(index) = self.pending_menu.take() {
@@ -1149,6 +1154,14 @@ impl Render for ActionForm {
 }
 
 impl SheetView {
+    /// Closes an open action form and the sentence beside the buttons.
+    pub(crate) fn close_action_form(&mut self, cx: &mut Context<Self>) {
+        let had = self.actions.form.take().is_some() || self.actions.refusal.take().is_some();
+        if had {
+            cx.notify();
+        }
+    }
+
     /// A click or Enter on an action's button.
     pub(crate) fn click_action(
         &mut self,

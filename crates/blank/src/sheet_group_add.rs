@@ -1,0 +1,300 @@
+//! Adding a row to a group of a sheet by hand, using the list's own new-row form.
+
+use blank_core::{FieldSpec, GroupAdd, Json, JsonMap, ListPage, Origin, SheetGroup};
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{
+    AnyElement, Context, Entity, FocusHandle, IntoElement, Subscription, Window, div, prelude::*,
+    px,
+};
+
+use crate::actions::FormActivate;
+use crate::list_form::{FormEvent, NewRowForm};
+use crate::sheet::SheetView;
+
+/// The message a line under a group gives when its form could not be opened.
+const COULD_NOT_OPEN: &str = "Blank could not open this form.";
+
+/// One group's new-row form open in place on a sheet.
+struct OpenGroupForm {
+    /// Which group's line the form replaced.
+    group: usize,
+    /// The list's own form for a new row.
+    form: Entity<NewRowForm>,
+    /// Keeps the form's events coming.
+    _events: Subscription,
+}
+
+/// What the groups of a sheet offer for adding a row by hand.
+pub struct SheetGroupAdd {
+    /// The tab stop of each group's `New` line.
+    handles: Vec<FocusHandle>,
+    /// The group whose list page is being read right now.
+    loading: Option<usize>,
+    /// The group whose form could not be opened, and the sentence its line shows.
+    error: Option<(usize, String)>,
+    /// Counts the reads asked for, so an old answer is left out.
+    seq: u64,
+    /// The open new-row form, if one is open.
+    open: Option<OpenGroupForm>,
+}
+
+impl Default for SheetGroupAdd {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SheetGroupAdd {
+    /// A sheet with no group forms shown yet.
+    pub fn new() -> Self {
+        Self {
+            handles: Vec::new(),
+            loading: None,
+            error: None,
+            seq: 0,
+            open: None,
+        }
+    }
+
+    /// Takes the groups the sheet has now.
+    pub fn sync(&mut self, groups: &[SheetGroup], cx: &mut Context<SheetView>) {
+        while self.handles.len() < groups.len() {
+            self.handles.push(cx.focus_handle().tab_stop(true));
+        }
+        self.handles.truncate(groups.len());
+        if let Some(open) = &self.open
+            && groups
+                .get(open.group)
+                .is_none_or(|group| group.add.is_none())
+        {
+            self.open = None;
+        }
+        if self
+            .loading
+            .is_some_and(|index| groups.get(index).is_none_or(|group| group.add.is_none()))
+        {
+            self.loading = None;
+            self.seq = self.seq.wrapping_add(1);
+        }
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|(index, _)| groups.get(*index).is_none_or(|group| group.add.is_none()))
+        {
+            self.error = None;
+        }
+    }
+
+    /// Draws a group's footer: its `New` line, an error or the open form.
+    pub(crate) fn render_footer(
+        &self,
+        group_index: usize,
+        cx: &mut Context<SheetView>,
+    ) -> Option<AnyElement> {
+        if let Some(open) = &self.open
+            && open.group == group_index
+        {
+            return Some(
+                div()
+                    .flex_none()
+                    .child(open.form.clone())
+                    .into_any_element(),
+            );
+        }
+        let colors = cx.theme().colors;
+        if let Some((index, message)) = &self.error
+            && *index == group_index
+        {
+            return Some(
+                div()
+                    .id(("sheet-group-add-error", group_index))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(40.0))
+                    .px(px(24.0))
+                    .border_t_1()
+                    .border_color(colors.hairline)
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child(message.clone())
+                    .into_any_element(),
+            );
+        }
+        let loading = self.loading == Some(group_index);
+        let mut line = div()
+            .id(("sheet-group-new", group_index))
+            .flex_none()
+            .flex()
+            .items_center()
+            .h(px(40.0))
+            .px(px(24.0))
+            .border_t_1()
+            .border_color(colors.hairline)
+            .text_body();
+        if loading {
+            return Some(
+                line.text_color(colors.ink_4)
+                    .child("New")
+                    .into_any_element(),
+            );
+        }
+        line = line
+            .text_color(colors.ink_3)
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.raised).text_color(colors.ink));
+        if let Some(handle) = self.handles.get(group_index) {
+            line = line
+                .track_focus(handle)
+                .key_context("SheetAction")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_group_new_row(group_index, window, cx)
+                }))
+                .on_action(cx.listener(move |this, _: &FormActivate, window, cx| {
+                    this.open_group_new_row(group_index, window, cx)
+                }));
+        }
+        Some(line.child("New").into_any_element())
+    }
+}
+
+impl SheetView {
+    /// Starts reading the list a group adds to, to open its new-row form.
+    pub(crate) fn open_group_new_row(
+        &mut self,
+        group_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.actions.is_running() {
+            return;
+        }
+        let Some(add) = self
+            .shown()
+            .and_then(|sheet| sheet.groups.get(group_index))
+            .and_then(|group| group.add.clone())
+        else {
+            return;
+        };
+        let Some(store) = self.store_handle() else {
+            self.group_add.error = Some((group_index, COULD_NOT_OPEN.to_string()));
+            cx.notify();
+            return;
+        };
+        if self.sheet_origin().is_none() {
+            self.group_add.error = Some((group_index, COULD_NOT_OPEN.to_string()));
+            cx.notify();
+            return;
+        }
+        self.close_action_form(cx);
+        self.group_add.open = None;
+        self.group_add.error = None;
+        self.group_add.loading = Some(group_index);
+        self.group_add.seq = self.group_add.seq.wrapping_add(1);
+        let seq = self.group_add.seq;
+        cx.notify();
+        let _ = window;
+        let Some(task) = store.read(cx).list_page(&add.list, None, 1, 0, cx) else {
+            self.group_add.loading = None;
+            self.group_add.error = Some((group_index, COULD_NOT_OPEN.to_string()));
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if result.is_err() {
+                tracing::warn!(list = %add.list, "a group's list could not be read for a new row");
+            }
+            this.update_in(cx, |this, window, cx| {
+                this.group_read_done(seq, group_index, add, result, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the list's page and opens its new-row form under the group, or says why not.
+    fn group_read_done(
+        &mut self,
+        seq: u64,
+        group_index: usize,
+        add: GroupAdd,
+        result: anyhow::Result<ListPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.group_add.seq != seq || self.group_add.loading != Some(group_index) {
+            return;
+        }
+        self.group_add.loading = None;
+        let failed = || (group_index, COULD_NOT_OPEN.to_string());
+        let Ok(page) = result else {
+            self.group_add.error = Some(failed());
+            cx.notify();
+            return;
+        };
+        let Some(edit) = page.edit.filter(|edit| edit.can_add) else {
+            self.group_add.error = Some(failed());
+            cx.notify();
+            return;
+        };
+        let Some(store) = self.store_handle() else {
+            self.group_add.error = Some(failed());
+            cx.notify();
+            return;
+        };
+        let Some(at) = self.sheet_origin() else {
+            self.group_add.error = Some(failed());
+            cx.notify();
+            return;
+        };
+        let fixed = match &add.set {
+            Json::Object(set) => set.clone(),
+            _ => JsonMap::new(),
+        };
+        let mut fields: Vec<(String, FieldSpec)> = Vec::new();
+        for (index, column) in page.columns.iter().enumerate() {
+            let Some(spec) = edit.fields.get(index).and_then(|field| field.as_ref()) else {
+                continue;
+            };
+            if fixed.contains_key(&spec.column) {
+                continue;
+            }
+            fields.push((column.name.clone(), spec.clone()));
+        }
+        let list = add.list.clone();
+        let form = cx.new(|cx| {
+            NewRowForm::new(
+                window,
+                Origin::Sheet { at },
+                edit.table,
+                fields,
+                Some(store),
+                cx,
+            )
+            .with_options_origin(Origin::List { list })
+            .with_fixed(fixed)
+        });
+        let events =
+            cx.subscribe(
+                &form,
+                |this: &mut SheetView, _, event: &FormEvent, cx| match event {
+                    FormEvent::Added { .. } => {
+                        this.group_add.open = None;
+                        cx.notify();
+                    }
+                    FormEvent::Closed => {
+                        this.group_add.open = None;
+                        cx.notify();
+                    }
+                },
+            );
+        self.group_add.open = Some(OpenGroupForm {
+            group: group_index,
+            form,
+            _events: events,
+        });
+        cx.notify();
+    }
+}

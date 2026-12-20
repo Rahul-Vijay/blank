@@ -339,6 +339,8 @@ pub struct SheetView {
     field_errors: HashMap<usize, String>,
     /// The actions the sheet offers and what is open for them.
     pub(crate) actions: crate::sheet_actions::SheetActions,
+    /// The new-row form a group of the sheet can open.
+    pub(crate) group_add: crate::sheet_group_add::SheetGroupAdd,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -360,6 +362,7 @@ impl SheetView {
             flags: HashMap::new(),
             field_errors: HashMap::new(),
             actions: crate::sheet_actions::SheetActions::new(),
+            group_add: crate::sheet_group_add::SheetGroupAdd::new(),
         }
     }
 
@@ -474,6 +477,7 @@ impl SheetView {
         let row = sheet.row.clone();
         let offered = sheet.actions.clone();
         self.actions.sync(&offered, cx);
+        self.group_add.sync(&sheet.groups, cx);
         self.state = State::Shown(Box::new(sheet));
         if !flag_reads.is_empty()
             && let (Some(store), Some(at), Some(row)) =
@@ -2774,7 +2778,7 @@ impl Render for SheetView {
                 }
 
                 let mut row_number = 0usize;
-                for group in &sheet.groups {
+                for (group_index, group) in sheet.groups.iter().enumerate() {
                     body = body.child(
                         div()
                             .flex_none()
@@ -2853,6 +2857,11 @@ impl Render for SheetView {
                             ),
                         );
                         row_number += 1;
+                    }
+                    if group.add.is_some()
+                        && let Some(footer) = self.group_add.render_footer(group_index, cx)
+                    {
+                        body = body.child(footer);
                     }
                 }
 

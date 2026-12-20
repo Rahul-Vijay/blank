@@ -22,6 +22,7 @@ pub mod settings;
 pub mod sheet;
 pub mod sheet_actions;
 pub mod sheet_edit;
+pub mod sheet_group_add;
 pub mod store;
 pub mod today;
 

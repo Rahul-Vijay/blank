@@ -169,6 +169,10 @@ pub struct NewRowForm {
     table: String,
     /// The list this form names as the origin of its change.
     origin: Origin,
+    /// The origin a link field's options are asked with, when it differs from `origin`.
+    options_origin: Option<Origin>,
+    /// Columns and values every row added by this form also gets.
+    fixed: JsonMap<String, Json>,
     /// The workspace's store, when the window has one.
     store: Option<Entity<Store>>,
     /// The fields, in the order the list shows their columns.
@@ -207,6 +211,8 @@ impl NewRowForm {
         let mut form = Self {
             table,
             origin,
+            options_origin: None,
+            fixed: JsonMap::new(),
             store,
             fields: Vec::with_capacity(fields.len()),
             add_focus: cx.focus_handle().tab_stop(true),
@@ -232,6 +238,18 @@ impl NewRowForm {
             });
         }
         form
+    }
+
+    /// Asks a link field's options with a different origin than the change's.
+    pub fn with_options_origin(mut self, origin: Origin) -> Self {
+        self.options_origin = Some(origin);
+        self
+    }
+
+    /// Adds columns and values every row this form inserts also gets.
+    pub fn with_fixed(mut self, fixed: JsonMap<String, Json>) -> Self {
+        self.fixed = fixed;
+        self
     }
 
     /// Closes the form without changing anything.
@@ -267,6 +285,9 @@ impl NewRowForm {
             if let Some(value) = value {
                 row.insert(field.spec.column.clone(), value);
             }
+        }
+        for (column, value) in &self.fixed {
+            row.insert(column.clone(), value.clone());
         }
         let mut change = JsonMap::new();
         change.insert("op".to_string(), Json::String("insert".to_string()));
@@ -537,7 +558,10 @@ impl NewRowForm {
         let pick = pick.clone();
         let column = spec.column.clone();
         let store = self.store.clone();
-        let origin = self.origin.clone();
+        let origin = self
+            .options_origin
+            .clone()
+            .unwrap_or_else(|| self.origin.clone());
         let table = self.table.clone();
         pick.update(cx, |pick, cx| pick.set_loading(true, cx));
         let asked = store.as_ref().and_then(|store| {
