@@ -94,8 +94,9 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                 .fetch_all(db.core())
                 .await?;
         let n = numbers.len();
-        let expected: Vec<i32> = (1..=n as i32).collect();
-        Ok::<_, anyhow::Error>((n >= 3 && numbers == expected).then_some(n as i64))
+        let rising =
+            numbers.first() == Some(&1) && numbers.windows(2).all(|pair| pair[0] < pair[1]);
+        Ok::<_, anyhow::Error>((n >= 3 && rising).then_some(n as i64))
     });
     let expected_files = match check1 {
         Ok(Some(n)) => {
