@@ -17,6 +17,8 @@ pub mod empty_state;
 
 pub mod row_menu;
 
+pub mod toast;
+
 pub mod tooltip;
 
 pub use back_link::BackLink;
@@ -36,13 +38,15 @@ pub use empty_state::EmptyState;
 
 pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
 
+pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTone};
+
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
 
 /// Common UI imports for view crates.
 pub mod prelude {
     pub use crate::{
-        Badge, BadgeTone, EmptyState, RowMenu, RowMenuEvent, RowMenuItem, Tooltip, TooltipExt,
-        bind_row_menu_keys,
+        Badge, BadgeTone, EmptyState, RowMenu, RowMenuEvent, RowMenuItem, ShownToast, Toast,
+        ToastEvent, ToastHolder, ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
     };
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
