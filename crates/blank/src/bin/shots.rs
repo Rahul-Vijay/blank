@@ -2798,7 +2798,9 @@ mod macos {
         cx.new(|_| BarReplyScene { bar }).into()
     }
 
-    use blank_ui::{Badge, BadgeTone, EmptyState, TextStyles, Tooltip};
+    use blank_ui::{
+        Badge, BadgeTone, EmptyState, RowMenu, RowMenuItem, TextStyles, Tooltip, bind_row_menu_keys,
+    };
 
     /// The count badges shown in the badges picture: a count and its tone.
     const BADGES: [(u64, BadgeTone); 5] = [
@@ -2925,6 +2927,64 @@ mod macos {
 
     fn tooltip_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| TooltipGallery).into()
+    }
+
+    /// The items shown in the row menu pictures.
+    fn row_menu_items() -> Vec<RowMenuItem> {
+        vec![
+            RowMenuItem::new("Open"),
+            RowMenuItem::new("Duplicate"),
+            RowMenuItem::new("Delete").dangerous(),
+            RowMenuItem::new("Archive").disabled(),
+        ]
+    }
+
+    /// A 40 high row with its row menu at the right end.
+    struct RowMenuGallery {
+        menu: Entity<RowMenu>,
+    }
+
+    impl Render for RowMenuGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(40.0))
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.ink)
+                                .child("Crestline Roof"),
+                        )
+                        .child(self.menu.clone()),
+                )
+        }
+    }
+
+    fn row_menu_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        let menu = cx.new(|cx| RowMenu::new(row_menu_items(), cx));
+        cx.new(|_| RowMenuGallery { menu }).into()
+    }
+
+    fn row_menu_open_gallery(window: &mut Window, cx: &mut App) -> AnyView {
+        let menu = cx.new(|cx| RowMenu::new(row_menu_items(), cx));
+        menu.focus_handle(cx).focus(window, cx);
+        cx.new(|_| RowMenuGallery { menu }).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -3451,6 +3511,12 @@ mod macos {
                 build: tooltip_gallery,
                 hover: None,
             },
+            Scene {
+                name: "row-menu",
+                size: (360.0, 220.0),
+                build: row_menu_gallery,
+                hover: Some((324.0, 44.0)),
+            },
         ]
     }
 
@@ -3612,6 +3678,12 @@ mod macos {
                 build: blank_window_settings_sign_in_failed_keys,
                 keys: "cmd-,",
             },
+            KeyScene {
+                name: "row-menu-open",
+                size: (360.0, 220.0),
+                build: row_menu_open_gallery,
+                keys: "enter down",
+            },
         ]
     }
 
@@ -3625,6 +3697,7 @@ mod macos {
             blank_ui::load_fonts(cx)?;
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);
+            bind_row_menu_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 
