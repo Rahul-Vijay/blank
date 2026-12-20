@@ -1372,8 +1372,12 @@ impl BlankWindow {
                 if this.current_place() != Place::Page(id.clone()) {
                     return;
                 }
+                let today = this
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.read(cx).date().map(str::to_string));
                 this.page.update(cx, |page, cx| match result {
-                    Ok(Some(found)) => page.show(found, cx),
+                    Ok(Some(found)) => page.show_on_day(found, today.as_deref(), cx),
                     Ok(None) => page.miss(cx),
                     Err(_) => {
                         tracing::warn!(page = %id, "a page could not be read");

@@ -14,6 +14,7 @@ use gpui::{
 use crate::{
     actions::OpenRow,
     board_view::{BoardEvent, BoardView},
+    calendar_view::{CalendarEvent, CalendarView},
 };
 
 /// The space between two rows and between two blocks of a row.
@@ -28,6 +29,8 @@ const BOTTOM: f32 = 24.0;
 const TALL_BLOCK_HEIGHT: f32 = 280.0;
 /// The height of a board block, frame included.
 const BOARD_BLOCK_HEIGHT: f32 = 420.0;
+/// The height of a calendar block, frame included, enough for a month of six weeks.
+const CALENDAR_BLOCK_HEIGHT: f32 = 700.0;
 /// The narrowest a block of a page may be.
 const MIN_BLOCK_WIDTH: f32 = 240.0;
 /// How far the Up and Down keys scroll a page.
@@ -67,6 +70,12 @@ pub struct PageView {
     boards: Vec<Entity<BoardView>>,
     /// Keeps each board's events connected to this page.
     _board_events: Vec<Subscription>,
+    /// The calendar views, in the order their blocks stand on the page.
+    calendars: Vec<Entity<CalendarView>>,
+    /// Keeps each calendar's events connected to this page.
+    _calendar_events: Vec<Subscription>,
+    /// The workspace's day the calendars were last made with, as `YYYY-MM-DD`.
+    calendar_day: Option<String>,
 }
 
 impl EventEmitter<PageEvent> for PageView {}
@@ -79,12 +88,22 @@ impl PageView {
             scroll: ScrollHandle::new(),
             boards: Vec::new(),
             _board_events: Vec::new(),
+            calendars: Vec::new(),
+            _calendar_events: Vec::new(),
+            calendar_day: None,
         }
     }
 
     /// Shows what was read. A page already on screen keeps its place.
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.show_on_day(page, None, cx);
+    }
+
+    /// Shows what was read, with `today` as the workspace's day (`YYYY-MM-DD`) for its
+    /// calendars. A page already on screen keeps its place.
+    pub fn show_on_day(&mut self, page: Page, today: Option<&str>, cx: &mut Context<Self>) {
         self.show_boards(&page, cx);
+        self.show_calendars(&page, today, cx);
         self.state = State::Shown(page);
         cx.notify();
     }
@@ -130,6 +149,56 @@ impl PageView {
         }
     }
 
+    /// Gives each calendar block the view that shows it, keeping the views already made
+    /// and giving them the new blocks instead of making them again. A new workspace day
+    /// makes them again so that they show its day.
+    fn show_calendars(&mut self, page: &Page, today: Option<&str>, cx: &mut Context<Self>) {
+        let day = today.unwrap_or("");
+        if self.calendar_day.as_deref() != Some(day) {
+            self.calendars.clear();
+            self._calendar_events.clear();
+            self.calendar_day = Some(day.to_string());
+        }
+        let blocks: Vec<Block> = page
+            .rows
+            .iter()
+            .flatten()
+            .filter(|block| matches!(block, Block::Calendar { .. }))
+            .cloned()
+            .collect();
+        let kept = blocks.len().min(self.calendars.len());
+        for (index, block) in blocks.iter().take(kept).enumerate() {
+            self.calendars[index].update(cx, |calendar, cx| calendar.set_block(block, cx));
+        }
+        if blocks.len() < self.calendars.len() {
+            self.calendars.truncate(blocks.len());
+            self._calendar_events.truncate(blocks.len());
+        }
+        for block in blocks.into_iter().skip(kept) {
+            let calendar = cx.new(|cx| CalendarView::new(&block, day, cx));
+            let events = cx.subscribe(
+                &calendar,
+                |this: &mut PageView, _, event: &CalendarEvent, cx| {
+                    this.calendar_event(event, cx);
+                },
+            );
+            self.calendars.push(calendar);
+            self._calendar_events.push(events);
+        }
+    }
+
+    /// Takes what a calendar tells the page.
+    fn calendar_event(&mut self, event: &CalendarEvent, cx: &mut Context<Self>) {
+        match event {
+            CalendarEvent::Opened(at) => {
+                cx.emit(PageEvent::Opened(Open::Sheet {
+                    sheet: at.kind.clone(),
+                    key: at.key.clone(),
+                }));
+            }
+        }
+    }
+
     /// Says there is no such page.
     pub fn miss(&mut self, cx: &mut Context<Self>) {
         self.state = State::Unavailable;
@@ -148,6 +217,9 @@ impl PageView {
         self.scroll = ScrollHandle::new();
         self.boards.clear();
         self._board_events.clear();
+        self.calendars.clear();
+        self._calendar_events.clear();
+        self.calendar_day = None;
         cx.notify();
     }
 
@@ -264,6 +336,7 @@ fn block_cell(
     block: &Block,
     index: usize,
     board: Option<&Entity<BoardView>>,
+    calendar: Option<&Entity<CalendarView>>,
     colors: ThemeColors,
     cx: &mut Context<PageView>,
 ) -> AnyElement {
@@ -472,9 +545,14 @@ fn block_cell(
                 .h(px(BOARD_BLOCK_HEIGHT))
                 .into_any_element(),
         },
-        Block::Calendar { .. } => frame(colors, crate::calendar::calendar_block(block, cx))
-            .h(px(TALL_BLOCK_HEIGHT))
-            .into_any_element(),
+        Block::Calendar { .. } => match calendar {
+            Some(calendar) => frame(colors, calendar.clone())
+                .h(px(CALENDAR_BLOCK_HEIGHT))
+                .into_any_element(),
+            None => frame(colors, div())
+                .h(px(CALENDAR_BLOCK_HEIGHT))
+                .into_any_element(),
+        },
         Block::Action { label, .. } => {
             let button = Button::new(("page-action", index), label.clone()).disabled(true);
             frame(
@@ -543,6 +621,7 @@ impl Render for PageView {
                 let mut rows = Vec::new();
                 let mut index = 0usize;
                 let mut board_index = 0usize;
+                let mut calendar_index = 0usize;
                 for row in &page.rows {
                     let per_line = blocks_per_line(available, row.len());
                     let mut lines = Vec::new();
@@ -556,7 +635,15 @@ impl Render for PageView {
                             } else {
                                 None
                             };
-                            line = line.child(block_cell(block, index, board, colors, cx));
+                            let calendar = if matches!(block, Block::Calendar { .. }) {
+                                let calendar = self.calendars.get(calendar_index);
+                                calendar_index += 1;
+                                calendar
+                            } else {
+                                None
+                            };
+                            line =
+                                line.child(block_cell(block, index, board, calendar, colors, cx));
                             index += 1;
                         }
                         lines.push(line);
