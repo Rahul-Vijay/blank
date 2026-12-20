@@ -1727,6 +1727,54 @@ fn check_people(install_dir: &Path, state_dir: &Path, checks: &mut Checks) -> an
             )
         }),
     );
+    checks.result(
+        "kim's page shows but the page, sheet and action she may not run do not",
+        db.block_on(async {
+            let pages = db.pages().await?;
+            let ids: Vec<&str> = pages.iter().map(|page| page.id.as_str()).collect();
+            let overview = db.page("overview").await?.is_some();
+            let hidden = db.page("hidden").await?.is_some();
+            let sheet = db.sheet("item", "Roof").await?.is_some();
+            let sheet_listed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM blank.sheets() AS kind WHERE kind = 'item')",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let has_sheet: bool = sqlx::query_scalar("SELECT blank.has_sheet('item')")
+                .fetch_one(db.org())
+                .await?;
+            let has_act: bool = sqlx::query_scalar("SELECT blank.has_act('echo')")
+                .fetch_one(db.org())
+                .await?;
+            let run_action = db
+                .run_action(
+                    "echo".to_string(),
+                    None,
+                    blank_core::Json::Object(Default::default()),
+                )
+                .await;
+            Ok::<_, anyhow::Error>(
+                ids == vec!["overview"]
+                    && overview
+                    && !hidden
+                    && !sheet
+                    && !sheet_listed
+                    && !has_sheet
+                    && !has_act
+                    && run_action.is_err(),
+            )
+        }),
+    );
+    checks.result(
+        "the list's link to a sheet kim may not open is no link",
+        db.block_on(async {
+            let page = db.list_page("kim_items", None, 50, 0).await?;
+            Ok::<_, anyhow::Error>(
+                page.columns.iter().all(|column| column.sheet.is_none())
+                    && page.opens(0, 0).is_none(),
+            )
+        }),
+    );
     db.stop()?;
     drop(db);
 
@@ -1767,6 +1815,41 @@ fn check_people(install_dir: &Path, state_dir: &Path, checks: &mut Checks) -> an
                             ("hidden gutter".to_string(), 1),
                             ("hidden roof".to_string(), 1),
                         ],
+            )
+        }),
+    );
+    checks.result(
+        "admin sees both pages, the sheet, the action and the link",
+        db.block_on(async {
+            let pages = db.pages().await?;
+            let ids: Vec<&str> = pages.iter().map(|page| page.id.as_str()).collect();
+            let hidden_page = db.page("hidden").await?.is_some();
+            let sheet = db.sheet("item", "Roof").await?.is_some();
+            let has_act: bool = sqlx::query_scalar("SELECT blank.has_act('echo')")
+                .fetch_one(db.org())
+                .await?;
+            let action = db
+                .run_action(
+                    "echo".to_string(),
+                    None,
+                    blank_core::Json::Object(Default::default()),
+                )
+                .await?;
+            let page = db.list_page("kim_items", None, 50, 0).await?;
+            Ok::<_, anyhow::Error>(
+                ids.contains(&"overview")
+                    && ids.contains(&"hidden")
+                    && hidden_page
+                    && sheet
+                    && has_act
+                    && action.as_deref() == Some(r#"{"said": "Echo done."}"#)
+                    && page.columns[0].sheet.as_deref() == Some("item")
+                    && page.keys[0][0].as_deref() == Some("Roof")
+                    && page.opens(0, 0)
+                        == Some(SheetRef {
+                            kind: "item".to_string(),
+                            key: "Roof".to_string(),
+                        }),
             )
         }),
     );
@@ -1899,6 +1982,10 @@ CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
     )
 $f$;
 COMMENT ON FUNCTION org.page_overview() IS '{"page": {"name": "Overview", "order": 1}}';
+CREATE FUNCTION org.page_hidden() RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object('rows', '[]'::jsonb)
+$f$;
+COMMENT ON FUNCTION org.page_hidden() IS '{"page": {"name": "Hidden", "order": 2}}';
 CREATE FUNCTION org.sheet_item(key text) RETURNS jsonb LANGUAGE sql STABLE AS $f$
     SELECT jsonb_build_object('title', 'Item ' || key);
 $f$;
@@ -1913,6 +2000,7 @@ GRANT EXECUTE ON FUNCTION org.page_overview() TO kim;
 const PEOPLE_DOWN: &str = r#"
 DROP FUNCTION org.act_echo(text, jsonb);
 DROP FUNCTION org.sheet_item(text);
+DROP FUNCTION org.page_hidden();
 DROP FUNCTION org.page_overview();
 DROP TABLE org.kim_kept;
 DROP TABLE org.kim_items;
