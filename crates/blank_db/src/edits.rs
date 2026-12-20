@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 use blank_core::{
-    EditDecl, FieldKind, FieldSpec, Json, ListColumn, ListEdit, Origin, RowRef, Sheet, SheetRef,
-    parse_json,
+    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, Origin, RowRef, Sheet,
+    SheetRef, parse_json,
 };
 use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
@@ -142,6 +142,35 @@ fn cannot_by_hand() -> HandRefusal {
     }
 }
 
+/// Holds the values a change sets to the choices their column declares. An empty value is
+/// left to the table's own rules for a needed value.
+fn check_choices(columns: &[HandColumn], values: &JsonMap<String, Json>) -> Option<HandRefusal> {
+    for (column, value) in values {
+        let Some(declared) = columns
+            .iter()
+            .find(|declared| declared.table_column == *column)
+        else {
+            continue;
+        };
+        if declared.spec.kind != FieldKind::Choice || declared.spec.choices.is_empty() {
+            continue;
+        }
+        let allowed = match value {
+            Json::Null => true,
+            Json::String(text) if text.is_empty() => true,
+            Json::String(text) => declared.spec.choices.iter().any(|choice| choice == text),
+            _ => false,
+        };
+        if !allowed {
+            return Some(HandRefusal {
+                sentence: "That value is not allowed here. Nothing was saved.".to_string(),
+                kind: "value",
+            });
+        }
+    }
+    None
+}
+
 /// Holds a list of changes to what the origin declares: only its table, only columns its
 /// edit declarations name, and only the kinds of change it allows.
 fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<HandRefusal> {
@@ -149,35 +178,6 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
         decl.columns
             .iter()
             .any(|declared| declared.table_column == column)
-    };
-    // Holds the values a change sets to the choices their column declares. An empty
-    // value is left to the table's own rules for a needed value.
-    let check_choices = |values: &blank_core::JsonMap<String, Json>| -> Option<HandRefusal> {
-        for (column, value) in values {
-            let Some(declared) = decl
-                .columns
-                .iter()
-                .find(|declared| declared.table_column == *column)
-            else {
-                continue;
-            };
-            if declared.spec.kind != FieldKind::Choice || declared.spec.choices.is_empty() {
-                continue;
-            }
-            let allowed = match value {
-                Json::Null => true,
-                Json::String(text) if text.is_empty() => true,
-                Json::String(text) => declared.spec.choices.iter().any(|choice| choice == text),
-                _ => false,
-            };
-            if !allowed {
-                return Some(HandRefusal {
-                    sentence: "That value is not allowed here. Nothing was saved.".to_string(),
-                    kind: "value",
-                });
-            }
-        }
-        None
     };
     match from {
         Origin::Page { .. } => Some(cannot_by_hand()),
@@ -188,28 +188,32 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
             let Some(change) = changes[0].as_object() else {
                 return Some(cannot_by_hand());
             };
-            if change.get("op").and_then(Json::as_str) != Some("update")
-                || change.get("table").and_then(Json::as_str) != Some(decl.table.as_str())
-            {
-                return Some(cannot_by_hand());
+            match change.get("op").and_then(Json::as_str) {
+                Some("insert") => check_group_insert(decl, change),
+                Some("update") => {
+                    if change.get("table").and_then(Json::as_str) != Some(decl.table.as_str()) {
+                        return Some(cannot_by_hand());
+                    }
+                    let Some(sheet_key) = decl.sheet_row_key.as_ref() else {
+                        return Some(cannot_by_hand());
+                    };
+                    match change.get("key") {
+                        Some(Json::Object(key)) if Json::Object(key.clone()) == *sheet_key => {}
+                        _ => return Some(cannot_by_hand()),
+                    }
+                    let Some(Json::Object(set)) = change.get("set") else {
+                        return Some(cannot_by_hand());
+                    };
+                    if set.keys().any(|column| !declared(column)) {
+                        return Some(cannot_by_hand());
+                    }
+                    if let Some(refusal) = check_choices(&decl.columns, set) {
+                        return Some(refusal);
+                    }
+                    None
+                }
+                _ => Some(cannot_by_hand()),
             }
-            let Some(sheet_key) = decl.sheet_row_key.as_ref() else {
-                return Some(cannot_by_hand());
-            };
-            match change.get("key") {
-                Some(Json::Object(key)) if Json::Object(key.clone()) == *sheet_key => {}
-                _ => return Some(cannot_by_hand()),
-            }
-            let Some(Json::Object(set)) = change.get("set") else {
-                return Some(cannot_by_hand());
-            };
-            if set.keys().any(|column| !declared(column)) {
-                return Some(cannot_by_hand());
-            }
-            if let Some(refusal) = check_choices(set) {
-                return Some(refusal);
-            }
-            None
         }
         Origin::List { .. } => {
             for change in changes {
@@ -230,7 +234,7 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
                         if row.keys().any(|column| !declared(column)) {
                             return Some(cannot_by_hand());
                         }
-                        if let Some(refusal) = check_choices(row) {
+                        if let Some(refusal) = check_choices(&decl.columns, row) {
                             return Some(refusal);
                         }
                     }
@@ -244,7 +248,7 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
                         if set.keys().any(|column| !declared(column)) {
                             return Some(cannot_by_hand());
                         }
-                        if let Some(refusal) = check_choices(set) {
+                        if let Some(refusal) = check_choices(&decl.columns, set) {
                             return Some(refusal);
                         }
                     }
@@ -259,6 +263,43 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
             None
         }
     }
+}
+
+/// Holds an insert from a sheet to what one of its groups offers: a list whose table the
+/// insert writes, columns the list edits or its group's `"set"` names, and each `"set"`
+/// column there with exactly its value.
+fn check_group_insert(decl: &HandDecl, change: &JsonMap<String, Json>) -> Option<HandRefusal> {
+    let table = change.get("table").and_then(Json::as_str);
+    let Some(Json::Object(row)) = change.get("row") else {
+        return Some(cannot_by_hand());
+    };
+    for add in &decl.group_adds {
+        if Some(add.table.as_str()) != table {
+            continue;
+        }
+        let declared = row.keys().all(|column| {
+            add.set.contains_key(column)
+                || add
+                    .columns
+                    .iter()
+                    .any(|declared| declared.table_column == *column)
+        });
+        if !declared {
+            continue;
+        }
+        let set_matches = add
+            .set
+            .iter()
+            .all(|(column, value)| row.get(column) == Some(value));
+        if !set_matches {
+            continue;
+        }
+        if let Some(refusal) = check_choices(&add.columns, row) {
+            return Some(refusal);
+        }
+        return None;
+    }
+    Some(cannot_by_hand())
 }
 
 /// Removes a pending hand change record after its transaction was rolled back.
@@ -600,6 +641,17 @@ pub(crate) struct HandColumn {
     pub label: Option<String>,
 }
 
+/// One group's `"add"` declaration of a sheet, checked against the list it names.
+#[derive(Clone, Debug)]
+pub(crate) struct GroupAddDecl {
+    /// The table of the list's rows.
+    pub table: String,
+    /// The columns the list declares in its `"edit"`.
+    pub columns: Vec<HandColumn>,
+    /// The columns every row added here gets by itself, with their values.
+    pub set: JsonMap<String, Json>,
+}
+
 /// What a list or sheet lets a person change by hand, already checked against the
 /// workspace's tables.
 #[derive(Clone, Debug)]
@@ -610,6 +662,8 @@ pub(crate) struct HandDecl {
     pub can_delete: bool,
     /// For a sheet, the one row its "row" declaration names.
     pub sheet_row_key: Option<Json>,
+    /// For a sheet, the groups that let a person add a row by hand.
+    pub group_adds: Vec<GroupAddDecl>,
 }
 
 /// Where a person was in the window, read again from the list's comment or the sheet's
@@ -651,23 +705,26 @@ pub(crate) async fn sheet_declaration(
     let Some(Json::Object(built)) = parse_json(&built) else {
         return Ok(None);
     };
-    let Some(Json::Object(row_object)) = built.get("row") else {
-        return Ok(None);
-    };
-    let table = match row_object.get("table") {
-        Some(Json::String(table)) if !table.is_empty() => table.clone(),
-        _ => return Ok(None),
-    };
-    let key = match row_object.get("key") {
-        Some(Json::Object(key)) => Json::Object(key.clone()),
-        _ => return Ok(None),
-    };
-    let raw = RowRef { table, key };
-    let Some(row) = check_row_ref(conn, raw).await? else {
-        return Ok(None);
+    let raw_row = built.get("row").and_then(|value| {
+        let object = value.as_object()?;
+        let table = match object.get("table") {
+            Some(Json::String(table)) if !table.is_empty() => table.clone(),
+            _ => return None,
+        };
+        let key = match object.get("key") {
+            Some(Json::Object(key)) => Json::Object(key.clone()),
+            _ => return None,
+        };
+        Some(RowRef { table, key })
+    });
+    let row = match raw_row {
+        Some(raw) => check_row_ref(conn, raw).await?,
+        None => None,
     };
     let mut columns = Vec::new();
-    if let Some(Json::Array(items)) = built.get("fields") {
+    if let Some(row) = &row
+        && let Some(Json::Array(items)) = built.get("fields")
+    {
         for item in items {
             let Some(item) = item.as_object() else {
                 continue;
@@ -689,12 +746,50 @@ pub(crate) async fn sheet_declaration(
             });
         }
     }
+    let mut group_adds = Vec::new();
+    if let Some(Json::Array(groups)) = built.get("groups") {
+        for group in groups {
+            let Some(group) = group.as_object() else {
+                continue;
+            };
+            let Some(Json::Object(add)) = group.get("add") else {
+                continue;
+            };
+            let list = match add.get("list") {
+                Some(Json::String(list)) if !list.is_empty() => list,
+                _ => continue,
+            };
+            let set = match add.get("set") {
+                None => JsonMap::new(),
+                Some(Json::Object(set)) => set.clone(),
+                Some(_) => continue,
+            };
+            let Some(list_decl) = list_declaration(conn, list).await? else {
+                continue;
+            };
+            if !list_decl.can_add {
+                continue;
+            }
+            group_adds.push(GroupAddDecl {
+                table: list_decl.table,
+                columns: list_decl.columns,
+                set,
+            });
+        }
+    }
+    if row.is_none() && group_adds.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(HandDecl {
-        table: row.table,
+        table: row
+            .as_ref()
+            .map(|row| row.table.clone())
+            .unwrap_or_default(),
         columns,
         can_add: false,
         can_delete: false,
-        sheet_row_key: Some(row.key),
+        sheet_row_key: row.map(|row| row.key),
+        group_adds,
     }))
 }
 
@@ -780,6 +875,7 @@ pub(crate) async fn list_declaration(
         can_add,
         can_delete,
         sheet_row_key: None,
+        group_adds: Vec::new(),
     }))
 }
 
