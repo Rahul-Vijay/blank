@@ -3297,7 +3297,7 @@ mod macos {
         cx.new(|_| ControlsPickListSingle { list }).into()
     }
 
-    use blank_ui::{NumberTile, ProgressBar, TileTone};
+    use blank_ui::{BarChart, ChartSeries, FigureFormat, NumberTile, ProgressBar, TileTone};
 
     /// Four number tiles side by side, the first one under the pointer.
     struct NumberTilesScene;
@@ -3369,6 +3369,163 @@ mod macos {
 
     fn progress_bars(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| ProgressBarsScene).into()
+    }
+
+    /// One chart alone on the window background.
+    struct ChartScene<F> {
+        build: F,
+    }
+
+    impl<F> Render for ChartScene<F>
+    where
+        F: Fn() -> gpui::AnyElement + 'static,
+    {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .min_w_0()
+                        .child((self.build)()),
+                )
+        }
+    }
+
+    /// A grid of chart cells with 16 between them.
+    struct ChartGridScene<F> {
+        build: F,
+    }
+
+    impl<F> Render for ChartGridScene<F>
+    where
+        F: Fn() -> Vec<Vec<gpui::AnyElement>> + 'static,
+    {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            let rows = (self.build)();
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .children(rows.into_iter().map(|row| {
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(16.0))
+                        .children(row.into_iter().map(|cell| {
+                            div().flex_1().min_w_0().h_full().min_h(px(0.0)).child(cell)
+                        }))
+                }))
+        }
+    }
+
+    fn chart_bar(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Leads by week")
+                    .labels(vec!["Nov 23", "Nov 30", "Dec 7", "Dec 14"])
+                    .series(vec![
+                        ChartSeries::new("New", vec![12.0, 18.0, 9.0, 22.0]),
+                        ChartSeries::new("Won", vec![3.0, 5.0, 4.0, 8.0]),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// Thirty labels with values up to 1,250,000.
+    fn chart_bar_visits() -> BarChart {
+        let labels: Vec<String> = (1..=30).map(|day| day.to_string()).collect();
+        let values = vec![
+            520_000.0,
+            640_000.0,
+            710_000.0,
+            680_000.0,
+            590_000.0,
+            480_000.0,
+            430_000.0,
+            610_000.0,
+            790_000.0,
+            880_000.0,
+            960_000.0,
+            1_010_000.0,
+            1_090_000.0,
+            1_150_000.0,
+            1_050_000.0,
+            930_000.0,
+            860_000.0,
+            910_000.0,
+            1_000_000.0,
+            1_120_000.0,
+            1_200_000.0,
+            1_250_000.0,
+            1_180_000.0,
+            1_070_000.0,
+            990_000.0,
+            1_140_000.0,
+            1_210_000.0,
+            1_160_000.0,
+            1_080_000.0,
+            970_000.0,
+        ];
+        BarChart::new("Visits by day")
+            .labels(labels)
+            .series(vec![ChartSeries::new("Visits", values)])
+    }
+
+    fn chart_bar_awkward(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartGridScene {
+            build: || {
+                vec![
+                    vec![
+                        BarChart::new("Invoices sent")
+                            .labels(vec!["Dec"])
+                            .series(vec![ChartSeries::new("Sent", vec![4.0])])
+                            .into_any_element(),
+                        BarChart::new("Refunds")
+                            .labels(vec!["Oct", "Nov", "Dec"])
+                            .series(vec![ChartSeries::new("Refunds", vec![0.0, 0.0, 0.0])])
+                            .into_any_element(),
+                    ],
+                    vec![
+                        BarChart::new("Profit by month")
+                            .labels(vec!["Sep", "Oct", "Nov", "Dec"])
+                            .series(vec![ChartSeries::new(
+                                "Profit",
+                                vec![4200.0, -1350.0, 2800.0, -600.0],
+                            )])
+                            .format(FigureFormat::new().prefix("£"))
+                            .into_any_element(),
+                        chart_bar_visits().into_any_element(),
+                    ],
+                ]
+            },
+        })
+        .into()
+    }
+
+    fn chart_empty(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || BarChart::new("Sales by month").into_any_element(),
+        })
+        .into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -3947,6 +4104,24 @@ mod macos {
                 name: "progress-bars",
                 size: (480.0, 320.0),
                 build: progress_bars,
+                hover: None,
+            },
+            Scene {
+                name: "chart-bar",
+                size: (720.0, 360.0),
+                build: chart_bar,
+                hover: None,
+            },
+            Scene {
+                name: "chart-bar-awkward",
+                size: (960.0, 640.0),
+                build: chart_bar_awkward,
+                hover: None,
+            },
+            Scene {
+                name: "chart-empty",
+                size: (480.0, 240.0),
+                build: chart_empty,
                 hover: None,
             },
         ]
