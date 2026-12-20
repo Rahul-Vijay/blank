@@ -2798,7 +2798,7 @@ mod macos {
         cx.new(|_| BarReplyScene { bar }).into()
     }
 
-    use blank_ui::{Badge, BadgeTone, TextStyles};
+    use blank_ui::{Badge, BadgeTone, EmptyState, TextStyles};
 
     /// The count badges shown in the badges picture: a count and its tone.
     const BADGES: [(u64, BadgeTone); 5] = [
@@ -2849,6 +2849,51 @@ mod macos {
 
     fn badges_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| BadgesGallery).into()
+    }
+
+    /// Two empty states side by side in equal halves with a hairline between.
+    struct EmptyStateGallery;
+
+    impl Render for EmptyStateGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_stretch()
+                        .child(
+                            div().flex_1().min_w_0().h_full().child(
+                                EmptyState::new("empty-leads", "No leads yet.")
+                                    .hint("Add one below, or paste a list into the bar.")
+                                    .action("New lead", |_, _, _| {}),
+                            ),
+                        )
+                        .child(div().flex_none().w(px(1.0)).h_full().bg(colors.hairline))
+                        .child(
+                            div().flex_1().min_w_0().h_full().child(
+                                EmptyState::new("empty-search", "Nothing matches.")
+                                    .hint("Clear the search to see all 84 rows."),
+                            ),
+                        ),
+                )
+        }
+    }
+
+    fn empty_state_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| EmptyStateGallery).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -3361,6 +3406,12 @@ mod macos {
                 name: "badges",
                 size: (320.0, 80.0),
                 build: badges_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "empty-state",
+                size: (720.0, 360.0),
+                build: empty_state_gallery,
                 hover: None,
             },
         ]
