@@ -4,8 +4,8 @@ use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, p
 use blank_protocol::{Changed, RowValues};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    BackLink, FieldSize, Mark, MarkKind, NumberField, NumberFieldEvent, TextInput, TextInputEvent,
-    TextStyles,
+    BackLink, DatePicker, DatePickerEvent, FieldSize, Mark, MarkKind, NumberField,
+    NumberFieldEvent, TextInput, TextInputEvent, TextStyles,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
@@ -15,7 +15,9 @@ use gpui::{
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
 use crate::quote::quoted;
-use crate::sheet_edit::{money_sign, shown_number, stored_text, value_equal};
+use crate::sheet_edit::{
+    money_sign, normalize_time, read_moment, shown_number, stored_text, today_utc, value_equal,
+};
 use crate::store::Store;
 
 /// What a sheet tells the window.
@@ -58,14 +60,33 @@ enum Phase {
 enum Control {
     Text(Entity<TextInput>),
     Number(Entity<NumberField>),
+    Date(Entity<DatePicker>),
+    Moment {
+        date: Entity<DatePicker>,
+        time: Entity<TextInput>,
+    },
 }
 
 impl Control {
-    /// The focus handle the control takes typing through.
+    /// The focus handle the control takes typing through first.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
             Control::Text(input) => input.focus_handle(cx),
             Control::Number(input) => input.focus_handle(cx),
+            Control::Date(picker) => picker.focus_handle(cx),
+            Control::Moment { date, .. } => date.focus_handle(cx),
+        }
+    }
+
+    /// Whether `handle` is one of the control's own focus handles.
+    fn owns_handle(&self, handle: &FocusHandle, cx: &App) -> bool {
+        match self {
+            Control::Text(input) => input.focus_handle(cx) == *handle,
+            Control::Number(input) => input.focus_handle(cx) == *handle,
+            Control::Date(picker) => picker.focus_handle(cx) == *handle,
+            Control::Moment { date, time } => {
+                date.focus_handle(cx) == *handle || time.focus_handle(cx) == *handle
+            }
         }
     }
 }
@@ -75,6 +96,8 @@ impl Control {
 struct ControlValues {
     text: String,
     number: Option<String>,
+    day: Option<String>,
+    time: String,
 }
 
 impl ControlValues {
@@ -94,6 +117,21 @@ impl ControlValues {
                 },
                 ..Self::default()
             },
+            FieldKind::Date => Self {
+                day: match stored {
+                    Json::String(text) if !text.is_empty() => Some(text.clone()),
+                    _ => None,
+                },
+                ..Self::default()
+            },
+            FieldKind::Moment => {
+                let parts = read_moment(stored);
+                Self {
+                    day: parts.day,
+                    time: parts.time,
+                    ..Self::default()
+                }
+            }
             _ => Self {
                 text: stored_text(stored),
                 ..Self::default()
@@ -110,6 +148,15 @@ impl ControlValues {
             },
             Control::Number(input) => Self {
                 number: input.read(cx).value().filter(|value| !value.is_empty()),
+                ..Self::default()
+            },
+            Control::Date(picker) => Self {
+                day: picker.read(cx).day().filter(|day| !day.is_empty()),
+                ..Self::default()
+            },
+            Control::Moment { date, time } => Self {
+                day: date.read(cx).day().filter(|day| !day.is_empty()),
+                time: time.read(cx).text().to_string(),
                 ..Self::default()
             },
         }
@@ -153,6 +200,9 @@ struct Editing {
     stored: Json,
     phase: Phase,
     control: Control,
+    /// The separator and the tail a stored moment had, so a change goes back in its shape.
+    moment_separator: String,
+    moment_tail: String,
     /// The sentence shown under the control, when there is one.
     message: Option<String>,
     /// Whether the keyboard goes back on the field when a save ends.
@@ -298,6 +348,7 @@ impl SheetView {
         match &editing.control {
             Control::Text(input) => input.update(cx, |input, cx| input.select_all(cx)),
             Control::Number(input) => input.update(cx, |input, cx| input.select_all(cx)),
+            Control::Date(_) | Control::Moment { .. } => {}
         }
     }
 
@@ -316,87 +367,193 @@ impl SheetView {
             phase,
         } = ask;
         let enabled = phase == Phase::Editing;
-        if matches!(
-            spec.kind,
-            FieldKind::Number | FieldKind::Money | FieldKind::Percent
-        ) {
-            let kind = spec.kind;
-            let number = values.number;
-            let sign = (kind == FieldKind::Money)
-                .then(|| money_sign(shown))
-                .flatten();
-            let input = cx.new(|cx| {
-                let mut field = NumberField::new(window, cx)
-                    .with_size(FieldSize::Compact)
-                    .disabled(!enabled);
-                match kind {
-                    FieldKind::Money => {
-                        field = field.with_decimals(2);
-                        if let Some(sign) = sign {
-                            field = field.money(sign);
+        match spec.kind {
+            FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
+                let kind = spec.kind;
+                let number = values.number;
+                let sign = (kind == FieldKind::Money)
+                    .then(|| money_sign(shown))
+                    .flatten();
+                let input = cx.new(|cx| {
+                    let mut field = NumberField::new(window, cx)
+                        .with_size(FieldSize::Compact)
+                        .disabled(!enabled);
+                    match kind {
+                        FieldKind::Money => {
+                            field = field.with_decimals(2);
+                            if let Some(sign) = sign {
+                                field = field.money(sign);
+                            }
                         }
+                        FieldKind::Percent => field = field.with_suffix("%"),
+                        _ => {}
                     }
-                    FieldKind::Percent => field = field.with_suffix("%"),
-                    _ => {}
+                    field.with_value(number.as_deref())
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &input,
+                        window,
+                        move |this: &mut SheetView, _, event: &NumberFieldEvent, window, cx| {
+                            match event {
+                                NumberFieldEvent::Changed => this.edit_value_changed(id, cx),
+                                NumberFieldEvent::Submitted(_) => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                                NumberFieldEvent::Cancelled => {
+                                    this.cancel_editing_by_id(id, window, cx)
+                                }
+                            }
+                        },
+                    ));
+                    let handle = input.focus_handle(cx);
+                    blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
                 }
-                field.with_value(number.as_deref())
-            });
-            let mut subs = Vec::new();
-            let mut blurs = Vec::new();
-            if enabled {
-                subs.push(cx.subscribe_in(
-                    &input,
-                    window,
-                    move |this: &mut SheetView, _, event: &NumberFieldEvent, window, cx| match event
-                    {
-                        NumberFieldEvent::Changed => this.edit_value_changed(id, cx),
-                        NumberFieldEvent::Submitted(_) => {
-                            this.commit_editing(id, CommitCause::Enter, window, cx)
-                        }
-                        NumberFieldEvent::Cancelled => this.cancel_editing_by_id(id, window, cx),
-                    },
-                ));
-                let handle = input.focus_handle(cx);
-                blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
-                    this.control_blurred(id, window, cx)
-                }));
+                BuiltControl {
+                    control: Control::Number(input),
+                    subs,
+                    blurs,
+                }
             }
-            return BuiltControl {
-                control: Control::Number(input),
-                subs,
-                blurs,
-            };
-        }
-        let text = values.text;
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new(window, cx);
-            if !text.is_empty() {
-                input.set_text(text.clone(), cx);
+            FieldKind::Date => {
+                let today = today_utc();
+                let day = values.day;
+                let clearable = !spec.required;
+                let picker = cx.new(|cx| {
+                    DatePicker::new(window, cx)
+                        .with_today(&today)
+                        .with_day(day.as_deref())
+                        .with_clearable(clearable)
+                        .with_size(FieldSize::Compact)
+                        .disabled(!enabled)
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &picker,
+                        window,
+                        move |this: &mut SheetView, _, event: &DatePickerEvent, window, cx| {
+                            match event {
+                                DatePickerEvent::Picked(_) | DatePickerEvent::Cleared => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                                DatePickerEvent::Closed => {}
+                            }
+                        },
+                    ));
+                    let handle = picker.focus_handle(cx);
+                    blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                }
+                BuiltControl {
+                    control: Control::Date(picker),
+                    subs,
+                    blurs,
+                }
             }
-            input
-        });
-        let mut subs = Vec::new();
-        let mut blurs = Vec::new();
-        if enabled {
-            subs.push(cx.subscribe_in(
-                &input,
-                window,
-                move |this: &mut SheetView, _, event: &TextInputEvent, window, cx| match event {
-                    TextInputEvent::Changed => this.edit_value_changed(id, cx),
-                    TextInputEvent::Submitted(_) => {
-                        this.commit_editing(id, CommitCause::Enter, window, cx)
+            FieldKind::Moment => {
+                let today = today_utc();
+                let day = values.day;
+                let time_text = values.time;
+                let clearable = !spec.required;
+                let date = cx.new(|cx| {
+                    DatePicker::new(window, cx)
+                        .with_today(&today)
+                        .with_day(day.as_deref())
+                        .with_clearable(clearable)
+                        .with_size(FieldSize::Compact)
+                        .disabled(!enabled)
+                });
+                let time = cx.new(|cx| {
+                    let mut input = TextInput::new(window, cx);
+                    if !time_text.is_empty() {
+                        input.set_text(time_text.clone(), cx);
                     }
-                },
-            ));
-            let handle = input.focus_handle(cx);
-            blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
-                this.control_blurred(id, window, cx)
-            }));
-        }
-        BuiltControl {
-            control: Control::Text(input),
-            subs,
-            blurs,
+                    input
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &date,
+                        window,
+                        move |this: &mut SheetView, _, event: &DatePickerEvent, window, cx| {
+                            match event {
+                                DatePickerEvent::Picked(_) | DatePickerEvent::Cleared => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                                DatePickerEvent::Closed => {}
+                            }
+                        },
+                    ));
+                    subs.push(cx.subscribe_in(
+                        &time,
+                        window,
+                        move |this: &mut SheetView, _, event: &TextInputEvent, window, cx| {
+                            match event {
+                                TextInputEvent::Changed => this.edit_value_changed(id, cx),
+                                TextInputEvent::Submitted(_) => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                            }
+                        },
+                    ));
+                    let date_handle = date.focus_handle(cx);
+                    blurs.push(cx.on_blur(&date_handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                    let time_handle = time.focus_handle(cx);
+                    blurs.push(cx.on_blur(&time_handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                }
+                BuiltControl {
+                    control: Control::Moment { date, time },
+                    subs,
+                    blurs,
+                }
+            }
+            _ => {
+                let text = values.text;
+                let input = cx.new(|cx| {
+                    let mut input = TextInput::new(window, cx);
+                    if !text.is_empty() {
+                        input.set_text(text.clone(), cx);
+                    }
+                    input
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &input,
+                        window,
+                        move |this: &mut SheetView, _, event: &TextInputEvent, window, cx| {
+                            match event {
+                                TextInputEvent::Changed => this.edit_value_changed(id, cx),
+                                TextInputEvent::Submitted(_) => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                            }
+                        },
+                    ));
+                    let handle = input.focus_handle(cx);
+                    blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                }
+                BuiltControl {
+                    control: Control::Text(input),
+                    subs,
+                    blurs,
+                }
+            }
         }
     }
 
@@ -445,6 +602,8 @@ impl SheetView {
                 | FieldKind::Number
                 | FieldKind::Money
                 | FieldKind::Percent
+                | FieldKind::Date
+                | FieldKind::Moment
         ) {
             return;
         }
@@ -479,6 +638,8 @@ impl SheetView {
             stored: Json::Null,
             phase: Phase::Reading,
             control: built.control,
+            moment_separator: "T".to_string(),
+            moment_tail: ":00+00:00".to_string(),
             message: None,
             refocus: false,
             subs: built.subs,
@@ -534,6 +695,11 @@ impl SheetView {
             .cloned()
             .unwrap_or(Json::Null);
         editing.stored = stored.clone();
+        if editing.spec.kind == FieldKind::Moment {
+            let parts = read_moment(&stored);
+            editing.moment_separator = parts.separator;
+            editing.moment_tail = parts.tail;
+        }
         let values = ControlValues::from_stored(editing.spec.kind, &stored);
         let built = self.build_control(
             ControlRequest {
@@ -607,8 +773,11 @@ impl SheetView {
         if editing.id != id || editing.phase != Phase::Editing {
             return;
         }
-        let own = editing.control.focus_handle(cx);
-        if window.focused(cx).as_ref() == Some(&own) {
+        if window
+            .focused(cx)
+            .as_ref()
+            .is_some_and(|focused| editing.control.owns_handle(focused, cx))
+        {
             return;
         }
         self.commit_editing(id, CommitCause::Leave, window, cx);
@@ -635,6 +804,8 @@ impl SheetView {
         let column = editing.spec.column.clone();
         let index = editing.index;
         let old_shown = editing.shown.clone();
+        let moment_separator = editing.moment_separator.clone();
+        let moment_tail = editing.moment_tail.clone();
         let (new_json, new_shown) = match kind {
             FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
                 let number = values
@@ -663,6 +834,47 @@ impl SheetView {
                     None => String::new(),
                 };
                 (new_json, shown)
+            }
+            FieldKind::Date => {
+                let day = values.day.clone().filter(|day| !day.is_empty());
+                if required && day.is_none() {
+                    self.show_edit_message("This needs a value.", cx);
+                    return;
+                }
+                let new_json = match &day {
+                    Some(day) => Json::String(day.clone()),
+                    None => Json::Null,
+                };
+                (new_json, day.unwrap_or_default())
+            }
+            FieldKind::Moment => {
+                let day = values.day.clone().filter(|day| !day.is_empty());
+                if required && day.is_none() {
+                    self.show_edit_message("This needs a value.", cx);
+                    return;
+                }
+                match day {
+                    None => (Json::Null, String::new()),
+                    Some(day) => {
+                        let typed = values.time.trim();
+                        let time = if typed.is_empty() {
+                            "00:00".to_string()
+                        } else {
+                            match normalize_time(typed) {
+                                Some(time) => time,
+                                None => {
+                                    self.show_edit_message(
+                                        "This could not be saved, and nothing was changed.",
+                                        cx,
+                                    );
+                                    return;
+                                }
+                            }
+                        };
+                        let moment = format!("{day}{moment_separator}{time}{moment_tail}");
+                        (Json::String(moment.clone()), moment)
+                    }
+                }
             }
             _ => {
                 if required && values.text.trim().is_empty() {
@@ -910,6 +1122,65 @@ impl SheetView {
                 .w_full()
                 .child(div().w_full().child(input.clone()))
                 .into_any_element(),
+            Control::Date(picker) => div()
+                .flex()
+                .items_center()
+                .key_context("SheetEdit")
+                .w_full()
+                .child(div().w_full().child(picker.clone()))
+                .into_any_element(),
+            Control::Moment { date, time } => {
+                let time_box = match editing.phase {
+                    Phase::Editing => {
+                        let focused = time.focus_handle(cx).is_focused(window);
+                        div()
+                            .key_context("SheetText")
+                            .flex()
+                            .items_center()
+                            .w(px(96.0))
+                            .h(px(32.0))
+                            .px(px(12.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(if focused {
+                                colors.ink_3
+                            } else {
+                                colors.hairline
+                            })
+                            .bg(colors.raised)
+                            .overflow_hidden()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(time.clone())
+                    }
+                    Phase::Reading | Phase::Saving => {
+                        let text = time.read(cx).text().to_string();
+                        div()
+                            .flex()
+                            .items_center()
+                            .w(px(96.0))
+                            .h(px(32.0))
+                            .px(px(12.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(colors.hairline)
+                            .bg(colors.raised)
+                            .overflow_hidden()
+                            .text_body()
+                            .text_color(colors.ink_4)
+                            .child(text)
+                    }
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .key_context("SheetEdit")
+                    .w_full()
+                    .child(div().flex_1().min_w_0().child(date.clone()))
+                    .child(time_box)
+                    .into_any_element()
+            }
         }
     }
 

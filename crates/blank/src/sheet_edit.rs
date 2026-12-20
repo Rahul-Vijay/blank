@@ -1,5 +1,7 @@
 //! Small pieces of logic for changing a value on a sheet by hand.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use blank_core::{FieldKind, Json};
 
 /// Whether two stored values are the same value. Numbers compare by what they hold,
@@ -40,6 +42,105 @@ pub fn shown_number(kind: FieldKind, number: &str, old_shown: &str) -> String {
         FieldKind::Percent if old_shown.ends_with('%') => format!("{number}%"),
         _ => number.to_string(),
     }
+}
+
+/// The parts of a stored moment: its day, its time, and the text that holds its seconds
+/// and offset, so a change goes back in the shape the row gave it.
+pub struct MomentParts {
+    pub day: Option<String>,
+    pub time: String,
+    pub separator: String,
+    pub tail: String,
+}
+
+/// Reads a moment as the `row` call gives it, such as `2026-12-24T09:30:00+05:30`.
+pub fn read_moment(value: &Json) -> MomentParts {
+    let default = MomentParts {
+        day: None,
+        time: String::new(),
+        separator: "T".to_string(),
+        tail: ":00+00:00".to_string(),
+    };
+    let Json::String(text) = value else {
+        return default;
+    };
+    let bytes = text.as_bytes();
+    let day = if bytes.len() >= 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        Some(text[..10].to_string())
+    } else {
+        None
+    };
+    let separator = match bytes.get(10) {
+        Some(b' ') => " ".to_string(),
+        _ => "T".to_string(),
+    };
+    let time = if bytes.len() >= 16
+        && matches!(bytes[10], b'T' | b' ')
+        && bytes[13] == b':'
+        && let Some(time) = normalize_time(&text[11..16])
+    {
+        time
+    } else {
+        String::new()
+    };
+    let tail = if text.len() > 16 {
+        text[16..].to_string()
+    } else {
+        default.tail
+    };
+    MomentParts {
+        day,
+        time,
+        separator,
+        tail,
+    }
+}
+
+/// Reads a time a person typed, such as `14:30`, and writes it as `HH:MM`.
+pub fn normalize_time(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (hours, minutes) = text.split_once(':')?;
+    if hours.is_empty()
+        || minutes.is_empty()
+        || hours.len() > 2
+        || minutes.len() != 2
+        || !hours.bytes().all(|byte| byte.is_ascii_digit())
+        || !minutes.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let hours: u32 = hours.parse().ok()?;
+    let minutes: u32 = minutes.parse().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(format!("{hours:02}:{minutes:02}"))
+}
+
+/// Today's day in UTC, as `YYYY-MM-DD`. The workspace's day is not given in this shape.
+pub fn today_utc() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let days = seconds.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = year + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 #[cfg(test)]
