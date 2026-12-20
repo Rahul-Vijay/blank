@@ -1,6 +1,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use crate::TextStyles;
@@ -18,12 +19,15 @@ const SCOPE_LIFT: f32 = 1.66;
 const COUNT_LIFT: f32 = 1.33;
 
 /// The header at the top of a view: its title in large type, beside it the processes the
-/// view is split into, and at the far end one line of context.
+/// view is split into, and at the far end one line of context, optionally a field and an
+/// action.
 #[derive(IntoElement)]
 pub struct ViewHeader {
     title: SharedString,
     scopes: Vec<HeaderScope>,
     aside: Option<SharedString>,
+    field: Option<AnyElement>,
+    action: Option<AnyElement>,
 }
 
 impl ViewHeader {
@@ -33,6 +37,8 @@ impl ViewHeader {
             title: title.into(),
             scopes: Vec::new(),
             aside: None,
+            field: None,
+            action: None,
         }
     }
 
@@ -47,11 +53,32 @@ impl ViewHeader {
         self.aside = Some(aside.into());
         self
     }
+
+    /// A control at the far end of the header, before the action.
+    pub fn field(mut self, field: impl IntoElement) -> Self {
+        self.field = Some(field.into_any_element());
+        self
+    }
+
+    /// An action at the far end of the header, 12 after the field.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
 }
 
 impl RenderOnce for ViewHeader {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let ViewHeader {
+            title,
+            scopes,
+            aside,
+            field,
+            action,
+        } = self;
+        let has_end = field.is_some() || action.is_some();
+        let aside_at_end = aside.clone();
 
         div()
             .flex()
@@ -68,9 +95,9 @@ impl RenderOnce for ViewHeader {
                     .text_title()
                     .text_color(colors.ink)
                     .whitespace_nowrap()
-                    .child(self.title),
+                    .child(title),
             )
-            .when(!self.scopes.is_empty(), |this| {
+            .when(!scopes.is_empty(), |this| {
                 this.child(
                     div()
                         .flex()
@@ -79,19 +106,53 @@ impl RenderOnce for ViewHeader {
                         .min_w_0()
                         .overflow_hidden()
                         .pb(px(SCOPE_LIFT))
-                        .children(self.scopes),
+                        .children(scopes),
                 )
             })
-            .when_some(self.aside, |this, aside| {
+            .when(!has_end, |this| {
+                this.when_some(aside, |this, aside| {
+                    this.child(
+                        div()
+                            .ml_auto()
+                            .min_w_0()
+                            .pb(px(SCOPE_LIFT))
+                            .text_body()
+                            .text_color(colors.ink_3)
+                            .truncate()
+                            .child(aside),
+                    )
+                })
+            })
+            .when(has_end, |this| {
                 this.child(
                     div()
                         .ml_auto()
+                        .flex()
+                        .flex_row()
+                        .items_end()
+                        .gap(px(20.0))
                         .min_w_0()
-                        .pb(px(SCOPE_LIFT))
-                        .text_body()
-                        .text_color(colors.ink_3)
-                        .truncate()
-                        .child(aside),
+                        .when_some(aside_at_end, |this, aside| {
+                            this.child(
+                                div()
+                                    .min_w_0()
+                                    .pb(px(SCOPE_LIFT))
+                                    .text_body()
+                                    .text_color(colors.ink_3)
+                                    .truncate()
+                                    .child(aside),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .flex_row()
+                                .items_end()
+                                .gap(px(12.0))
+                                .when_some(field, |this, field| this.child(field))
+                                .when_some(action, |this, action| this.child(action)),
+                        ),
                 )
             })
     }
