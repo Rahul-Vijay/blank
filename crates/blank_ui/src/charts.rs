@@ -124,7 +124,7 @@ impl FigureFormat {
 }
 
 /// One series of a chart: its name, its values and optional ready-made figure texts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ChartSeries {
     pub(crate) name: SharedString,
     pub(crate) values: Vec<f64>,
