@@ -8127,48 +8127,6 @@ mod macos {
         }
     }
 
-    /// Puts the keyboard on the window itself, the first stop in the window's tab order is
-    /// then the next one Tab reaches.
-    fn focus_window_root(
-        cx: &mut VisualTestAppContext,
-        window: AnyWindowHandle,
-        view: &Entity<BlankWindow>,
-    ) -> Result<()> {
-        cx.update_window(window, |_, window, cx| {
-            let handle = view.read(cx).focus_handle(cx);
-            handle.focus(window, cx);
-        })?;
-        cx.run_until_parked();
-        Ok(())
-    }
-
-    /// How many Tab presses it takes to reach the field at `target` of a sheet shown in a
-    /// window whose keyboard starts on the window itself.
-    fn sheet_tab_stops_to(fields: &[SheetField], target: usize) -> usize {
-        let mut stops = 0;
-        for field in fields.iter().take(target) {
-            if field.edit.is_some() {
-                stops += 1;
-                let quiet = field.opens.is_some()
-                    || field.edit.as_ref().is_some_and(|spec| {
-                        matches!(
-                            spec.kind,
-                            FieldKind::Email | FieldKind::Phone | FieldKind::Web
-                        ) && !field.value.is_empty()
-                    });
-                if quiet {
-                    stops += 1;
-                }
-            }
-        }
-        stops + 1
-    }
-
-    /// The tabs string pressing Tab `count` times.
-    fn tabs(count: usize) -> String {
-        vec!["tab"; count].join(" ")
-    }
-
     /// Types `text` at the keyboard and presses Enter. With `replace`, selects the bar's
     /// text first so that what is typed replaces it.
     fn type_in_bar(
@@ -8915,9 +8873,14 @@ mod macos {
             .map(|field| field.value.clone())
             .ok_or_else(|| anyhow::anyhow!("the editable field was not on the sheet"))?;
         let new_value = format!("{old_value} (edited by hand)");
-        let stops = sheet_tab_stops_to(&shown_fields, field_index);
-        focus_window_root(cx, window.into(), &view)?;
-        cx.simulate_keystrokes(window.into(), &tabs(stops));
+        let sheet = cx
+            .read(|cx| view.read(cx).sheet().cloned())
+            .ok_or_else(|| anyhow::anyhow!("the editable row's sheet was not shown"))?;
+        cx.update_window(window.into(), |_, window, cx| {
+            sheet.update(cx, |sheet, cx| {
+                sheet.preview_focus_field(field_index, window, cx);
+            });
+        })?;
         settle(cx);
         cx.simulate_keystrokes(window.into(), "enter");
         wait_for_window(
@@ -9225,10 +9188,23 @@ mod macos {
         );
 
         // Step 6: run the page's action and take it back.
-        focus_window_root(cx, window.into(), &view)?;
-        cx.simulate_keystrokes(window.into(), "tab");
-        settle(cx);
-        cx.simulate_keystrokes(window.into(), "enter");
+        let action_index = page
+            .rows
+            .iter()
+            .flatten()
+            .position(
+                |block| matches!(block, blank_core::Block::Action { ask, .. } if ask.is_empty()),
+            )
+            .ok_or_else(|| anyhow::anyhow!("the page has no action to run"))?;
+        let started = cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let page_view = view.page().clone();
+                page_view.update(cx, |page, cx| page.run_action_for_scene(action_index, cx))
+            })
+        });
+        if !started {
+            anyhow::bail!("the page's action could not be started");
+        }
         wait_until(cx, "the page action to be done", |cx| {
             view.read(cx).last_toast().is_some_and(|toast| {
                 toast.tone == blank_ui::ToastTone::Good

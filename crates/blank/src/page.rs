@@ -353,6 +353,23 @@ impl PageView {
     pub fn first_board_for_scene(&self) -> Option<Entity<BoardView>> {
         self.boards.first().cloned()
     }
+
+    /// Starts the action block at `index` when it asks nothing, for the picture tool.
+    /// Returns whether the action was started.
+    pub fn run_action_for_scene(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let Some(Block::Action { act, ask, .. }) = self
+            .shown_page()
+            .and_then(|page| page.rows.iter().flatten().nth(index))
+        else {
+            return false;
+        };
+        if !ask.is_empty() {
+            return false;
+        }
+        let act = act.clone();
+        self.start_action(index, act, cx);
+        true
+    }
 }
 
 impl Default for PageView {
