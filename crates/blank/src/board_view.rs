@@ -395,7 +395,7 @@ impl BoardView {
                     .iter()
                     .map(|(name, _)| RowMenuItem::new(format!("Move to {name}")))
                     .collect::<Vec<_>>();
-                let menu = cx.new(|cx| RowMenu::new(items, cx));
+                let menu = cx.new(|cx| RowMenu::new(items, cx).no_tab_stop());
                 let menu_id = menu.entity_id();
                 let subscription =
                     cx.subscribe(&menu, move |this, _menu, event: &RowMenuEvent, cx| {

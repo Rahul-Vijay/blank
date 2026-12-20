@@ -103,6 +103,12 @@ impl RowMenu {
         self.open
     }
 
+    /// Keeps the mark out of the tab order; the owner moves the keyboard to it.
+    pub fn no_tab_stop(mut self) -> Self {
+        self.focus_handle = self.focus_handle.clone().tab_stop(false);
+        self
+    }
+
     /// Whether the item at `index` can be taken.
     fn enabled(&self, index: usize) -> bool {
         self.items.get(index).is_some_and(|item| !item.disabled)
