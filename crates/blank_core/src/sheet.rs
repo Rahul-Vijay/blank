@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Block;
 use crate::QuotePiece;
 use crate::today::{quote_pieces, text};
 
@@ -38,6 +39,9 @@ pub struct Sheet {
     pub fields: Vec<SheetField>,
     /// What it is linked to, each under its own heading.
     pub groups: Vec<SheetGroup>,
+    /// Figures, a chart or a short list about this one thing.
+    #[serde(default)]
+    pub blocks: Vec<Block>,
     /// The words captured about it, newest first. Whatever reads the workspace adds them.
     pub memory: Vec<Memory>,
 }
@@ -144,11 +148,37 @@ impl Sheet {
                 .collect(),
             _ => Vec::new(),
         };
+        let blocks = match built.get("blocks") {
+            Some(serde_json::Value::Array(items)) => {
+                let mut blocks = Vec::new();
+                for item in items {
+                    let Some(block) = Block::from_value(item) else {
+                        continue;
+                    };
+                    if !matches!(
+                        block,
+                        Block::Number { .. }
+                            | Block::Progress { .. }
+                            | Block::Chart { .. }
+                            | Block::Rows { .. }
+                    ) {
+                        continue;
+                    }
+                    blocks.push(block);
+                    if blocks.len() == 12 {
+                        break;
+                    }
+                }
+                blocks
+            }
+            _ => Vec::new(),
+        };
         Some(Sheet {
             title,
             sub,
             fields,
             groups,
+            blocks,
             memory: Vec::new(),
         })
     }
@@ -174,6 +204,9 @@ impl Sheet {
             if !known(&row.opens) {
                 row.opens = None;
             }
+        }
+        for block in &mut self.blocks {
+            block.keep_sheet_links_to(kinds);
         }
     }
 }
@@ -250,6 +283,7 @@ mod tests {
                         rows: Vec::new(),
                     },
                 ],
+                blocks: Vec::new(),
                 memory: Vec::new(),
             })
         );

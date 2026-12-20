@@ -609,6 +609,7 @@ mod macos {
                     ],
                 },
             ],
+            blocks: Vec::new(),
             memory: vec![
                 Memory {
                     day: "Dec 12".to_string(),
@@ -675,6 +676,7 @@ mod macos {
                     }),
                 }],
             }],
+            blocks: Vec::new(),
             memory: vec![Memory {
                 day: "Dec 8".to_string(),
                 source: "Update from Sarah".to_string(),
