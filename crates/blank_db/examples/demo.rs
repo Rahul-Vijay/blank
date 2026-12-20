@@ -39,6 +39,7 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
     let db = Database::start(DbConfig {
         install_dir,
         state_dir: folder,
+        person: None,
     })?;
 
     let work = db.block_on(async {

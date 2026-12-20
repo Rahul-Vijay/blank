@@ -59,6 +59,8 @@ pub struct DbConfig {
     pub install_dir: PathBuf,
     /// This workspace's own files: `data/` (the cluster) and the superuser password file.
     pub state_dir: PathBuf,
+    /// The login to open the workspace as. `None` is the first person, `admin`.
+    pub person: Option<String>,
 }
 
 impl DbConfig {
@@ -70,6 +72,7 @@ impl DbConfig {
         Ok(Self {
             install_dir: app_dir.join("postgres"),
             state_dir: app_dir.join("workspace"),
+            person: None,
         })
     }
 }
@@ -85,6 +88,8 @@ struct Inner {
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
     org: PgPool,
+    /// The login the workspace is open as.
+    person: String,
     /// The time zone every session uses.
     time_zone: String,
     /// Held while anything is written to the org side, so one change is applied at a time.
@@ -114,7 +119,9 @@ impl Database {
         let DbConfig {
             install_dir,
             state_dir,
+            person,
         } = config;
+        let person = person.unwrap_or_else(|| "admin".to_string());
         std::fs::create_dir_all(&state_dir)
             .with_context(|| format!("create {}", state_dir.display()))?;
         let folder_lock = lock_folder(&state_dir)?;
@@ -162,19 +169,19 @@ impl Database {
                 "Local Postgres server is running"
             );
 
-            let (core_password, org_password, time_zone) =
-                prepare_database(&postgresql, &superuser_password).await?;
+            let (core_password, person_password, time_zone) =
+                prepare_database(&postgresql, &superuser_password, &person).await?;
             let port = postgresql.settings().port;
             let core = connect_role(port, "blank_core", &core_password, &time_zone).await?;
-            let org = connect_role(port, "org", &org_password, &time_zone).await?;
+            let org = connect_role(port, &person, &person_password, &time_zone).await?;
             tracing::info!(time_zone = %time_zone, "Sessions use the computer's time zone");
-            tracing::info!("Connected the blank_core and org pools");
+            tracing::info!(person = %person, "Connected the blank_core and person pools");
             own_sql::apply(&core)
                 .await
                 .context("apply Blank's own SQL files")?;
-            Ok::<_, anyhow::Error>((postgresql, core, org, time_zone))
+            Ok::<_, anyhow::Error>((postgresql, core, org, person, time_zone))
         })?;
-        let (postgresql, core, org, time_zone) = started;
+        let (postgresql, core, org, person, time_zone) = started;
 
         Ok(Database {
             inner: Arc::new(Inner {
@@ -182,6 +189,7 @@ impl Database {
                 postgresql: Mutex::new(Some(postgresql)),
                 core,
                 org,
+                person,
                 time_zone,
                 org_writes: tokio::sync::Mutex::new(()),
                 folder_lock: Mutex::new(Some(folder_lock)),
@@ -194,9 +202,14 @@ impl Database {
         &self.inner.core
     }
 
-    /// Pool connected as role `org`: the only way SQL written by an AI is ever run.
+    /// Pool connected as the person using Blank: the only way SQL written by an AI is ever run.
     pub fn org(&self) -> &PgPool {
         &self.inner.org
+    }
+
+    /// The login the workspace is open as.
+    pub fn person(&self) -> &str {
+        &self.inner.person
     }
 
     /// The time zone times and dates are shown in, as the tz database names it.
@@ -387,17 +400,19 @@ async fn pick_time_zone(admin: &PgPool) -> anyhow::Result<String> {
 async fn prepare_database(
     postgresql: &PostgreSQL,
     superuser_password: &str,
+    person: &str,
 ) -> anyhow::Result<(String, String, String)> {
     let port = postgresql.settings().port;
     tracing::info!("Preparing the blank database and its roles");
 
     let core_password = random_password();
-    let org_password = random_password();
+    let person_password = random_password();
     let admin = connect_superuser(port, "postgres", superuser_password)
         .await
         .context("connect to local Postgres server as superuser")?;
     let result = async {
-        let admin_made = prepare_roles_and_database(&admin, &core_password, &org_password).await?;
+        let admin_made =
+            prepare_roles_and_database(&admin, &core_password, person, &person_password).await?;
         let time_zone = pick_time_zone(&admin).await?;
         Ok::<_, anyhow::Error>((admin_made, time_zone))
     }
@@ -413,7 +428,7 @@ async fn prepare_database(
     result?;
 
     tracing::info!("Prepared the blank database and its roles");
-    Ok((core_password, org_password, time_zone))
+    Ok((core_password, person_password, time_zone))
 }
 
 async fn connect_superuser(
@@ -469,10 +484,19 @@ async fn connect_role(
         .with_context(|| format!("connect to the blank database as {role}"))
 }
 
+fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn quote_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
 async fn prepare_roles_and_database(
     admin: &PgPool,
     core_password: &str,
-    org_password: &str,
+    person: &str,
+    person_password: &str,
 ) -> anyhow::Result<bool> {
     let admin_exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin')")
@@ -485,7 +509,7 @@ async fn prepare_roles_and_database(
              CREATE ROLE blank_core LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; \
            END IF; \
            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'org') THEN \
-             CREATE ROLE org LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; \
+             CREATE ROLE org NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; \
            END IF; \
          END $$",
     )
@@ -494,17 +518,18 @@ async fn prepare_roles_and_database(
     .context("create the blank_core and org roles")?;
 
     sqlx::query(AssertSqlSafe(format!(
-        "ALTER ROLE blank_core WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{core_password}'"
+        "ALTER ROLE blank_core WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}",
+        quote_literal(core_password)
     )))
     .execute(admin)
     .await
     .context("set the blank_core password")?;
-    sqlx::query(AssertSqlSafe(format!(
-        "ALTER ROLE org WITH LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD '{org_password}'"
-    )))
+    sqlx::query(
+        "ALTER ROLE org WITH NOLOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS PASSWORD NULL",
+    )
     .execute(admin)
     .await
-    .context("set the org password")?;
+    .context("close the org role")?;
     sqlx::query("GRANT pg_signal_backend TO org")
         .execute(admin)
         .await
@@ -520,6 +545,33 @@ async fn prepare_roles_and_database(
         .execute(admin)
         .await
         .context("grant org to admin")?;
+
+    let role: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT rolsuper, rolcanlogin, \
+                (rolvaliduntil IS NOT NULL AND rolvaliduntil < now()) \
+         FROM pg_catalog.pg_roles WHERE rolname = $1",
+    )
+    .bind(person)
+    .fetch_optional(admin)
+    .await
+    .context("look the person up")?;
+    let Some((is_super, can_login, expired)) = role else {
+        anyhow::bail!("There is no person called {person} in this workspace.");
+    };
+    if is_super || person == "blank_core" || person == "org" {
+        anyhow::bail!("There is no person called {person} in this workspace.");
+    }
+    if !can_login || expired {
+        anyhow::bail!("{person} can no longer open this workspace.");
+    }
+    sqlx::query(AssertSqlSafe(format!(
+        "ALTER ROLE {} WITH PASSWORD {}",
+        quote_identifier(person),
+        quote_literal(person_password)
+    )))
+    .execute(admin)
+    .await
+    .context("set the person's password")?;
 
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blank')")

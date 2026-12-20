@@ -64,6 +64,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
 
     db.block_on(async { sqlx::raw_sql(SETUP).execute(db.org()).await })?;

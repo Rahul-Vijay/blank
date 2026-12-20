@@ -75,12 +75,15 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir: install_dir.clone(),
         state_dir: state_dir.clone(),
+        person: None,
     })?;
 
     let setup = db.block_on(async {
         sqlx::raw_sql(
-            "CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text); \
-             INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', 'second@example.com');",
+            "BEGIN; SET LOCAL ROLE org; \
+             CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text); \
+             INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', 'second@example.com'); \
+             COMMIT;",
         )
         .execute(db.org())
         .await
@@ -642,6 +645,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
     let restart_ok = db.block_on(async {
         let own: i64 = sqlx::query_scalar("SELECT count(*) FROM blank_core.own_sql_files")

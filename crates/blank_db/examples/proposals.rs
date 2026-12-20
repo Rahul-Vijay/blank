@@ -71,11 +71,13 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir: install_dir.clone(),
         state_dir: state_dir.clone(),
+        person: None,
     })?;
 
     let setup = db.block_on(async {
         sqlx::raw_sql(
-            "CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text, balance numeric(12,2) NOT NULL DEFAULT 0);
+            "BEGIN; SET LOCAL ROLE org;
+             CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text, balance numeric(12,2) NOT NULL DEFAULT 0);
              CREATE TABLE org.jobs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id bigint NOT NULL REFERENCES org.customers(id), starts_on date, owner text, label text GENERATED ALWAYS AS (upper(owner)) STORED);
              CREATE TABLE org.invoices (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, job_id bigint REFERENCES org.jobs(id), customer_id bigint NOT NULL REFERENCES org.customers(id), number int NOT NULL UNIQUE, amount numeric(12,2) NOT NULL);
              CREATE FUNCTION org.keep_balance() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
@@ -84,7 +86,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                RETURN NULL; END $f$;
              CREATE TRIGGER invoices_balance AFTER INSERT OR UPDATE OR DELETE ON org.invoices FOR EACH ROW EXECUTE FUNCTION org.keep_balance();
              INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', NULL);
-             INSERT INTO org.jobs (customer_id, starts_on, owner) VALUES (2, '2026-12-20', 'Dev');",
+             INSERT INTO org.jobs (customer_id, starts_on, owner) VALUES (2, '2026-12-20', 'Dev');
+             COMMIT;",
         )
         .execute(db.org())
         .await
@@ -771,6 +774,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
     let check13 = db.block_on(async {
         let list = db.proposals().await?;

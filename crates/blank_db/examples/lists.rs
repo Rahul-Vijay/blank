@@ -66,6 +66,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
 
     let check1 = db.block_on(async { Ok::<_, anyhow::Error>(db.lists().await?.is_empty()) });

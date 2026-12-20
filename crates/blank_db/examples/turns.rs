@@ -106,6 +106,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
 
     let first: Turn = db.block_on(db.add_turn(ask("request-0001", None, FIRST)))?;

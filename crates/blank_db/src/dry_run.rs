@@ -337,7 +337,8 @@ async fn row_fingerprints(conn: &mut PgConnection) -> anyhow::Result<Vec<(String
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT c.relname::text, blank.row_fingerprint(c.relname::text) \
          FROM pg_catalog.pg_class c \
-         WHERE c.relnamespace = 'org'::regnamespace AND c.relkind IN ('r', 'p')",
+         WHERE c.relnamespace = 'org'::regnamespace AND c.relkind IN ('r', 'p') \
+           AND has_table_privilege(c.oid, 'SELECT')",
     )
     .fetch_all(&mut *conn)
     .await
@@ -669,6 +670,13 @@ pub(crate) async fn check_with_checks(
         let mut tx = sqlx::Connection::begin(&mut *conn)
             .await
             .context("begin the dry run transaction")?;
+        sqlx::query(
+            "SELECT set_config('role', 'org', true) \
+             WHERE pg_has_role(session_user, 'org', 'SET')",
+        )
+        .execute(&mut *tx)
+        .await
+        .context("switch to org for the dry run")?;
         let outcome = attempt_with_checks(&mut tx, &up, &down, rows, checks).await;
         let rollback = tx
             .rollback()

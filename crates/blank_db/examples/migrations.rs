@@ -89,13 +89,16 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir: install_dir.clone(),
         state_dir: state_dir.clone(),
+        person: None,
     })?;
 
     let setup = db.block_on(async {
         sqlx::raw_sql(
-            "CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text); \
+            "BEGIN; SET LOCAL ROLE org; \
+             CREATE TABLE org.customers (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, email text); \
              INSERT INTO org.customers (name, email) VALUES ('First customer', 'first@example.com'), ('Second customer', 'second@example.com'); \
-             CREATE TABLE org.notes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body text);",
+             CREATE TABLE org.notes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body text); \
+             COMMIT;",
         )
         .execute(db.org())
         .await
@@ -260,7 +263,13 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             MigrationProposal::Refused(_) => return Ok(false),
         };
         let id = migration.id;
-        sqlx::raw_sql(CREWS_UP).execute(db.org()).await?;
+        sqlx::raw_sql(
+            "BEGIN; SET LOCAL ROLE org; \
+             CREATE TABLE org.crews (id bigint PRIMARY KEY); \
+             COMMIT;",
+        )
+        .execute(db.org())
+        .await?;
         let outcome = db.apply_migration(id, "owner").await?;
         let migrations = db.migrations().await?;
         let mine = migrations.iter().find(|m| m.id == id);
@@ -557,7 +566,13 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let staff_migration_id = migration.id;
         let proposal = db.add_rule("ai", staff_migration_id, RULE_CARD).await?;
         let staff_row_id = proposal.id;
-        sqlx::raw_sql(STAFF_UP).execute(db.org()).await?;
+        sqlx::raw_sql(
+            "BEGIN; SET LOCAL ROLE org; \
+             CREATE TABLE org.staff (id bigint PRIMARY KEY); \
+             COMMIT;",
+        )
+        .execute(db.org())
+        .await?;
         let outcome = db.approve_proposal(staff_row_id, "owner").await?;
         let proposals = db.proposals().await?;
         let mine = proposals.iter().find(|p| p.id == staff_row_id);
@@ -577,9 +592,13 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     );
 
     let role_apply_by_rows_check = db.block_on(async {
-        sqlx::raw_sql("CREATE TABLE org.role_guard (id bigint PRIMARY KEY);")
-            .execute(db.org())
-            .await?;
+        sqlx::raw_sql(
+            "BEGIN; SET LOCAL ROLE org; \
+             CREATE TABLE org.role_guard (id bigint PRIMARY KEY); \
+             COMMIT;",
+        )
+        .execute(db.org())
+        .await?;
         let up = r#"DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM org.role_guard) THEN
                 EXECUTE 'ALTER ROLE org SET statement_timeout = ''5s''';
@@ -620,7 +639,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     );
 
     let role_apply_by_sequence_check = db.block_on(async {
-        sqlx::raw_sql("CREATE SEQUENCE org.apply_counter;")
+        sqlx::raw_sql("BEGIN; SET LOCAL ROLE org; CREATE SEQUENCE org.apply_counter; COMMIT;")
             .execute(db.org())
             .await?;
         let up = r#"DO $$ BEGIN
@@ -660,7 +679,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     );
 
     let role_undo_check = db.block_on(async {
-        sqlx::raw_sql("CREATE SEQUENCE org.undo_counter;")
+        sqlx::raw_sql("BEGIN; SET LOCAL ROLE org; CREATE SEQUENCE org.undo_counter; COMMIT;")
             .execute(db.org())
             .await?;
         let up = "CREATE TABLE org.role_undo_dynamic (id bigint PRIMARY KEY);";
@@ -759,6 +778,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
     let check14 = db.block_on(async {
         let list = db.migrations().await?;

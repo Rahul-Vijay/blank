@@ -64,6 +64,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
 
     let empty = db.block_on(async { Ok::<_, anyhow::Error>(db.pages().await?.is_empty()) });

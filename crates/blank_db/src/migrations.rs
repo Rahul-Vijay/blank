@@ -308,6 +308,13 @@ impl Database {
                 let mut tx = sqlx::Connection::begin(&mut *conn)
                     .await
                     .context("begin the apply transaction")?;
+                sqlx::query(
+                    "SELECT set_config('role', 'org', true) \
+                     WHERE pg_has_role(session_user, 'org', 'SET')",
+                )
+                .execute(&mut *tx)
+                .await
+                .context("switch to org for the apply")?;
                 match apply_in_tx(&mut tx, id, &token, &up, &down).await {
                     Ok(Outcome::Done) => {
                         tx.commit().await.context("commit the apply transaction")?;
@@ -368,6 +375,13 @@ impl Database {
                 let mut tx = sqlx::Connection::begin(&mut *conn)
                     .await
                     .context("begin the undo transaction")?;
+                sqlx::query(
+                    "SELECT set_config('role', 'org', true) \
+                     WHERE pg_has_role(session_user, 'org', 'SET')",
+                )
+                .execute(&mut *tx)
+                .await
+                .context("switch to org for the undo")?;
                 match undo_in_tx(&mut tx, id, &token, &up, &down).await {
                     Ok(Outcome::Done) => {
                         tx.commit().await.context("commit the undo transaction")?;

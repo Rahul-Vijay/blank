@@ -63,6 +63,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir: install_dir.clone(),
         state_dir: state_dir.clone(),
+        person: None,
     })?;
 
     let version = db.block_on(async {
@@ -156,6 +157,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let second = Database::start(DbConfig {
             install_dir: install_dir.clone(),
             state_dir: state_dir.clone(),
+            person: None,
         });
         let mut ok = false;
         match second {
@@ -195,6 +197,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let db = Database::start(DbConfig {
         install_dir,
         state_dir,
+        person: None,
     })?;
     check_current_users(&db, "after restart, ", checks);
     match db.stop() {
@@ -293,13 +296,13 @@ fn check_current_users(db: &Database, prefix: &str, checks: &mut Checks) {
         Ok(user) => {
             println!("org current_user: {user}");
             checks.record(
-                &format!("{prefix}org pool current_user is org"),
-                user == "org",
+                &format!("{prefix}org pool current_user is admin"),
+                user == "admin",
             );
         }
         Err(error) => {
             println!("  error: {error}");
-            checks.record(&format!("{prefix}org pool current_user is org"), false);
+            checks.record(&format!("{prefix}org pool current_user is admin"), false);
         }
     }
 }
