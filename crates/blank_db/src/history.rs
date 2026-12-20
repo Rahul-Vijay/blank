@@ -1,16 +1,36 @@
 //! Reading the history of a sheet's own row.
 
+use std::collections::HashMap;
+
 use anyhow::Context;
 use blank_core::{
-    EditDecl, History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho, Json, Origin, RowRef,
-    SheetRef, parse_json,
+    EditDecl, FieldKind, History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho, Json,
+    JsonMap, Origin, RowRef, SheetRef, parse_json,
 };
 use sqlx::PgConnection;
 
 use crate::Database;
-use crate::edits::{HandDecl, origin_declaration};
+use crate::edits::{HandColumn, HandDecl, link_target, origin_declaration};
+
+/// The most entries one call gives whatever `limit` says.
+const MAX_ENTRIES: u32 = 50;
+
+/// The patterns `blank.list_rows` uses for days, moments and numbers.
+const DATE_SAME_YEAR: &str = "Mon FMDD";
+const DATE_OTHER_YEAR: &str = "Mon FMDD, YYYY";
+const MOMENT_SAME_YEAR: &str = "Mon FMDD, FMHH12:MI am";
+const MOMENT_OTHER_YEAR: &str = "Mon FMDD, YYYY";
+const INTEGER_PATTERN: &str = "FM999,999,999,999,999,990";
+const NUMBER_PATTERN: &str = "FM999,999,999,999,999,990.999999";
 
 type RawHistoryRow = (String, String, String, String);
+
+/// A table column's SQL type and what a link column points at, looked up once per read.
+#[derive(Default)]
+struct FormatCache {
+    type_names: HashMap<String, String>,
+    link_targets: HashMap<String, Option<(String, String, String)>>,
+}
 
 impl Database {
     /// Reads what has happened to `row`, newest first, when `from` is a sheet whose own
@@ -46,7 +66,7 @@ impl Database {
                 return Ok(empty_history());
             }
 
-            let take = i64::from(limit.min(50));
+            let take = i64::from(limit.min(MAX_ENTRIES));
             let fetch = take + 1;
             let rows: Vec<RawHistoryRow> = sqlx::query_as(
                 "SELECT to_char(h.at, CASE WHEN date_part('year', h.at) = date_part('year', current_date) \
@@ -69,46 +89,77 @@ impl Database {
             .await
             .context("read the row's history")?;
             let more = rows.len() > usize::try_from(take).unwrap_or(0);
-            let mut entries = Vec::new();
-            for (at, who, what, changes) in rows.into_iter().take(usize::try_from(take).unwrap_or(0))
-            {
-                let Some(who) = read_who(&who) else {
-                    continue;
-                };
-                let Some(what) = read_what(&what) else {
-                    continue;
-                };
-                let mut named = Vec::new();
-                let mut others = 0u32;
-                if what == HistoryWhat::Changed {
-                    let map = match parse_json(&changes) {
-                        Some(Json::Object(map)) => map,
-                        _ => Default::default(),
+            let entries = crate::lists::read_only(&db, async |conn| {
+                let mut cache = FormatCache::default();
+                let mut entries = Vec::new();
+                for (at, who, what, changes) in
+                    rows.into_iter().take(usize::try_from(take).unwrap_or(0))
+                {
+                    let Some(who) = read_who(&who) else {
+                        continue;
                     };
-                    for (column, label) in &labels {
-                        if let Some(Json::Object(change)) = map.get(column) {
+                    let Some(what) = read_what(&what) else {
+                        continue;
+                    };
+                    let mut named = Vec::new();
+                    let mut others = 0u32;
+                    if what == HistoryWhat::Changed {
+                        let map = match parse_json(&changes) {
+                            Some(Json::Object(map)) => map,
+                            _ => Default::default(),
+                        };
+                        for (column, label) in &labels {
+                            let Some(Json::Object(change)) = map.get(column) else {
+                                continue;
+                            };
+                            let Some(declared) = declaration
+                                .columns
+                                .iter()
+                                .find(|declared| &declared.table_column == column)
+                            else {
+                                continue;
+                            };
+                            let before = format_value(
+                                &mut *conn,
+                                &declaration.table,
+                                declared,
+                                change.get("before").unwrap_or(&Json::Null),
+                                &mut cache,
+                            )
+                            .await?;
+                            let after = format_value(
+                                &mut *conn,
+                                &declaration.table,
+                                declared,
+                                change.get("after").unwrap_or(&Json::Null),
+                                &mut cache,
+                            )
+                            .await?;
                             named.push(HistoryChange {
                                 label: label.clone(),
-                                before: raw_value(change.get("before")),
-                                after: raw_value(change.get("after")),
+                                before,
+                                after,
                             });
                         }
+                        others = map
+                            .keys()
+                            .filter(|column| !labels.iter().any(|(named, _)| named == *column))
+                            .count()
+                            .try_into()
+                            .unwrap_or(u32::MAX);
                     }
-                    others = map
-                        .keys()
-                        .filter(|column| !labels.iter().any(|(named, _)| named == *column))
-                        .count()
-                        .try_into()
-                        .unwrap_or(u32::MAX);
+                    entries.push(HistoryEntry {
+                        at,
+                        who,
+                        what,
+                        changes: named,
+                        others,
+                    });
                 }
-                entries.push(HistoryEntry {
-                    at,
-                    who,
-                    what,
-                    changes: named,
-                    others,
-                });
-            }
+                Ok::<_, anyhow::Error>(entries)
+            })
+            .await
+            .context("format the row's history")?;
             Ok(History { entries, more })
         })
     }
@@ -212,13 +263,171 @@ fn read_what(text: &str) -> Option<HistoryWhat> {
     }
 }
 
-/// A stored value as text, before it is made ready to read.
-fn raw_value(value: Option<&Json>) -> String {
-    match value {
-        None | Some(Json::Null) => String::new(),
-        Some(Json::String(text)) => text.clone(),
-        Some(Json::Number(number)) => number.to_string(),
-        Some(Json::Bool(flag)) => flag.to_string(),
-        Some(other) => other.to_string(),
+/// Makes a stored value ready to read by the column's own type, cut at 80 characters.
+async fn format_value(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &HandColumn,
+    value: &Json,
+    cache: &mut FormatCache,
+) -> anyhow::Result<String> {
+    if is_empty(value) {
+        return Ok(String::new());
     }
+    let shown = match column.spec.kind {
+        FieldKind::Date => shown_by_database(conn, table, column, value, |col| {
+            format!(
+                "to_char(r.{col}, CASE WHEN date_part('year', r.{col}) = date_part('year', current_date) \
+                 THEN '{DATE_SAME_YEAR}' ELSE '{DATE_OTHER_YEAR}' END)"
+            )
+        })
+        .await?,
+        FieldKind::Moment => shown_by_database(conn, table, column, value, |col| {
+            format!(
+                "to_char(r.{col}, CASE WHEN date_part('year', r.{col}) = date_part('year', current_date) \
+                 THEN '{MOMENT_SAME_YEAR}' ELSE '{MOMENT_OTHER_YEAR}' END)"
+            )
+        })
+        .await?,
+        FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
+            let type_name = column_type_name(conn, table, &column.table_column, cache).await?;
+            let integer = matches!(type_name.as_str(), "int2" | "int4" | "int8");
+            shown_by_database(conn, table, column, value, |col| {
+                if integer {
+                    format!("to_char(r.{col}, '{INTEGER_PATTERN}')")
+                } else {
+                    format!("rtrim(to_char(r.{col}, '{NUMBER_PATTERN}'), '.')")
+                }
+            })
+            .await?
+        }
+        FieldKind::Flag => match value {
+            Json::Bool(true) => "Yes".to_string(),
+            Json::Bool(false) => "No".to_string(),
+            other => scalar_text(other),
+        },
+        FieldKind::Link => link_text(conn, table, column, value, cache).await?,
+        _ => scalar_text(value),
+    };
+    Ok(shown.chars().take(80).collect())
+}
+
+/// Whether a stored value is empty.
+fn is_empty(value: &Json) -> bool {
+    matches!(value, Json::Null) || matches!(value, Json::String(text) if text.is_empty())
+}
+
+/// A stored value as text, as it is stored.
+fn scalar_text(value: &Json) -> String {
+    match value {
+        Json::Null => String::new(),
+        Json::String(text) => text.clone(),
+        Json::Number(number) => number.to_string(),
+        Json::Bool(flag) => flag.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Formats one value through its own table column, so days, moments and numbers are shown
+/// with the same patterns a list uses.
+async fn shown_by_database(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &HandColumn,
+    value: &Json,
+    expression: impl FnOnce(&str) -> String,
+) -> anyhow::Result<String> {
+    let table_ident = quote_ident(table);
+    let col_ident = quote_ident(&column.table_column);
+    let expr = expression(&col_ident);
+    let mut object = JsonMap::new();
+    object.insert(column.table_column.clone(), value.clone());
+    let doc = Json::Object(object).to_string();
+    // Every table and column name in `sql` was checked against the catalog and quoted;
+    // the value is bound.
+    let sql = format!(
+        "SELECT ({expr})::text FROM jsonb_populate_record(NULL::org.{table_ident}, $1::jsonb) r"
+    );
+    let shown: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(doc)
+        .fetch_one(&mut *conn)
+        .await
+        .context("format a row's value")?;
+    Ok(shown.unwrap_or_default())
+}
+
+/// Reads a column's SQL type name, looking each column up once.
+async fn column_type_name(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &str,
+    cache: &mut FormatCache,
+) -> anyhow::Result<String> {
+    if let Some(name) = cache.type_names.get(column) {
+        return Ok(name.clone());
+    }
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT t.typname::text \
+           FROM pg_catalog.pg_attribute a \
+           JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+           JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p') AND a.attname = $2 \
+            AND a.attnum > 0 AND NOT a.attisdropped \
+          LIMIT 1",
+    )
+    .bind(table)
+    .bind(column)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read a column's type")?;
+    let name = name.unwrap_or_default();
+    cache.type_names.insert(column.to_string(), name.clone());
+    Ok(name)
+}
+
+/// A link value as the label of the row it points to now, or its stored key when that row
+/// is gone.
+async fn link_text(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &HandColumn,
+    value: &Json,
+    cache: &mut FormatCache,
+) -> anyhow::Result<String> {
+    let target = match cache.link_targets.get(&column.table_column) {
+        Some(target) => target.clone(),
+        None => {
+            let target = link_target(conn, table, &column.table_column, column.label.as_deref())
+                .await?
+                .map(|target| (target.table, target.key_column, target.label_column));
+            cache
+                .link_targets
+                .insert(column.table_column.clone(), target.clone());
+            target
+        }
+    };
+    let Some((target_table, key_column, label_column)) = target else {
+        return Ok(scalar_text(value));
+    };
+    let table_ident = quote_ident(&target_table);
+    let key_ident = quote_ident(&key_column);
+    let label_ident = quote_ident(&label_column);
+    // Every table and column name in `sql` was checked against the catalog and quoted;
+    // the key is bound.
+    let sql = format!(
+        "SELECT coalesce(t.{label_ident}::text, '') FROM org.{table_ident} t \
+          WHERE to_jsonb(t.{key_ident}) = $1::jsonb LIMIT 1"
+    );
+    let label: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(value.to_string())
+        .fetch_optional(&mut *conn)
+        .await
+        .context("read a link's label")?;
+    Ok(label.unwrap_or_else(|| scalar_text(value)))
+}
+
+/// Quotes an identifier for SQL after it has been checked against the catalog.
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }

@@ -1109,15 +1109,15 @@ pub(crate) async fn row_values(
 
 /// Where a link column points: the table, the column its key is, and the column that
 /// names a row to a person.
-struct LinkTarget {
-    table: String,
-    key_column: String,
-    label_column: String,
+pub(crate) struct LinkTarget {
+    pub(crate) table: String,
+    pub(crate) key_column: String,
+    pub(crate) label_column: String,
 }
 
 /// Reads the table and columns a declared link column points at. The declared label is
 /// used when the other table has it, otherwise that table's first text column.
-async fn link_target(
+pub(crate) async fn link_target(
     conn: &mut PgConnection,
     table: &str,
     column: &str,
