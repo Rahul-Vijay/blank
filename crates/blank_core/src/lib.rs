@@ -4,6 +4,7 @@
 //! from GPUI and compile quickly during iteration.
 
 mod ai;
+mod edit;
 mod list;
 mod sheet;
 
@@ -18,6 +19,9 @@ use serde::{Deserialize, Serialize};
 pub use ai::{
     AiChoice, AiSettings, AiSetup, AiStanding, AiState, FailedSetup, Named, Settings, SetupFailure,
     SetupStep,
+};
+pub use edit::{
+    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListEdit, Origin, RowRef, parse_json,
 };
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
 pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
