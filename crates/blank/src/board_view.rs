@@ -1,18 +1,31 @@
 //! One board block: its columns of cards, shown side by side.
 
-use blank_core::{Block, BoardColumn};
+use blank_core::{Block, BoardCard, BoardColumn, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{EmptyState, TextStyles};
 use gpui::{
-    AnyElement, Context, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, prelude::*,
-    px, relative,
+    AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
+    Render, ScrollHandle, Window, actions, div, prelude::*, px, relative,
 };
+
+actions!(
+    board_view,
+    [
+        MoveDown,
+        MoveUp,
+        MoveLeft,
+        MoveRight,
+        MoveToFirst,
+        MoveToLast,
+        Open
+    ]
+);
 
 /// What a person did on a board.
 #[derive(Clone, PartialEq, Eq)]
 pub enum BoardEvent {
     /// A card that opens a sheet was clicked or opened from the keys.
-    Opened(blank_core::SheetRef),
+    Opened(SheetRef),
 }
 
 /// How wide one column is when the board has room for every column at its smallest.
@@ -24,12 +37,119 @@ const COLUMN_GAP: f32 = 12.0;
 /// The gap between cards in a column.
 const CARD_GAP: f32 = 8.0;
 
+/// Where the keys are on the board: which column and how far down it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Spot {
+    /// The column's place in the board's order.
+    column: usize,
+    /// The card's place in the column.
+    card: usize,
+}
+
+/// The spot the keys start on when they are on no card: the first card of the first column
+/// that has cards.
+fn first_spot(columns: &[BoardColumn]) -> Option<Spot> {
+    let column = columns.iter().position(|column| !column.cards.is_empty())?;
+    Some(Spot { column, card: 0 })
+}
+
+/// `spot` brought onto a card that is there: its own card, or the column's last card
+/// when the column has fewer now. `None` when the column has gone or has no cards.
+fn clamp_spot(columns: &[BoardColumn], spot: Spot) -> Option<Spot> {
+    let column = columns.get(spot.column)?;
+    if column.cards.is_empty() {
+        return None;
+    }
+    Some(Spot {
+        column: spot.column,
+        card: spot.card.min(column.cards.len() - 1),
+    })
+}
+
+/// The spot Down goes to: the next card down, stopping at the column's last card.
+fn step_down(columns: &[BoardColumn], cursor: Option<Spot>) -> Option<Spot> {
+    let Some(spot) = cursor.and_then(|spot| clamp_spot(columns, spot)) else {
+        return first_spot(columns);
+    };
+    let last = columns[spot.column].cards.len() - 1;
+    Some(Spot {
+        column: spot.column,
+        card: (spot.card + 1).min(last),
+    })
+}
+
+/// The spot Up goes to: the card before, stopping at the column's first card.
+fn step_up(columns: &[BoardColumn], cursor: Option<Spot>) -> Option<Spot> {
+    let Some(spot) = cursor.and_then(|spot| clamp_spot(columns, spot)) else {
+        return first_spot(columns);
+    };
+    Some(Spot {
+        column: spot.column,
+        card: spot.card.saturating_sub(1),
+    })
+}
+
+/// The spot Home goes to: the first card of the column.
+fn step_first(columns: &[BoardColumn], cursor: Option<Spot>) -> Option<Spot> {
+    let Some(spot) = cursor.and_then(|spot| clamp_spot(columns, spot)) else {
+        return first_spot(columns);
+    };
+    Some(Spot {
+        column: spot.column,
+        card: 0,
+    })
+}
+
+/// The spot End goes to: the last card of the column.
+fn step_last(columns: &[BoardColumn], cursor: Option<Spot>) -> Option<Spot> {
+    let Some(spot) = cursor.and_then(|spot| clamp_spot(columns, spot)) else {
+        return first_spot(columns);
+    };
+    Some(Spot {
+        column: spot.column,
+        card: columns[spot.column].cards.len() - 1,
+    })
+}
+
+/// The spot Left or Right goes to: the nearest column that way that has cards, onto the
+/// card at the same place or its last card when it has fewer, stopping at the ends.
+fn step_sideways(columns: &[BoardColumn], cursor: Option<Spot>, right: bool) -> Option<Spot> {
+    let Some(spot) = cursor.and_then(|spot| clamp_spot(columns, spot)) else {
+        return first_spot(columns);
+    };
+    let mut column = spot.column;
+    loop {
+        if right {
+            if column + 1 >= columns.len() {
+                return Some(spot);
+            }
+            column += 1;
+        } else {
+            if column == 0 {
+                return Some(spot);
+            }
+            column -= 1;
+        }
+        let cards = columns[column].cards.len();
+        if cards > 0 {
+            return Some(Spot {
+                column,
+                card: spot.card.min(cards - 1),
+            });
+        }
+    }
+}
+
 /// One board block: its columns of cards, shown side by side.
 pub struct BoardView {
+    /// The keyboard's handle on the board.
+    focus_handle: FocusHandle,
     /// The board's title.
     title: String,
     /// The columns, in the block's order.
     columns: Vec<BoardColumn>,
+    /// The card the keys are on.
+    cursor: Option<Spot>,
     /// Where the board is scrolled to sideways.
     board_scroll: ScrollHandle,
     /// Where each column's body is scrolled to downwards.
@@ -41,8 +161,10 @@ impl BoardView {
     /// empty board.
     pub fn new(block: Block, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
+            focus_handle: cx.focus_handle().tab_stop(true),
             title: String::new(),
             columns: Vec::new(),
+            cursor: None,
             board_scroll: ScrollHandle::new(),
             column_scrolls: Vec::new(),
         };
@@ -58,8 +180,103 @@ impl BoardView {
         };
         self.title = title;
         self.columns = columns;
+        self.cursor = None;
         self.column_scrolls = self.columns.iter().map(|_| ScrollHandle::new()).collect();
         cx.notify();
+    }
+
+    /// The card at `spot`, when there is one.
+    fn card_at(&self, spot: Spot) -> Option<&BoardCard> {
+        self.columns.get(spot.column)?.cards.get(spot.card)
+    }
+
+    /// Scrolls the board sideways and the card's column down so that the card is in view.
+    fn scroll_cursor(&self, spot: Spot) {
+        self.board_scroll.scroll_to_item(spot.column);
+        if let Some(handle) = self.column_scrolls.get(spot.column) {
+            handle.scroll_to_item(spot.card);
+        }
+    }
+
+    /// Puts the keys on `next`, scrolls it into view and draws the board again.
+    fn set_cursor(&mut self, next: Option<Spot>, cx: &mut Context<Self>) {
+        if next == self.cursor {
+            return;
+        }
+        self.cursor = next;
+        if let Some(spot) = next {
+            self.scroll_cursor(spot);
+        }
+        cx.notify();
+    }
+
+    /// Takes a click on a card: the board takes the keyboard and the keys go on that card.
+    fn click_card(&mut self, spot: Spot, opens: Option<SheetRef>, cx: &mut Context<Self>) {
+        if self.card_at(spot).is_none() {
+            return;
+        }
+        self.cursor = Some(spot);
+        cx.notify();
+        if let Some(opens) = opens {
+            cx.emit(BoardEvent::Opened(opens));
+        }
+    }
+
+    /// Opens the sheet of the card the keys are on, when it opens one.
+    fn open_cursor(&mut self, cx: &mut Context<Self>) {
+        let Some(spot) = self.cursor else {
+            return;
+        };
+        let Some(card) = self.card_at(spot) else {
+            return;
+        };
+        if let (Some(sheet), Some(key)) = (&card.sheet, &card.key) {
+            cx.emit(BoardEvent::Opened(SheetRef {
+                kind: sheet.clone(),
+                key: key.clone(),
+            }));
+        }
+    }
+
+    /// Moves the keys down a card.
+    fn on_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = step_down(&self.columns, self.cursor);
+        self.set_cursor(next, cx);
+    }
+
+    /// Moves the keys up a card.
+    fn on_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = step_up(&self.columns, self.cursor);
+        self.set_cursor(next, cx);
+    }
+
+    /// Moves the keys to the column on the left that has cards.
+    fn on_move_left(&mut self, _: &MoveLeft, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = step_sideways(&self.columns, self.cursor, false);
+        self.set_cursor(next, cx);
+    }
+
+    /// Moves the keys to the column on the right that has cards.
+    fn on_move_right(&mut self, _: &MoveRight, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = step_sideways(&self.columns, self.cursor, true);
+        self.set_cursor(next, cx);
+    }
+
+    /// Moves the keys to the column's first card.
+    fn on_move_to_first(&mut self, _: &MoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = step_first(&self.columns, self.cursor);
+        self.set_cursor(next, cx);
+    }
+
+    /// Moves the keys to the column's last card.
+    fn on_move_to_last(&mut self, _: &MoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
+        let next = step_last(&self.columns, self.cursor);
+        self.set_cursor(next, cx);
+    }
+
+    /// Opens the sheet of the card the keys are on.
+    fn on_open(&mut self, _: &Open, _window: &mut Window, cx: &mut Context<Self>) {
+        self.open_cursor(cx);
     }
 
     /// What stands above the columns.
@@ -154,13 +371,18 @@ impl BoardView {
         &self,
         column_index: usize,
         card_index: usize,
-        card: &blank_core::BoardCard,
+        card: &BoardCard,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let id = column_index * 1000 + card_index;
+        let spot = Spot {
+            column: column_index,
+            card: card_index,
+        };
+        let is_cursor = self.cursor == Some(spot);
         let opens = match (&card.sheet, &card.key) {
-            (Some(sheet), Some(key)) => Some(blank_core::SheetRef {
+            (Some(sheet), Some(key)) => Some(SheetRef {
                 kind: sheet.clone(),
                 key: key.clone(),
             }),
@@ -215,12 +437,13 @@ impl BoardView {
             content = content.child(meta);
         }
 
-        if let Some(opens) = opens {
-            content = content.cursor_pointer().on_click(cx.listener(
-                move |_, _: &gpui::ClickEvent, _window, cx| {
-                    cx.emit(BoardEvent::Opened(opens.clone()));
-                },
-            ));
+        let click_opens = opens.clone();
+        content = content.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            window.focus(&this.focus_handle, cx);
+            this.click_card(spot, click_opens.clone(), cx);
+        }));
+        if opens.is_some() {
+            content = content.cursor_pointer();
         }
 
         div()
@@ -230,8 +453,12 @@ impl BoardView {
             .rounded(px(6.0))
             .border_1()
             .border_color(colors.hairline)
-            .bg(colors.window)
-            .when(card.sheet.is_some() && card.key.is_some(), |this| {
+            .bg(if is_cursor {
+                colors.pressed
+            } else {
+                colors.window
+            })
+            .when(opens.is_some(), |this| {
                 this.hover(move |style| style.border_color(colors.hairline_strong))
             })
             .child(content)
@@ -241,9 +468,25 @@ impl BoardView {
 
 impl EventEmitter<BoardEvent> for BoardView {}
 
+impl Focusable for BoardView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for BoardView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut root = div()
+            .id(("board-view", cx.entity_id()))
+            .track_focus(&self.focus_handle)
+            .key_context("Board")
+            .on_action(cx.listener(Self::on_move_down))
+            .on_action(cx.listener(Self::on_move_up))
+            .on_action(cx.listener(Self::on_move_left))
+            .on_action(cx.listener(Self::on_move_right))
+            .on_action(cx.listener(Self::on_move_to_first))
+            .on_action(cx.listener(Self::on_move_to_last))
+            .on_action(cx.listener(Self::on_open))
             .flex()
             .flex_col()
             .flex_1()
