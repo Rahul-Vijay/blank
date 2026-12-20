@@ -12,7 +12,7 @@ pub(crate) async fn apply_in_tx(
     up: &str,
     down: &str,
 ) -> anyhow::Result<Outcome> {
-    let report = dry_run::attempt(conn, up, down)
+    let report = dry_run::attempt(conn, up, down, None)
         .await
         .context("check the change before applying it")?;
     if let Some(reason) = report.problem() {
@@ -357,7 +357,7 @@ impl Database {
             }
             let up = up.trim().to_string();
             let down = down.trim().to_string();
-            let report = dry_run::check(&db, &up, &down).await?;
+            let report = dry_run::check(&db, &up, &down, None).await?;
             if report.problem().is_some() {
                 return Ok(MigrationProposal::Refused(report));
             }

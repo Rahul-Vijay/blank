@@ -53,6 +53,9 @@ pub struct DryRun {
     pub left_after_undo: Vec<SchemaChange>,
     /// Tables whose rows are not the same after the down script as before the up script.
     pub rows_not_restored: Vec<String>,
+    /// Why the row changes that go with this change failed their trial, if they did.
+    #[serde(default)]
+    pub rows_failure: Option<String>,
     /// True when the up or the down script altered the workspace role's settings.
     #[serde(default)]
     pub role_settings_altered: bool,
@@ -77,23 +80,25 @@ impl DryRun {
         if self.role_settings_altered {
             return Some(ROLE_SETTINGS_PROBLEM.to_string());
         }
-        if self.left_after_undo.is_empty() && self.rows_not_restored.is_empty() {
-            return None;
-        }
-        let mut parts: Vec<String> = self
-            .left_after_undo
-            .iter()
-            .map(|change| format!("{} {}", change.kind, change.name))
-            .collect();
-        parts.extend(
-            self.rows_not_restored
+        if !self.left_after_undo.is_empty() || !self.rows_not_restored.is_empty() {
+            let mut parts: Vec<String> = self
+                .left_after_undo
                 .iter()
-                .map(|table| format!("rows of {table}")),
-        );
-        Some(format!(
-            "Undoing this change would not put everything back: {}",
-            parts.join(", ")
-        ))
+                .map(|change| format!("{} {}", change.kind, change.name))
+                .collect();
+            parts.extend(
+                self.rows_not_restored
+                    .iter()
+                    .map(|table| format!("rows of {table}")),
+            );
+            return Some(format!(
+                "Undoing this change would not put everything back: {}",
+                parts.join(", ")
+            ));
+        }
+        self.rows_failure
+            .as_ref()
+            .map(|why| format!("The row changes would not work: {why}"))
     }
 }
 
@@ -333,10 +338,46 @@ fn tables_with_changed_rows(
     changed
 }
 
+/// Tries row changes on top of a structure change and keeps none of them. `None` when
+/// they can be applied as the workspace stands, otherwise why they cannot.
+async fn trial_rows(conn: &mut PgConnection, rows: &str) -> anyhow::Result<Option<String>> {
+    sqlx::query("SAVEPOINT row_trial")
+        .execute(&mut *conn)
+        .await
+        .context("start the row trial")?;
+    let tried: Result<Option<String>, sqlx::Error> =
+        sqlx::query_scalar("SELECT blank.try_changes($1::jsonb)")
+            .bind(rows)
+            .fetch_one(&mut *conn)
+            .await;
+    match tried {
+        Ok(why) => {
+            sqlx::query("RELEASE SAVEPOINT row_trial")
+                .execute(&mut *conn)
+                .await
+                .context("end the row trial")?;
+            Ok(why)
+        }
+        Err(sqlx::Error::Database(database)) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT row_trial")
+                .execute(&mut *conn)
+                .await
+                .context("end the refused row trial")?;
+            sqlx::query("RELEASE SAVEPOINT row_trial")
+                .execute(&mut *conn)
+                .await
+                .context("end the refused row trial")?;
+            Ok(Some(refusal_message(database.as_ref())))
+        }
+        Err(error) => Err(error).context("try the row changes"),
+    }
+}
+
 pub(crate) async fn attempt(
     conn: &mut PgConnection,
     up: &str,
     down: &str,
+    rows: Option<&str>,
 ) -> anyhow::Result<DryRun> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
@@ -358,12 +399,17 @@ pub(crate) async fn attempt(
             changes: Vec::new(),
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
+            rows_failure: None,
             role_settings_altered: false,
         });
     }
     let changed_by_up = role_settings(conn).await? != settings_before;
     let after_up = org_schema::read(conn).await?;
     let changes = compare(&before, &after_up);
+    let rows_failure = match rows {
+        Some(rows) => trial_rows(conn, rows).await?,
+        None => None,
+    };
 
     if let ScriptOutcome::Refused(message) = run_script(conn, down)
         .await
@@ -377,6 +423,7 @@ pub(crate) async fn attempt(
             changes,
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
+            rows_failure,
             role_settings_altered: changed_by_up,
         });
     }
@@ -391,6 +438,7 @@ pub(crate) async fn attempt(
         changes,
         left_after_undo,
         rows_not_restored,
+        rows_failure,
         role_settings_altered: changed_by_up || changed_by_down,
     })
 }
@@ -461,7 +509,12 @@ pub(crate) async fn undo_loses(
 }
 
 /// Tries a change inside a transaction that is always rolled back.
-pub(crate) async fn check(db: &Database, up: &str, down: &str) -> anyhow::Result<DryRun> {
+pub(crate) async fn check(
+    db: &Database,
+    up: &str,
+    down: &str,
+    rows: Option<&str>,
+) -> anyhow::Result<DryRun> {
     let up = up.trim().to_string();
     let down = down.trim().to_string();
     if up.is_empty() {
@@ -476,7 +529,7 @@ pub(crate) async fn check(db: &Database, up: &str, down: &str) -> anyhow::Result
         let mut tx = sqlx::Connection::begin(&mut *conn)
             .await
             .context("begin the dry run transaction")?;
-        let outcome = attempt(&mut tx, &up, &down).await;
+        let outcome = attempt(&mut tx, &up, &down, rows).await;
         let rollback = tx
             .rollback()
             .await
@@ -502,7 +555,22 @@ impl Database {
         let up = up.into();
         let down = down.into();
         let db = self.clone();
-        self.run(async move { check(&db, &up, &down).await })
+        self.run(async move { check(&db, &up, &down, None).await })
+    }
+
+    /// Tries a change and the row changes that go with it inside a transaction that is
+    /// always rolled back.
+    pub fn dry_run_with_rows(
+        &self,
+        up: impl Into<String>,
+        down: impl Into<String>,
+        rows: impl Into<String>,
+    ) -> impl Future<Output = anyhow::Result<DryRun>> + Send + 'static {
+        let up = up.into();
+        let down = down.into();
+        let rows = rows.into();
+        let db = self.clone();
+        self.run(async move { check(&db, &up, &down, Some(&rows)).await })
     }
 }
 
