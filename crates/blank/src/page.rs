@@ -1,15 +1,17 @@
 //! One page of blocks: its figures, charts, short lists and boards.
 
-use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Page, Tone};
+use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     BarChart, Button, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TextStyles,
     TileTone,
 };
 use gpui::{
-    AnyElement, Context, Div, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px,
-    relative,
+    AnyElement, Context, Div, EventEmitter, IntoElement, Render, ScrollHandle, Window, div,
+    prelude::*, px, relative,
 };
+
+use crate::actions::OpenRow;
 
 /// The space between two rows and between two blocks of a row.
 const GAP: f32 = 16.0;
@@ -41,6 +43,13 @@ enum State {
     Unavailable,
 }
 
+/// What a page tells the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageEvent {
+    /// Something on the page was clicked: a list, a sheet or a process to open.
+    Opened(Open),
+}
+
 /// One page of a workspace, drawn under its title.
 pub struct PageView {
     state: State,
@@ -48,6 +57,8 @@ pub struct PageView {
     /// read again.
     scroll: ScrollHandle,
 }
+
+impl EventEmitter<PageEvent> for PageView {}
 
 impl PageView {
     /// A page that shows nothing yet, being read for the first time.
@@ -170,7 +181,7 @@ fn block_cell(
             value,
             note,
             tone,
-            ..
+            opens,
         } => {
             let mut tile = NumberTile::new(("page-number", index), label.clone(), value.clone());
             if let Some(note) = note {
@@ -182,14 +193,23 @@ fn block_cell(
                     Tone::Bad => TileTone::Bad,
                 });
             }
-            div()
-                .flex()
-                .flex_row()
-                .items_stretch()
-                .flex_1()
-                .min_w_0()
-                .child(tile)
-                .into_any_element()
+            let cell = div().flex().flex_row().items_stretch().flex_1().min_w_0();
+            match opens {
+                Some(open) => {
+                    let pointer_open = open.clone();
+                    let enter_open = open.clone();
+                    let tile = tile.on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PageEvent::Opened(pointer_open.clone()))
+                    }));
+                    cell.id(("page-number-open", index))
+                        .on_action(cx.listener(move |_, _: &OpenRow, _, cx| {
+                            cx.emit(PageEvent::Opened(enter_open.clone()))
+                        }))
+                        .child(tile)
+                        .into_any_element()
+                }
+                None => cell.child(tile).into_any_element(),
+            }
         }
         Block::Progress {
             label,
@@ -214,25 +234,42 @@ fn block_cell(
             series,
             ..
         } => chart_block(*shape, title.clone(), labels.clone(), series, colors),
-        Block::Rows { title, rows, .. } => {
-            let mut content = div().flex().flex_col().w_full().min_w_0().child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_strong()
-                            .text_color(colors.ink)
-                            .child(title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_meta()
-                            .text_color(colors.ink_3)
-                            .child(rows.len().to_string()),
-                    ),
-            );
+        Block::Rows { title, rows, opens } => {
+            let mut heading = div()
+                .id(("page-rows-heading", index))
+                .flex()
+                .items_baseline()
+                .gap(px(6.0))
+                .w_full()
+                .child(
+                    div()
+                        .text_strong()
+                        .text_color(colors.ink)
+                        .child(title.clone()),
+                )
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(colors.ink_3)
+                        .child(rows.len().to_string()),
+                );
+            if let Some(open) = opens {
+                let pointer_open = open.clone();
+                let enter_open = open.clone();
+                heading = heading
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.raised))
+                    .focus(move |style| style.bg(colors.raised))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PageEvent::Opened(pointer_open.clone()))
+                    }))
+                    .on_action(cx.listener(move |_, _: &OpenRow, _, cx| {
+                        cx.emit(PageEvent::Opened(enter_open.clone()))
+                    }));
+            }
+            let mut content = div().flex().flex_col().w_full().min_w_0().child(heading);
             if rows.is_empty() {
                 content = content.child(
                     div()
@@ -243,49 +280,72 @@ fn block_cell(
                 );
             } else {
                 let mut list = div().flex().flex_col().w_full().min_w_0().mt(px(8.0));
-                for row in rows {
-                    list = list.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.0))
-                            .h(px(40.0))
-                            .border_t_1()
-                            .border_color(colors.hairline)
-                            .text_body()
-                            .text_color(colors.ink_2)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .flex_grow(1.2)
-                                    .flex_shrink(1.0)
-                                    .flex_basis(relative(0.0))
-                                    .min_w(px(120.0))
-                                    .text_strong()
-                                    .text_color(colors.ink)
-                                    .child(row.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .flex_grow(2.4)
-                                    .flex_shrink(1.0)
-                                    .flex_basis(relative(0.0))
-                                    .child(row.detail.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(88.0))
-                                    .truncate()
-                                    .text_right()
-                                    .text_color(colors.ink)
-                                    .child(row.amount.clone()),
-                            ),
-                    );
+                for (row_number, row) in rows.iter().enumerate() {
+                    let open = match (&row.sheet, &row.key) {
+                        (Some(sheet), Some(key)) => Some(Open::Sheet {
+                            sheet: sheet.clone(),
+                            key: key.clone(),
+                        }),
+                        _ => None,
+                    };
+                    let mut line = div()
+                        .id(("page-rows-row", index * 1000 + row_number))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.0))
+                        .h(px(40.0))
+                        .border_t_1()
+                        .border_color(colors.hairline)
+                        .text_body()
+                        .text_color(colors.ink_2)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .flex_grow(1.2)
+                                .flex_shrink(1.0)
+                                .flex_basis(relative(0.0))
+                                .min_w(px(120.0))
+                                .text_strong()
+                                .text_color(colors.ink)
+                                .child(row.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .flex_grow(2.4)
+                                .flex_shrink(1.0)
+                                .flex_basis(relative(0.0))
+                                .child(row.detail.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(88.0))
+                                .truncate()
+                                .text_right()
+                                .text_color(colors.ink)
+                                .child(row.amount.clone()),
+                        );
+                    if let Some(open) = open {
+                        let pointer_open = open.clone();
+                        let enter_open = open.clone();
+                        line = line
+                            .focusable()
+                            .tab_stop(true)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(colors.raised))
+                            .focus(move |style| style.bg(colors.raised))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(PageEvent::Opened(pointer_open.clone()))
+                            }))
+                            .on_action(cx.listener(move |_, _: &OpenRow, _, cx| {
+                                cx.emit(PageEvent::Opened(enter_open.clone()))
+                            }));
+                    }
+                    list = list.child(line);
                 }
                 content = content.child(list);
             }

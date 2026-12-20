@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use blank_core::{
-    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, ItemState, Place,
+    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, ItemState, Open, Place,
     SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
     TurnFailure, TurnState, Workspace, WorkspaceSession,
 };
@@ -29,7 +29,7 @@ use crate::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
     list::{ListEvent, ListView},
-    page::PageView,
+    page::{PageEvent, PageView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
         SetupStep, failure_line, state_line,
@@ -117,6 +117,7 @@ pub struct BlankWindow {
     list_rows: u32,
     _list_events: Subscription,
     page: Entity<PageView>,
+    _page_events: Subscription,
     /// The read of the open page that is under way. Dropping it stops waiting for its
     /// answer.
     page_load: Option<Task<()>>,
@@ -178,6 +179,9 @@ impl BlankWindow {
             ListEvent::NearEnd => this.load_more(cx),
         });
         let page = cx.new(|_| PageView::new());
+        let page_events = cx.subscribe(&page, |this, _, event: &PageEvent, cx| match event {
+            PageEvent::Opened(open) => this.open_page_target(open.clone(), cx),
+        });
         let first_run = cx.new(|_| FirstRunView::new());
         let first_run_events = cx.subscribe_in(
             &first_run,
@@ -211,6 +215,7 @@ impl BlankWindow {
             list_rows: LIST_ROWS,
             _list_events: list_events,
             page,
+            _page_events: page_events,
             page_load: None,
             chosen_scopes: HashMap::new(),
             sheets: Vec::new(),
@@ -1269,6 +1274,36 @@ impl BlankWindow {
             })
             .ok();
         }));
+    }
+
+    /// Opens what a block on a page points to: a list, perhaps one of its processes, or a
+    /// thing's sheet over the page.
+    fn open_page_target(&mut self, open: Open, cx: &mut Context<Self>) {
+        match open {
+            Open::List { list, scope } => {
+                let known = scope.as_ref().is_some_and(|name| {
+                    self.workspace
+                        .lists
+                        .iter()
+                        .find(|known| known.id == list)
+                        .is_some_and(|known| {
+                            known.scopes.len() > 1
+                                && known.scopes.iter().any(|scope| &scope.name == name)
+                        })
+                });
+                if known {
+                    if let Some(scope) = scope {
+                        self.chosen_scopes.insert(list.clone(), scope);
+                    }
+                } else {
+                    self.chosen_scopes.remove(&list);
+                }
+                self.go_to(Place::List(list), cx);
+            }
+            Open::Sheet { sheet, key } => {
+                self.open_sheet(SheetRef { kind: sheet, key }, cx);
+            }
+        }
     }
 
     /// Reads the rows after the ones the open list shows, and adds them to it.
