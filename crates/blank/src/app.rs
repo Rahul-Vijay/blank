@@ -1239,6 +1239,7 @@ impl BlankWindow {
                     Ok(page) => {
                         // A read that comes back full may have rows after it.
                         let more = page.rows.len() as u64 >= u64::from(rows);
+                        list.set_list(id.clone(), cx);
                         list.show(page, cx);
                         list.set_more(more, cx);
                     }

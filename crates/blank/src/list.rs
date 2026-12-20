@@ -40,6 +40,8 @@ fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
 /// One list's rows under its column names.
 #[derive(Default)]
 pub struct ListView {
+    /// The id of the list this view shows, so changes name it as their origin.
+    list_id: Option<String>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -61,6 +63,20 @@ pub struct ListView {
 impl ListView {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Tells the view which list it shows, so changes made here name that list.
+    pub fn set_list(&mut self, list: impl Into<String>, cx: &mut Context<Self>) {
+        let list = list.into();
+        if self.list_id.as_deref() != Some(list.as_str()) {
+            self.list_id = Some(list);
+            cx.notify();
+        }
+    }
+
+    /// The id of the list this view shows, when it has been told.
+    pub fn list_id(&self) -> Option<&str> {
+        self.list_id.as_deref()
     }
 
     /// Shows these columns and rows.
