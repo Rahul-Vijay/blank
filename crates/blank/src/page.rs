@@ -7,11 +7,14 @@ use blank_ui::{
     TextStyles, TileTone, WorkingRing, WorkingRingSize,
 };
 use gpui::{
-    AnyElement, Context, Div, EventEmitter, IntoElement, Pixels, Render, ScrollHandle, Window, div,
-    point, prelude::*, px, relative,
+    AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
+    Subscription, Window, div, point, prelude::*, px, relative,
 };
 
-use crate::actions::OpenRow;
+use crate::{
+    actions::OpenRow,
+    board_view::{BoardEvent, BoardView},
+};
 
 /// The space between two rows and between two blocks of a row.
 const GAP: f32 = 16.0;
@@ -21,8 +24,10 @@ const TOP: f32 = 8.0;
 const SIDE: f32 = 24.0;
 /// The space under the last row of a page.
 const BOTTOM: f32 = 24.0;
-/// The height of a chart, a board or a calendar block, frame included.
+/// The height of a chart block, frame included.
 const TALL_BLOCK_HEIGHT: f32 = 280.0;
+/// The height of a board block, frame included.
+const BOARD_BLOCK_HEIGHT: f32 = 420.0;
 /// The narrowest a block of a page may be.
 const MIN_BLOCK_WIDTH: f32 = 240.0;
 /// How far the Up and Down keys scroll a page.
@@ -58,6 +63,10 @@ pub struct PageView {
     /// Where the page is scrolled to. Held here so the place is kept while the page is
     /// read again.
     scroll: ScrollHandle,
+    /// The board views, in the order their blocks stand on the page.
+    boards: Vec<Entity<BoardView>>,
+    /// Keeps each board's events connected to this page.
+    _board_events: Vec<Subscription>,
 }
 
 impl EventEmitter<PageEvent> for PageView {}
@@ -68,13 +77,57 @@ impl PageView {
         Self {
             state: State::Reading,
             scroll: ScrollHandle::new(),
+            boards: Vec::new(),
+            _board_events: Vec::new(),
         }
     }
 
     /// Shows what was read. A page already on screen keeps its place.
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.show_boards(&page, cx);
         self.state = State::Shown(page);
         cx.notify();
+    }
+
+    /// Gives each board block the view that shows it, keeping the views already made and
+    /// giving them the new blocks instead of making them again.
+    fn show_boards(&mut self, page: &Page, cx: &mut Context<Self>) {
+        let blocks: Vec<Block> = page
+            .rows
+            .iter()
+            .flatten()
+            .filter(|block| matches!(block, Block::Board { .. }))
+            .cloned()
+            .collect();
+        let kept = blocks.len().min(self.boards.len());
+        for (index, block) in blocks.iter().take(kept).enumerate() {
+            self.boards[index].update(cx, |board, cx| board.show(block.clone(), cx));
+        }
+        if blocks.len() < self.boards.len() {
+            self.boards.truncate(blocks.len());
+            self._board_events.truncate(blocks.len());
+        }
+        for block in blocks.into_iter().skip(kept) {
+            let board = cx.new(|cx| BoardView::new(block, cx));
+            let events = cx.subscribe(&board, |this: &mut PageView, _, event: &BoardEvent, cx| {
+                this.board_event(event, cx);
+            });
+            self.boards.push(board);
+            self._board_events.push(events);
+        }
+    }
+
+    /// Takes what a board tells the page.
+    fn board_event(&mut self, event: &BoardEvent, cx: &mut Context<Self>) {
+        match event {
+            BoardEvent::Opened(at) => {
+                cx.emit(PageEvent::Opened(Open::Sheet {
+                    sheet: at.kind.clone(),
+                    key: at.key.clone(),
+                }));
+            }
+            BoardEvent::Moved { .. } => {}
+        }
     }
 
     /// Says there is no such page.
@@ -93,6 +146,8 @@ impl PageView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = State::Reading;
         self.scroll = ScrollHandle::new();
+        self.boards.clear();
+        self._board_events.clear();
         cx.notify();
     }
 
@@ -208,6 +263,7 @@ fn chart_block(
 fn block_cell(
     block: &Block,
     index: usize,
+    board: Option<&Entity<BoardView>>,
     colors: ThemeColors,
     cx: &mut Context<PageView>,
 ) -> AnyElement {
@@ -408,9 +464,14 @@ fn block_cell(
             }
             frame(colors, content).into_any_element()
         }
-        Block::Board { .. } => frame(colors, crate::board::board_block(block, cx))
-            .h(px(TALL_BLOCK_HEIGHT))
-            .into_any_element(),
+        Block::Board { .. } => match board {
+            Some(board) => frame(colors, board.clone())
+                .h(px(BOARD_BLOCK_HEIGHT))
+                .into_any_element(),
+            None => frame(colors, div())
+                .h(px(BOARD_BLOCK_HEIGHT))
+                .into_any_element(),
+        },
         Block::Calendar { .. } => frame(colors, crate::calendar::calendar_block(block, cx))
             .h(px(TALL_BLOCK_HEIGHT))
             .into_any_element(),
@@ -481,13 +542,21 @@ impl Render for PageView {
                 let available = (f32::from(window.viewport_size().width) - 2.0 * SIDE).max(0.0);
                 let mut rows = Vec::new();
                 let mut index = 0usize;
+                let mut board_index = 0usize;
                 for row in &page.rows {
                     let per_line = blocks_per_line(available, row.len());
                     let mut lines = Vec::new();
                     for chunk in row.chunks(per_line) {
                         let mut line = div().flex().flex_row().items_stretch().gap(px(GAP));
                         for block in chunk {
-                            line = line.child(block_cell(block, index, colors, cx));
+                            let board = if matches!(block, Block::Board { .. }) {
+                                let board = self.boards.get(board_index);
+                                board_index += 1;
+                                board
+                            } else {
+                                None
+                            };
+                            line = line.child(block_cell(block, index, board, colors, cx));
                             index += 1;
                         }
                         lines.push(line);
