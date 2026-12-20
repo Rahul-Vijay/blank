@@ -130,8 +130,8 @@ impl BoardView {
                     .child("Nothing here."),
             );
         } else {
-            for card in &column.cards {
-                body = body.child(self.render_card(card, cx));
+            for (card_index, card) in column.cards.iter().enumerate() {
+                body = body.child(self.render_card(column_index, card_index, card, cx));
             }
         }
 
@@ -150,9 +150,24 @@ impl BoardView {
     }
 
     /// One card: its name, then its detail and amount when they are there.
-    fn render_card(&self, card: &blank_core::BoardCard, cx: &mut Context<Self>) -> AnyElement {
+    fn render_card(
+        &self,
+        column_index: usize,
+        card_index: usize,
+        card: &blank_core::BoardCard,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors;
+        let id = column_index * 1000 + card_index;
+        let opens = match (&card.sheet, &card.key) {
+            (Some(sheet), Some(key)) => Some(blank_core::SheetRef {
+                kind: sheet.clone(),
+                key: key.clone(),
+            }),
+            _ => None,
+        };
         let mut content = div()
+            .id(("board-card-hit", id))
             .flex()
             .flex_col()
             .w_full()
@@ -200,13 +215,25 @@ impl BoardView {
             content = content.child(meta);
         }
 
+        if let Some(opens) = opens {
+            content = content.cursor_pointer().on_click(cx.listener(
+                move |_, _: &gpui::ClickEvent, _window, cx| {
+                    cx.emit(BoardEvent::Opened(opens.clone()));
+                },
+            ));
+        }
+
         div()
+            .id(("board-card", id))
             .flex_none()
             .w_full()
             .rounded(px(6.0))
             .border_1()
             .border_color(colors.hairline)
             .bg(colors.window)
+            .when(card.sheet.is_some() && card.key.is_some(), |this| {
+                this.hover(move |style| style.border_color(colors.hairline_strong))
+            })
             .child(content)
             .into_any_element()
     }
