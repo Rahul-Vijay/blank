@@ -3612,6 +3612,64 @@ mod macos {
         .into()
     }
 
+    /// The three charts of the first pictures one under another in a narrow room.
+    struct ChartsSmallScene;
+
+    impl Render for ChartsSmallScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    div().flex_1().min_h(px(0.0)).w_full().min_w_0().child(
+                        BarChart::new("Leads by week")
+                            .labels(vec!["Nov 23", "Nov 30", "Dec 7", "Dec 14"])
+                            .series(vec![
+                                ChartSeries::new("New", vec![12.0, 18.0, 9.0, 22.0]),
+                                ChartSeries::new("Won", vec![3.0, 5.0, 4.0, 8.0]),
+                            ]),
+                    ),
+                )
+                .child(
+                    div().flex_1().min_h(px(0.0)).w_full().min_w_0().child(
+                        LineChart::new("Money in and out")
+                            .labels(vec!["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
+                            .series(vec![
+                                ChartSeries::new(
+                                    "In",
+                                    vec![8200.0, 9100.0, 7600.0, 10400.0, 11800.0, 12400.0],
+                                ),
+                                ChartSeries::new(
+                                    "Out",
+                                    vec![6900.0, 7200.0, 7900.0, 8100.0, 8600.0, 9300.0],
+                                ),
+                            ])
+                            .format(FigureFormat::new().prefix("£")),
+                    ),
+                )
+                .child(
+                    div().flex_1().min_h(px(0.0)).w_full().min_w_0().child(
+                        ShareChart::new("Tasks by status")
+                            .labels(vec!["To do", "Doing", "Waiting", "Done"])
+                            .series(vec![
+                                ChartSeries::new("Tasks", vec![8.0, 3.0, 2.0, 13.0])
+                                    .shown_texts(vec!["8", "3", "2", "13"]),
+                            ]),
+                    ),
+                )
+        }
+    }
+
+    fn charts_small(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartsSmallScene).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -4230,6 +4288,12 @@ mod macos {
                 name: "chart-share-awkward",
                 size: (960.0, 280.0),
                 build: chart_share_awkward,
+                hover: None,
+            },
+            Scene {
+                name: "charts-small",
+                size: (260.0, 720.0),
+                build: charts_small,
                 hover: None,
             },
         ]
