@@ -3760,6 +3760,215 @@ mod macos {
         cx.new(|_| SettingsScene { settings: view }).into()
     }
 
+    mod controls {
+        use super::*;
+        use blank_ui::{DatePicker, FieldSize, LongTextInput, NumberField, TextStyles};
+
+        const FIELD_WIDTH: f32 = 220.0;
+        const NOTE_WIDTH: f32 = 360.0;
+
+        fn room(cx: &App) -> gpui::Div {
+            let colors = cx.theme().colors;
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+        }
+
+        struct DateGallery {
+            fields: Vec<(Entity<DatePicker>, &'static str)>,
+        }
+
+        impl Render for DateGallery {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                room(cx)
+                    .gap(px(12.0))
+                    .children(self.fields.iter().map(|(field, label)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.0))
+                            .child(div().w(px(FIELD_WIDTH)).child(field.clone()))
+                            .child(div().text_meta().text_color(colors.ink_3).child(*label))
+                    }))
+            }
+        }
+
+        pub(super) fn date_gallery(window: &mut Window, cx: &mut App) -> AnyView {
+            let chosen = cx.new(|cx| {
+                DatePicker::new(window, cx)
+                    .with_today("2026-12-20")
+                    .with_day(Some("2026-12-24"))
+            });
+            let empty = cx.new(|cx| DatePicker::new(window, cx).with_today("2026-12-20"));
+            let disabled = cx.new(|cx| {
+                DatePicker::new(window, cx)
+                    .with_today("2026-12-20")
+                    .with_day(Some("2026-12-24"))
+                    .disabled(true)
+            });
+            let compact = cx.new(|cx| {
+                DatePicker::new(window, cx)
+                    .with_today("2026-12-20")
+                    .with_day(Some("2026-12-24"))
+                    .with_size(FieldSize::Compact)
+            });
+            cx.new(|_| DateGallery {
+                fields: vec![
+                    (chosen, "Chosen day"),
+                    (empty, "No day"),
+                    (disabled, "Disabled"),
+                    (compact, "Compact"),
+                ],
+            })
+            .into()
+        }
+
+        struct DateOpenScene {
+            picker: Entity<DatePicker>,
+        }
+
+        impl Render for DateOpenScene {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                room(cx).child(div().w(px(FIELD_WIDTH)).child(self.picker.clone()))
+            }
+        }
+
+        pub(super) fn date_open_scene(window: &mut Window, cx: &mut App) -> AnyView {
+            let picker = cx.new(|cx| {
+                DatePicker::new(window, cx)
+                    .with_today("2026-12-20")
+                    .with_day(Some("2026-12-24"))
+                    .with_clearable(true)
+            });
+            picker.focus_handle(cx).focus(window, cx);
+            cx.new(|_| DateOpenScene { picker }).into()
+        }
+
+        struct NumberGallery {
+            fields: Vec<Entity<NumberField>>,
+        }
+
+        impl Render for NumberGallery {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                room(cx).gap(px(8.0)).children(
+                    self.fields
+                        .iter()
+                        .map(|field| div().w(px(FIELD_WIDTH)).child(field.clone())),
+                )
+            }
+        }
+
+        pub(super) fn number_gallery(window: &mut Window, cx: &mut App) -> AnyView {
+            let number = cx.new(|cx| NumberField::new(window, cx).with_value(Some("12400")));
+            let decimal = cx.new(|cx| NumberField::new(window, cx).with_value(Some("1200.5")));
+            let money = cx.new(|cx| {
+                NumberField::new(window, cx)
+                    .money("£")
+                    .with_value(Some("1200.5"))
+            });
+            let debt = cx.new(|cx| {
+                NumberField::new(window, cx)
+                    .money("£")
+                    .with_value(Some("-1200.5"))
+            });
+            let percent = cx.new(|cx| {
+                NumberField::new(window, cx)
+                    .with_value(Some("12.5"))
+                    .with_suffix("%")
+            });
+            let empty = cx.new(|cx| NumberField::new(window, cx).with_placeholder("Add an amount"));
+            let disabled = cx.new(|cx| {
+                NumberField::new(window, cx)
+                    .with_value(Some("12400"))
+                    .disabled(true)
+            });
+            let compact = cx.new(|cx| {
+                NumberField::new(window, cx)
+                    .with_value(Some("1200.5"))
+                    .with_size(FieldSize::Compact)
+            });
+            cx.new(|_| NumberGallery {
+                fields: vec![
+                    number, decimal, money, debt, percent, empty, disabled, compact,
+                ],
+            })
+            .into()
+        }
+
+        struct NumberTypingScene {
+            field: Entity<NumberField>,
+        }
+
+        impl Render for NumberTypingScene {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                room(cx).child(div().w(px(FIELD_WIDTH)).child(self.field.clone()))
+            }
+        }
+
+        pub(super) fn number_typing_scene(window: &mut Window, cx: &mut App) -> AnyView {
+            let field = cx.new(|cx| NumberField::new(window, cx).money("£"));
+            field.focus_handle(cx).focus(window, cx);
+            cx.new(|_| NumberTypingScene { field }).into()
+        }
+
+        struct LongTextGallery {
+            fields: Vec<Entity<LongTextInput>>,
+        }
+
+        impl Render for LongTextGallery {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                room(cx).gap(px(12.0)).children(
+                    self.fields
+                        .iter()
+                        .map(|field| div().w(px(NOTE_WIDTH)).child(field.clone())),
+                )
+            }
+        }
+
+        pub(super) fn long_text_gallery(window: &mut Window, cx: &mut App) -> AnyView {
+            let one = cx.new(|cx| LongTextInput::new(window, cx).with_text("Call back after 3 pm"));
+            let three = cx.new(|cx| {
+                LongTextInput::new(window, cx)
+                    .with_text("Two tiles slipped\nQuote is ready\nto be sent")
+            });
+            let many = cx.new(|cx| {
+                LongTextInput::new(window, cx).with_text(
+                    "First note\nSecond note\nThird note\nFourth note\nFifth note\nSixth note\nSeventh note\nEighth note",
+                )
+            });
+            cx.new(|_| LongTextGallery {
+                fields: vec![one, three, many],
+            })
+            .into()
+        }
+
+        struct LongTextTypingScene {
+            field: Entity<LongTextInput>,
+        }
+
+        impl Render for LongTextTypingScene {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                room(cx).child(div().w(px(NOTE_WIDTH)).child(self.field.clone()))
+            }
+        }
+
+        pub(super) fn long_text_typing_scene(window: &mut Window, cx: &mut App) -> AnyView {
+            let field =
+                cx.new(|cx| LongTextInput::new(window, cx).with_placeholder("Write a note"));
+            field.focus_handle(cx).focus(window, cx);
+            cx.new(|_| LongTextTypingScene { field }).into()
+        }
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -4416,6 +4625,24 @@ mod macos {
                 build: charts_small,
                 hover: None,
             },
+            Scene {
+                name: "controls-date",
+                size: (640.0, 420.0),
+                build: controls::date_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "controls-number",
+                size: (640.0, 420.0),
+                build: controls::number_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "controls-long-text",
+                size: (640.0, 420.0),
+                build: controls::long_text_gallery,
+                hover: None,
+            },
         ]
     }
 
@@ -4594,6 +4821,30 @@ mod macos {
                 size: (360.0, 220.0),
                 build: row_menu_open_gallery,
                 keys: "enter down",
+            },
+            KeyScene {
+                name: "controls-date-open",
+                size: (640.0, 420.0),
+                build: controls::date_open_scene,
+                keys: "enter left",
+            },
+            KeyScene {
+                name: "controls-date-next-month",
+                size: (640.0, 420.0),
+                build: controls::date_open_scene,
+                keys: "enter pagedown",
+            },
+            KeyScene {
+                name: "controls-number-typing",
+                size: (640.0, 420.0),
+                build: controls::number_typing_scene,
+                keys: "1 2 0 0 . 5 0 7 x -",
+            },
+            KeyScene {
+                name: "controls-long-text-typing",
+                size: (640.0, 420.0),
+                build: controls::long_text_typing_scene,
+                keys: "h e l l o enter w o r l d",
             },
         ]
     }
