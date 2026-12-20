@@ -4,7 +4,8 @@ use blank_core::{Block, BoardColumn};
 use blank_theme::ActiveTheme;
 use blank_ui::{EmptyState, TextStyles};
 use gpui::{
-    AnyElement, Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px, relative,
+    AnyElement, Context, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, prelude::*,
+    px, relative,
 };
 
 /// What a person did on a board.
@@ -29,6 +30,10 @@ pub struct BoardView {
     title: String,
     /// The columns, in the block's order.
     columns: Vec<BoardColumn>,
+    /// Where the board is scrolled to sideways.
+    board_scroll: ScrollHandle,
+    /// Where each column's body is scrolled to downwards.
+    column_scrolls: Vec<ScrollHandle>,
 }
 
 impl BoardView {
@@ -38,6 +43,8 @@ impl BoardView {
         let mut view = Self {
             title: String::new(),
             columns: Vec::new(),
+            board_scroll: ScrollHandle::new(),
+            column_scrolls: Vec::new(),
         };
         view.show(block, cx);
         view
@@ -51,6 +58,7 @@ impl BoardView {
         };
         self.title = title;
         self.columns = columns;
+        self.column_scrolls = self.columns.iter().map(|_| ScrollHandle::new()).collect();
         cx.notify();
     }
 
@@ -69,7 +77,12 @@ impl BoardView {
     }
 
     /// One column: its heading above its body of cards.
-    fn render_column(&self, column: &BoardColumn, cx: &mut Context<Self>) -> AnyElement {
+    fn render_column(
+        &self,
+        column_index: usize,
+        column: &BoardColumn,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors;
         let heading = div()
             .flex_none()
@@ -94,6 +107,7 @@ impl BoardView {
             );
 
         let mut body = div()
+            .id(("board-column-body", column_index))
             .flex()
             .flex_col()
             .gap(px(CARD_GAP))
@@ -101,7 +115,9 @@ impl BoardView {
             .min_h_0()
             .p(px(8.0))
             .rounded(px(6.0))
-            .bg(colors.raised);
+            .bg(colors.raised)
+            .overflow_y_scroll()
+            .track_scroll(&self.column_scrolls[column_index]);
 
         if column.cards.is_empty() {
             body = body.child(
@@ -216,6 +232,7 @@ impl Render for BoardView {
         }
 
         let mut columns = div()
+            .id(("board-columns", cx.entity_id()))
             .flex()
             .flex_row()
             .items_stretch()
@@ -223,9 +240,11 @@ impl Render for BoardView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .w_full();
-        for column in &self.columns {
-            columns = columns.child(self.render_column(column, cx));
+            .w_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.board_scroll);
+        for (column_index, column) in self.columns.iter().enumerate() {
+            columns = columns.child(self.render_column(column_index, column, cx));
         }
         root = root.child(columns);
         root
