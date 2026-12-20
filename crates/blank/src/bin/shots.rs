@@ -4775,6 +4775,32 @@ mod macos {
         view.into()
     }
 
+    /// The Overview page with its clickable number tile, with the keyboard on the window,
+    /// for key scenes.
+    fn page_number_tile_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_overview_page(), cx));
+            view.focus_handle(cx).focus(window, cx);
+        });
+        view.into()
+    }
+
+    /// The page with a board, a calendar and an action, with the keyboard on the window,
+    /// for key scenes.
+    fn page_board_keys_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |page, cx| {
+                page.show_on_day(sample_board_calendar_action_page(), Some("2026-12-20"), cx)
+            });
+            view.focus_handle(cx).focus(window, cx);
+        });
+        view.into()
+    }
+
     /// The page shown in the page-progress picture.
     fn sample_progress_page() -> blank_core::Page {
         let built = r#"{
@@ -7862,6 +7888,66 @@ mod macos {
                 size: (1200.0, 760.0),
                 build: calendar_next_month,
                 keys: "pagedown",
+            },
+            KeyScene {
+                name: "page-number-tile-focused",
+                size: (1440.0, 900.0),
+                build: page_number_tile_keys,
+                keys: "tab",
+            },
+            KeyScene {
+                name: "page-number-tile-enter",
+                size: (1440.0, 900.0),
+                build: page_number_tile_keys,
+                keys: "tab enter",
+            },
+            KeyScene {
+                name: "page-action-held",
+                size: (1440.0, 900.0),
+                build: page_board_keys_scene,
+                keys: "tab tab tab",
+            },
+            KeyScene {
+                name: "page-board-keys",
+                size: (1440.0, 900.0),
+                build: page_board_keys_scene,
+                keys: "tab down right",
+            },
+            KeyScene {
+                name: "page-board-menu",
+                size: (1440.0, 900.0),
+                build: page_board_keys_scene,
+                keys: "tab down space",
+            },
+            KeyScene {
+                name: "sheet-edit-tab",
+                size: (1440.0, 560.0),
+                build: sheet_edit_rest,
+                keys: "tab",
+            },
+            KeyScene {
+                name: "window-list-form-tab",
+                size: (1440.0, 900.0),
+                build: print_orders_form_open,
+                keys: "tab",
+            },
+            KeyScene {
+                name: "window-list-form-typing",
+                size: (1440.0, 900.0),
+                build: print_orders_form_open,
+                keys: "h i",
+            },
+            KeyScene {
+                name: "window-list-form-escape",
+                size: (1440.0, 900.0),
+                build: print_orders_form_open,
+                keys: "escape",
+            },
+            KeyScene {
+                name: "window-settings-over-sheet-escape",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_over_sheet_keys,
+                keys: "cmd-, escape",
             },
         ]
     }
