@@ -11,7 +11,7 @@ pub mod sheet;
 pub mod store;
 pub mod today;
 
-use blank_theme::Theme;
+use blank_theme::{Theme, ThemeMode};
 use gpui::App;
 
 use crate::{
@@ -25,7 +25,10 @@ pub fn run() {
         if let Err(error) = blank_ui::load_fonts(cx) {
             tracing::error!(%error, "failed to load fonts");
         }
-        Theme::init(cx);
+        let look = store::state_folder()
+            .map(|folder| blank_theme::read_look(&folder))
+            .unwrap_or(ThemeMode::Light);
+        Theme::init(cx, look);
         bind_default_keys(cx);
         blank_ui::bind_text_input_keys(cx);
         blank_ui::bind_control_keys(cx);

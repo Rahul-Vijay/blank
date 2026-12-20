@@ -1088,6 +1088,15 @@ fn default_workspace_folder() -> Option<PathBuf> {
     data_folder().map(|folder| folder.join(APP_ID).join("workspace"))
 }
 
+/// The folder the workspace keeps its state in: `BLANK_STATE_DIR` when it names one,
+/// otherwise Blank's normal workspace folder. `None` when the computer has no app data
+/// folder.
+pub fn state_folder() -> Option<PathBuf> {
+    non_empty_var("BLANK_STATE_DIR")
+        .map(PathBuf::from)
+        .or_else(default_workspace_folder)
+}
+
 /// The computer's folder for app data. This follows the rule in `blank_db::DbConfig::for_app`,
 /// which `blank` cannot call because it does not depend on `blank_db` and `blank_server` does
 /// not give it out.

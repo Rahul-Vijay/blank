@@ -1,12 +1,59 @@
 //! Semantic design tokens and Light/Dark theme state for `blank`.
 
+use std::{fs, io, path::Path};
+
 use gpui::{App, Global, Hsla, WindowAppearance, rgb};
+
+/// The name of the file in the workspace's state folder that keeps the look of the window.
+pub const LOOK_FILE: &str = "look";
 
 /// Active visual theme mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
     Light,
     Dark,
+}
+
+impl ThemeMode {
+    /// The look as the plain word kept in the look file.
+    pub fn word(self) -> &'static str {
+        match self {
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+        }
+    }
+
+    /// The look a plain word names, when it names one this version knows.
+    pub fn from_word(word: &str) -> Option<ThemeMode> {
+        match word.trim() {
+            "light" => Some(ThemeMode::Light),
+            "dark" => Some(ThemeMode::Dark),
+            _ => None,
+        }
+    }
+
+    /// The native window appearance that matches this look.
+    fn appearance(self) -> WindowAppearance {
+        match self {
+            ThemeMode::Light => WindowAppearance::Light,
+            ThemeMode::Dark => WindowAppearance::Dark,
+        }
+    }
+}
+
+/// Reads the look kept in `folder`. With no file, an empty file, or a word this version
+/// does not know, the look is light.
+pub fn read_look(folder: &Path) -> ThemeMode {
+    let Ok(text) = fs::read_to_string(folder.join(LOOK_FILE)) else {
+        return ThemeMode::Light;
+    };
+    ThemeMode::from_word(&text).unwrap_or(ThemeMode::Light)
+}
+
+/// Keeps `mode` as the look in `folder`. Makes the folder when it is not there yet.
+pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(LOOK_FILE), format!("{}\n", mode.word()))
 }
 
 /// Semantic color tokens used across all `blank` UI surfaces and components.
@@ -152,10 +199,10 @@ impl Theme {
         Self::for_mode(ThemeMode::Light)
     }
 
-    /// Initializes the global light theme and native window chrome.
-    pub fn init(cx: &mut App) {
-        cx.set_global(Self::light());
-        cx.set_window_appearance(Some(WindowAppearance::Light));
+    /// Initializes the global theme for `mode` and the native window chrome that matches it.
+    pub fn init(cx: &mut App, mode: ThemeMode) {
+        cx.set_global(Self::for_mode(mode));
+        cx.set_window_appearance(Some(mode.appearance()));
     }
 }
 
@@ -167,5 +214,44 @@ pub trait ActiveTheme {
 impl ActiveTheme for App {
     fn theme(&self) -> &Theme {
         self.global::<Theme>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn the_look_file_is_read_leniently() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root =
+            std::env::temp_dir().join(format!("blank_theme_look_{}_{nanos}", std::process::id()));
+        let no_file = root.join("no-file");
+        assert_eq!(read_look(&no_file), ThemeMode::Light);
+
+        let empty = root.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        fs::write(empty.join(LOOK_FILE), "").unwrap();
+        assert_eq!(read_look(&empty), ThemeMode::Light);
+
+        let wrong = root.join("wrong");
+        fs::create_dir_all(&wrong).unwrap();
+        fs::write(wrong.join(LOOK_FILE), "purple\n").unwrap();
+        assert_eq!(read_look(&wrong), ThemeMode::Light);
+
+        let dark = root.join("dark");
+        write_look(&dark, ThemeMode::Dark).unwrap();
+        assert_eq!(read_look(&dark), ThemeMode::Dark);
+
+        let light = root.join("light");
+        write_look(&light, ThemeMode::Light).unwrap();
+        assert_eq!(read_look(&light), ThemeMode::Light);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
