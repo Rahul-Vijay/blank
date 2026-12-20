@@ -5,7 +5,8 @@ use blank_protocol::{Changed, RowValues};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, Mark, MarkKind, NumberField,
-    NumberFieldEvent, TextInput, TextInputEvent, TextStyles, TickBox, TickBoxEvent,
+    NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput, TextInputEvent, TextStyles,
+    TickBox, TickBoxEvent,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
@@ -65,6 +66,7 @@ enum Control {
         date: Entity<DatePicker>,
         time: Entity<TextInput>,
     },
+    Choice(Entity<PickList>),
 }
 
 impl Control {
@@ -75,6 +77,7 @@ impl Control {
             Control::Number(input) => input.focus_handle(cx),
             Control::Date(picker) => picker.focus_handle(cx),
             Control::Moment { date, .. } => date.focus_handle(cx),
+            Control::Choice(picker) => picker.focus_handle(cx),
         }
     }
 
@@ -87,6 +90,7 @@ impl Control {
             Control::Moment { date, time } => {
                 date.focus_handle(cx) == *handle || time.focus_handle(cx) == *handle
             }
+            Control::Choice(picker) => picker.focus_handle(cx) == *handle,
         }
     }
 }
@@ -98,6 +102,7 @@ struct ControlValues {
     number: Option<String>,
     day: Option<String>,
     time: String,
+    choice: Option<String>,
 }
 
 impl ControlValues {
@@ -132,6 +137,13 @@ impl ControlValues {
                     ..Self::default()
                 }
             }
+            FieldKind::Choice => Self {
+                choice: match stored {
+                    Json::String(text) if !text.is_empty() => Some(text.clone()),
+                    _ => None,
+                },
+                ..Self::default()
+            },
             _ => Self {
                 text: stored_text(stored),
                 ..Self::default()
@@ -157,6 +169,10 @@ impl ControlValues {
             Control::Moment { date, time } => Self {
                 day: date.read(cx).day().filter(|day| !day.is_empty()),
                 time: time.read(cx).text().to_string(),
+                ..Self::default()
+            },
+            Control::Choice(picker) => Self {
+                choice: picker.read(cx).chosen().map(str::to_string),
                 ..Self::default()
             },
         }
@@ -515,7 +531,7 @@ impl SheetView {
         match &editing.control {
             Control::Text(input) => input.update(cx, |input, cx| input.select_all(cx)),
             Control::Number(input) => input.update(cx, |input, cx| input.select_all(cx)),
-            Control::Date(_) | Control::Moment { .. } => {}
+            Control::Date(_) | Control::Moment { .. } | Control::Choice(_) => {}
         }
     }
 
@@ -686,6 +702,53 @@ impl SheetView {
                     blurs,
                 }
             }
+            FieldKind::Choice => {
+                let choices: Vec<PickChoice> = spec
+                    .choices
+                    .iter()
+                    .map(|choice| PickChoice::new(choice.clone(), choice.clone()))
+                    .collect();
+                let chosen = values.choice;
+                let required = spec.required;
+                let picker = cx.new(|cx| {
+                    let mut picker = PickList::new(window, cx)
+                        .with_choices(choices)
+                        .compact()
+                        .with_disabled(!enabled);
+                    if required {
+                        picker = picker.with_no_none();
+                    }
+                    if let Some(chosen) = chosen {
+                        picker = picker.with_chosen(chosen);
+                    }
+                    picker
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &picker,
+                        window,
+                        move |this: &mut SheetView, _, event: &PickListEvent, window, cx| {
+                            match event {
+                                PickListEvent::Picked(_) => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                                PickListEvent::SearchChanged(_) | PickListEvent::Closed => {}
+                            }
+                        },
+                    ));
+                    let handle = picker.focus_handle(cx);
+                    blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                }
+                BuiltControl {
+                    control: Control::Choice(picker),
+                    subs,
+                    blurs,
+                }
+            }
             _ => {
                 let text = values.text;
                 let input = cx.new(|cx| {
@@ -771,6 +834,7 @@ impl SheetView {
                 | FieldKind::Percent
                 | FieldKind::Date
                 | FieldKind::Moment
+                | FieldKind::Choice
         ) {
             return;
         }
@@ -1042,6 +1106,18 @@ impl SheetView {
                         (Json::String(moment.clone()), moment)
                     }
                 }
+            }
+            FieldKind::Choice => {
+                let choice = values.choice.clone().filter(|choice| !choice.is_empty());
+                if required && choice.is_none() {
+                    self.show_edit_message("This needs a value.", cx);
+                    return;
+                }
+                let new_json = match &choice {
+                    Some(choice) => Json::String(choice.clone()),
+                    None => Json::Null,
+                };
+                (new_json, choice.unwrap_or_default())
             }
             _ => {
                 if required && values.text.trim().is_empty() {
@@ -1348,6 +1424,13 @@ impl SheetView {
                     .child(time_box)
                     .into_any_element()
             }
+            Control::Choice(picker) => div()
+                .flex()
+                .items_center()
+                .key_context("SheetEdit")
+                .w_full()
+                .child(div().w_full().child(picker.clone()))
+                .into_any_element(),
         }
     }
 
