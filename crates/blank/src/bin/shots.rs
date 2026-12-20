@@ -5476,7 +5476,13 @@ mod macos {
             "step 1 (stop): the turn to be running and the bar to show the work going",
             |cx| {
                 let bar = view.read(cx).bar().read(cx);
-                bar.is_working() && bar.working_status() == Some("Thinking")
+                // The wait turn sends the activity `think`, whose words are `Thinking`.
+                let thinking = store
+                    .read(cx)
+                    .turns()
+                    .last()
+                    .is_some_and(|turn| turn.activity.as_deref() == Some("think"));
+                bar.is_working() && thinking && bar.working_status() == Some("Thinking")
             },
         )?;
         settle(cx);
