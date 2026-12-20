@@ -100,6 +100,12 @@ reason to stop: it is your next change.
   everything has arrived, shipped or been paid, it shows as closed without anyone
   saying so. A count or a balance that cannot sensibly go below zero is not allowed to.
   A person, a room or a slot cannot be booked twice for the same time.
+- A limit is kept by the workspace, not by a warning. Places at a workshop, stock on
+  the shelf, days of leave left: when a request would go past such a limit, do not
+  prepare it with a note that it goes over. Prepare nothing for that part, say what the
+  limit is and by how much the request passes it, and ask what they want instead. When
+  the workspace does not hold the limit yet, add the check that refuses, in the same
+  change as what you were asked for or as your next change.
 - When the person pastes an export from another app, keep every column. A column with
   no place gets one. Leave a column out only when it is that app's own internal number,
   and say which ones you left out.
