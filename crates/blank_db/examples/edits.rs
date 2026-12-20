@@ -1,5 +1,7 @@
-use blank_core::{FieldKind, FieldSpec, Json, Origin, RowRef, SheetRef, parse_json};
-use blank_db::{Database, DbConfig};
+use blank_core::{
+    FieldKind, FieldSpec, HistoryWhat, HistoryWho, Json, Origin, RowRef, SheetRef, parse_json,
+};
+use blank_db::{Database, DbConfig, NewProposal, Outcome};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -981,6 +983,542 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }),
     );
 
+    let mut hand_row = 0i64;
+    checks.result(
+        "a row nothing has happened to gives no history entries and more is false",
+        db.block_on(async {
+            hand_row = sqlx::query_scalar(
+                "INSERT INTO org.tasks (title, priority) VALUES ('History hand', 'Medium') RETURNING id",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let history =
+                history_of(&db, "task_any", &hand_row.to_string(), "tasks", task_key(hand_row), 20, 0)
+                    .await?;
+            Ok::<_, anyhow::Error>(history.entries.is_empty() && !history.more)
+        }),
+    );
+
+    checks.result(
+        "a hand edit of a declared column writes one line and its undo writes one more, the other way round",
+        db.block_on(async {
+            let sheet_origin = sheet_task_any(hand_row);
+            let edited = db
+                .change(
+                    sheet_origin,
+                    changes(&format!(
+                        r#"[{{"op":"update","table":"tasks","key":{{"id":{hand_row}}},"set":{{"title":"History edited"}}}}]"#
+                    )),
+                )
+                .await?;
+            let kept =
+                history_of(&db, "task_any", &hand_row.to_string(), "tasks", task_key(hand_row), 20, 0)
+                    .await?;
+            let change_id = edited.change.unwrap_or(0);
+            let undone = db.undo_change(change_id).await?;
+            let taken_back =
+                history_of(&db, "task_any", &hand_row.to_string(), "tasks", task_key(hand_row), 20, 0)
+                    .await?;
+            let first = kept.entries.first();
+            let second = taken_back.entries.first();
+            Ok::<_, anyhow::Error>(
+                edited.done
+                    && kept.entries.len() == 1
+                    && first.is_some_and(|entry| {
+                        entry.who == HistoryWho::You
+                            && entry.what == HistoryWhat::Changed
+                            && entry.others == 0
+                            && entry.changes.len() == 1
+                            && entry.changes[0].label == "Title"
+                            && entry.changes[0].before == "History hand"
+                            && entry.changes[0].after == "History edited"
+                    })
+                    && undone.done
+                    && change_id != 0
+                    && taken_back.entries.len() == 2
+                    && second.is_some_and(|entry| {
+                        entry.who == HistoryWho::Undo
+                            && entry.what == HistoryWhat::Changed
+                            && entry.changes.len() == 1
+                            && entry.changes[0].label == "Title"
+                            && entry.changes[0].before == "History edited"
+                            && entry.changes[0].after == "History hand"
+                    }),
+            )
+        }),
+    );
+
+    let mut format_row = 0i64;
+    checks.result(
+        "a day, a moment, a number, a flag and a link come back ready to read",
+        db.block_on(async {
+            format_row = sqlx::query_scalar(
+                "INSERT INTO org.tasks (title, count, done, project_id, priority) \
+                 VALUES ('Format row', 0, false, 1, 'Medium') RETURNING id",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let edited = db
+                .change(
+                    sheet_task_any(format_row),
+                    changes(&format!(
+                        r#"[{{"op":"update","table":"tasks","key":{{"id":{format_row}}},"set":{{"due_on":"2026-12-24","remind_at":"2026-12-19T09:12:00+00:00","count":1200,"done":true,"project_id":2}}}}]"#
+                    )),
+                )
+                .await?;
+            let expected_moment: String = sqlx::query_scalar(
+                "SELECT to_char('2026-12-19T09:12:00+00:00'::timestamptz, \
+                        CASE WHEN date_part('year', '2026-12-19T09:12:00+00:00'::timestamptz) = date_part('year', current_date) \
+                             THEN 'Mon FMDD, FMHH12:MI am' ELSE 'Mon FMDD, YYYY' END)",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let history =
+                history_of(&db, "task_any", &format_row.to_string(), "tasks", task_key(format_row), 20, 0)
+                    .await?;
+            let entry = history.entries.first();
+            let value = |label: &str| {
+                entry
+                    .and_then(|entry| entry.changes.iter().find(|change| change.label == label))
+            };
+            let labels: Vec<&str> = entry
+                .map(|entry| {
+                    entry
+                        .changes
+                        .iter()
+                        .map(|change| change.label.as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok::<_, anyhow::Error>(
+                edited.done
+                    && labels == vec!["Due", "Remind", "Project", "Done", "Count"]
+                    && value("Due").is_some_and(|change| {
+                        change.before.is_empty() && change.after == "Dec 24"
+                    })
+                    && value("Remind").is_some_and(|change| {
+                        change.before.is_empty() && change.after == expected_moment
+                    })
+                    && value("Project").is_some_and(|change| {
+                        change.before == "Alpha project" && change.after == "Beta project"
+                    })
+                    && value("Done").is_some_and(|change| {
+                        change.before == "No" && change.after == "Yes"
+                    })
+                    && value("Count").is_some_and(|change| {
+                        change.before == "0" && change.after == "1,200"
+                    }),
+            )
+        }),
+    );
+
+    checks.result(
+        "a link whose row is gone comes back as its stored key",
+        db.block_on(async {
+            let project_id: i64 = sqlx::query_scalar(
+                "INSERT INTO org.projects (code, name) VALUES ('PRJ-HIST', 'History project') RETURNING id",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let edited = db
+                .change(
+                    sheet_task_any(format_row),
+                    changes(&format!(
+                        r#"[{{"op":"update","table":"tasks","key":{{"id":{format_row}}},"set":{{"project_id":{project_id}}}}}]"#
+                    )),
+                )
+                .await?;
+            sqlx::query("UPDATE org.tasks SET project_id = NULL WHERE id = $1")
+                .bind(format_row)
+                .execute(db.org())
+                .await?;
+            sqlx::query("DELETE FROM org.projects WHERE id = $1")
+                .bind(project_id)
+                .execute(db.org())
+                .await?;
+            let history =
+                history_of(&db, "task_any", &format_row.to_string(), "tasks", task_key(format_row), 20, 0)
+                    .await?;
+            let project = history
+                .entries
+                .first()
+                .and_then(|entry| entry.changes.iter().find(|change| change.label == "Project"));
+            Ok::<_, anyhow::Error>(
+                edited.done
+                    && project.is_some_and(|change| {
+                        change.before == "Beta project" && change.after == project_id.to_string()
+                    }),
+            )
+        }),
+    );
+
+    checks.result(
+        "an added row gives added and deleting it gives deleted on the same key",
+        db.block_on(async {
+            let list_origin = Origin::List {
+                list: "hand_tasks".to_string(),
+            };
+            let added = db
+                .change(
+                    list_origin.clone(),
+                    changes(r#"[{"op":"insert","table":"tasks","row":{"title":"History added row","priority":"Low"}}]"#),
+                )
+                .await?;
+            let added_row: i64 =
+                sqlx::query_scalar("SELECT id FROM org.tasks WHERE title = 'History added row'")
+                    .fetch_one(db.org())
+                    .await?;
+            let after_add =
+                history_of(&db, "task_any", &added_row.to_string(), "tasks", task_key(added_row), 20, 0)
+                    .await?;
+            let deleted = db
+                .change(
+                    list_origin,
+                    changes(&format!(
+                        r#"[{{"op":"delete","table":"tasks","key":{{"id":{added_row}}}}}]"#
+                    )),
+                )
+                .await?;
+            let after_delete =
+                history_of(&db, "task_any", &added_row.to_string(), "tasks", task_key(added_row), 20, 0)
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                added.done
+                    && deleted.done
+                    && after_add.entries.len() == 1
+                    && after_add.entries[0].who == HistoryWho::You
+                    && after_add.entries[0].what == HistoryWhat::Added
+                    && after_add.entries[0].changes.is_empty()
+                    && after_add.entries[0].others == 0
+                    && after_delete.entries.len() == 2
+                    && after_delete.entries[0].who == HistoryWho::You
+                    && after_delete.entries[0].what == HistoryWhat::Deleted
+                    && after_delete.entries[0].changes.is_empty()
+                    && after_delete.entries[0].others == 0,
+            )
+        }),
+    );
+
+    checks.result(
+        "approving a row from Today, taking it back and approving it again each write a line",
+        db.block_on(async {
+            let today_row: i64 = sqlx::query_scalar(
+                "INSERT INTO org.tasks (title) VALUES ('Today before') RETURNING id",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let proposal = db
+                .add_proposal(
+                    "owner",
+                    NewProposal {
+                        card: "{}".to_string(),
+                        changes: format!(
+                            r#"[{{"op":"update","table":"tasks","key":{{"id":{today_row}}},"set":{{"title":"Today after"}}}}]"#
+                        ),
+                        held: false,
+                    },
+                )
+                .await?;
+            let first = db.approve_proposal(proposal.id, "owner").await?;
+            let after_first =
+                history_of(&db, "task_any", &today_row.to_string(), "tasks", task_key(today_row), 20, 0)
+                    .await?;
+            let undone = db.undo_proposal(proposal.id, "owner").await?;
+            let after_undo =
+                history_of(&db, "task_any", &today_row.to_string(), "tasks", task_key(today_row), 20, 0)
+                    .await?;
+            let again = db.approve_proposal(proposal.id, "owner").await?;
+            let after_again =
+                history_of(&db, "task_any", &today_row.to_string(), "tasks", task_key(today_row), 20, 0)
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                first == Outcome::Done
+                    && undone == Outcome::Done
+                    && again == Outcome::Done
+                    && after_first.entries.len() == 1
+                    && after_first.entries[0].who == HistoryWho::Ai
+                    && after_first.entries[0].what == HistoryWhat::Changed
+                    && after_first.entries[0].changes.len() == 1
+                    && after_first.entries[0].changes[0].label == "Title"
+                    && after_first.entries[0].changes[0].before == "Today before"
+                    && after_first.entries[0].changes[0].after == "Today after"
+                    && after_undo.entries.len() == 2
+                    && after_undo.entries[0].who == HistoryWho::Undo
+                    && after_undo.entries[0].changes[0].before == "Today after"
+                    && after_undo.entries[0].changes[0].after == "Today before"
+                    && after_again.entries.len() == 3
+                    && after_again.entries[0].who == HistoryWho::Ai
+                    && after_again.entries[0].changes[0].before == "Today before"
+                    && after_again.entries[0].changes[0].after == "Today after",
+            )
+        }),
+    );
+
+    let mut others_row = 0i64;
+    checks.result(
+        "a changed column the sheet does not declare is counted in others and named nowhere",
+        db.block_on(async {
+            others_row = sqlx::query_scalar(
+                "INSERT INTO org.tasks (title) VALUES ('Others before') RETURNING id",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let proposal = db
+                .add_proposal(
+                    "owner",
+                    NewProposal {
+                        card: "{}".to_string(),
+                        changes: format!(
+                            r#"[{{"op":"update","table":"tasks","key":{{"id":{others_row}}},"set":{{"title":"Others after","internal_note":"hidden","score":4}}}}]"#
+                        ),
+                        held: false,
+                    },
+                )
+                .await?;
+            let approved = db.approve_proposal(proposal.id, "owner").await?;
+            let history =
+                history_of(&db, "task_any", &others_row.to_string(), "tasks", task_key(others_row), 20, 0)
+                    .await?;
+            let entry = history.entries.first();
+            Ok::<_, anyhow::Error>(
+                approved == Outcome::Done
+                    && entry.is_some_and(|entry| {
+                        entry.others == 2
+                            && entry.changes.len() == 1
+                            && entry.changes[0].label == "Title"
+                            && entry.changes[0].before == "Others before"
+                            && entry.changes[0].after == "Others after"
+                    }),
+            )
+        }),
+    );
+
+    checks.result(
+        "a refused change leaves no history line",
+        db.block_on(async {
+            let before: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM blank_core.row_history")
+                    .fetch_one(db.core())
+                    .await?;
+            let refused = db
+                .change(
+                    sheet_task_any(others_row),
+                    changes(&format!(
+                        r#"[{{"op":"update","table":"tasks","key":{{"id":{others_row}}},"set":{{"title":"Forbidden title"}}}}]"#
+                    )),
+                )
+                .await?;
+            let after: i64 = sqlx::query_scalar("SELECT count(*) FROM blank_core.row_history")
+                .fetch_one(db.core())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref() == Some("This task is locked.")
+                    && before == after,
+            )
+        }),
+    );
+
+    let mut many_row = 0i64;
+    checks.result(
+        "25 changes read as 20 with more and then 5 without",
+        db.block_on(async {
+            many_row = sqlx::query_scalar(
+                "INSERT INTO org.tasks (title) VALUES ('Many 0') RETURNING id",
+            )
+            .fetch_one(db.org())
+            .await?;
+            for step in 1..=25 {
+                let changed = db
+                    .change(
+                        sheet_task_any(many_row),
+                        changes(&format!(
+                            r#"[{{"op":"update","table":"tasks","key":{{"id":{many_row}}},"set":{{"title":"Many {step}"}}}}]"#
+                        )),
+                    )
+                    .await?;
+                if !changed.done {
+                    return Ok(false);
+                }
+            }
+            let first =
+                history_of(&db, "task_any", &many_row.to_string(), "tasks", task_key(many_row), 20, 0)
+                    .await?;
+            let second =
+                history_of(&db, "task_any", &many_row.to_string(), "tasks", task_key(many_row), 20, 20)
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                first.entries.len() == 20
+                    && first.more
+                    && second.entries.len() == 5
+                    && !second.more
+                    && first
+                        .entries
+                        .first()
+                        .and_then(|entry| entry.changes.first())
+                        .is_some_and(|change| change.after == "Many 25")
+                    && second
+                        .entries
+                        .last()
+                        .and_then(|entry| entry.changes.first())
+                        .is_some_and(|change| change.before == "Many 0" && change.after == "Many 1"),
+            )
+        }),
+    );
+
+    checks.result(
+        "asking from a list or for a row that is not that sheet's own gives no entries",
+        db.block_on(async {
+            let from_list = db
+                .history(
+                    Origin::List {
+                        list: "hand_tasks".to_string(),
+                    },
+                    RowRef {
+                        table: "tasks".to_string(),
+                        key: task_key(many_row),
+                    },
+                    20,
+                    0,
+                )
+                .await?;
+            let other_sheet = history_of(
+                &db,
+                "task_any",
+                &hand_row.to_string(),
+                "tasks",
+                task_key(2),
+                20,
+                0,
+            )
+            .await?;
+            let row_two = history_of(&db, "task_any", "2", "tasks", task_key(2), 20, 0).await?;
+            let string_key = history_of(
+                &db,
+                "task_any",
+                &hand_row.to_string(),
+                "tasks",
+                string_task_key(hand_row),
+                20,
+                0,
+            )
+            .await?;
+            let text_declared =
+                history_of(&db, "task_text", "1", "tasks", task_key(1), 20, 0).await?;
+            Ok::<_, anyhow::Error>(
+                from_list.entries.is_empty()
+                    && !from_list.more
+                    && other_sheet.entries.is_empty()
+                    && !other_sheet.more
+                    && !row_two.entries.is_empty()
+                    && string_key.entries.len() == 2
+                    && !text_declared.entries.is_empty(),
+            )
+        }),
+    );
+
+    checks.result(
+        "as org the history cannot be read, added to, changed or removed, and no free function writes a line",
+        db.block_on(async {
+            let before: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM blank_core.row_history")
+                    .fetch_one(db.core())
+                    .await?;
+            let core_guarded = sqlx::query("UPDATE blank_core.row_history SET what = 'deleted'")
+                .execute(db.core())
+                .await
+                .is_err()
+                && sqlx::query("DELETE FROM blank_core.row_history")
+                    .execute(db.core())
+                    .await
+                    .is_err()
+                && sqlx::query("TRUNCATE blank_core.row_history")
+                    .execute(db.core())
+                    .await
+                    .is_err();
+            let org_insert = sqlx::query(
+                "INSERT INTO blank_core.row_history (table_name, row_key, what, who) \
+                 VALUES ('tasks', '{}'::jsonb, 'added', 'you')",
+            )
+            .execute(db.org())
+            .await
+            .is_err();
+            let org_update = sqlx::query("UPDATE blank_core.row_history SET what = 'deleted'")
+                .execute(db.org())
+                .await
+                .is_err();
+            let org_delete = sqlx::query("DELETE FROM blank_core.row_history")
+                .execute(db.org())
+                .await
+                .is_err();
+            let org_read = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blank_core.row_history")
+                .fetch_one(db.org())
+                .await
+                .is_err();
+            let forged_proposal_approved = sqlx::query(
+                "SELECT blank.proposal_approved(1, gen_random_uuid(), '[]'::jsonb)",
+            )
+            .execute(db.org())
+            .await
+            .is_err();
+            let forged_proposal_undone =
+                sqlx::query("SELECT blank.proposal_undone(1, gen_random_uuid())")
+                    .execute(db.org())
+                    .await
+                    .is_err();
+            let forged_hand_kept = sqlx::query(
+                "SELECT blank.hand_change_kept(1, gen_random_uuid(), '[]'::jsonb, 0)",
+            )
+            .execute(db.org())
+            .await
+            .is_err();
+            let forged_hand_undone =
+                sqlx::query("SELECT blank.hand_change_undone(1, gen_random_uuid())")
+                    .execute(db.org())
+                    .await
+                    .is_err();
+            let after: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM blank_core.row_history")
+                    .fetch_one(db.core())
+                    .await?;
+            let writers: Vec<String> = sqlx::query_scalar(
+                "SELECT p.proname::text FROM pg_proc p \
+                  WHERE p.pronamespace = 'blank'::regnamespace \
+                    AND has_function_privilege('org', p.oid, 'EXECUTE') \
+                    AND pg_get_functiondef(p.oid) ILIKE '%row_history%' \
+                  ORDER BY p.proname::text",
+            )
+            .fetch_all(db.core())
+            .await?;
+            let helper_open: bool = sqlx::query_scalar(
+                "SELECT has_function_privilege('org', \
+                        'blank_core.record_row_history(jsonb, text, boolean)'::regprocedure, 'EXECUTE')",
+            )
+            .fetch_one(db.core())
+            .await?;
+            Ok::<_, anyhow::Error>(
+                core_guarded
+                    && org_insert
+                    && org_update
+                    && org_delete
+                    && org_read
+                    && forged_proposal_approved
+                    && forged_proposal_undone
+                    && forged_hand_kept
+                    && forged_hand_undone
+                    && before == after
+                    && writers
+                        == vec![
+                            "hand_change_kept".to_string(),
+                            "hand_change_undone".to_string(),
+                            "proposal_approved".to_string(),
+                            "proposal_undone".to_string(),
+                        ]
+                    && !helper_open,
+            )
+        }),
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
@@ -1145,6 +1683,49 @@ BEGIN
             jsonb_build_object('label', 'Empty without edit', 'value', ''),
             jsonb_build_object('label', 'No value at all')));
 END $f$;
+CREATE FUNCTION org.sheet_task_any(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    task_id bigint;
+    t org.tasks;
+BEGIN
+    IF key !~ '^[0-9]+$' THEN
+        RETURN NULL;
+    END IF;
+    task_id := key::bigint;
+    SELECT * INTO t FROM org.tasks WHERE tasks.id = task_id;
+    RETURN jsonb_build_object(
+        'title', coalesce(t.title, 'Task'),
+        'sub', 'Task',
+        'row', jsonb_build_object('table', 'tasks', 'key', jsonb_build_object('id', task_id)),
+        'fields', jsonb_build_array(
+            jsonb_build_object('label', 'Title', 'value', coalesce(t.title, ''), 'edit', 'title'),
+            jsonb_build_object('label', 'Notes', 'value', coalesce(t.notes, ''),
+                'edit', jsonb_build_object('column', 'notes', 'as', 'long_text')),
+            jsonb_build_object('label', 'Due',
+                'value', coalesce(to_char(t.due_on, 'YYYY-MM-DD'), ''), 'edit', 'due_on'),
+            jsonb_build_object('label', 'Remind', 'value', '', 'edit', 'remind_at'),
+            jsonb_build_object('label', 'Project',
+                'value', coalesce((SELECT p.name FROM org.projects p WHERE p.id = t.project_id), ''),
+                'edit', jsonb_build_object('column', 'project_id', 'label', 'name')),
+            jsonb_build_object('label', 'Done',
+                'value', CASE WHEN t.done THEN 'Yes' ELSE 'No' END, 'edit', 'done'),
+            jsonb_build_object('label', 'Count', 'value', coalesce(t.count::text, ''), 'edit', 'count'),
+            jsonb_build_object('label', 'Priority', 'value', coalesce(t.priority::text, ''),
+                'edit', 'priority')
+        )
+    );
+END $f$;
+CREATE FUNCTION org.sheet_task_text(key text) RETURNS jsonb LANGUAGE sql STABLE AS $f$
+    SELECT jsonb_build_object(
+        'title', 'Task',
+        'row', jsonb_build_object('table', 'tasks', 'key', jsonb_build_object('id', key)),
+        'fields', jsonb_build_array(
+            jsonb_build_object('label', 'Title',
+                'value', coalesce((SELECT title FROM org.tasks WHERE id::text = key), ''),
+                'edit', 'title')
+        )
+    );
+$f$;
 CREATE FUNCTION org.sheet_broken(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
 BEGIN
     RAISE EXCEPTION 'The broken sheet cannot be read.';
@@ -1169,6 +1750,49 @@ fn changes(text: &str) -> Vec<Json> {
         Json::Array(items) => items,
         _ => panic!("the test's changes must be a list"),
     }
+}
+
+fn task_key(id: i64) -> Json {
+    json(&format!("{{\"id\": {id}}}"))
+}
+
+fn string_task_key(id: i64) -> Json {
+    json(&format!("{{\"id\": \"{id}\"}}"))
+}
+
+fn sheet_task_any(id: i64) -> Origin {
+    Origin::Sheet {
+        at: SheetRef {
+            kind: "task_any".to_string(),
+            key: id.to_string(),
+        },
+    }
+}
+
+async fn history_of(
+    db: &Database,
+    kind: &str,
+    key: &str,
+    table: &str,
+    row_key: Json,
+    limit: u32,
+    offset: u32,
+) -> anyhow::Result<blank_core::History> {
+    db.history(
+        Origin::Sheet {
+            at: SheetRef {
+                kind: kind.to_string(),
+                key: key.to_string(),
+            },
+        },
+        RowRef {
+            table: table.to_string(),
+            key: row_key,
+        },
+        limit,
+        offset,
+    )
+    .await
 }
 
 fn throwaway_state_dir() -> PathBuf {
