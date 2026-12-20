@@ -1,5 +1,6 @@
 use blank_core::{
-    FieldKind, FieldSpec, HistoryWhat, HistoryWho, Json, Origin, RowRef, SheetRef, parse_json,
+    FieldKind, FieldSpec, GroupAdd, HistoryWhat, HistoryWho, Json, Origin, RowRef, SheetRef,
+    parse_json,
 };
 use blank_db::{Database, DbConfig, NewProposal, Outcome};
 use std::path::PathBuf;
@@ -492,6 +493,175 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     && !other.done
                     && other.refusal.as_deref() == Some("That cannot be changed by hand.")
                     && title_two == "Second task",
+            )
+        }),
+    );
+
+    let grouped_origin = Origin::Sheet {
+        at: SheetRef {
+            kind: "grouped".to_string(),
+            key: "1".to_string(),
+        },
+    };
+
+    checks.result(
+        "a group keeps its add only for a list that can be added to",
+        db.block_on(async {
+            let Some(sheet) = db.sheet("grouped", "1").await? else {
+                return Ok(false);
+            };
+            let adds: Vec<Option<GroupAdd>> = sheet.groups.iter().map(|g| g.add.clone()).collect();
+            Ok::<_, anyhow::Error>(
+                adds == vec![
+                    Some(GroupAdd {
+                        list: "hand_tasks".to_string(),
+                        set: json(r#"{"project_id": 1}"#),
+                    }),
+                    None,
+                    None,
+                    None,
+                ],
+            )
+        }),
+    );
+
+    checks.result(
+        "a row can be added from a sheet's group and is undone with undo_change",
+        db.block_on(async {
+            let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            let added = db
+                .change(
+                    grouped_origin.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks","row":{"title":"Added from a project","notes":"On the sheet","project_id":1}}]"#,
+                    ),
+                )
+                .await?;
+            let change = added.change.unwrap_or(0);
+            let row: Option<(i64, String)> = sqlx::query_as(
+                "SELECT project_id, notes FROM org.tasks WHERE title = 'Added from a project'",
+            )
+            .fetch_optional(db.org())
+            .await?;
+            let count_during: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            let back = if change != 0 {
+                db.undo_change(change).await?
+            } else {
+                return Ok(false);
+            };
+            let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                added.done
+                    && row == Some((1, "On the sheet".to_string()))
+                    && count_during == count_before + 1
+                    && back.done
+                    && count_after == count_before,
+            )
+        }),
+    );
+
+    checks.result(
+        "an insert from a sheet's group with another set value is refused and nothing changes",
+        db.block_on(async {
+            let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            let refused = db
+                .change(
+                    grouped_origin.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks","row":{"title":"Wrong project","project_id":2}}]"#,
+                    ),
+                )
+                .await?;
+            let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref() == Some("That cannot be changed by hand.")
+                    && count_after == count_before,
+            )
+        }),
+    );
+
+    checks.result(
+        "an insert from a sheet's group with an undeclared column is refused",
+        db.block_on(async {
+            let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            let refused = db
+                .change(
+                    grouped_origin.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks","row":{"title":"Extra column","project_id":1,"internal_note":"not declared"}}]"#,
+                    ),
+                )
+                .await?;
+            let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref() == Some("That cannot be changed by hand.")
+                    && count_after == count_before,
+            )
+        }),
+    );
+
+    checks.result(
+        "an insert into a table from a sheet without such a group is refused",
+        db.block_on(async {
+            let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            let refused = db
+                .change(
+                    sheet_origin.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks","row":{"title":"No group offers it","project_id":1}}]"#,
+                    ),
+                )
+                .await?;
+            let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref() == Some("That cannot be changed by hand.")
+                    && count_after == count_before,
+            )
+        }),
+    );
+
+    checks.result(
+        "a rule of the table still gives its sentence for a row added from a sheet's group",
+        db.block_on(async {
+            let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            let refused = db
+                .change(
+                    grouped_origin.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks","row":{"title":"Forbidden title","project_id":1}}]"#,
+                    ),
+                )
+                .await?;
+            let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref() == Some("This task is locked.")
+                    && count_after == count_before,
             )
         }),
     );
@@ -1599,7 +1769,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END $f$;
-CREATE TRIGGER tasks_guard BEFORE UPDATE ON org.tasks
+CREATE TRIGGER tasks_guard BEFORE INSERT OR UPDATE ON org.tasks
     FOR EACH ROW EXECUTE FUNCTION org.guard_task();
 CREATE VIEW org.hand_tasks AS
     SELECT t.id AS task_id, t.title AS "Title", t.notes AS "Notes",
@@ -1726,6 +1896,32 @@ CREATE FUNCTION org.sheet_task_text(key text) RETURNS jsonb LANGUAGE sql STABLE 
         )
     );
 $f$;
+CREATE FUNCTION org.sheet_grouped(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+BEGIN
+    IF key <> '1' THEN
+        RETURN NULL;
+    END IF;
+    RETURN jsonb_build_object(
+        'title', 'Grouped tasks',
+        'sub', 'Task',
+        'row', jsonb_build_object('table', 'tasks', 'key', jsonb_build_object('id', 1)),
+        'fields', jsonb_build_array(
+            jsonb_build_object('label', 'Title', 'value', 'First task', 'edit', 'title')),
+        'groups', jsonb_build_array(
+            jsonb_build_object('name', 'Tasks',
+                'add', jsonb_build_object('list', 'hand_tasks',
+                    'set', jsonb_build_object('project_id', 1)),
+                'rows', '[]'::jsonb),
+            jsonb_build_object('name', 'Missing list',
+                'add', jsonb_build_object('list', 'no_such_list', 'set', '{}'::jsonb),
+                'rows', '[]'::jsonb),
+            jsonb_build_object('name', 'No rows',
+                'add', jsonb_build_object('list', 'plain_tasks', 'set', '{}'::jsonb),
+                'rows', '[]'::jsonb),
+            jsonb_build_object('name', 'No add',
+                'add', jsonb_build_object('list', 'no_add_delete', 'set', '{}'::jsonb),
+                'rows', '[]'::jsonb)));
+END $f$;
 CREATE FUNCTION org.sheet_broken(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
 BEGIN
     RAISE EXCEPTION 'The broken sheet cannot be read.';
