@@ -1556,8 +1556,9 @@ impl BlankWindow {
         }
     }
 
-    /// Typing goes to the bar wherever the keyboard is. When the keyboard is already in the
-    /// bar's field, what is typed goes there by itself and this leaves the key alone.
+    /// Typing goes to the bar when nothing else that takes typing has the keyboard. When
+    /// the keyboard is already in a field, what is typed goes there by itself and this
+    /// leaves the key alone.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.platform
@@ -1573,6 +1574,12 @@ impl BlankWindow {
             return;
         }
         if self.bar.read(cx).has_keyboard(window, cx) {
+            return;
+        }
+        if window
+            .focused(cx)
+            .is_some_and(|focused| focused != self.focus_handle)
+        {
             return;
         }
         if self
