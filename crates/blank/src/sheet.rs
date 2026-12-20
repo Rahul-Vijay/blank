@@ -338,7 +338,7 @@ pub struct SheetView {
     /// Sentences shown under fields at rest after an edit could not start.
     field_errors: HashMap<usize, String>,
     /// The actions the sheet offers and what is open for them.
-    actions: crate::sheet_actions::SheetActions,
+    pub(crate) actions: crate::sheet_actions::SheetActions,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -361,6 +361,16 @@ impl SheetView {
             field_errors: HashMap::new(),
             actions: crate::sheet_actions::SheetActions::new(),
         }
+    }
+
+    /// The store changes are asked of, when the window has one.
+    pub(crate) fn store_handle(&self) -> Option<Entity<Store>> {
+        self.store.clone()
+    }
+
+    /// Which sheet this is, as an origin for changes.
+    pub(crate) fn sheet_origin(&self) -> Option<SheetRef> {
+        self.origin.clone()
     }
 
     /// Hands the view the store changes are asked of and which sheet it shows.
