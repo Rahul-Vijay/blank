@@ -6,6 +6,14 @@ use gpui::{
     Window, div, prelude::*, px, transparent_black,
 };
 
+/// The width of the column every Settings row's label fills, wide enough for the longest
+/// label Settings has.
+const LABEL_COLUMN_WIDTH: f32 = 52.0;
+
+/// The room a choice's box leaves to the left of its words, from its border and side
+/// padding.
+const CHOICE_BOX_INSET: f32 = 9.0;
+
 /// A part of setting the AI up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetupStep {
@@ -444,11 +452,14 @@ impl SettingsView {
             .border_color(colors.hairline)
     }
 
-    /// The strong label at the left of a Settings row.
+    /// The strong label at the left of a Settings row, filling one fixed column so every
+    /// row's value starts at the same line.
     fn choice_row_label(&self, label: &str, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         div()
             .flex_none()
+            .w(px(LABEL_COLUMN_WIDTH))
+            .whitespace_nowrap()
             .text_strong()
             .text_color(colors.ink)
             .child(label.to_string())
@@ -530,7 +541,11 @@ impl SettingsView {
     ) -> Div {
         let colors = cx.theme().colors;
         let locked = self.saving.is_some();
-        let mut choices = div().flex().items_center().gap(px(16.0));
+        let mut choices = div()
+            .flex()
+            .items_center()
+            .gap(px(16.0))
+            .ml(px(-CHOICE_BOX_INSET));
         for (index, (value, label)) in entries.into_iter().enumerate() {
             let chosen = shown == value;
             let handle = handles.get(index).cloned().flatten();
@@ -653,7 +668,11 @@ impl SettingsView {
     fn look_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let current = cx.theme().mode;
-        let mut choices = div().flex().items_center().gap(px(16.0));
+        let mut choices = div()
+            .flex()
+            .items_center()
+            .gap(px(16.0))
+            .ml(px(-CHOICE_BOX_INSET));
         for (index, (mode, label)) in [(ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")]
             .into_iter()
             .enumerate()
