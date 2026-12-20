@@ -13,10 +13,12 @@ use blank_core::{
     APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, Sheet, SheetRef,
     TodayItem, Turn, TurnState,
 };
+use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
     Status, TodayRows, WorkspacePhase, call, code,
 };
+use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use rand::{RngExt, distr::Alphanumeric};
 
@@ -652,6 +654,58 @@ impl Store {
     pub fn sheet(&self, at: &SheetRef, cx: &App) -> Option<Task<anyhow::Result<Option<Sheet>>>> {
         let found = self.open_link()?.call::<call::Sheet>(at.clone());
         Some(cx.background_spawn(async move { Ok(found.await?.sheet) }))
+    }
+
+    /// Reads the stored values of one row, for the columns the origin declares.
+    pub fn row(
+        &self,
+        row: RowRef,
+        from: Origin,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<RowValues>>> {
+        let asked = RowOf { row, from };
+        let answer = self.open_link()?.call::<call::Row>(asked);
+        Some(cx.background_spawn(answer))
+    }
+
+    /// Offers the rows a link column a person edits can point at.
+    pub fn options(
+        &self,
+        from: Origin,
+        table: String,
+        column: String,
+        search: Option<String>,
+        limit: u32,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Options>>> {
+        let asked = OptionsOf {
+            from,
+            table,
+            column,
+            search,
+            limit,
+        };
+        let answer = self.open_link()?.call::<call::Options>(asked);
+        Some(cx.background_spawn(answer))
+    }
+
+    /// Changes rows by hand.
+    pub fn change(
+        &self,
+        from: Origin,
+        changes: Vec<Json>,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Changed>>> {
+        let asked = HandChange { from, changes };
+        let answer = self.open_link()?.call::<call::Change>(asked);
+        Some(cx.background_spawn(answer))
+    }
+
+    /// Takes a hand change back.
+    pub fn undo_change(&self, change: i64, cx: &App) -> Option<Task<anyhow::Result<Changed>>> {
+        let asked = ChangeRef { change };
+        let answer = self.open_link()?.call::<call::UndoChange>(asked);
+        Some(cx.background_spawn(answer))
     }
 
     /// Sends a request for the AI with what the person typed and what they were looking at.
