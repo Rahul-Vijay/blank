@@ -11,6 +11,7 @@ pub mod calendar_view;
 pub mod first_run;
 mod history;
 pub mod list;
+pub mod list_choices;
 pub mod list_form;
 pub mod list_select;
 pub mod list_tiles;

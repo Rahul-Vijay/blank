@@ -30,6 +30,7 @@ use crate::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
     list::{ListEvent, ListNotice, ListView},
+    list_choices::FindBook,
     page::{PageEvent, PageView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -125,6 +126,8 @@ pub struct BlankWindow {
     /// The process chosen in each list, by the list's id. A list that is not here shows
     /// all its rows.
     chosen_scopes: HashMap<String, String>,
+    /// What a person chose in each list: its sort, search, filters and saved view.
+    chosen_finds: FindBook,
     /// Tells when a tile on the open list opens something, or when what a person chose
     /// in the list changes.
     list_notices: Option<Subscription>,
@@ -180,6 +183,7 @@ impl BlankWindow {
             this.today_event(event, cx);
         });
         let list = cx.new(|_| ListView::new());
+        let chosen_finds = list.read(cx).find_book();
         let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
@@ -227,6 +231,7 @@ impl BlankWindow {
             _page_events: page_events,
             page_load: None,
             chosen_scopes: HashMap::new(),
+            chosen_finds,
             list_notices: None,
             sheets: Vec::new(),
             settings: None,
@@ -1258,7 +1263,16 @@ impl BlankWindow {
         self.list
             .update(cx, |list, cx| list.set_store(store.clone(), cx));
         let rows = self.list_rows;
-        let Some(read) = store.read(cx).list_page(&id, scope.as_deref(), rows, 0, cx) else {
+        let query = self
+            .chosen_finds
+            .borrow()
+            .get(&id)
+            .map(|choices| choices.query())
+            .unwrap_or_default();
+        let Some(read) = store
+            .read(cx)
+            .list_find(&id, scope.as_deref(), rows, 0, query, cx)
+        else {
             return;
         };
         self.list_load = Some(cx.spawn(async move |this, cx| {
@@ -1367,9 +1381,16 @@ impl BlankWindow {
             return;
         };
         let scope = self.current_scope();
-        let Some(read) = store
-            .read(cx)
-            .list_page(&id, scope.as_deref(), LIST_ROWS, offset, cx)
+        let query = self
+            .chosen_finds
+            .borrow()
+            .get(&id)
+            .map(|choices| choices.query())
+            .unwrap_or_default();
+        let Some(read) =
+            store
+                .read(cx)
+                .list_find(&id, scope.as_deref(), LIST_ROWS, offset, query, cx)
         else {
             return;
         };

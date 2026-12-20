@@ -23,6 +23,7 @@ use gpui::{
 
 use crate::{
     actions::OpenRow,
+    list_choices::FindBook,
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
@@ -144,6 +145,8 @@ impl ChangeOutcome {
 pub struct ListView {
     /// The id of the list this view shows, so changes name it as their origin.
     list_id: Option<String>,
+    /// What a person chose in each list, by the list's id, shared with the window.
+    choices: FindBook,
     /// The workspace's store, when the window has one.
     store: Option<Entity<Store>>,
     /// The form for a new row, when it is open under the rows.
@@ -194,6 +197,7 @@ impl Default for ListView {
     fn default() -> Self {
         Self {
             list_id: None,
+            choices: FindBook::default(),
             store: None,
             form: None,
             form_events: None,
@@ -243,6 +247,11 @@ impl ListView {
     /// The id of the list this view shows, when it has been told.
     pub fn list_id(&self) -> Option<&str> {
         self.list_id.as_deref()
+    }
+
+    /// What a person may have chosen in each list, shared with the window.
+    pub fn find_book(&self) -> FindBook {
+        self.choices.clone()
     }
 
     /// Tells the view which figures to show above its rows.
