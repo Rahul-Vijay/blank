@@ -430,8 +430,9 @@ impl NewColumnKind {
     }
 }
 
-/// What the add-column form tells its list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What the add-column form tells its list. It has no `Debug`, so that the words of a
+/// request are never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
 enum AddColumnFormEvent {
     /// The form was filled in and asks the AI for the column in these words.
     Asked { words: String },

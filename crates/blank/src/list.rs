@@ -61,8 +61,9 @@ pub enum ListNotice {
 
 impl EventEmitter<ListNotice> for ListView {}
 
-/// What a person did in a list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a person did in a list. It has no `Debug`, so that words a person typed are never
+/// printed by accident.
+#[derive(Clone, PartialEq, Eq)]
 pub enum ListEvent {
     /// Something that opens a sheet was clicked.
     Opened(SheetRef),
