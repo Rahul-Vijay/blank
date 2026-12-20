@@ -3056,6 +3056,68 @@ mod macos {
         cx.new(|_| ControlsChipsGallery).into()
     }
 
+    struct ControlsTickBoxGallery {
+        unticked: Entity<blank_ui::TickBox>,
+        ticked: Entity<blank_ui::TickBox>,
+        focused: Entity<blank_ui::TickBox>,
+        disabled_unticked: Entity<blank_ui::TickBox>,
+        disabled_ticked: Entity<blank_ui::TickBox>,
+    }
+
+    impl Render for ControlsTickBoxGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(self.unticked.clone())
+                .child(self.ticked.clone())
+                .child(self.focused.clone())
+                .child(self.disabled_unticked.clone())
+                .child(self.disabled_ticked.clone())
+        }
+    }
+
+    fn controls_tick_box(window: &mut Window, cx: &mut App) -> AnyView {
+        let unticked = cx.new(|cx| blank_ui::TickBox::new(cx).with_label("Send a reminder"));
+        let ticked = cx.new(|cx| {
+            blank_ui::TickBox::new(cx)
+                .with_label("Paid")
+                .with_ticked(true)
+        });
+        let focused = cx.new(|cx| blank_ui::TickBox::new(cx).with_label("Reconciled"));
+        focused.focus_handle(cx).focus(window, cx);
+        let disabled_unticked = cx.new(|cx| {
+            blank_ui::TickBox::new(cx)
+                .with_label("Locked")
+                .with_disabled(true)
+        });
+        let disabled_ticked = cx.new(|cx| {
+            blank_ui::TickBox::new(cx)
+                .with_label("Closed")
+                .with_ticked(true)
+                .with_disabled(true)
+        });
+        cx.new(|_| ControlsTickBoxGallery {
+            unticked,
+            ticked,
+            focused,
+            disabled_unticked,
+            disabled_ticked,
+        })
+        .into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -3437,6 +3499,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "controls-tick-box",
+                size: (640.0, 420.0),
+                build: controls_tick_box,
+                hover: None,
+            },
+            Scene {
                 name: "first-run-connect-checking",
                 size: (1440.0, 900.0),
                 build: first_run_connect_checking,
@@ -3779,6 +3847,7 @@ mod macos {
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);
             bind_row_menu_keys(cx);
+            blank_ui::bind_control_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 
