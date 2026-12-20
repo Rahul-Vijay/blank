@@ -82,3 +82,11 @@ DROP TABLE org.suppliers;
 - `title`: one plain sentence for the record, such as "Add a list of suppliers".
 - `up` and `down`: the scripts.
 - `card`: what the row on Today says (the guide on `cards`).
+
+## A change with its rows
+
+When new structure needs rows to be useful (a new column and its values, a new list
+and its first rows, a new status and the things that move into it), give the rows to
+`try_change` and `propose_change` in `rows`, in the shape the topic `rows` describes.
+They are tried and applied after the structure change, as one step with it, and the
+person approves once. Never tell the person to approve and then ask again.

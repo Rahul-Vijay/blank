@@ -34,7 +34,9 @@ The person is not technical. They see three things:
 1. Look before you write. Read the map, then the rows you need.
 2. Read the guide topic for what you are about to make.
 3. For new structure (a table, a column, a list, a sheet, a rule), write the up and
-   down scripts, call `try_change` until it passes, then `propose_change` once.
+   down scripts, call `try_change` until it passes, then `propose_change` once. When
+   the new structure needs rows, give them in the same call: one request makes one
+   row on Today.
 4. For new or changed rows, see whether the map lists a fact for it under "Facts the
    workspace handles". If so, record the fact. If not, call `propose_rows`.
 5. End with one or two plain sentences: what you prepared, and that it waits on Today.
