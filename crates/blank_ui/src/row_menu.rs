@@ -1,10 +1,13 @@
 //! Row menus: a small mark on a row that opens a short list of things to do with it.
 
+use std::{cell::RefCell, rc::Rc};
+
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, ClickEvent, ElementId, EntityId, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent, Render, SharedString, Window,
-    actions, anchored, deferred, div, point, prelude::*, px, svg,
+    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, ClickEvent, ElementId, EntityId,
+    EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent, Pixels, Render,
+    SharedString, Subscription, Window, actions, anchored, canvas, deferred, div, point,
+    prelude::*, px, svg,
 };
 
 use crate::TextStyles;
@@ -77,6 +80,8 @@ pub struct RowMenu {
     open: bool,
     active: Option<usize>,
     mark_hovered: bool,
+    mark_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    blur_subscription: Option<Subscription>,
 }
 
 impl RowMenu {
@@ -88,6 +93,8 @@ impl RowMenu {
             open: false,
             active: None,
             mark_hovered: false,
+            mark_bounds: Rc::new(RefCell::new(None)),
+            blur_subscription: None,
         }
     }
 
@@ -204,11 +211,16 @@ impl RowMenu {
         self.close_to_mark(window, cx);
     }
 
-    /// Opens the list when the mark is clicked and keeps the click in the mark.
+    /// Opens the list when the mark is clicked, or closes it when it is open, and keeps
+    /// the click in the mark.
     fn on_mark_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        window.focus(&self.focus_handle, cx);
-        self.open_list(cx);
+        if self.open {
+            self.close_to_mark(window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+            self.open_list(cx);
+        }
     }
 
     /// Notes whether the pointer rests on the mark.
@@ -239,18 +251,27 @@ impl RowMenu {
         self.take(index, window, cx);
     }
 
-    /// Closes the list when the pointer is pressed outside it.
+    /// Closes the list when the pointer is pressed outside it and the mark.
     fn on_click_outside(
         &mut self,
-        _: &MouseDownEvent,
+        event: &MouseDownEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open {
-            self.open = false;
-            self.active = None;
-            cx.notify();
+        if !self.open {
+            return;
         }
+        if self
+            .mark_bounds
+            .borrow()
+            .as_ref()
+            .is_some_and(|bounds| bounds.contains(&event.position))
+        {
+            return;
+        }
+        self.open = false;
+        self.active = None;
+        cx.notify();
     }
 
     /// Builds the floating list of items, put under the mark and kept inside the window.
@@ -328,6 +349,16 @@ impl RowMenu {
 
 impl Render for RowMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.blur_subscription.is_none() {
+            let subscription = cx.on_blur(&self.focus_handle, window, |this, _window, cx| {
+                if this.open {
+                    this.open = false;
+                    this.active = None;
+                    cx.notify();
+                }
+            });
+            self.blur_subscription = Some(subscription);
+        }
         let colors = cx.theme().colors;
         let menu_id = cx.entity_id();
         let context = if self.open {
@@ -342,6 +373,7 @@ impl Render for RowMenu {
             colors.ink_3
         };
 
+        let mark_bounds = self.mark_bounds.clone();
         let mark = div()
             .id(("row-menu-mark", menu_id))
             .occlude()
@@ -367,6 +399,18 @@ impl Render for RowMenu {
                     .flex_none()
                     .size(px(DOTS_SIZE))
                     .text_color(dots_color),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        *mark_bounds.borrow_mut() = Some(bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             );
 
         let mut wrapper = div().relative().flex_none().child(mark);
