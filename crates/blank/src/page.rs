@@ -2,9 +2,12 @@
 
 use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{BarChart, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TileTone};
+use blank_ui::{
+    BarChart, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TextStyles, TileTone,
+};
 use gpui::{
     AnyElement, Context, Div, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px,
+    relative,
 };
 
 /// The space between two rows and between two blocks of a row.
@@ -201,6 +204,83 @@ fn block_cell(
             series,
             ..
         } => chart_block(*shape, title.clone(), labels.clone(), series, colors),
+        Block::Rows { title, rows, .. } => {
+            let mut content = div().flex().flex_col().w_full().min_w_0().child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(colors.ink_3)
+                            .child(rows.len().to_string()),
+                    ),
+            );
+            if rows.is_empty() {
+                content = content.child(
+                    div()
+                        .mt(px(8.0))
+                        .text_body()
+                        .text_color(colors.ink_3)
+                        .child("Nothing here."),
+                );
+            } else {
+                let mut list = div().flex().flex_col().w_full().min_w_0().mt(px(8.0));
+                for row in rows {
+                    list = list.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.0))
+                            .h(px(40.0))
+                            .border_t_1()
+                            .border_color(colors.hairline)
+                            .text_body()
+                            .text_color(colors.ink_2)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .flex_grow(1.2)
+                                    .flex_shrink(1.0)
+                                    .flex_basis(relative(0.0))
+                                    .min_w(px(120.0))
+                                    .text_strong()
+                                    .text_color(colors.ink)
+                                    .child(row.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .flex_grow(2.4)
+                                    .flex_shrink(1.0)
+                                    .flex_basis(relative(0.0))
+                                    .child(row.detail.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(88.0))
+                                    .truncate()
+                                    .text_right()
+                                    .text_color(colors.ink)
+                                    .child(row.amount.clone()),
+                            ),
+                    );
+                }
+                content = content.child(list);
+            }
+            frame(colors, content).into_any_element()
+        }
         _ => div().flex_1().min_w_0().into_any_element(),
     }
 }
