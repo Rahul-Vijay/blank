@@ -1,8 +1,11 @@
 //! One page of blocks: its figures, charts, short lists and boards.
 
 use blank_core::{Block, Page, Tone};
-use blank_ui::{NumberTile, TileTone};
-use gpui::{AnyElement, Context, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px};
+use blank_theme::{ActiveTheme, ThemeColors};
+use blank_ui::{NumberTile, ProgressBar, TileTone};
+use gpui::{
+    AnyElement, Context, Div, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px,
+};
 
 /// The space between two rows and between two blocks of a row.
 const GAP: f32 = 16.0;
@@ -72,8 +75,30 @@ impl Default for PageView {
     }
 }
 
+/// The box every kind of block draws its contents in, except the number tile, which
+/// draws its own.
+fn frame(colors: ThemeColors, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .p(px(16.0))
+        .border_1()
+        .border_color(colors.hairline)
+        .rounded(px(6.0))
+        .bg(colors.window)
+        .child(content)
+}
+
 /// One block, as wide as the others of its row and as tall as the tallest of them.
-fn block_cell(block: &Block, index: usize, _cx: &mut Context<PageView>) -> AnyElement {
+fn block_cell(
+    block: &Block,
+    index: usize,
+    colors: ThemeColors,
+    _cx: &mut Context<PageView>,
+) -> AnyElement {
     match block {
         Block::Number {
             label,
@@ -101,6 +126,22 @@ fn block_cell(block: &Block, index: usize, _cx: &mut Context<PageView>) -> AnyEl
                 .child(tile)
                 .into_any_element()
         }
+        Block::Progress {
+            label,
+            done,
+            of,
+            note,
+        } => {
+            let mut bar = ProgressBar::new(
+                label.clone(),
+                done.as_f64().unwrap_or(0.0),
+                of.as_f64().unwrap_or(0.0),
+            );
+            if let Some(note) = note {
+                bar = bar.note(note.clone());
+            }
+            frame(colors, bar).into_any_element()
+        }
         _ => div().flex_1().min_w_0().into_any_element(),
     }
 }
@@ -115,6 +156,7 @@ impl Render for PageView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        let colors = cx.theme().colors;
         match &self.state {
             State::Reading | State::Unavailable => root,
             State::Shown(page) => {
@@ -126,7 +168,7 @@ impl Render for PageView {
                 for row in &page.rows {
                     let mut line = div().flex().flex_row().items_stretch().gap(px(GAP));
                     for block in row {
-                        line = line.child(block_cell(block, index, cx));
+                        line = line.child(block_cell(block, index, colors, cx));
                         index += 1;
                     }
                     rows.push(line);
