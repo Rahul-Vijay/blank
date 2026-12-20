@@ -16,6 +16,9 @@ mod facts;
 mod lists;
 mod migrations;
 mod org_schema;
+
+mod pages;
+
 mod own_sql;
 mod proposals;
 mod sheets;
