@@ -2512,6 +2512,10 @@ impl Render for SheetView {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll);
 
+                if let Some(form) = self.actions.open_form() {
+                    body = body.child(div().flex_none().px(px(24.0)).pt(px(12.0)).child(form));
+                }
+
                 if !sheet.fields.is_empty() {
                     let mut block = div()
                         .flex_none()

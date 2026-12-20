@@ -67,6 +67,11 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("cmd-f", FocusListSearch, Some("BlankWindow")),
         KeyBinding::new("enter", FormActivate, Some("SheetAction")),
         KeyBinding::new("space", FormActivate, Some("SheetAction")),
+        KeyBinding::new("tab", FormNext, Some("SheetActionForm")),
+        KeyBinding::new("shift-tab", FormPrev, Some("SheetActionForm")),
+        KeyBinding::new("enter", FormActivate, Some("SheetActionFormButton")),
+        KeyBinding::new("space", FormActivate, Some("SheetActionFormButton")),
+        KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -101,5 +106,10 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", FocusListSearch, Some("BlankWindow")),
         KeyBinding::new("enter", FormActivate, Some("SheetAction")),
         KeyBinding::new("space", FormActivate, Some("SheetAction")),
+        KeyBinding::new("tab", FormNext, Some("SheetActionForm")),
+        KeyBinding::new("shift-tab", FormPrev, Some("SheetActionForm")),
+        KeyBinding::new("enter", FormActivate, Some("SheetActionFormButton")),
+        KeyBinding::new("space", FormActivate, Some("SheetActionFormButton")),
+        KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
     ]);
 }
