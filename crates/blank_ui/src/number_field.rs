@@ -114,9 +114,7 @@ impl NumberField {
 
     /// Builder: the value in plain text, such as `1200.5` or `-40`.
     pub fn with_value(mut self, value: Option<&str>) -> Self {
-        let clean = value
-            .map(|text| sanitize_number(text, self.places(), self.allow_negative))
-            .unwrap_or_default();
+        let clean = value.and_then(parse_caller_number).unwrap_or_default();
         self.content = clean.into();
         let end = self.content.len();
         self.selected_range = end..end;
@@ -133,19 +131,19 @@ impl NumberField {
     /// Builder: how many decimal places are taken. Defaults to 6 for a number and 2 for money.
     pub fn with_decimals(mut self, decimals: usize) -> Self {
         self.decimals = Some(decimals);
-        self.with_rules_reapplied()
+        self
     }
 
     /// Builder: whether a minus is taken. It is by default.
     pub fn allow_negative(mut self, allow: bool) -> Self {
         self.allow_negative = allow;
-        self.with_rules_reapplied()
+        self
     }
 
     /// Builder: shows money with this currency sign in front, such as `£` or `$`.
     pub fn money(mut self, sign: impl Into<SharedString>) -> Self {
         self.money = Some(sign.into());
-        self.with_rules_reapplied()
+        self
     }
 
     /// Builder: a quiet suffix shown after the number, such as `%`.
@@ -185,9 +183,7 @@ impl NumberField {
     /// Replaces the value and puts the caret at the end.
     pub fn set_value(&mut self, value: Option<&str>, cx: &mut Context<Self>) {
         self.keep_caret_on(cx);
-        let clean = value
-            .map(|text| sanitize_number(text, self.places(), self.allow_negative))
-            .unwrap_or_default();
+        let clean = value.and_then(parse_caller_number).unwrap_or_default();
         let changed = self.content.as_str() != clean;
         self.content = clean.into();
         let end = self.content.len();
@@ -224,16 +220,6 @@ impl NumberField {
     fn places(&self) -> usize {
         self.decimals
             .unwrap_or(if self.money.is_some() { 2 } else { 6 })
-    }
-
-    /// Applies the field's rules to what it holds, after a builder changes them.
-    fn with_rules_reapplied(mut self) -> Self {
-        let clean = sanitize_number(&self.content, self.places(), self.allow_negative);
-        self.content = clean.into();
-        let end = self.content.len();
-        self.selected_range = end..end;
-        self.baseline = self.content.clone();
-        self
     }
 
     /// Shows the caret and starts its blinking from the beginning.
@@ -1046,6 +1032,34 @@ pub(crate) fn sanitize_number(raw: &str, decimals: usize, allow_negative: bool) 
     out
 }
 
+/// Reads a value given by the caller: an optional minus, digits and an optional point with
+/// digits, kept whole. Any other text counts as no value.
+fn parse_caller_number(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    if bytes.first() == Some(&b'-') {
+        index += 1;
+    }
+    let whole_start = index;
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        index += 1;
+    }
+    let whole = index > whole_start;
+    let mut fraction = false;
+    if index < bytes.len() && bytes[index] == b'.' {
+        index += 1;
+        let fraction_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        fraction = index > fraction_start;
+    }
+    if index != bytes.len() || (!whole && !fraction) {
+        return None;
+    }
+    Some(text.to_string())
+}
+
 /// The value a field reads as plain text a database takes, or `None` when it holds no
 /// number.
 pub(crate) fn read_number(text: &str) -> Option<String> {
@@ -1219,6 +1233,22 @@ mod tests {
             sanitize_number("1234567890123456789012", 0, true),
             "123456789012345678"
         );
+    }
+
+    #[test]
+    fn keeps_a_caller_value_whole() {
+        assert_eq!(
+            parse_caller_number("1234567890123456789012"),
+            Some("1234567890123456789012".to_string())
+        );
+        assert_eq!(
+            parse_caller_number("1200.507"),
+            Some("1200.507".to_string())
+        );
+        assert_eq!(parse_caller_number("-40"), Some("-40".to_string()));
+        assert_eq!(parse_caller_number("1e-07"), None);
+        assert_eq!(parse_caller_number("NaN"), None);
+        assert_eq!(parse_caller_number(""), None);
     }
 
     #[test]
