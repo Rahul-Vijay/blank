@@ -273,7 +273,15 @@ async fn run(
         end(shared, db, turn, failed(TurnFailure::Agent, Some(error))).await;
         return;
     };
-    let view = view::write(db, &context, turn.id).await;
+    let view = match view::write(db, &context, turn.id).await {
+        Ok(view) => view,
+        Err(error) => {
+            let reason = format!("{error:#}");
+            tracing::error!(turn = turn.id, %reason, "the workspace's time could not be read");
+            end(shared, db, turn, failed(TurnFailure::Agent, Some(reason))).await;
+            return;
+        }
+    };
     let ending = if session.turn(TurnInput {
         said,
         context,

@@ -1,8 +1,10 @@
-//! What the person was looking at when they typed, in words written for the AI. It holds
-//! what the workspace holds, and is never logged and never part of an error.
+//! What the AI is told before the person's words: the day, the time and the time zone the
+//! workspace's database is on now, and what the person was looking at when they typed. It
+//! holds what the workspace holds, and is never logged and never part of an error.
 
+use anyhow::Context;
 use blank_core::{ItemState, SheetRef, TodayItem};
-use blank_db::Database;
+use blank_db::{Database, Now};
 use blank_protocol::{Cell, ContextItem};
 
 /// The first line of a view: what the lines under it are.
@@ -16,6 +18,33 @@ const MOST_SAYS: usize = 400;
 
 /// The most characters the whole view is given.
 const MOST_VIEW: usize = 6000;
+
+/// The weekdays in words, Monday first.
+const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+/// The months in words, January first.
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 /// What the workspace said one thing in view stands for, ready to be put into words.
 enum Found {
@@ -70,14 +99,32 @@ struct Marked {
     state: ItemState,
 }
 
-/// What an AI is told about what the person was looking at when they typed `context` for
-/// the turn with this id. Empty when the person was looking at nothing in particular.
-pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> String {
+/// The line every request begins with: the day, the time and the time zone of the workspace
+/// database, in words for the AI.
+fn when_line(now: &Now) -> String {
+    let weekday = WEEKDAYS[(now.weekday - 1) as usize];
+    let month = MONTHS[(now.month - 1) as usize];
+    format!(
+        "It is {weekday}, {} {month} {}, {:02}:{:02} in {}.",
+        now.day, now.year, now.hour, now.minute, now.zone
+    )
+}
+
+/// What an AI is told before the person's words for the turn with this id: the day, the
+/// time and the time zone the workspace's database is on now, then what the person was
+/// looking at when they typed `context`. The first line always says the day and the time;
+/// the lines after it are absent when the person was looking at nothing in particular.
+pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Result<String> {
+    let now = db
+        .now()
+        .await
+        .context("read the workspace database's now")?;
+    let first = when_line(&now);
     let Ok(items) = serde_json::from_str::<Vec<ContextItem>>(context) else {
-        return String::new();
+        return Ok(first);
     };
     if items.is_empty() {
-        return String::new();
+        return Ok(first);
     }
 
     let mut incomplete = false;
@@ -181,7 +228,12 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> String {
             "a view could not be read in full"
         );
     }
-    render(&found)
+    let looking = render(&found);
+    if looking.is_empty() {
+        Ok(first)
+    } else {
+        Ok(format!("{first}\n{looking}"))
+    }
 }
 
 impl From<&TodayItem> for Marked {
@@ -407,6 +459,38 @@ mod tests {
             refused: None,
             proof: None,
         }
+    }
+
+    #[test]
+    fn the_time_line_names_the_day_the_time_and_the_zone() {
+        let now = Now {
+            weekday: 7,
+            day: 20,
+            month: 12,
+            year: 2026,
+            hour: 10,
+            minute: 42,
+            zone: "Asia/Kolkata".to_string(),
+        };
+        assert_eq!(
+            when_line(&now),
+            "It is Sunday, 20 December 2026, 10:42 in Asia/Kolkata."
+        );
+
+        // The time is on a 24-hour clock, with two digits for the hour and the minute.
+        let early = Now {
+            weekday: 1,
+            day: 1,
+            month: 1,
+            year: 2026,
+            hour: 9,
+            minute: 5,
+            zone: "UTC".to_string(),
+        };
+        assert_eq!(
+            when_line(&early),
+            "It is Monday, 1 January 2026, 09:05 in UTC."
+        );
     }
 
     #[test]

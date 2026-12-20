@@ -426,6 +426,10 @@ async fn afterwards(
         "a request with no context has an empty view",
         told.state == TurnState::Completed && parts.is_some_and(|(_, _, view)| view.is_empty()),
     );
+    checks.record(
+        "what the stand-in was given for a request begins with the day, the time and the time zone",
+        told.state == TurnState::Completed && told_when(words(&told)).is_some_and(is_today_line),
+    );
 
     // A list and a row of it, put there through the AI's tools and approved as the app does.
     let made = ask_about(
@@ -578,8 +582,36 @@ async fn ask_about(
     reach(link, notices, asked.turn, is_over).await
 }
 
+/// The weekdays a request's first line may name, Monday first.
+const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+/// The months a request's first line may name, January first.
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// What a `stand-in: told` turn says back: its folder, how many characters its briefing
-/// has, and the view of its request.
+/// has, and the lines of the view after its first line, which says the day, the time and
+/// the time zone of every request.
 fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
     let rest = words.strip_prefix("folder: ")?;
     let (folder, rest) = rest.split_once('\n')?;
@@ -587,7 +619,82 @@ fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
     let (count, view) = rest.split_once('\n')?;
     let view = view.strip_prefix("view:")?;
     let view = view.strip_prefix('\n').unwrap_or(view);
-    Some((folder, count.parse().ok()?, view))
+    let looking = view.split_once('\n').map_or("", |(_, looking)| looking);
+    Some((folder, count.parse().ok()?, looking))
+}
+
+/// The first line of the view a `stand-in: told` turn says it was given: the line every
+/// request begins with. `None` when it says none.
+fn told_when(words: &str) -> Option<&str> {
+    let (_, view) = words.split_once("\nview:\n")?;
+    view.lines().next()
+}
+
+/// Whether `line` names a day, a time and a time zone the way every request's first line
+/// does, like "It is Sunday, 20 December 2026, 10:42 in Asia/Kolkata.", with today's date
+/// on this computer. The date may be a day either side of UTC's when the zone is on
+/// another day.
+fn is_today_line(line: &str) -> bool {
+    let parsed = (|| {
+        let rest = line.strip_prefix("It is ")?;
+        let rest = rest.strip_suffix('.')?;
+        let (weekday, rest) = rest.split_once(", ")?;
+        let weekday = WEEKDAYS.iter().position(|name| *name == weekday)?;
+        let (day, rest) = rest.split_once(' ')?;
+        let (month, rest) = rest.split_once(' ')?;
+        let month = MONTHS.iter().position(|name| *name == month)? + 1;
+        let (year, rest) = rest.split_once(", ")?;
+        let (time, zone) = rest.split_once(" in ")?;
+        if zone.is_empty() || zone.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let day: u32 = day.parse().ok()?;
+        let year: i64 = year.parse().ok()?;
+        if !(1..=9999).contains(&year) || !(1..=31).contains(&day) {
+            return None;
+        }
+        let (hour, minute) = time.split_once(':')?;
+        if hour.len() != 2 || minute.len() != 2 {
+            return None;
+        }
+        let hour: u32 = hour.parse().ok()?;
+        let minute: u32 = minute.parse().ok()?;
+        if hour >= 24 || minute >= 60 {
+            return None;
+        }
+        let days = days_from_civil(year, month as u32, day)?;
+        let utc_days = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64 / 86_400;
+        if (days - utc_days).abs() > 1 {
+            return None;
+        }
+        if weekday as i64 != (days + 3).rem_euclid(7) {
+            return None;
+        }
+        Some(())
+    })();
+    parsed.is_some()
+}
+
+/// The days since 1 January 1970 for a date, or `None` when it is not a real date.
+fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=days_in_month).contains(&day) {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
 }
 
 /// A turn's last words, or nothing when it has none.

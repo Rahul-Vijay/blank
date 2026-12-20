@@ -30,6 +30,27 @@ type WorkDbRow = (
     Option<String>,
 );
 
+/// The workspace database's own now: the date and time on the clock its sessions show times
+/// in, with the name of that time zone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Now {
+    /// The day of the week, from 1 for Monday to 7 for Sunday.
+    pub weekday: i32,
+    /// The day of the month, from 1 to 31.
+    pub day: i32,
+    /// The month, from 1 for January to 12 for December.
+    pub month: i32,
+    /// The year.
+    pub year: i32,
+    /// The hour of the day, from 0 to 23.
+    pub hour: i32,
+    /// The minute of the hour, from 0 to 59.
+    pub minute: i32,
+    /// The time zone times and dates are shown in, as the tz database names it, such as
+    /// "Asia/Kolkata".
+    pub zone: String,
+}
+
 /// A request to store as a turn.
 #[derive(Clone, PartialEq, Eq)]
 pub struct NewTurn {
@@ -95,6 +116,37 @@ fn turn(row: TurnDbRow) -> anyhow::Result<Turn> {
 }
 
 impl Database {
+    /// The workspace database's own now: the local date and time in the time zone its
+    /// sessions use for showing times, with that zone's name.
+    pub fn now(&self) -> impl Future<Output = anyhow::Result<Now>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let (weekday, day, month, year, hour, minute, zone): (
+                i32,
+                i32,
+                i32,
+                i32,
+                i32,
+                i32,
+                String,
+            ) = sqlx::query_as(
+                "SELECT EXTRACT(ISODOW FROM LOCALTIMESTAMP)::int4, EXTRACT(DAY FROM LOCALTIMESTAMP)::int4, EXTRACT(MONTH FROM LOCALTIMESTAMP)::int4, EXTRACT(YEAR FROM LOCALTIMESTAMP)::int4, EXTRACT(HOUR FROM LOCALTIMESTAMP)::int4, EXTRACT(MINUTE FROM LOCALTIMESTAMP)::int4, current_setting('TimeZone')",
+            )
+            .fetch_one(db.core())
+            .await
+            .context("read the workspace database's now")?;
+            Ok(Now {
+                weekday,
+                day,
+                month,
+                year,
+                hour,
+                minute,
+                zone,
+            })
+        })
+    }
+
     /// Stores a request as a turn that waits to be run. A request that was stored before
     /// gives its turn back as it stands now, and nothing is added.
     pub fn add_turn(
