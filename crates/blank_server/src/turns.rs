@@ -9,7 +9,7 @@ use std::{
 };
 
 use blank_agent::{Ending, Event, How, Session, Start, Tools, TurnInput};
-use blank_core::{Turn, TurnFailure, TurnState};
+use blank_core::{AiChoice, Turn, TurnFailure, TurnState};
 use blank_db::{Database, NewTurn, TurnEnd, TurnWork};
 use blank_protocol::{Ask, Asked, Failure, Nothing, Notice, code};
 use tokio::{sync::mpsc, time::Instant};
@@ -54,6 +54,8 @@ struct Kept {
     session: Session,
     /// What lets the session use Blank's tools.
     pass: Pass,
+    /// The AI's model and effort the session was opened with.
+    choice: AiChoice,
     /// When its last turn ended.
     since: Instant,
 }
@@ -243,11 +245,21 @@ async fn run(
     shared.keep(turn.clone());
     shared.tell_status();
 
+    // The AI's model and effort now in force. A kept session opened with another choice is
+    // let go of, so the next turn starts a new session with the new choice and picks the
+    // conversation up by its name.
+    let choice = match db.ai_choice().await {
+        Ok(choice) => choice,
+        Err(error) => {
+            tracing::warn!(reason = %format!("{error:#}"), "the AI choice could not be read");
+            AiChoice::default()
+        }
+    };
     // The conversation's session if it is still open, or else a new one. A session keeps
     // its pass to the tools for as long as it is kept.
     let kept = sessions
         .remove(&thread)
-        .filter(|kept| kept.session.is_open());
+        .filter(|kept| kept.session.is_open() && kept.choice == choice);
     let (kept, pass) = match kept {
         Some(Kept { session, pass, .. }) => (Some(session), pass),
         None => (None, Pass::open(shared)),
@@ -265,8 +277,8 @@ async fn run(
             folder: agent_folder(workspace_folder, &agent),
             briefing: manual::briefing().to_string(),
             program: None,
-            model: None,
-            effort: None,
+            model: choice.model.clone(),
+            effort: choice.effort.clone(),
         };
         blank_agent::open(&agent, start)
     });
@@ -307,7 +319,7 @@ async fn run(
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
     end(shared, db, turn, turn_end(ending)).await;
     if reusable {
-        keep_session(sessions, thread, session, pass);
+        keep_session(sessions, thread, session, pass, choice);
     }
     if look_again {
         let shared = shared.clone();
@@ -496,14 +508,21 @@ fn clip(mut text: String, most: usize) -> String {
     text
 }
 
-/// Keeps a session, with its pass to the tools, for the next turn of its conversation.
-/// With too many, the one kept longest is let go of.
-fn keep_session(sessions: &mut HashMap<i64, Kept>, thread: i64, session: Session, pass: Pass) {
+/// Keeps a session, with its pass to the tools and the AI choice it was opened with, for the
+/// next turn of its conversation. With too many, the one kept longest is let go of.
+fn keep_session(
+    sessions: &mut HashMap<i64, Kept>,
+    thread: i64,
+    session: Session,
+    pass: Pass,
+    choice: AiChoice,
+) {
     sessions.insert(
         thread,
         Kept {
             session,
             pass,
+            choice,
             since: Instant::now(),
         },
     );
