@@ -210,28 +210,29 @@ impl BlankWindow {
         let list = cx.new(|_| ListView::new());
         let chosen_finds = list.read(cx).find_book();
         let list_matching: MatchingCell = list.read(cx).matching_count();
-        let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
-            ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
-            ListEvent::NearEnd => this.load_more(cx),
-            ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
-            ListEvent::Arranged {
-                list,
-                words,
-                before,
-            } => this.show_toast(
-                words.clone(),
-                ToastTone::Good,
-                Some(attention::ToastAction::PutBack {
-                    list: list.clone(),
-                    look: before.clone(),
-                }),
-                cx,
-            ),
-            // The window still has to send these words through the bar's own request path
-            // and call `add_column_taken` or `add_column_failed` on the list with the
-            // answer.
-            ListEvent::Asked { .. } => {}
-        });
+        let list_events = cx.subscribe_in(
+            &list,
+            window,
+            |this, _, event: &ListEvent, window, cx| match event {
+                ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
+                ListEvent::NearEnd => this.load_more(cx),
+                ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
+                ListEvent::Arranged {
+                    list,
+                    words,
+                    before,
+                } => this.show_toast(
+                    words.clone(),
+                    ToastTone::Good,
+                    Some(attention::ToastAction::PutBack {
+                        list: list.clone(),
+                        look: before.clone(),
+                    }),
+                    cx,
+                ),
+                ListEvent::Asked { words } => this.asked_for_column(words.clone(), window, cx),
+            },
+        );
         let page = cx.new(|_| PageView::new());
         let page_events = cx.subscribe(&page, |this, _, event: &PageEvent, cx| match event {
             PageEvent::Opened(open) => this.open_page_target(open.clone(), cx),
@@ -1002,34 +1003,59 @@ impl BlankWindow {
         if text.trim().is_empty() {
             return;
         }
-        tracing::info!(characters = text.chars().count(), "bar sent text");
+        if let Err(reason) = self.send_request(text, window, cx) {
+            self.request = None;
+            self.request_words = None;
+            self.bar
+                .update(cx, |bar, cx| bar.set_failed(reason, window, cx));
+        }
+    }
+
+    /// Sends the add-column form's request the way the bar sends what a person typed. On a
+    /// request taken the form closes; when it could not be sent the sentence shows in the
+    /// form and the bar is left as it was.
+    fn asked_for_column(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        match self.send_request(&words, window, cx) {
+            Ok(()) => self.list.update(cx, |list, cx| list.add_column_taken(cx)),
+            Err(reason) => self
+                .list
+                .update(cx, |list, cx| list.add_column_failed(reason, cx)),
+        }
+    }
+
+    /// Sends one request to the AI the way typing it in the bar does: with the context the
+    /// person is looking at, the bar showing it working, and the window following the
+    /// answer. Gives back the plain sentence when it could not be sent, and changes nothing
+    /// on the bar then.
+    fn send_request(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        tracing::info!(characters = text.chars().count(), "a request was sent");
         if let Some(step) = self.first_run_step(cx) {
             self.first_run_bar(step, text, window, cx);
-            return;
+            return Ok(());
         }
         let context = self.context_items(cx);
-        self.bar
-            .update(cx, |bar, cx| bar.set_working("Thinking", window, cx));
         let Some(store) = self.store.clone() else {
-            self.bar.update(cx, |bar, cx| {
-                bar.set_failed(NOT_CONNECTED, window, cx);
-            });
-            return;
+            return Err(NOT_CONNECTED.to_string());
         };
-        self.request_words = Some(text.clone());
         let before = attention::asking_ids(store.read(cx).today());
-        let sent = store.update(cx, |store, cx| store.say(text.clone(), context, cx));
+        let sent = store.update(cx, |store, cx| store.say(text.to_string(), context, cx));
         match sent {
             Ok(request) => {
                 self.request = Some(request);
+                self.request_words = Some(text.to_string());
                 self.asking_before = before;
+                self.bar.update(cx, |bar, cx| {
+                    bar.set_text(text, cx);
+                    bar.set_working("Thinking", window, cx);
+                });
+                Ok(())
             }
-            Err(reason) => {
-                self.request = None;
-                self.request_words = None;
-                self.bar
-                    .update(cx, |bar, cx| bar.set_failed(reason, window, cx));
-            }
+            Err(reason) => Err(reason),
         }
     }
 
