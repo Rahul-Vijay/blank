@@ -348,6 +348,11 @@ impl PageView {
         self.scroll.set_offset(point(px(0.0), y));
         cx.notify();
     }
+
+    /// The first board on the page, for the picture tool to put the keys on.
+    pub fn first_board_for_scene(&self) -> Option<Entity<BoardView>> {
+        self.boards.first().cloned()
+    }
 }
 
 impl Default for PageView {

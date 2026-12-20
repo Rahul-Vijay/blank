@@ -9049,12 +9049,17 @@ mod macos {
         );
 
         // Step 4: delete the added row from its menu.
-        focus_window_root(cx, window.into(), &view)?;
-        cx.simulate_keystrokes(window.into(), "end");
+        let last_row = cx
+            .read(|cx| list_view.read(cx).row_count())
+            .and_then(|rows| rows.checked_sub(1))
+            .ok_or_else(|| anyhow::anyhow!("the list was empty after adding a row"))?;
+        cx.update(|cx| {
+            list_view.update(cx, |list, cx| list.move_cursor_to_end(true, cx));
+        });
         settle(cx);
-        cx.simulate_keystrokes(window.into(), "tab tab");
-        settle(cx);
-        cx.simulate_keystrokes(window.into(), "enter");
+        cx.update(|cx| {
+            list_view.update(cx, |list, cx| list.open_row_menu_for_scene(last_row, cx));
+        });
         settle(cx);
         cx.simulate_keystrokes(window.into(), "enter");
         wait_until(cx, "the added row to be deleted from its menu", |cx| {
@@ -9169,8 +9174,13 @@ mod macos {
                 )
             })
         };
-        focus_window_root(cx, window.into(), &view)?;
-        cx.simulate_keystrokes(window.into(), "tab tab");
+        let board_view = cx
+            .read(|cx| view.read(cx).page().read(cx).first_board_for_scene())
+            .ok_or_else(|| anyhow::anyhow!("the page has no board to move a card on"))?;
+        cx.update_window(window.into(), |_, window, cx| {
+            let handle = board_view.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        })?;
         settle(cx);
         cx.simulate_keystrokes(window.into(), "down space");
         settle(cx);
