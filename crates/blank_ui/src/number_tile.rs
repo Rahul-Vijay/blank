@@ -59,7 +59,7 @@ impl NumberTile {
         self
     }
 
-    /// Makes the tile clickable with the pointer and with Enter when it has focus.
+    /// Makes the tile a tab stop that can be clicked with the pointer, Enter or Space.
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -128,8 +128,10 @@ impl RenderOnce for NumberTile {
         if let Some(handler) = on_click {
             tile.id(id)
                 .focusable()
+                .tab_stop(true)
                 .cursor_pointer()
                 .hover(move |style| style.bg(colors.raised))
+                .focus(move |style| style.border_color(colors.ink_3).bg(colors.raised))
                 .on_click(move |event, window, cx| handler(event, window, cx))
                 .into_any_element()
         } else {
