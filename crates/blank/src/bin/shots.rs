@@ -1326,6 +1326,12 @@ mod macos {
             .into()
     }
 
+    fn blank_window_starting_again(window: &mut Window, cx: &mut App) -> AnyView {
+        let store = cx.new(|_| Store::restarting());
+        cx.new(|cx| BlankWindow::with_store(store, window, cx))
+            .into()
+    }
+
     fn blank_window_approved(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -2941,6 +2947,12 @@ mod macos {
                 name: "window-could-not-open",
                 size: (1440.0, 900.0),
                 build: blank_window_could_not_open,
+                hover: None,
+            },
+            Scene {
+                name: "window-starting-again",
+                size: (1440.0, 900.0),
+                build: blank_window_starting_again,
                 hover: None,
             },
             Scene {

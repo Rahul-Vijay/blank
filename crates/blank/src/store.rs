@@ -218,6 +218,11 @@ impl Store {
         Store::empty(Phase::Failed(reason.into()))
     }
 
+    /// A store for a picture of the window while the server starts again.
+    pub fn restarting() -> Store {
+        Store::empty(Phase::Restarting)
+    }
+
     /// A store that holds nothing yet.
     fn empty(phase: Phase) -> Store {
         Store {
