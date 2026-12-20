@@ -8997,22 +8997,17 @@ mod macos {
         })?;
         settle(cx);
 
-        // Step 3: add a row through the new-row form. A reply is left on the bar while the
-        // form takes typing, so that what is typed stays in the field.
+        // Step 3: add a row through the new-row form.
         let list_view = cx.read(|cx| view.read(cx).list().clone());
         let before_rows = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
-        focus_window_root(cx, window.into(), &view)?;
-        type_in_bar(cx, window.into(), "ready", true);
-        wait_for_bar(
-            cx,
-            "the bar to put a reply up before the new-row form",
-            |cx| view.read(cx).bar().read(cx).is_done(),
-        )?;
         cx.update_window(window.into(), |_, window, cx| {
             list_view.update(cx, |list, cx| list.open_new_row(window, cx));
         })?;
         cx.run_until_parked();
         settle(cx);
+        let form = cx
+            .read(|cx| list_view.read(cx).form().cloned())
+            .ok_or_else(|| anyhow::anyhow!("the new-row form did not open"))?;
         let added_title = "A job added by hand";
         cx.simulate_input(window.into(), added_title);
         cx.simulate_keystrokes(window.into(), "tab");
@@ -9026,7 +9021,9 @@ mod macos {
         settle(cx);
         cx.simulate_keystrokes(window.into(), "enter");
         settle(cx);
-        cx.simulate_keystrokes(window.into(), &tabs(5));
+        cx.update_window(window.into(), |_, window, cx| {
+            form.update(cx, |form, cx| form.focus_add_for_scene(window, cx));
+        })?;
         settle(cx);
         cx.simulate_keystrokes(window.into(), "enter");
         wait_until(cx, "the new row to be added", |cx| {
@@ -9037,12 +9034,6 @@ mod macos {
             });
             let rows = list_view.read(cx).row_count().unwrap_or(0);
             told && rows == before_rows + 1
-        })?;
-        settle(cx);
-        focus_window_root(cx, window.into(), &view)?;
-        cx.simulate_keystrokes(window.into(), "escape");
-        wait_for_bar(cx, "putting the bar's reply away", |cx| {
-            !view.read(cx).bar().read(cx).is_done()
         })?;
         settle(cx);
         save_live_picture(

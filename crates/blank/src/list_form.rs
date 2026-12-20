@@ -837,6 +837,11 @@ impl NewRowForm {
         }
         column
     }
+
+    /// Puts the keyboard on the Add button, for the picture tool.
+    pub fn focus_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.add_focus, cx);
+    }
 }
 
 /// Draws the box a one-line field sits in, 32 high.
