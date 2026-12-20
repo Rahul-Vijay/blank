@@ -20,7 +20,7 @@ pub enum SheetEvent {
 enum State {
     /// Nothing has been read yet.
     Reading,
-    Shown(Sheet),
+    Shown(Box<Sheet>),
     /// There is no such thing.
     Missing,
     /// It could not be read. The text says why.
@@ -49,7 +49,7 @@ impl SheetView {
 
     /// Shows what was read.
     pub fn show(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
-        self.state = State::Shown(sheet);
+        self.state = State::Shown(Box::new(sheet));
         cx.notify();
     }
 
@@ -68,7 +68,7 @@ impl SheetView {
     /// What it shows, once something was read.
     pub fn shown(&self) -> Option<&Sheet> {
         match &self.state {
-            State::Shown(sheet) => Some(sheet),
+            State::Shown(sheet) => Some(sheet.as_ref()),
             _ => None,
         }
     }
@@ -135,6 +135,7 @@ impl Render for SheetView {
                     ),
             ),
             State::Shown(sheet) => {
+                let sheet = sheet.as_ref();
                 let mut head = div()
                     .flex()
                     .flex_col()
