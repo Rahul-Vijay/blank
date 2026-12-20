@@ -49,4 +49,5 @@ pub(crate) fn field_frame(cx: &App, focused: bool, disabled: bool) -> Div {
 pub fn bind_field_keys(cx: &mut App) {
     crate::number_field::bind_number_field_keys(cx);
     crate::long_text::bind_long_text_keys(cx);
+    crate::date_picker::bind_date_picker_keys(cx);
 }

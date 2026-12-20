@@ -3,6 +3,7 @@
 pub mod back_link;
 pub mod button;
 pub mod chip;
+pub mod date_picker;
 pub mod field;
 pub mod fonts;
 pub mod key_hint;
@@ -36,6 +37,7 @@ pub mod tooltip;
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
 pub use chip::{Chip, ChipTone};
+pub use date_picker::{DatePicker, DatePickerEvent};
 pub use field::{FieldSize, bind_field_keys};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;
@@ -77,11 +79,11 @@ pub mod prelude {
         TileTone,
     };
     pub use crate::{
-        Button, ButtonVariant, FieldSize, HeaderScope, KeyHint, LongTextInput, LongTextInputEvent,
-        Mark, MarkKind, NumberField, NumberFieldEvent, StepState, TextInput, TextInputEvent,
-        TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
-        WorkingRingSize, bind_field_keys, bind_text_input_keys, field_box, load_fonts,
-        ui_font_features,
+        Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint,
+        LongTextInput, LongTextInputEvent, Mark, MarkKind, NumberField, NumberFieldEvent,
+        StepState, TextInput, TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice,
+        TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, bind_field_keys,
+        bind_text_input_keys, field_box, load_fonts, ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
