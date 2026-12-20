@@ -75,6 +75,15 @@ const LINE_HEIGHT: f32 = 20.0;
 /// The most lines a field grows to unless the caller says otherwise.
 const DEFAULT_MAX_LINES: usize = 6;
 
+/// Which side of a soft wrap boundary the caret is drawn on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WrapSide {
+    /// The end of the earlier wrapped row.
+    Earlier,
+    /// The start of the later wrapped row.
+    Later,
+}
+
 /// A text field of several lines. A GPUI entity: create it with
 /// `cx.new(|cx| LongTextInput::new(window, cx).with_text("A note"))`.
 pub struct LongTextInput {
@@ -87,6 +96,8 @@ pub struct LongTextInput {
     baseline: SharedString,
     selected_range: Range<usize>,
     selection_reversed: bool,
+    /// Which side of a soft wrap boundary the caret is on.
+    wrap_side: WrapSide,
     marked_range: Option<Range<usize>>,
     last_lines: Option<Vec<WrappedLine>>,
     last_shaped: Option<SharedString>,
@@ -122,6 +133,7 @@ impl LongTextInput {
             baseline: "".into(),
             selected_range: 0..0,
             selection_reversed: false,
+            wrap_side: WrapSide::Earlier,
             marked_range: None,
             last_lines: None,
             last_shaped: None,
@@ -141,6 +153,7 @@ impl LongTextInput {
         self.content = text.into();
         let end = self.content.len();
         self.selected_range = end..end;
+        self.wrap_side = WrapSide::Earlier;
         self.baseline = self.content.clone();
         self
     }
@@ -183,6 +196,7 @@ impl LongTextInput {
         let end = self.content.len();
         self.selected_range = end..end;
         self.selection_reversed = false;
+        self.wrap_side = WrapSide::Earlier;
         self.marked_range = None;
         self.caret_needs_view = true;
         self.baseline = self.content.clone();
@@ -201,6 +215,7 @@ impl LongTextInput {
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
+        self.wrap_side = WrapSide::Earlier;
         self.caret_needs_view = true;
         cx.notify();
     }
@@ -300,28 +315,30 @@ impl LongTextInput {
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
+            let offset = self.previous_boundary(self.cursor_offset());
+            self.move_to(offset, WrapSide::Later, window, cx);
         } else {
-            self.move_to(self.selected_range.start, window, cx)
+            self.move_to(self.selected_range.start, WrapSide::Later, window, cx)
         }
     }
 
     fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.move_to(self.next_boundary(self.selected_range.end), window, cx);
+            let offset = self.next_boundary(self.selected_range.end);
+            self.move_to(offset, WrapSide::Earlier, window, cx);
         } else {
-            self.move_to(self.selected_range.end, window, cx)
+            self.move_to(self.selected_range.end, WrapSide::Earlier, window, cx)
         }
     }
 
     fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
         let offset = previous_word_offset(self.content.as_str(), self.cursor_offset());
-        self.move_to(offset, window, cx);
+        self.move_to(offset, WrapSide::Later, window, cx);
     }
 
     fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
         let offset = next_word_offset(self.content.as_str(), self.cursor_offset());
-        self.move_to(offset, window, cx);
+        self.move_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn select_word_left(
@@ -331,7 +348,7 @@ impl LongTextInput {
         cx: &mut Context<Self>,
     ) {
         let offset = previous_word_offset(self.content.as_str(), self.cursor_offset());
-        self.select_to(offset, window, cx);
+        self.select_to(offset, WrapSide::Later, window, cx);
     }
 
     fn select_word_right(
@@ -341,7 +358,7 @@ impl LongTextInput {
         cx: &mut Context<Self>,
     ) {
         let offset = next_word_offset(self.content.as_str(), self.cursor_offset());
-        self.select_to(offset, window, cx);
+        self.select_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn delete_word_back(
@@ -365,12 +382,12 @@ impl LongTextInput {
 
     fn logical_home(&mut self, _: &LogicalHome, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.row_start_at_cursor();
-        self.move_to(offset, window, cx);
+        self.move_to(offset, WrapSide::Later, window, cx);
     }
 
     fn logical_end(&mut self, _: &LogicalEnd, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.row_end_at_cursor();
-        self.move_to(offset, window, cx);
+        self.move_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn select_logical_home(
@@ -380,7 +397,7 @@ impl LongTextInput {
         cx: &mut Context<Self>,
     ) {
         let offset = self.row_start_at_cursor();
-        self.select_to(offset, window, cx);
+        self.select_to(offset, WrapSide::Later, window, cx);
     }
 
     fn select_logical_end(
@@ -390,15 +407,15 @@ impl LongTextInput {
         cx: &mut Context<Self>,
     ) {
         let offset = self.row_end_at_cursor();
-        self.select_to(offset, window, cx);
+        self.select_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn text_home(&mut self, _: &TextHome, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, window, cx);
+        self.move_to(0, WrapSide::Later, window, cx);
     }
 
     fn text_end(&mut self, _: &TextEnd, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.content.len(), window, cx);
+        self.move_to(self.content.len(), WrapSide::Earlier, window, cx);
     }
 
     fn select_text_home(
@@ -407,19 +424,21 @@ impl LongTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_to(0, window, cx);
+        self.select_to(0, WrapSide::Later, window, cx);
     }
 
     fn select_text_end(&mut self, _: &SelectTextEnd, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.content.len(), window, cx);
+        self.select_to(self.content.len(), WrapSide::Earlier, window, cx);
     }
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.previous_boundary(self.cursor_offset()), window, cx);
+        let offset = self.previous_boundary(self.cursor_offset());
+        self.select_to(offset, WrapSide::Later, window, cx);
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.next_boundary(self.cursor_offset()), window, cx);
+        let offset = self.next_boundary(self.cursor_offset());
+        self.select_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
@@ -448,22 +467,22 @@ impl LongTextInput {
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.row_start_at_cursor();
-        self.move_to(offset, window, cx);
+        self.move_to(offset, WrapSide::Later, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.row_end_at_cursor();
-        self.move_to(offset, window, cx);
+        self.move_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.row_start_at_cursor();
-        self.select_to(offset, window, cx);
+        self.select_to(offset, WrapSide::Later, window, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.row_end_at_cursor();
-        self.select_to(offset, window, cx);
+        self.select_to(offset, WrapSide::Earlier, window, cx);
     }
 
     fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
@@ -482,6 +501,7 @@ impl LongTextInput {
             let end = self.content.len();
             self.selected_range = end..end;
             self.selection_reversed = false;
+            self.wrap_side = WrapSide::Earlier;
             self.marked_range = None;
             self.caret_needs_view = true;
             window.notify_text_input_changed(&self.focus_handle);
@@ -502,19 +522,21 @@ impl LongTextInput {
                 window.play_system_bell();
                 return;
             }
-            self.select_to(prev, window, cx)
+            self.select_to(prev, WrapSide::Later, window, cx)
         }
         self.replace_text_in_range(None, "", window, cx)
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
+            let side = self.wrap_side;
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
                 window.play_system_bell();
                 return;
             }
-            self.select_to(next, window, cx)
+            self.select_to(next, WrapSide::Earlier, window, cx);
+            self.wrap_side = side;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -564,9 +586,10 @@ impl LongTextInput {
 
         if event.click_count >= 2 {
             self.is_selecting = false;
-            let index = self.index_for_mouse_position(event.position);
+            let (index, _) = self.index_for_mouse_position(event.position);
             self.selected_range = word_range_at(self.content.as_str(), index);
             self.selection_reversed = false;
+            self.wrap_side = WrapSide::Earlier;
             self.caret_needs_view = true;
             window.notify_text_selection_changed(&self.focus_handle);
             cx.notify();
@@ -574,10 +597,11 @@ impl LongTextInput {
         }
         self.is_selecting = true;
 
+        let (index, side) = self.index_for_mouse_position(event.position);
         if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
+            self.select_to(index, side, window, cx);
         } else {
-            self.move_to(self.index_for_mouse_position(event.position), window, cx);
+            self.move_to(index, side, window, cx);
         }
     }
 
@@ -592,7 +616,8 @@ impl LongTextInput {
         cx: &mut Context<Self>,
     ) {
         if self.is_selecting {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
+            let (index, side) = self.index_for_mouse_position(event.position);
+            self.select_to(index, side, window, cx);
         }
     }
 
@@ -608,25 +633,33 @@ impl LongTextInput {
         let offset = self.cursor_offset();
         let target = if let Some(lines) = self.current_lines() {
             let text = self.display_text();
-            vertical_offset(lines, text.as_ref(), offset, delta)
+            vertical_offset(lines, text.as_ref(), offset, self.wrap_side, delta)
         } else {
             logical_vertical_offset(self.content.as_str(), offset, delta)
+                .map(|offset| (offset, WrapSide::Earlier))
         };
-        let Some(target) = target else {
+        let Some((target, side)) = target else {
             return;
         };
         if select {
-            self.select_to(target, window, cx);
+            self.select_to(target, side, window, cx);
         } else {
-            self.move_to(target, window, cx);
+            self.move_to(target, side, window, cx);
         }
     }
 
-    fn move_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_to(
+        &mut self,
+        offset: usize,
+        side: WrapSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.keep_caret_on(cx);
         let offset = clamp_to_char_boundary(self.content.as_str(), offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
+        self.wrap_side = side;
         self.caret_needs_view = true;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify()
@@ -657,22 +690,22 @@ impl LongTextInput {
     /// The start of the visual row holding the caret, as wrapped on screen.
     fn row_start_at_cursor(&self) -> usize {
         let cursor = self.cursor_offset();
-        self.visual_row_offset(cursor, false)
+        self.visual_row_offset(cursor, self.wrap_side, false)
             .unwrap_or_else(|| line_start(self.content.as_str(), cursor))
     }
 
     /// The end of the visual row holding the caret, as wrapped on screen.
     fn row_end_at_cursor(&self) -> usize {
         let cursor = self.cursor_offset();
-        self.visual_row_offset(cursor, true)
+        self.visual_row_offset(cursor, self.wrap_side, true)
             .unwrap_or_else(|| line_end(self.content.as_str(), cursor))
     }
 
     /// The start or end of the visual row the offset sits on, as wrapped on screen.
-    fn visual_row_offset(&self, offset: usize, to_end: bool) -> Option<usize> {
+    fn visual_row_offset(&self, offset: usize, side: WrapSide, to_end: bool) -> Option<usize> {
         let lines = self.current_lines()?;
         let text = self.display_text();
-        let place = caret_place(lines, text.as_ref(), offset)?;
+        let place = caret_place(lines, text.as_ref(), offset, side)?;
         let row = locate_row(lines, text.as_ref(), place.row)?;
         Some(if to_end {
             row.para_start + row.row_end
@@ -687,7 +720,13 @@ impl LongTextInput {
         let offset = self.cursor_offset();
         let target = if let Some(lines) = self.current_lines() {
             let text = self.display_text();
-            vertical_offset_clamped(lines, text.as_ref(), offset, direction * rows)
+            vertical_offset_clamped(
+                lines,
+                text.as_ref(),
+                offset,
+                self.wrap_side,
+                direction * rows,
+            )
         } else {
             let text = self.content.as_str();
             let mut target = offset;
@@ -697,10 +736,10 @@ impl LongTextInput {
                     None => break,
                 }
             }
-            Some(target)
+            Some((target, WrapSide::Earlier))
         };
-        if let Some(target) = target {
-            self.move_to(target, window, cx);
+        if let Some((target, side)) = target {
+            self.move_to(target, side, window, cx);
         }
     }
 
@@ -732,7 +771,13 @@ impl LongTextInput {
         }
     }
 
-    fn select_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_to(
+        &mut self,
+        offset: usize,
+        side: WrapSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.keep_caret_on(cx);
         let offset = clamp_to_char_boundary(self.content.as_str(), offset);
         self.caret_needs_view = true;
@@ -745,16 +790,17 @@ impl LongTextInput {
             self.selection_reversed = !self.selection_reversed;
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
+        self.wrap_side = side;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify()
     }
 
-    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+    fn index_for_mouse_position(&self, position: Point<Pixels>) -> (usize, WrapSide) {
         if self.content.is_empty() {
-            return 0;
+            return (0, WrapSide::Earlier);
         }
         let (Some(lines), Some(bounds)) = (self.current_lines(), self.last_bounds.as_ref()) else {
-            return self.content.len();
+            return (self.content.len(), WrapSide::Earlier);
         };
         let text = self.display_text();
         let x = position.x - bounds.left();
@@ -850,6 +896,7 @@ impl EntityInputHandler for LongTextInput {
         self.keep_caret_on(cx);
         self.selected_range = self.range_from_utf16(&range_utf16);
         self.selection_reversed = false;
+        self.wrap_side = WrapSide::Earlier;
         self.caret_needs_view = true;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
@@ -897,9 +944,15 @@ impl EntityInputHandler for LongTextInput {
         let new_content =
             self.content[0..range.start].to_owned() + &new_text + &self.content[range.end..];
         let changed = new_content != self.content.as_str();
+        let side = if new_text.is_empty() {
+            self.wrap_side
+        } else {
+            WrapSide::Earlier
+        };
         self.content = new_content.into();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
+        self.wrap_side = side;
         self.marked_range.take();
         self.caret_needs_view = true;
         if changed {
@@ -945,6 +998,9 @@ impl EntityInputHandler for LongTextInput {
             })
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
         self.selection_reversed = false;
+        if !new_text.is_empty() {
+            self.wrap_side = WrapSide::Earlier;
+        }
         self.caret_needs_view = true;
 
         if changed {
@@ -970,8 +1026,8 @@ impl EntityInputHandler for LongTextInput {
         }
         let lines = self.current_lines()?;
         let text = self.display_text();
-        let start = caret_place(lines, text.as_ref(), range.start)?;
-        let end = caret_place(lines, text.as_ref(), range.end)?;
+        let start = caret_place(lines, text.as_ref(), range.start, WrapSide::Later)?;
+        let end = caret_place(lines, text.as_ref(), range.end, WrapSide::Earlier)?;
         let top = bounds.top() + px(start.row as f32 * LINE_HEIGHT) - self.scroll_offset;
         let bottom = bounds.top() + px((end.row as f32 + 1.0) * LINE_HEIGHT) - self.scroll_offset;
         let left = bounds.left() + start.x;
@@ -1004,7 +1060,7 @@ impl EntityInputHandler for LongTextInput {
         if self.content.is_empty() {
             return Some(0);
         }
-        let byte = self.index_for_mouse_position(point);
+        let (byte, _) = self.index_for_mouse_position(point);
         Some(self.offset_to_utf16(byte))
     }
 }
@@ -1060,6 +1116,7 @@ impl Element for LongTextElement {
             content,
             selected_range,
             cursor_offset,
+            wrap_side,
             marked_range,
             placeholder,
             disabled,
@@ -1071,6 +1128,7 @@ impl Element for LongTextElement {
                 input.content.clone(),
                 input.selected_range.clone(),
                 input.cursor_offset(),
+                input.wrap_side,
                 input.marked_range.clone(),
                 input.placeholder.clone(),
                 input.disabled,
@@ -1151,7 +1209,7 @@ impl Element for LongTextElement {
         let mut scroll_offset = old_scroll;
         if caret_needs_view
             && !content.is_empty()
-            && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset)
+            && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset, wrap_side)
         {
             let top = px(place.row as f32 * LINE_HEIGHT);
             let bottom = top + px(LINE_HEIGHT);
@@ -1214,7 +1272,7 @@ impl Element for LongTextElement {
                 colors.ink,
             ));
         } else if selected_range.is_empty()
-            && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset)
+            && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset, wrap_side)
         {
             let top = bounds.top() + px(place.row as f32 * LINE_HEIGHT) - scroll_offset;
             cursor = Some(fill(
@@ -1437,7 +1495,26 @@ struct CaretPlace {
     x: Pixels,
 }
 
-fn caret_place(lines: &[WrappedLine], text: &str, offset: usize) -> Option<CaretPlace> {
+/// The wrapped row inside one paragraph that holds `local` on `side` of a wrap boundary.
+fn row_for_offset(starts: &[usize], local: usize, side: WrapSide) -> usize {
+    if local == 0 {
+        return 0;
+    }
+    if let Some(row) = starts.iter().position(|start| *start == local) {
+        return match side {
+            WrapSide::Earlier if row > 0 => row - 1,
+            _ => row,
+        };
+    }
+    starts.iter().rposition(|start| *start < local).unwrap_or(0)
+}
+
+fn caret_place(
+    lines: &[WrappedLine],
+    text: &str,
+    offset: usize,
+    side: WrapSide,
+) -> Option<CaretPlace> {
     let paras = paragraph_ranges(text);
     if paras.len() != lines.len() {
         return None;
@@ -1448,7 +1525,7 @@ fn caret_place(lines: &[WrappedLine], text: &str, offset: usize) -> Option<Caret
         if offset <= end || p == paras.len() - 1 {
             let local = offset.saturating_sub(*start).min(*len);
             let starts = row_starts(&lines[p]);
-            let local_row = starts.iter().rposition(|s| *s < local).unwrap_or(0);
+            let local_row = row_for_offset(&starts, local, side);
             let row_start = starts[local_row];
             let base_x = lines[p].unwrapped_layout.x_for_index(row_start);
             let x = (lines[p].unwrapped_layout.x_for_index(local) - base_x).max(px(0.0));
@@ -1508,14 +1585,14 @@ fn x_in_row(line: &WrappedLine, row_start: usize, local_index: usize) -> Pixels 
     (line.unwrapped_layout.x_for_index(local_index) - base_x).max(px(0.0))
 }
 
-fn offset_for_point(lines: &[WrappedLine], text: &str, x: Pixels, y: Pixels) -> usize {
+fn offset_for_point(lines: &[WrappedLine], text: &str, x: Pixels, y: Pixels) -> (usize, WrapSide) {
     let total = total_rows(lines, text);
     if total == 0 {
-        return 0;
+        return (0, WrapSide::Earlier);
     }
     let row = ((y / px(LINE_HEIGHT)) as isize).clamp(0, total as isize - 1) as usize;
     let Some(place) = locate_row(lines, text, row) else {
-        return 0;
+        return (0, WrapSide::Earlier);
     };
     let line = &lines[place.para];
     let local_pos = point(x.max(px(0.0)), px(place.local_row as f32 * LINE_HEIGHT));
@@ -1524,35 +1601,48 @@ fn offset_for_point(lines: &[WrappedLine], text: &str, x: Pixels, y: Pixels) -> 
     };
     let local = local.clamp(place.row_start, place.row_end);
     let offset = place.para_start + local;
-    clamp_to_char_boundary(text, offset)
+    let side = row_side(&place, local);
+    (clamp_to_char_boundary(text, offset), side)
+}
+
+/// Which side of a wrap boundary a place inside `place` at `local` takes.
+fn row_side(place: &RowPlace, local: usize) -> WrapSide {
+    if place.local_row > 0 && local == place.row_start {
+        WrapSide::Later
+    } else {
+        WrapSide::Earlier
+    }
 }
 
 fn vertical_offset(
     lines: &[WrappedLine],
     text: &str,
     offset: usize,
+    side: WrapSide,
     delta: isize,
-) -> Option<usize> {
-    vertical_offset_by(lines, text, offset, delta, false)
+) -> Option<(usize, WrapSide)> {
+    vertical_offset_by(lines, text, offset, side, delta, false)
 }
 
 fn vertical_offset_clamped(
     lines: &[WrappedLine],
     text: &str,
     offset: usize,
+    side: WrapSide,
     delta: isize,
-) -> Option<usize> {
-    vertical_offset_by(lines, text, offset, delta, true)
+) -> Option<(usize, WrapSide)> {
+    vertical_offset_by(lines, text, offset, side, delta, true)
 }
 
 fn vertical_offset_by(
     lines: &[WrappedLine],
     text: &str,
     offset: usize,
+    side: WrapSide,
     delta: isize,
     clamp_edges: bool,
-) -> Option<usize> {
-    let caret = caret_place(lines, text, offset)?;
+) -> Option<(usize, WrapSide)> {
+    let caret = caret_place(lines, text, offset, side)?;
     let total = total_rows(lines, text);
     if total == 0 {
         return None;
@@ -1573,7 +1663,9 @@ fn vertical_offset_by(
         Ok(index) | Err(index) => index,
     };
     let local = local.clamp(place.row_start, place.row_end);
-    Some(clamp_to_char_boundary(text, place.para_start + local))
+    let offset = clamp_to_char_boundary(text, place.para_start + local);
+    let side = row_side(&place, local);
+    Some((offset, side))
 }
 
 fn logical_vertical_offset(text: &str, offset: usize, delta: isize) -> Option<usize> {
