@@ -19,7 +19,8 @@ actions!(
         CalendarPageDown,
         CalendarHome,
         CalendarEnd,
-        CalendarEnter
+        CalendarEnter,
+        CalendarDismiss
     ]
 );
 
@@ -360,6 +361,24 @@ impl CalendarView {
         }
     }
 
+    /// Takes a click on `day`'s cell: opens the day, or closes it when it is the opened one.
+    fn click_day(&mut self, day: Day, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opened == Some(day) {
+            self.close_opened(window, cx);
+        } else {
+            self.open_day(day, window, cx);
+        }
+    }
+
+    /// Closes the opened day with Esc, or lets the window have Esc when no day is open.
+    fn on_dismiss(&mut self, _: &CalendarDismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opened.is_some() {
+            self.close_opened(window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
     /// Moves the keys by `step`, turning to another month when they cross the month's edge.
     /// Turning closes an opened day and puts the keyboard back on the calendar.
     fn move_keys(&mut self, step: KeysMove, window: &mut Window, cx: &mut Context<Self>) {
@@ -623,7 +642,7 @@ impl Render for CalendarView {
                         .when(is_opened, |this| this.bg(colors.pressed))
                         .when(is_selected && !is_opened, |this| this.bg(colors.raised))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_day(day, window, cx);
+                            this.click_day(day, window, cx);
                         }))
                         .child(
                             div()
@@ -748,7 +767,6 @@ impl Render for CalendarView {
                 .flex()
                 .flex_col()
                 .mt(px(16.0))
-                .on_click(cx.listener(|this, _, window, cx| this.close_opened(window, cx)))
                 .child(header);
             if rows.is_empty() {
                 section = section.child(
@@ -832,6 +850,7 @@ impl Render for CalendarView {
             .on_action(cx.listener(Self::on_home))
             .on_action(cx.listener(Self::on_end))
             .on_action(cx.listener(Self::on_enter))
+            .on_action(cx.listener(Self::on_dismiss))
             .on_key_down(cx.listener(Self::key_down))
             .child(content)
     }
@@ -850,6 +869,7 @@ pub fn bind_calendar_keys(cx: &mut App) {
         KeyBinding::new("home", CalendarHome, Some("Calendar")),
         KeyBinding::new("end", CalendarEnd, Some("Calendar")),
         KeyBinding::new("enter", CalendarEnter, Some("Calendar")),
+        KeyBinding::new("escape", CalendarDismiss, Some("Calendar")),
     ]);
 }
 
