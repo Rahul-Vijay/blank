@@ -6,7 +6,7 @@ use std::{
 
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListPage, Origin, SheetRef,
-    columns_that_fit,
+    SortBy, columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -18,12 +18,12 @@ use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
     ScrollStrategy, Subscription, UniformListScrollHandle, Window, canvas, div, prelude::*, px,
-    relative, uniform_list,
+    relative, svg, uniform_list,
 };
 
 use crate::{
     actions::OpenRow,
-    list_choices::FindBook,
+    list_choices::{FindBook, ListChoices},
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
@@ -31,6 +31,11 @@ use crate::{
 };
 
 const ROW_HEIGHT: f32 = 40.0;
+
+/// The small mark after a sorted column's name that says the rows go up from the lowest.
+const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 10V2.2M2.4 5.8L6 2.2l3.6 3.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+/// The small mark after a sorted column's name that says the rows go down from the highest.
+const ARROW_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v7.8M2.4 6.2L6 9.8l3.6-3.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// How close to the last row that has been read the rows on screen may come before the
 /// rows after it are asked for.
@@ -41,6 +46,8 @@ const ROWS_AHEAD: usize = 100;
 pub enum ListNotice {
     /// Something on the list was clicked and points to a place to open.
     Opened(blank_core::Open),
+    /// What a person chose to order the list by changed, so the list is read again.
+    FindChanged,
 }
 
 impl EventEmitter<ListNotice> for ListView {}
@@ -252,6 +259,62 @@ impl ListView {
     /// What a person may have chosen in each list, shared with the window.
     pub fn find_book(&self) -> FindBook {
         self.choices.clone()
+    }
+
+    /// What the person chose in the list this view shows, or the empty choice.
+    pub(crate) fn current_choices(&self) -> ListChoices {
+        self.list_id
+            .as_ref()
+            .and_then(|id| self.choices.borrow().get(id).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Changes what the person chose in the list this view shows, and keeps it.
+    pub(crate) fn change_choices(&mut self, change: impl FnOnce(&mut ListChoices)) {
+        let Some(id) = self.list_id.clone() else {
+            return;
+        };
+        let mut book = self.choices.borrow_mut();
+        change(book.entry(id).or_default());
+    }
+
+    /// One click on a column's name: lowest first, then highest first, then the view's own
+    /// order again.
+    pub fn cycle_sort(&mut self, column: &str, cx: &mut Context<Self>) {
+        let next = match self.current_choices().sort {
+            Some(SortBy {
+                column: sorted,
+                descending,
+            }) if sorted == column => {
+                if descending {
+                    None
+                } else {
+                    Some(SortBy {
+                        column: column.to_string(),
+                        descending: true,
+                    })
+                }
+            }
+            _ => Some(SortBy {
+                column: column.to_string(),
+                descending: false,
+            }),
+        };
+        self.change_choices(|choices| choices.sort = next);
+        cx.emit(ListNotice::FindChanged);
+        cx.notify();
+    }
+
+    /// Puts the list back at its top and drops what belonged to the rows shown before it is
+    /// read again, keeping the ticked rows and an open new-row form.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        self.row_menus.borrow_mut().clear();
+        self.tick_boxes.borrow_mut().clear();
+        self.hovered_row = None;
+        self.cursor = None;
+        self.scroll = UniformListScrollHandle::new();
+        self.form_scroll = ScrollHandle::new();
+        cx.notify();
     }
 
     /// Tells the view which figures to show above its rows.
@@ -1181,6 +1244,7 @@ impl Render for ListView {
             return root;
         };
 
+        let sort = self.current_choices().sort;
         let mut header = div()
             .flex()
             .flex_none()
@@ -1195,11 +1259,55 @@ impl Render for ListView {
                 continue;
             }
             let room = self.rooms[index];
+            let is_number = column.kind == ColumnKind::Number;
             let mut header_cell = cell(room, self.name_column == Some(index));
-            if column.kind == ColumnKind::Number {
+            if is_number {
                 header_cell = header_cell.text_right();
             }
-            header = header.child(header_cell.child(column.name.clone()));
+            let sorted = sort.as_ref().is_some_and(|sort| sort.column == column.name);
+            let descending = sorted && sort.as_ref().is_some_and(|sort| sort.descending);
+            let name_text = div().min_w_0().truncate().child(column.name.clone());
+            let arrow = sorted.then(|| {
+                svg()
+                    .data(if descending { ARROW_DOWN } else { ARROW_UP })
+                    .flex_none()
+                    .size(px(8.0))
+                    .text_color(colors.ink_3)
+            });
+            let mut name = div()
+                .id(("list-sort", index))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .min_w_0()
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .text_color(if sorted { colors.ink } else { colors.ink_3 })
+                .hover(move |style| style.text_color(colors.ink_2))
+                .focus(move |style| style.text_color(colors.ink))
+                .on_click(cx.listener({
+                    let column = column.name.clone();
+                    move |this, _, _, cx| this.cycle_sort(&column, cx)
+                }))
+                .on_action(cx.listener({
+                    let column = column.name.clone();
+                    move |this, _: &OpenRow, _, cx| this.cycle_sort(&column, cx)
+                }));
+            if is_number {
+                name = name.w_full().justify_end();
+                if let Some(arrow) = arrow {
+                    name = name.child(arrow);
+                }
+                name = name.child(name_text);
+            } else {
+                name = name.child(name_text);
+                if let Some(arrow) = arrow {
+                    name = name.child(arrow);
+                }
+            }
+            header = header.child(header_cell.child(name));
         }
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);

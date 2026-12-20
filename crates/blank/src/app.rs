@@ -1234,6 +1234,12 @@ impl BlankWindow {
                 &self.list,
                 |this, _, event: &ListNotice, cx| match event {
                     ListNotice::Opened(open) => this.open_page_target(open.clone(), cx),
+                    ListNotice::FindChanged => {
+                        this.list_rows = LIST_ROWS;
+                        this.list.update(cx, |list, cx| list.restart(cx));
+                        this.load_list(cx);
+                        cx.notify();
+                    }
                 },
             ));
         }
