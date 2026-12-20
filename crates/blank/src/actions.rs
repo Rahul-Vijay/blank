@@ -22,7 +22,10 @@ actions!(
         CancelSheetEdit,
         SheetTabNext,
         SheetTabPrev,
-        UndoHandChange
+        UndoHandChange,
+        FormNext,
+        FormPrev,
+        FormActivate
     ]
 );
 
@@ -50,6 +53,10 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("tab", SheetTabNext, Some("SheetText")),
         KeyBinding::new("shift-tab", SheetTabPrev, Some("SheetText")),
         KeyBinding::new("cmd-z", UndoHandChange, Some("BlankWindow")),
+        KeyBinding::new("tab", FormNext, Some("ListForm")),
+        KeyBinding::new("shift-tab", FormPrev, Some("ListForm")),
+        KeyBinding::new("enter", FormActivate, Some("ListFormButton")),
+        KeyBinding::new("space", FormActivate, Some("ListFormButton")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -74,5 +81,9 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("tab", SheetTabNext, Some("SheetText")),
         KeyBinding::new("shift-tab", SheetTabPrev, Some("SheetText")),
         KeyBinding::new("ctrl-z", UndoHandChange, Some("BlankWindow")),
+        KeyBinding::new("tab", FormNext, Some("ListForm")),
+        KeyBinding::new("shift-tab", FormPrev, Some("ListForm")),
+        KeyBinding::new("enter", FormActivate, Some("ListFormButton")),
+        KeyBinding::new("space", FormActivate, Some("ListFormButton")),
     ]);
 }

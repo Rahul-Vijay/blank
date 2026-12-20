@@ -1,10 +1,17 @@
-use blank_core::{ColumnKind, ColumnRoom, ListPage, SheetRef, columns_that_fit};
+use blank_core::{ColumnKind, ColumnRoom, ListPage, Origin, SheetRef, columns_that_fit};
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, TextStyles};
 use gpui::{
-    Context, Div, EventEmitter, IntoElement, Render, ScrollStrategy, UniformListScrollHandle,
-    Window, div, prelude::*, px, relative, uniform_list,
+    AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle,
+    ScrollStrategy, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, relative,
+    uniform_list,
+};
+
+use crate::{
+    actions::OpenRow,
+    list_form::{FormEvent, NewRowForm},
+    store::Store,
 };
 
 const ROW_HEIGHT: f32 = 40.0;
@@ -38,10 +45,19 @@ fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
 }
 
 /// One list's rows under its column names.
-#[derive(Default)]
 pub struct ListView {
     /// The id of the list this view shows, so changes name it as their origin.
     list_id: Option<String>,
+    /// The workspace's store, when the window has one.
+    store: Option<Entity<Store>>,
+    /// The form for a new row, when it is open under the rows.
+    form: Option<Entity<NewRowForm>>,
+    /// The subscription to the open form's events.
+    form_events: Option<Subscription>,
+    /// The tab stop of the `New row` line.
+    new_row_focus: Option<FocusHandle>,
+    /// Where the rows and the open form are scrolled to.
+    form_scroll: ScrollHandle,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -58,6 +74,29 @@ pub struct ListView {
     more: bool,
     /// Whether the rows after these have been asked for and have not come yet.
     asked: bool,
+}
+
+impl Default for ListView {
+    fn default() -> Self {
+        Self {
+            list_id: None,
+            store: None,
+            form: None,
+            form_events: None,
+            new_row_focus: None,
+            form_scroll: ScrollHandle::new(),
+            page: None,
+            rooms: Vec::new(),
+            name_column: None,
+            figure_column: None,
+            shown: Vec::new(),
+            problem: None,
+            scroll: UniformListScrollHandle::new(),
+            cursor: None,
+            more: false,
+            asked: false,
+        }
+    }
 }
 
 impl ListView {
@@ -79,6 +118,14 @@ impl ListView {
         self.list_id.as_deref()
     }
 
+    /// Hands the view the workspace's store, so it can read link choices and change rows.
+    pub fn set_store(&mut self, store: Entity<Store>, cx: &mut Context<Self>) {
+        if self.store.as_ref() != Some(&store) {
+            self.store = Some(store);
+            cx.notify();
+        }
+    }
+
     /// Shows these columns and rows.
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
         self.rooms = page.rooms();
@@ -95,6 +142,7 @@ impl ListView {
 
     /// Shows nothing, while another list is being read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.close_form();
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -105,13 +153,63 @@ impl ListView {
         self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
+        self.form_scroll = ScrollHandle::new();
         cx.notify();
     }
 
     /// Goes back to the first row.
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
+        self.close_form();
         self.cursor = None;
         self.scroll = UniformListScrollHandle::new();
+        self.form_scroll = ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// Drops the open form of a new row, if there is one.
+    fn close_form(&mut self) {
+        self.form = None;
+        self.form_events = None;
+    }
+
+    /// Opens the short form for a new row under the rows, when the list allows adding one.
+    pub fn open_new_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form.is_some() {
+            return;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        let Some(edit) = page.edit.as_ref() else {
+            return;
+        };
+        if !edit.can_add {
+            return;
+        }
+        let table = edit.table.clone();
+        let mut fields = Vec::new();
+        for (index, column) in page.columns.iter().enumerate() {
+            if let Some(Some(spec)) = edit.fields.get(index) {
+                fields.push((column.name.clone(), spec.clone()));
+            }
+        }
+        let origin = Origin::List {
+            list: self.list_id.clone().unwrap_or_default(),
+        };
+        let store = self.store.clone();
+        let form = cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx));
+        let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
+            FormEvent::Closed => {
+                this.close_form();
+                cx.notify();
+            }
+        });
+        self.form = Some(form);
+        self.form_events = Some(events);
+        let rows = self.page.as_ref().map_or(0, |page| page.rows.len());
+        if self.page.as_ref().is_some_and(|page| !page.rows.is_empty()) {
+            self.form_scroll.scroll_to_item(rows);
+        }
         cx.notify();
     }
 
@@ -248,6 +346,7 @@ impl ListView {
     /// Says why this list could not be read and drops the page.
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.problem = Some(reason.into());
+        self.close_form();
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -257,6 +356,7 @@ impl ListView {
         self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
+        self.form_scroll = ScrollHandle::new();
         cx.notify();
     }
 
@@ -270,6 +370,95 @@ impl ListView {
         if let Some(at) = opens {
             cx.emit(ListEvent::Opened(at));
         }
+    }
+
+    /// Draws one row of the list, with its cells and whatever a person may do to it.
+    fn render_row(
+        &self,
+        row_index: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        let Some(page) = self.page.as_ref() else {
+            return div().into_any_element();
+        };
+        let row = &page.rows[row_index];
+        let mut element = div()
+            .id(("list-row", row_index))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(16.0))
+            .h(px(ROW_HEIGHT))
+            .px(px(24.0))
+            .border_t_1()
+            .border_color(colors.hairline)
+            .text_body()
+            .text_color(colors.ink_2);
+        element = if self.cursor == Some(row_index) {
+            // The row the keyboard is on: pressed, with a line down its left edge.
+            element.bg(colors.pressed).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(2.0))
+                    .bg(colors.ink),
+            )
+        } else {
+            element.hover(move |style| style.bg(colors.raised))
+        };
+        if self
+            .name_column
+            .and_then(|column| page.opens(row_index, column))
+            .is_some()
+        {
+            element = element
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_row(row_index, cx)));
+        }
+        for (index, column) in page.columns.iter().enumerate() {
+            if !self.is_shown(index) {
+                continue;
+            }
+            let room = self.rooms[index];
+            let is_name = self.name_column == Some(index);
+            let value = row.get(index).and_then(|cell| cell.as_deref());
+            let text = shown_text(column.kind, value);
+            let mut row_cell = cell(room, is_name);
+            if column.kind == ColumnKind::Number {
+                row_cell = row_cell.text_right().text_color(colors.ink);
+            }
+            if is_name {
+                row_cell = row_cell.text_strong().text_color(colors.ink);
+            }
+            if !is_name && let Some(at) = page.opens(row_index, index) {
+                row_cell = row_cell.flex();
+                if column.kind == ColumnKind::Number {
+                    row_cell = row_cell.justify_end();
+                }
+                element = element.child(
+                    row_cell.child(
+                        div()
+                            .id(("list-cell", index))
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .hover(|style| style.underline())
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(ListEvent::Opened(at.clone()));
+                            }))
+                            .child(text),
+                    ),
+                );
+            } else {
+                element = element.child(row_cell.child(text));
+            }
+        }
+        element.into_any_element()
     }
 
     fn is_shown(&self, column: usize) -> bool {
@@ -379,11 +568,46 @@ impl Render for ListView {
         }
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
+        if let Some(form) = self.form.clone() {
+            let count = page.rows.len();
+            let mut body = div()
+                .id("list-rows-form")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.form_scroll);
+            for row_index in 0..count {
+                body = body.child(self.render_row(row_index, window, cx));
+            }
+            body = body.child(form);
+            // The line under the column names is the first row's own top edge, and scrolls
+            // away with it. A line that stays is drawn over the same place.
+            return root.child(header).child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(body)
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(1.0))
+                            .bg(colors.hairline),
+                    ),
+            );
+        }
         let row_count = page.rows.len() + usize::from(can_add);
         let rows = uniform_list(
             "list-rows",
             row_count,
-            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
                 let colors = cx.theme().colors;
                 this.ask_for_more(range.end, cx);
                 let Some(page) = this.page.as_ref() else {
@@ -393,6 +617,11 @@ impl Render for ListView {
                 range
                     .map(|row_index| {
                         if row_index >= rows_read {
+                            let focus = this.new_row_focus.clone().unwrap_or_else(|| {
+                                let handle = cx.focus_handle().tab_stop(true);
+                                this.new_row_focus = Some(handle.clone());
+                                handle
+                            });
                             return div()
                                 .id("list-new-row")
                                 .w_full()
@@ -405,85 +634,20 @@ impl Render for ListView {
                                 .text_body()
                                 .text_color(colors.ink_3)
                                 .cursor_pointer()
+                                .track_focus(&focus)
                                 .hover(move |style| style.bg(colors.raised).text_color(colors.ink))
-                                .child("New row");
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.open_new_row(window, cx)
+                                    }),
+                                )
+                                .on_action(cx.listener(|this, _: &OpenRow, window, cx| {
+                                    this.open_new_row(window, cx)
+                                }))
+                                .child("New row")
+                                .into_any_element();
                         }
-                        let row = &page.rows[row_index];
-                        let mut element = div()
-                            .id(("list-row", row_index))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.0))
-                            .h(px(ROW_HEIGHT))
-                            .px(px(24.0))
-                            .border_t_1()
-                            .border_color(colors.hairline)
-                            .text_body()
-                            .text_color(colors.ink_2);
-                        element = if this.cursor == Some(row_index) {
-                            // The row the keyboard is on: pressed, with a line down its left edge.
-                            element.bg(colors.pressed).child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .left_0()
-                                    .w(px(2.0))
-                                    .bg(colors.ink),
-                            )
-                        } else {
-                            element.hover(move |style| style.bg(colors.raised))
-                        };
-                        if this
-                            .name_column
-                            .and_then(|column| page.opens(row_index, column))
-                            .is_some()
-                        {
-                            element = element.cursor_pointer().on_click(
-                                cx.listener(move |this, _, _, cx| this.open_row(row_index, cx)),
-                            );
-                        }
-                        for (index, column) in page.columns.iter().enumerate() {
-                            if !this.is_shown(index) {
-                                continue;
-                            }
-                            let room = this.rooms[index];
-                            let is_name = this.name_column == Some(index);
-                            let value = row.get(index).and_then(|cell| cell.as_deref());
-                            let text = shown_text(column.kind, value);
-                            let mut row_cell = cell(room, is_name);
-                            if column.kind == ColumnKind::Number {
-                                row_cell = row_cell.text_right().text_color(colors.ink);
-                            }
-                            if is_name {
-                                row_cell = row_cell.text_strong().text_color(colors.ink);
-                            }
-                            if !is_name && let Some(at) = page.opens(row_index, index) {
-                                row_cell = row_cell.flex();
-                                if column.kind == ColumnKind::Number {
-                                    row_cell = row_cell.justify_end();
-                                }
-                                element = element.child(
-                                    row_cell.child(
-                                        div()
-                                            .id(("list-cell", index))
-                                            .min_w_0()
-                                            .truncate()
-                                            .cursor_pointer()
-                                            .hover(|style| style.underline())
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.stop_propagation();
-                                                cx.emit(ListEvent::Opened(at.clone()));
-                                            }))
-                                            .child(text),
-                                    ),
-                                );
-                            } else {
-                                element = element.child(row_cell.child(text));
-                            }
-                        }
-                        element
+                        this.render_row(row_index, window, cx)
                     })
                     .collect::<Vec<_>>()
             }),

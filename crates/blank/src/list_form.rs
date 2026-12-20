@@ -1,0 +1,784 @@
+//! The short form, opened in place in a list, for adding a row by hand.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use blank_core::{FieldKind, FieldSpec, Json, Origin};
+use blank_protocol::{Choice, Options};
+use blank_theme::ActiveTheme;
+use blank_ui::{
+    Button, DatePicker, FieldSize, LongTextInput, NumberField, PickChoice, PickList, PickListEvent,
+    TextInput, TextStyles, TickBox,
+};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    Render, Subscription, Task, Window, div, prelude::*, px,
+};
+
+use crate::{
+    actions::{FormActivate, FormNext, FormPrev},
+    store::Store,
+};
+
+/// How long after the last change to a link's search line its rows are read again.
+const LINK_DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// The most rows a link offers at once.
+const LINK_LIMIT: u32 = 50;
+
+/// What the new-row form tells the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormEvent {
+    /// The list closed the form without adding a row.
+    Closed,
+}
+
+impl EventEmitter<FormEvent> for NewRowForm {}
+
+/// Where a link pick-list's rows stand.
+#[derive(Default)]
+pub(crate) struct LinkFeed {
+    /// The rows last read.
+    choices: Vec<Choice>,
+    /// Whether the open list is laid over the window right now.
+    open: bool,
+    /// Counts the reads asked for, so an old answer is left out.
+    generation: u64,
+    /// The pending read after a change to the search line.
+    debounce: Option<Task<()>>,
+    /// The words in the search line.
+    search_text: String,
+    /// The stored key of the chosen row.
+    chosen: Option<Json>,
+    /// The key text of the chosen row.
+    chosen_text: Option<String>,
+}
+
+impl LinkFeed {
+    /// The choices the pick-list shows for the rows read.
+    pub(crate) fn pick_choices(&self) -> Vec<PickChoice> {
+        self.choices
+            .iter()
+            .map(|choice| PickChoice::new(key_text(&choice.key), choice.label.clone()))
+            .collect()
+    }
+
+    /// Notes the row picked, by its key text, or none.
+    pub(crate) fn choose(&mut self, picked: Option<&str>) {
+        match picked {
+            Some(text) => {
+                let key = self
+                    .choices
+                    .iter()
+                    .find(|choice| key_text(&choice.key) == text)
+                    .map(|choice| choice.key.clone())
+                    .unwrap_or_else(|| Json::String(text.to_string()));
+                self.chosen = Some(key);
+                self.chosen_text = Some(text.to_string());
+            }
+            None => {
+                self.chosen = None;
+                self.chosen_text = None;
+            }
+        }
+    }
+}
+
+/// The text a choice's key goes by while it is held in a pick-list.
+pub(crate) fn key_text(key: &Json) -> String {
+    match key {
+        Json::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// One control in the new-row form.
+enum FormControl {
+    /// A one-line text field, with its wrapper's tab stop.
+    Text {
+        input: Entity<TextInput>,
+        tab: FocusHandle,
+    },
+    /// A multi-line text field.
+    LongText { input: Entity<LongTextInput> },
+    /// A number, money or percent field.
+    Number { input: Entity<NumberField> },
+    /// A day picked from a month.
+    Date { picker: Entity<DatePicker> },
+    /// A day and a time.
+    Moment {
+        picker: Entity<DatePicker>,
+        time: Entity<TextInput>,
+        time_tab: FocusHandle,
+    },
+    /// A yes or no tick.
+    Flag { tick: Entity<TickBox> },
+    /// One of a fixed set of choices.
+    Choice { pick: Entity<PickList> },
+    /// A row of another table.
+    Link {
+        pick: Entity<PickList>,
+        feed: LinkFeed,
+    },
+}
+
+/// One field of the new-row form.
+struct FormField {
+    /// The list's own name for the column.
+    label: String,
+    /// What the form writes for it.
+    spec: FieldSpec,
+    /// The control a person uses.
+    control: FormControl,
+}
+
+/// A place the keyboard can stand in the form.
+struct FocusTarget {
+    /// The handle to look at to see whether the keyboard is in this place.
+    anchor: FocusHandle,
+    /// The handle to give the keyboard to.
+    target: FocusHandle,
+}
+
+/// The short form for adding a row by hand, shown in place in a list.
+pub struct NewRowForm {
+    /// The table a new row is added to.
+    table: String,
+    /// The list this form names as the origin of its change.
+    origin: Origin,
+    /// The workspace's store, when the window has one.
+    store: Option<Entity<Store>>,
+    /// The fields, in the order the list shows their columns.
+    fields: Vec<FormField>,
+    /// The tab stop of the filled button.
+    add_focus: FocusHandle,
+    /// The tab stop of the text button.
+    cancel_focus: FocusHandle,
+    /// Which focus target takes the keyboard on the next draw.
+    focus_target: Option<usize>,
+    /// Field event subscriptions.
+    _subscriptions: Vec<Subscription>,
+    /// Wrapper focus subscriptions for text fields.
+    _focus_links: Vec<Subscription>,
+}
+
+impl NewRowForm {
+    /// Builds a form for one row of `table`, with one field for each label and spec.
+    pub fn new(
+        window: &mut Window,
+        origin: Origin,
+        table: String,
+        fields: Vec<(String, FieldSpec)>,
+        store: Option<Entity<Store>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let today = utc_today();
+        let mut form = Self {
+            table,
+            origin,
+            store,
+            fields: Vec::with_capacity(fields.len()),
+            add_focus: cx.focus_handle().tab_stop(true),
+            cancel_focus: cx.focus_handle().tab_stop(true),
+            focus_target: Some(0),
+            _subscriptions: Vec::new(),
+            _focus_links: Vec::new(),
+        };
+        for (index, (label, spec)) in fields.into_iter().enumerate() {
+            let (control, mut subscriptions, mut focus_links) =
+                make_control(index, &spec, &today, false, window, cx);
+            form._subscriptions.append(&mut subscriptions);
+            form._focus_links.append(&mut focus_links);
+            form.fields.push(FormField {
+                label,
+                spec,
+                control,
+            });
+        }
+        form
+    }
+
+    /// Closes the form without changing anything.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        cx.emit(FormEvent::Closed);
+    }
+
+    /// Notes that the pick-list of a link opened or closed.
+    fn link_pick_changed(&mut self, index: usize, open: bool, cx: &mut Context<Self>) {
+        let Some(field) = self.fields.get_mut(index) else {
+            return;
+        };
+        let FormControl::Link { feed, .. } = &mut field.control else {
+            return;
+        };
+        if feed.open == open {
+            return;
+        }
+        feed.open = open;
+        if open {
+            self.load_link_options(index, None, cx);
+        }
+    }
+
+    /// Takes a pick or a change to the search line of a link field.
+    fn link_event(&mut self, index: usize, event: &PickListEvent, cx: &mut Context<Self>) {
+        match event {
+            PickListEvent::Picked(picked) => {
+                if let Some(field) = self.fields.get_mut(index)
+                    && let FormControl::Link { feed, .. } = &mut field.control
+                {
+                    feed.choose(picked.as_deref());
+                }
+            }
+            PickListEvent::SearchChanged(text) => {
+                if let Some(field) = self.fields.get_mut(index)
+                    && let FormControl::Link { feed, .. } = &mut field.control
+                {
+                    feed.search_text = text.clone();
+                }
+                self.schedule_link_search(index, cx);
+            }
+            PickListEvent::Closed => {}
+        }
+    }
+
+    /// Reads the rows a link offers again, 200 ms after the search line last changed.
+    fn schedule_link_search(&mut self, index: usize, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINK_DEBOUNCE).await;
+            this.update(cx, |this, cx| {
+                let search = match this.fields.get(index).map(|field| &field.control) {
+                    Some(FormControl::Link { feed, .. }) if !feed.search_text.is_empty() => {
+                        Some(feed.search_text.clone())
+                    }
+                    _ => None,
+                };
+                this.load_link_options(index, search, cx);
+            })
+            .ok();
+        });
+        if let Some(field) = self.fields.get_mut(index)
+            && let FormControl::Link { feed, .. } = &mut field.control
+        {
+            feed.debounce = Some(task);
+        }
+    }
+
+    /// Asks the workspace for the rows a link column can point at.
+    fn load_link_options(&mut self, index: usize, search: Option<String>, cx: &mut Context<Self>) {
+        let Some(field) = self.fields.get_mut(index) else {
+            return;
+        };
+        let FormField { spec, control, .. } = field;
+        let FormControl::Link { pick, feed } = control else {
+            return;
+        };
+        feed.generation += 1;
+        let generation = feed.generation;
+        let pick = pick.clone();
+        let column = spec.column.clone();
+        let store = self.store.clone();
+        let origin = self.origin.clone();
+        let table = self.table.clone();
+        pick.update(cx, |pick, cx| pick.set_loading(true, cx));
+        let asked = store.as_ref().and_then(|store| {
+            store
+                .read(cx)
+                .options(origin, table, column, search, LINK_LIMIT, cx)
+        });
+        let Some(asked) = asked else {
+            self.link_options_arrived(
+                index,
+                generation,
+                Ok(Options {
+                    options: Vec::new(),
+                    more: false,
+                }),
+                cx,
+            );
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| {
+                this.link_options_arrived(index, generation, result, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the rows a link column can point at, when they are the ones asked for last.
+    fn link_options_arrived(
+        &mut self,
+        index: usize,
+        generation: u64,
+        result: anyhow::Result<Options>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(field) = self.fields.get_mut(index) else {
+            return;
+        };
+        let FormField { control, .. } = field;
+        let FormControl::Link { pick, feed } = control else {
+            return;
+        };
+        if feed.generation != generation {
+            return;
+        }
+        match result {
+            Ok(options) => {
+                let Options { options, .. } = options;
+                feed.choices = options;
+                let choices = feed.pick_choices();
+                pick.update(cx, |pick, cx| {
+                    pick.set_choices(choices, cx);
+                    pick.set_loading(false, cx);
+                });
+            }
+            Err(_) => {
+                tracing::warn!(field = index, "the choices for a link could not be read");
+                pick.update(cx, |pick, cx| pick.set_loading(false, cx));
+            }
+        }
+    }
+
+    /// The places the keyboard moves through with Tab, in order.
+    fn tab_order(&self, cx: &App) -> Vec<FocusTarget> {
+        let mut targets = Vec::new();
+        for field in &self.fields {
+            match &field.control {
+                FormControl::Text { input, tab } => targets.push(FocusTarget {
+                    anchor: tab.clone(),
+                    target: input.focus_handle(cx),
+                }),
+                FormControl::LongText { input } => {
+                    let handle = input.focus_handle(cx);
+                    targets.push(FocusTarget {
+                        anchor: handle.clone(),
+                        target: handle,
+                    });
+                }
+                FormControl::Number { input } => {
+                    let handle = input.focus_handle(cx);
+                    targets.push(FocusTarget {
+                        anchor: handle.clone(),
+                        target: handle,
+                    });
+                }
+                FormControl::Date { picker } => {
+                    let handle = picker.focus_handle(cx);
+                    targets.push(FocusTarget {
+                        anchor: handle.clone(),
+                        target: handle,
+                    });
+                }
+                FormControl::Moment {
+                    picker,
+                    time,
+                    time_tab,
+                } => {
+                    let picker_handle = picker.focus_handle(cx);
+                    targets.push(FocusTarget {
+                        anchor: picker_handle.clone(),
+                        target: picker_handle,
+                    });
+                    targets.push(FocusTarget {
+                        anchor: time_tab.clone(),
+                        target: time.focus_handle(cx),
+                    });
+                }
+                FormControl::Flag { tick } => {
+                    let handle = tick.focus_handle(cx);
+                    targets.push(FocusTarget {
+                        anchor: handle.clone(),
+                        target: handle,
+                    });
+                }
+                FormControl::Choice { pick } | FormControl::Link { pick, .. } => {
+                    let handle = pick.focus_handle(cx);
+                    targets.push(FocusTarget {
+                        anchor: handle.clone(),
+                        target: handle,
+                    });
+                }
+            }
+        }
+        targets.push(FocusTarget {
+            anchor: self.add_focus.clone(),
+            target: self.add_focus.clone(),
+        });
+        targets.push(FocusTarget {
+            anchor: self.cancel_focus.clone(),
+            target: self.cancel_focus.clone(),
+        });
+        targets
+    }
+
+    /// Moves the keyboard to the next or the previous tab stop, wrapping round.
+    fn move_focus(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.tab_order(cx);
+        if targets.is_empty() {
+            return;
+        }
+        let current = targets.iter().position(|place| {
+            place.anchor.contains_focused(window, cx) || place.target.contains_focused(window, cx)
+        });
+        let next = match (current, backwards) {
+            (Some(index), false) => (index + 1) % targets.len(),
+            (Some(index), true) => (index + targets.len() - 1) % targets.len(),
+            (None, false) => 0,
+            (None, true) => targets.len() - 1,
+        };
+        let next = targets[next].target.clone();
+        window.focus(&next, cx);
+    }
+
+    /// Tab moves to the next field or button.
+    fn on_next_focus(&mut self, _: &FormNext, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(false, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// Shift+Tab moves to the field or button before.
+    fn on_prev_focus(&mut self, _: &FormPrev, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(true, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// Enter or Space on a button takes it.
+    fn on_activate(&mut self, _: &FormActivate, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel_focus.contains_focused(window, cx) {
+            self.cancel(cx);
+        }
+    }
+
+    /// Draws one field's label and control.
+    fn render_field(&self, field: &FormField, window: &Window, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let label = div()
+            .flex_none()
+            .w(px(104.0))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_body()
+                    .text_color(colors.ink_3)
+                    .child(field.label.clone()),
+            )
+            .when(field.spec.required, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_meta()
+                        .text_color(colors.ink_3)
+                        .child("Needed"),
+                )
+            });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(label)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(control_element(field, window, cx)),
+                    ),
+            )
+    }
+}
+
+/// Draws the box a one-line field sits in, 32 high.
+fn text_box(cx: &App, focused: bool) -> Div {
+    let colors = cx.theme().colors;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(32.0))
+        .px(px(12.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(if focused {
+            colors.ink_3
+        } else {
+            colors.hairline
+        })
+        .bg(colors.raised)
+        .overflow_hidden()
+        .text_body()
+        .text_color(colors.ink)
+}
+
+/// Draws the control a field's kind uses, in the compact size.
+fn control_element(field: &FormField, window: &Window, cx: &App) -> AnyElement {
+    match &field.control {
+        FormControl::Text { input, tab } => {
+            let focused = input.focus_handle(cx).is_focused(window);
+            div()
+                .w_full()
+                .track_focus(tab)
+                .child(text_box(cx, focused).child(input.clone()))
+                .into_any_element()
+        }
+        FormControl::LongText { input } => div().w_full().child(input.clone()).into_any_element(),
+        FormControl::Number { input } => div().w_full().child(input.clone()).into_any_element(),
+        FormControl::Date { picker } => div().w_full().child(picker.clone()).into_any_element(),
+        FormControl::Moment {
+            picker,
+            time,
+            time_tab,
+        } => {
+            let focused = time.focus_handle(cx).is_focused(window);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().flex_1().min_w_0().child(picker.clone()))
+                .child(
+                    div()
+                        .w(px(96.0))
+                        .track_focus(time_tab)
+                        .child(text_box(cx, focused).child(time.clone())),
+                )
+                .into_any_element()
+        }
+        FormControl::Flag { tick } => div()
+            .flex()
+            .items_center()
+            .h(px(32.0))
+            .child(tick.clone())
+            .into_any_element(),
+        FormControl::Choice { pick } | FormControl::Link { pick, .. } => {
+            div().w_full().child(pick.clone()).into_any_element()
+        }
+    }
+}
+
+/// Builds one field's control and its event subscriptions.
+fn make_control(
+    index: usize,
+    spec: &FieldSpec,
+    today: &str,
+    disabled: bool,
+    window: &mut Window,
+    cx: &mut Context<NewRowForm>,
+) -> (FormControl, Vec<Subscription>, Vec<Subscription>) {
+    let mut subscriptions = Vec::new();
+    let mut focus_links = Vec::new();
+    let control = match spec.kind {
+        FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web => {
+            let input = cx.new(|cx| TextInput::new(window, cx));
+            let tab = cx.focus_handle().tab_stop(!disabled);
+            let focus_input = input.clone();
+            focus_links.push(cx.on_focus(&tab, window, move |_this, window, cx| {
+                focus_input.focus_handle(cx).focus(window, cx);
+            }));
+            FormControl::Text { input, tab }
+        }
+        FieldKind::LongText => {
+            let input = cx.new(|cx| {
+                LongTextInput::new(window, cx)
+                    .with_max_lines(4)
+                    .disabled(disabled)
+            });
+            FormControl::LongText { input }
+        }
+        FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
+            let kind = spec.kind;
+            let input = cx.new(|cx| {
+                let mut builder = NumberField::new(window, cx)
+                    .with_size(FieldSize::Compact)
+                    .disabled(disabled);
+                if kind == FieldKind::Money {
+                    builder = builder.money("");
+                } else if kind == FieldKind::Percent {
+                    builder = builder.with_suffix("%");
+                }
+                builder
+            });
+            FormControl::Number { input }
+        }
+        FieldKind::Date => {
+            let picker = cx.new(|cx| {
+                DatePicker::new(window, cx)
+                    .with_size(FieldSize::Compact)
+                    .with_today(today)
+                    .disabled(disabled)
+            });
+            FormControl::Date { picker }
+        }
+        FieldKind::Moment => {
+            let picker = cx.new(|cx| {
+                DatePicker::new(window, cx)
+                    .with_size(FieldSize::Compact)
+                    .with_today(today)
+                    .disabled(disabled)
+            });
+            let time = cx.new(|cx| TextInput::new(window, cx).with_placeholder("14:30"));
+            let time_tab = cx.focus_handle().tab_stop(!disabled);
+            let focus_time = time.clone();
+            focus_links.push(cx.on_focus(&time_tab, window, move |_this, window, cx| {
+                focus_time.focus_handle(cx).focus(window, cx);
+            }));
+            FormControl::Moment {
+                picker,
+                time,
+                time_tab,
+            }
+        }
+        FieldKind::Flag => {
+            let tick = cx.new(|cx| TickBox::new(cx).with_disabled(disabled));
+            FormControl::Flag { tick }
+        }
+        FieldKind::Choice => {
+            let choices: Vec<PickChoice> = spec
+                .choices
+                .iter()
+                .map(|choice| PickChoice::new(choice.clone(), choice.clone()))
+                .collect();
+            let required = spec.required;
+            let pick = cx.new(|cx| {
+                let pick = PickList::new(window, cx)
+                    .compact()
+                    .with_choices(choices)
+                    .with_disabled(disabled);
+                if required { pick.with_no_none() } else { pick }
+            });
+            FormControl::Choice { pick }
+        }
+        FieldKind::Link => {
+            let required = spec.required;
+            let pick = cx.new(|cx| {
+                let pick = PickList::new(window, cx)
+                    .compact()
+                    .with_search(true)
+                    .with_disabled(disabled);
+                if required { pick.with_no_none() } else { pick }
+            });
+            subscriptions.push(cx.subscribe_in(
+                &pick,
+                window,
+                move |this: &mut NewRowForm, _, event: &PickListEvent, _window, cx| {
+                    this.link_event(index, event, cx);
+                },
+            ));
+            let observed = pick.clone();
+            subscriptions.push(cx.observe(&pick, move |this: &mut NewRowForm, _, cx| {
+                let open = observed.read(cx).is_open();
+                this.link_pick_changed(index, open, cx);
+            }));
+            FormControl::Link {
+                pick,
+                feed: LinkFeed::default(),
+            }
+        }
+    };
+    (control, subscriptions, focus_links)
+}
+
+/// The system clock's day in UTC, as `YYYY-MM-DD`.
+fn utc_today() -> String {
+    let seconds: i64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let days = seconds.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = year + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+impl Render for NewRowForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        if let Some(index) = self.focus_target.take()
+            && let Some(target) = self.tab_order(cx).get(index)
+        {
+            let target = target.target.clone();
+            window.focus(&target, cx);
+        }
+
+        let count = self.fields.len();
+        let mut fields = div().flex().flex_col();
+        for line_index in 0..count.div_ceil(2) {
+            let mut line = div().flex().gap(px(48.0));
+            let mut in_line = 0;
+            for offset in 0..2 {
+                let index = line_index * 2 + offset;
+                if let Some(field) = self.fields.get(index) {
+                    line = line.child(self.render_field(field, window, cx));
+                    in_line += 1;
+                }
+            }
+            if in_line == 1 {
+                line = line.child(div().flex_1().min_w_0());
+            }
+            fields = fields.child(line);
+        }
+
+        let buttons = div()
+            .mt(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .id("list-form-add-focus")
+                    .track_focus(&self.add_focus)
+                    .key_context("ListFormButton")
+                    .child(Button::new("list-form-add", "Add")),
+            )
+            .child(
+                div()
+                    .id("list-form-cancel-focus")
+                    .track_focus(&self.cancel_focus)
+                    .key_context("ListFormButton")
+                    .child(
+                        Button::new("list-form-cancel", "Cancel")
+                            .text()
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    ),
+            );
+
+        div()
+            .id("list-new-row-form")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .pt(px(12.0))
+            .pb(px(12.0))
+            .px(px(24.0))
+            .border_t_1()
+            .border_color(colors.hairline)
+            .bg(colors.raised)
+            .text_body()
+            .text_color(colors.ink)
+            .key_context("ListForm")
+            .on_action(cx.listener(Self::on_next_focus))
+            .on_action(cx.listener(Self::on_prev_focus))
+            .on_action(cx.listener(Self::on_activate))
+            .child(fields)
+            .child(buttons)
+    }
+}
