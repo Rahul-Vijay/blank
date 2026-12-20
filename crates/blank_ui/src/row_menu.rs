@@ -284,7 +284,7 @@ impl RowMenu {
             .map(|(index, item)| {
                 let base: ElementId = ("row-menu-item", menu_id).into();
                 let id = (base, index.to_string());
-                let active = self.active == Some(index);
+                let active = !item.disabled && self.active == Some(index);
                 let words = if item.disabled {
                     colors.ink_4
                 } else if item.dangerous {
@@ -303,9 +303,9 @@ impl RowMenu {
                     .text_body()
                     .text_color(words)
                     .when(active, |this| this.bg(colors.raised))
-                    .hover(move |style| style.bg(colors.raised))
                     .when(!item.disabled, |this| {
-                        this.cursor_pointer()
+                        this.hover(move |style| style.bg(colors.raised))
+                            .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered, window, cx| {
                                 this.on_item_hover(index, hovered, window, cx)
                             }))
