@@ -1,7 +1,7 @@
 //! Count badges: a small number beside a name.
 
 use blank_theme::ActiveTheme;
-use gpui::{App, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px};
+use gpui::{App, Empty, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px};
 
 use crate::{TextStyles, ui_font_features};
 
@@ -46,7 +46,7 @@ impl Badge {
 impl RenderOnce for Badge {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         if self.count == 0 {
-            return div().into_any_element();
+            return Empty.into_any_element();
         }
 
         let colors = cx.theme().colors;
