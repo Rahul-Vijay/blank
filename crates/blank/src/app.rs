@@ -22,6 +22,7 @@ use crate::{
         CloseWindow, Dismiss, MoveDown, MovePageDown, MovePageUp, MoveToFirst, MoveToLast, MoveUp,
         NewWindow, OpenRow, OpenSettings, PasteInBar, Quit,
     },
+    attention,
     bar::{Bar, BarEvent},
     first_run::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
@@ -75,6 +76,14 @@ struct ShownSettings {
     _events: Subscription,
 }
 
+/// A completed turn whose prepared rows wait for the store to finish reading.
+struct PendingCompletion {
+    /// The ids of the rows on Today that asked when the request was sent.
+    before: Vec<i64>,
+    /// The reply's words.
+    summary: String,
+}
+
 /// Root view for each `blank` application window.
 pub struct BlankWindow {
     workspace: Workspace,
@@ -125,6 +134,12 @@ pub struct BlankWindow {
     /// The request the bar follows, by the id the store gave back.
     request: Option<String>,
     _activation: Option<Subscription>,
+    /// The ids of the rows on Today that asked when the request this window follows was sent.
+    asking_before: Vec<i64>,
+    /// A turn that completed while the store was still reading, waiting to be counted.
+    pending_completion: Option<PendingCompletion>,
+    /// Tells when the store has finished reading, to count what a turn prepared.
+    completion_watch: Option<Subscription>,
 }
 
 impl BlankWindow {
@@ -186,6 +201,9 @@ impl BlankWindow {
             _store_events: None,
             request: None,
             _activation: None,
+            asking_before: Vec::new(),
+            pending_completion: None,
+            completion_watch: None,
         }
     }
 
@@ -347,11 +365,13 @@ impl BlankWindow {
         let Some(words) = self.held.pop_front() else {
             return;
         };
+        let before = attention::asking_ids(store.read(cx).today());
         let sent = store.update(cx, |store, cx| store.say(words.clone(), Vec::new(), cx));
         match sent {
             Ok(request) => {
                 self.request = Some(request);
                 self.request_words = Some(words.clone());
+                self.asking_before = before;
                 if step.is_none() {
                     let status = status_with_more("Thinking", self.held.len());
                     self.bar.update(cx, |bar, cx| {
@@ -736,7 +756,15 @@ impl BlankWindow {
 
     /// Enter was pressed in the bar: sends what was typed with what the person is looking at.
     fn bar_event(&mut self, event: &BarEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let BarEvent::Sent(text) = event;
+        let text = match event {
+            BarEvent::Sent(text) => text,
+            BarEvent::Review(row) => {
+                let row = *row;
+                self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+                self.reveal_today_row(row, cx);
+                return;
+            }
+        };
         if text.trim().is_empty() {
             return;
         }
@@ -755,9 +783,13 @@ impl BlankWindow {
             return;
         };
         self.request_words = Some(text.clone());
+        let before = attention::asking_ids(store.read(cx).today());
         let sent = store.update(cx, |store, cx| store.say(text.clone(), context, cx));
         match sent {
-            Ok(request) => self.request = Some(request),
+            Ok(request) => {
+                self.request = Some(request);
+                self.asking_before = before;
+            }
             Err(reason) => {
                 self.request = None;
                 self.request_words = None;
@@ -783,12 +815,14 @@ impl BlankWindow {
         self.bar.update(cx, |bar, cx| bar.set_text("", cx));
         if step == FirstRunStep::Describe && open {
             if let Some(store) = store {
+                let before = attention::asking_ids(store.read(cx).today());
                 let sent =
                     store.update(cx, |store, cx| store.say(text.to_string(), Vec::new(), cx));
                 match sent {
                     Ok(request) => {
                         self.request = Some(request);
                         self.request_words = Some(text.to_string());
+                        self.asking_before = before;
                     }
                     Err(_) => {
                         tracing::warn!("a first-run description could not be sent");
@@ -885,20 +919,35 @@ impl BlankWindow {
             TurnState::Completed => {
                 self.request = None;
                 self.request_words = None;
-                if !first_run {
-                    let summary = turn
-                        .summary
-                        .as_deref()
-                        .map(reply_text)
-                        .filter(|words| !words.is_empty())
-                        .unwrap_or_else(|| "Done.".to_string());
-                    self.bar
-                        .update(cx, |bar, cx| bar.set_done(summary, window, cx));
+                let before = std::mem::take(&mut self.asking_before);
+                if first_run {
+                    return;
+                }
+                let summary = turn
+                    .summary
+                    .as_deref()
+                    .map(reply_text)
+                    .filter(|words| !words.is_empty())
+                    .unwrap_or_else(|| "Done.".to_string());
+                match self.store.clone() {
+                    Some(store) if store.read(cx).is_busy() => {
+                        self.pending_completion = Some(PendingCompletion { before, summary });
+                        if self.completion_watch.is_none() {
+                            self.completion_watch =
+                                Some(cx.observe_in(&store, window, |this, store, window, cx| {
+                                    if !store.read(cx).is_busy() {
+                                        this.finish_completion(window, cx);
+                                    }
+                                }));
+                        }
+                    }
+                    _ => self.finish_turn_completion(before, summary, window, cx),
                 }
             }
             TurnState::Stopped => {
                 self.request = None;
                 self.request_words = None;
+                self.asking_before.clear();
                 if !first_run {
                     self.bar.update(cx, |bar, cx| bar.restore(window, cx));
                 }
@@ -906,6 +955,7 @@ impl BlankWindow {
             TurnState::Failed => {
                 self.request = None;
                 self.request_words = None;
+                self.asking_before.clear();
                 if !first_run {
                     let summary = failure_sentence(turn);
                     self.bar
@@ -913,6 +963,43 @@ impl BlankWindow {
                 }
             }
         }
+    }
+
+    /// Counts what the completed turn prepared once the store has finished reading, and
+    /// shows its reply.
+    fn finish_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_completion.take() else {
+            return;
+        };
+        self.finish_turn_completion(pending.before, pending.summary, window, cx);
+    }
+
+    /// Shows the reply of a completed turn, with `Review` when it prepared rows.
+    fn finish_turn_completion(
+        &mut self,
+        before: Vec<i64>,
+        summary: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let today = self
+            .store
+            .as_ref()
+            .map(|store| store.read(cx).today().to_vec())
+            .unwrap_or_default();
+        let newest = attention::prepared_ids(&before, &today).into_iter().max();
+        self.bar.update(cx, |bar, cx| {
+            bar.set_done(summary, window, cx);
+            if let Some(row) = newest {
+                bar.set_review(Some(row), cx);
+            }
+        });
+    }
+
+    /// Goes to Today and marks the row with `row`, scrolled into view.
+    fn reveal_today_row(&mut self, row: i64, cx: &mut Context<Self>) {
+        self.go_to(Place::Today, cx);
+        self.today.update(cx, |today, cx| today.mark(row, cx));
     }
 
     /// The name of the open place, as its title shows it.
@@ -1360,7 +1447,12 @@ impl BlankWindow {
         }
     }
 
-    fn open_row(&mut self, _: &OpenRow, _window: &mut Window, cx: &mut Context<Self>) {
+    fn open_row(&mut self, _: &OpenRow, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.bar.read(cx).review_row() {
+            self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+            self.reveal_today_row(row, cx);
+            return;
+        }
         if !self.sheets.is_empty() || self.settings.is_some() {
             return;
         }

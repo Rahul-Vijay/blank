@@ -1,6 +1,6 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    KeyHint, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize, field_box,
+    Button, KeyHint, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize, field_box,
 };
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Pixels,
@@ -28,6 +28,8 @@ const PLACEHOLDER: &str = "Type what you want changed, or paste an email, a note
 pub enum BarEvent {
     /// Enter was pressed. Carries the text exactly as typed or pasted.
     Sent(String),
+    /// Review was clicked in the reply. Carries the row on Today to mark.
+    Review(i64),
 }
 
 enum BarState {
@@ -41,6 +43,8 @@ enum BarState {
         /// What the person asked, on one line.
         asked: SharedString,
         summary: SharedString,
+        /// The row on Today the reply offers to review, when it offers one.
+        review: Option<i64>,
         /// The text to put back in the field when dismissed; `None` brings the empty field.
         restore: Option<String>,
     },
@@ -147,11 +151,30 @@ impl Bar {
         self.state = BarState::Done {
             asked,
             summary: summary.into(),
+            review: None,
             restore: None,
         };
         self.reply_scroll = ScrollHandle::new();
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    /// Offers `Review` in the reply for the row with `row`, or takes it away when `None`.
+    pub fn set_review(&mut self, row: Option<i64>, cx: &mut Context<Self>) {
+        if let BarState::Done { review, .. } = &mut self.state
+            && *review != row
+        {
+            *review = row;
+            cx.notify();
+        }
+    }
+
+    /// The row on Today the reply offers to review, when it offers one.
+    pub fn review_row(&self) -> Option<i64> {
+        match &self.state {
+            BarState::Done { review, .. } => *review,
+            _ => None,
+        }
     }
 
     /// Shows what was asked and, under it, one sentence that says why the work could not be
@@ -167,11 +190,17 @@ impl Bar {
         self.state = BarState::Done {
             asked,
             summary: summary.into(),
+            review: None,
             restore: Some(sent),
         };
         self.reply_scroll = ScrollHandle::new();
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    /// Tells the window that Review was clicked, with the row it reviews.
+    fn review(&mut self, row: i64, cx: &mut Context<Self>) {
+        cx.emit(BarEvent::Review(row));
     }
 
     /// Brings the field back with the text that was sent, its caret at the end. Does nothing
@@ -318,9 +347,15 @@ impl Render for Bar {
         let done = matches!(self.state, BarState::Done { .. });
 
         let content = match &self.state {
-            BarState::Done { asked, summary, .. } => {
+            BarState::Done {
+                asked,
+                summary,
+                review,
+                ..
+            } => {
                 let asked = asked.clone();
                 let summary = summary.clone();
+                let review = *review;
                 let limit = px(reply_limit(f32::from(window.viewport_size().height)));
                 let mark_scroll = self.reply_scroll.clone();
                 let mark_color = colors.hairline_strong;
@@ -352,7 +387,24 @@ impl Render for Bar {
                                     .text_color(colors.ink_3)
                                     .child(asked),
                             )
-                            .child(KeyHint::new("Esc")),
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(16.0))
+                                    .when_some(review, |this, row| {
+                                        this.child(
+                                            Button::new(("bar-review", cx.entity_id()), "Review")
+                                                .text()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.review(row, cx);
+                                                })),
+                                        )
+                                    })
+                                    .child(KeyHint::new("Esc")),
+                            ),
                     )
                     .child(
                         div()
