@@ -2,7 +2,7 @@ use blank_core::{
     FieldKind, FieldSpec, GroupAdd, HistoryWhat, HistoryWho, Json, Origin, RowRef, SheetRef,
     parse_json,
 };
-use blank_db::{Database, DbConfig, NewProposal, Outcome};
+use blank_db::{Database, DbConfig, MigrationProposal, NewProposal, Outcome};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -65,8 +65,8 @@ fn main() {
 
 fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
     let db = Database::start(DbConfig {
-        install_dir,
-        state_dir,
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
         person: None,
     })?;
 
@@ -360,7 +360,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     let mut delete_id = 0i64;
 
     checks.result(
-        "an edit, an add and a delete from a list are done and audited to owner",
+        "an edit, an add and a delete from a list are done and audited to admin",
         db.block_on(async {
             let edit = db
                 .change(
@@ -405,7 +405,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             let audit = db.audit_log().await?;
             let audited = [edit_id, add_id, delete_id].iter().all(|id| {
                 audit.iter().any(|entry| {
-                    entry.actor == "owner" && entry.subject == format!("change:{id}")
+                    entry.actor == "admin" && entry.subject == format!("change:{id}")
                 })
             });
             Ok::<_, anyhow::Error>(
@@ -1690,11 +1690,144 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }),
     );
 
+    let mut kim_row = 0i64;
+    let made_kim = db.block_on(async {
+        let migration = match db
+            .propose_migration(
+                "admin",
+                "Add kim",
+                "CREATE ROLE kim LOGIN; COMMENT ON ROLE kim IS 'Kim Rivera'",
+                "DROP ROLE kim",
+            )
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let proposal = db
+            .add_rule(
+                "admin",
+                migration.id,
+                r#"{"name":"Add kim","plan":"Make a person called kim."}"#,
+            )
+            .await?;
+        let outcome = db.approve_proposal(proposal.id, "admin").await?;
+        sqlx::query("GRANT SELECT, UPDATE ON org.tasks TO kim")
+            .execute(db.org())
+            .await?;
+        sqlx::query("GRANT SELECT ON org.projects TO kim")
+            .execute(db.org())
+            .await?;
+        kim_row =
+            sqlx::query_scalar("INSERT INTO org.tasks (title) VALUES ('Kim before') RETURNING id")
+                .fetch_one(db.org())
+                .await?;
+        Ok::<_, anyhow::Error>(outcome == Outcome::Done)
+    });
+    checks.result(
+        "a structure change approved as admin makes a person kim with a name",
+        made_kim,
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
             println!("  error: {error:#}");
             checks.record("database stops", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
+        person: Some("kim".to_string()),
+    })?;
+    let kim_change = db.block_on(async {
+        let edited = db
+            .change(
+                sheet_task_any(kim_row),
+                changes(&format!(
+                    r#"[{{"op":"update","table":"tasks","key":{{"id":{kim_row}}},"set":{{"title":"Kim after"}}}}]"#
+                )),
+            )
+            .await?;
+        let history =
+            history_of(&db, "task_any", &kim_row.to_string(), "tasks", task_key(kim_row), 20, 0)
+                .await?;
+        let entry = history.entries.first();
+        Ok::<_, anyhow::Error>(
+            edited.done
+                && history.entries.len() == 1
+                && entry.is_some_and(|entry| {
+                    entry.person.is_none()
+                        && entry.who == HistoryWho::You
+                        && entry.what == HistoryWhat::Changed
+                        && entry.changes.len() == 1
+                        && entry.changes[0].label == "Title"
+                        && entry.changes[0].before == "Kim before"
+                        && entry.changes[0].after == "Kim after"
+                }),
+        )
+    });
+    checks.result(
+        "a change by hand made as kim writes a history line with no other name for her",
+        kim_change,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops as kim", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops as kim", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+        person: None,
+    })?;
+    let admin_history = db.block_on(async {
+        let comment: Option<String> = sqlx::query_scalar(
+            "SELECT shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname = 'kim'",
+        )
+        .fetch_one(db.core())
+        .await?;
+        let history = history_of(
+            &db,
+            "task_any",
+            &kim_row.to_string(),
+            "tasks",
+            task_key(kim_row),
+            20,
+            0,
+        )
+        .await?;
+        let entry = history.entries.first();
+        Ok::<_, anyhow::Error>(
+            comment.as_deref() == Some("Kim Rivera")
+                && history.entries.len() == 1
+                && entry.is_some_and(|entry| {
+                    entry.person.as_deref() == comment.as_deref()
+                        && entry.who == HistoryWho::You
+                        && entry.what == HistoryWhat::Changed
+                        && entry.changes.len() == 1
+                        && entry.changes[0].label == "Title"
+                        && entry.changes[0].before == "Kim before"
+                        && entry.changes[0].after == "Kim after"
+                }),
+        )
+    });
+    checks.result(
+        "admin's history shows kim's comment as the name for her change",
+        admin_history,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops after returning to admin", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops after returning to admin", false);
         }
     }
     drop(db);

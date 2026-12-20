@@ -95,7 +95,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     };
 
     checks.result(
-        "an action offered by a sheet is done, audited to owner and taken back",
+        "an action offered by a sheet is done, audited to admin and taken back",
         db.block_on(async {
             let audit_before = db.audit_log().await?.len();
             let done = db
@@ -113,7 +113,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             let change = done.change.unwrap_or(0);
             let audited = audit
                 .iter()
-                .any(|entry| entry.actor == "owner" && entry.subject == format!("change:{change}"));
+                .any(|entry| entry.actor == "admin" && entry.subject == format!("change:{change}"));
             let taken_back = if change != 0 {
                 db.undo_change(change).await?
             } else {

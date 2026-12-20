@@ -430,7 +430,7 @@ fn entry_row(entry: &HistoryEntry, colors: ThemeColors) -> Div {
                 .flex_none()
                 .w(px(200.0))
                 .text_color(colors.ink_3)
-                .child(who_words(entry.who)),
+                .child(who_words(entry)),
         )
         .child(
             div()
@@ -442,11 +442,14 @@ fn entry_row(entry: &HistoryEntry, colors: ThemeColors) -> Div {
 }
 
 /// The words for who did it.
-fn who_words(who: HistoryWho) -> &'static str {
-    match who {
-        HistoryWho::You => "You",
-        HistoryWho::Ai => "Your AI, approved by you",
-        HistoryWho::Undo => "You took it back",
+fn who_words(entry: &HistoryEntry) -> String {
+    match (&entry.person, entry.who) {
+        (Some(name), HistoryWho::You) => name.clone(),
+        (Some(name), HistoryWho::Ai) => format!("The AI, approved by {name}"),
+        (Some(name), HistoryWho::Undo) => format!("{name} took it back"),
+        (None, HistoryWho::You) => "You".to_string(),
+        (None, HistoryWho::Ai) => "Your AI, approved by you".to_string(),
+        (None, HistoryWho::Undo) => "You took it back".to_string(),
     }
 }
 

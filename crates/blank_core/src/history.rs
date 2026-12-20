@@ -41,6 +41,10 @@ pub struct HistoryEntry {
     /// When it happened, ready to read.
     pub at: String,
     pub who: HistoryWho,
+    /// The name of whoever made the change, when that was someone other than the person
+    /// reading the history. `None` for their own changes and for lines from before.
+    #[serde(default)]
+    pub person: Option<String>,
     pub what: HistoryWhat,
     /// The declared columns that changed, in the order of the sheet's fields.
     pub changes: Vec<HistoryChange>,

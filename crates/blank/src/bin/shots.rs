@@ -5506,6 +5506,7 @@ mod macos {
             HistoryEntry {
                 at: "Dec 19, 9:12 am".to_string(),
                 who: HistoryWho::You,
+                person: None,
                 what: HistoryWhat::Changed,
                 changes: vec![change("Tables", "12", "14")],
                 others: 0,
@@ -5513,6 +5514,7 @@ mod macos {
             HistoryEntry {
                 at: "Dec 18, 4:05 pm".to_string(),
                 who: HistoryWho::Ai,
+                person: None,
                 what: HistoryWhat::Changed,
                 changes: vec![
                     change("Stage", "To do", "In progress"),
@@ -5523,6 +5525,7 @@ mod macos {
             HistoryEntry {
                 at: "Dec 17, 11:40 am".to_string(),
                 who: HistoryWho::You,
+                person: None,
                 what: HistoryWhat::Changed,
                 changes: vec![change("Due", "", "Dec 24")],
                 others: 0,
@@ -5530,6 +5533,7 @@ mod macos {
             HistoryEntry {
                 at: "Dec 16, 2:20 pm".to_string(),
                 who: HistoryWho::Undo,
+                person: None,
                 what: HistoryWhat::Changed,
                 changes: vec![change("Tables", "14", "12")],
                 others: 0,
@@ -5537,8 +5541,62 @@ mod macos {
             HistoryEntry {
                 at: "Dec 15, 10:02 am".to_string(),
                 who: HistoryWho::You,
+                person: None,
                 what: HistoryWhat::Added,
                 changes: Vec::new(),
+                others: 0,
+            },
+        ]
+    }
+
+    /// Five lines of history, newest first, with lines by the person and by someone else,
+    /// for the picture tool.
+    fn sample_history_mixed_entries() -> Vec<blank_core::HistoryEntry> {
+        use blank_core::{HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
+        let change = |label: &str, before: &str, after: &str| HistoryChange {
+            label: label.to_string(),
+            before: before.to_string(),
+            after: after.to_string(),
+        };
+        vec![
+            HistoryEntry {
+                at: "Dec 19, 9:12 am".to_string(),
+                who: HistoryWho::You,
+                person: None,
+                what: HistoryWhat::Changed,
+                changes: vec![change("Tables", "12", "14")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 18, 4:05 pm".to_string(),
+                who: HistoryWho::You,
+                person: Some("Kim Rivera".to_string()),
+                what: HistoryWhat::Changed,
+                changes: vec![change("Stage", "To do", "In progress")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 17, 11:40 am".to_string(),
+                who: HistoryWho::Ai,
+                person: Some("Kim Rivera".to_string()),
+                what: HistoryWhat::Changed,
+                changes: vec![change("Due", "", "Dec 24")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 16, 2:20 pm".to_string(),
+                who: HistoryWho::Undo,
+                person: Some("Kim Rivera".to_string()),
+                what: HistoryWhat::Changed,
+                changes: vec![change("Stage", "In progress", "To do")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 15, 10:02 am".to_string(),
+                who: HistoryWho::Ai,
+                person: None,
+                what: HistoryWhat::Changed,
+                changes: vec![change("Tables", "14", "16")],
                 others: 0,
             },
         ]
@@ -5577,6 +5635,16 @@ mod macos {
     /// A narrow sheet whose long history line wraps.
     fn sheet_history_narrow(window: &mut Window, cx: &mut App) -> AnyView {
         sheet_history_ready(window, cx)
+    }
+
+    /// A sheet with lines of history by the person and by someone else.
+    fn sheet_history_others(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sample_history_sheet(), cx);
+            sheet.preview_history(sample_history_mixed_entries(), false, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
     }
 
     use blank_core::{Block, Filter, SavedView, SortBy, Tone, ValueCount};
@@ -7677,6 +7745,12 @@ mod macos {
                 name: "list-columns-arranged-toast",
                 size: (1440.0, 900.0),
                 build: list_columns_arranged_toast,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-history-others",
+                size: (1440.0, 800.0),
+                build: sheet_history_others,
                 hover: None,
             },
         ]

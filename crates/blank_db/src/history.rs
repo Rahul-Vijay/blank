@@ -23,7 +23,15 @@ const MOMENT_OTHER_YEAR: &str = "Mon FMDD, YYYY";
 const INTEGER_PATTERN: &str = "FM999,999,999,999,999,990";
 const NUMBER_PATTERN: &str = "FM999,999,999,999,999,990.999999";
 
-type RawHistoryRow = (String, String, String, String);
+type RawHistoryRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    bool,
+);
 
 /// A table column's SQL type and what a link column points at, looked up once per read.
 #[derive(Default)]
@@ -71,8 +79,10 @@ impl Database {
             let rows: Vec<RawHistoryRow> = sqlx::query_as(
                 "SELECT to_char(h.at, CASE WHEN date_part('year', h.at) = date_part('year', current_date) \
                                             THEN 'Mon FMDD, FMHH12:MI am' ELSE 'Mon FMDD, YYYY' END), \
-                        h.who, h.what, h.changes::text \
+                        h.who, h.what, h.changes::text, h.person, \
+                        shobj_description(r.oid, 'pg_authid'), r.rolname IS NOT NULL \
                    FROM blank_core.row_history h \
+                   LEFT JOIN pg_catalog.pg_roles r ON r.rolname = h.person \
                   WHERE h.table_name = $1 \
                     AND (SELECT jsonb_object_agg(e.key, e.value #>> '{}' ORDER BY e.key) \
                            FROM jsonb_each(h.row_key) AS e) \
@@ -89,10 +99,11 @@ impl Database {
             .await
             .context("read the row's history")?;
             let more = rows.len() > usize::try_from(take).unwrap_or(0);
+            let reader = db.person().to_string();
             let entries = crate::lists::read_only(&db, async |conn| {
                 let mut cache = FormatCache::default();
                 let mut entries = Vec::new();
-                for (at, who, what, changes) in
+                for (at, who, what, changes, person, comment, exists) in
                     rows.into_iter().take(usize::try_from(take).unwrap_or(0))
                 {
                     let Some(who) = read_who(&who) else {
@@ -101,6 +112,8 @@ impl Database {
                     let Some(what) = read_what(&what) else {
                         continue;
                     };
+                    let person =
+                        other_person(person.as_deref(), comment.as_deref(), exists, &reader);
                     let mut named = Vec::new();
                     let mut others = 0u32;
                     if what == HistoryWhat::Changed {
@@ -151,6 +164,7 @@ impl Database {
                     entries.push(HistoryEntry {
                         at,
                         who,
+                        person,
                         what,
                         changes: named,
                         others,
@@ -241,6 +255,30 @@ fn key_text(value: &Json) -> Option<String> {
         Json::Bool(flag) => Some(flag.to_string()),
         _ => None,
     }
+}
+
+/// The name shown for whoever made a line of history, or `None` when it was the person
+/// reading it or a line from before. A role's comment is its name; a role without one is
+/// its login with its first letter in capitals, and a login that is gone is left as written.
+fn other_person(
+    login: Option<&str>,
+    comment: Option<&str>,
+    exists: bool,
+    reader: &str,
+) -> Option<String> {
+    let login = login?;
+    if login.is_empty() || login == reader {
+        return None;
+    }
+    if let Some(comment) = comment.filter(|comment| !comment.is_empty()) {
+        return Some(comment.to_string());
+    }
+    if !exists {
+        return Some(login.to_string());
+    }
+    let mut chars = login.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
 }
 
 /// Reads a history entry's kind of doing.

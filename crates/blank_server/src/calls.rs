@@ -18,9 +18,6 @@ use crate::{shared::Shared, turns};
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
 
-/// The name the audit log gives to the person using the app.
-const OWNER: &str = "owner";
-
 /// Answers one call.
 pub(crate) async fn answer(
     shared: &Arc<Shared>,
@@ -112,7 +109,9 @@ pub(crate) async fn answer(
         name if name == call::Approve::NAME => {
             reply::<call::Approve, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
-                let outcome = open(shared)?.approve_proposal(id, OWNER).await;
+                let db = open(shared)?;
+                let person = db.person().to_string();
+                let outcome = db.approve_proposal(id, person).await;
                 decided(shared, "approve", id, outcome)
             })
             .await
@@ -120,7 +119,9 @@ pub(crate) async fn answer(
         name if name == call::Undo::NAME => {
             reply::<call::Undo, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
-                let outcome = open(shared)?.undo_proposal(id, OWNER).await;
+                let db = open(shared)?;
+                let person = db.person().to_string();
+                let outcome = db.undo_proposal(id, person).await;
                 decided(shared, "undo", id, outcome)
             })
             .await
