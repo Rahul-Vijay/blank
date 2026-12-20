@@ -1,5 +1,8 @@
 use blank_core::ItemState;
-use blank_db::{Database, DbConfig, NewProposal, Outcome, ProposalStatus};
+use blank_db::{
+    Database, DbConfig, MigrationProposal, MigrationStatus, NewProposal, Outcome, ProposalStatus,
+    SchemaItem,
+};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -583,6 +586,162 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     checks.result(
         "a change stopped by a workspace rule shows the rule's message after Not done",
         check_rule_message,
+    );
+
+    let mut combined_id = 0i64;
+    let mut combined_migration_id = 0i64;
+    let mut schema_before: Vec<SchemaItem> = Vec::new();
+    let mut rows_before = String::new();
+    let combined = db.block_on(async {
+        schema_before = db.org_schema().await?;
+        rows_before = rows_fingerprint(&db).await?;
+        let up = "ALTER TABLE org.customers ADD COLUMN lead_source text;";
+        let down = "ALTER TABLE org.customers DROP COLUMN lead_source;";
+        let rows = r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"lead_source":"Referral"}},
+            {"op":"update","table":"customers","key":{"id":2},"set":{"lead_source":"Website"}}]"#;
+        let migration = match db
+            .propose_migration_with_rows("ai", "Add the lead source to customers", up, down, rows)
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok::<_, anyhow::Error>(false),
+        };
+        combined_migration_id = migration.id;
+        let proposal = db
+            .add_rule_with_rows(
+                "ai",
+                migration.id,
+                r#"{"name":"Lead source","plan":"Add the lead source to customers and fill it in."}"#,
+                rows,
+            )
+            .await?;
+        combined_id = proposal.id;
+        let today = db.today().await?;
+        let on_today: Vec<_> = today.iter().filter(|row| row.id == combined_id).collect();
+        let column_absent = !schema_before
+            .iter()
+            .any(|item| item.kind == "column" && item.name == "customers.lead_source");
+        let same_rows = rows_fingerprint(&db).await? == rows_before;
+        Ok(migration.status == MigrationStatus::Proposed
+            && proposal.status == ProposalStatus::Waiting
+            && proposal.migration == Some(migration.id)
+            && on_today.len() == 1
+            && on_today[0].state == ItemState::Waiting
+            && on_today[0].name == "Lead source"
+            && column_absent
+            && same_rows)
+    });
+    checks.result("a structure change with rows is one row on Today", combined);
+
+    let combined_approved = db.block_on(async {
+        let outcome = db.approve_proposal(combined_id, "owner").await?;
+        let schema = db.org_schema().await?;
+        let column_there = schema
+            .iter()
+            .any(|item| item.kind == "column" && item.name == "customers.lead_source");
+        let leads: Vec<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT id, lead_source FROM org.customers WHERE id IN (1, 2) ORDER BY id",
+        )
+        .fetch_all(db.org())
+        .await?;
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done
+                && column_there
+                && leads
+                    == vec![
+                        (1, Some("Referral".to_string())),
+                        (2, Some("Website".to_string())),
+                    ]
+                && status_of(&db, combined_id).await? == Some(ProposalStatus::Approved)
+                && db
+                    .migrations()
+                    .await?
+                    .iter()
+                    .find(|migration| migration.id == combined_migration_id)
+                    .is_some_and(|migration| migration.status == MigrationStatus::Applied),
+        )
+    });
+    checks.result(
+        "approving it gives the column and its values",
+        combined_approved,
+    );
+
+    let combined_undone = db.block_on(async {
+        let outcome = db.undo_proposal(combined_id, "owner").await?;
+        let schema = db.org_schema().await?;
+        let rows_now = rows_fingerprint(&db).await?;
+        Ok::<_, anyhow::Error>(
+            outcome == Outcome::Done
+                && schema == schema_before
+                && rows_now == rows_before
+                && status_of(&db, combined_id).await? == Some(ProposalStatus::Waiting)
+                && db
+                    .migrations()
+                    .await?
+                    .iter()
+                    .find(|migration| migration.id == combined_migration_id)
+                    .is_some_and(|migration| migration.status == MigrationStatus::Undone),
+        )
+    });
+    checks.result(
+        "undoing it leaves the table exactly as it was",
+        combined_undone,
+    );
+
+    let combined_not_applied = db.block_on(async {
+        let up = "ALTER TABLE org.customers ADD COLUMN lead_note text;";
+        let down = "ALTER TABLE org.customers DROP COLUMN lead_note;";
+        let rows = r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"lead_note":"Warm"},"expect":{"name":"First customer"}}]"#;
+        let migration = match db
+            .propose_migration_with_rows("ai", "Add the lead note to customers", up, down, rows)
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let proposal = db
+            .add_rule_with_rows(
+                "ai",
+                migration.id,
+                r#"{"name":"Lead note","plan":"Add the lead note to customers and fill it in."}"#,
+                rows,
+            )
+            .await?;
+        let migration_id = migration.id;
+        let proposal_id = proposal.id;
+        sqlx::query("UPDATE org.customers SET name = 'First customer ltd' WHERE id = 1")
+            .execute(db.org())
+            .await?;
+        let outcome = db.approve_proposal(proposal_id, "owner").await?;
+        let schema = db.org_schema().await?;
+        let column_gone = !schema
+            .iter()
+            .any(|item| item.kind == "column" && item.name == "customers.lead_note");
+        let proposals = db.proposals().await?;
+        let mine = proposals.iter().find(|proposal| proposal.id == proposal_id);
+        let migration_done = db
+            .migrations()
+            .await?
+            .into_iter()
+            .find(|migration| migration.id == migration_id);
+        let failed =
+            matches!(&outcome, Outcome::Failed(reason) if reason.contains("has changed since"));
+        sqlx::query("UPDATE org.customers SET name = 'First customer' WHERE id = 1")
+            .execute(db.org())
+            .await?;
+        Ok::<_, anyhow::Error>(
+            failed
+                && column_gone
+                && mine.is_some_and(|mine| {
+                    mine.status == ProposalStatus::Failed && mine.error.is_some()
+                })
+                && migration_done
+                    .is_some_and(|migration| migration.status == MigrationStatus::Failed),
+        )
+    });
+    checks.result(
+        "when the rows cannot be applied, the structure change is not applied either",
+        combined_not_applied,
     );
 
     let before_restart = db.block_on(async {
