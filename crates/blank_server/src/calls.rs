@@ -10,6 +10,10 @@ use blank_protocol::{
 };
 use serde_json::Value;
 
+use blank_protocol::{
+    ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues,
+};
+
 use crate::{shared::Shared, turns};
 use blank_protocol::{PageFound, PageRef, Pages};
 
@@ -103,6 +107,105 @@ pub(crate) async fn answer(
                 let id = decision.proposal;
                 let outcome = open(shared)?.undo_proposal(id, OWNER).await;
                 decided(shared, "undo", id, outcome)
+            })
+            .await
+        }
+        name if name == call::Row::NAME => {
+            reply::<call::Row, _, _>(params, |asked: RowOf| async move {
+                let values = open(shared)?
+                    .row(asked.from, asked.row)
+                    .await
+                    .map_err(failed)?;
+                Ok(RowValues { values })
+            })
+            .await
+        }
+        name if name == call::Options::NAME => {
+            reply::<call::Options, _, _>(params, |asked: OptionsOf| async move {
+                let offered = open(shared)?
+                    .options(
+                        asked.from,
+                        asked.table,
+                        asked.column,
+                        asked.search,
+                        asked.limit,
+                    )
+                    .await
+                    .map_err(failed)?;
+                let options = offered
+                    .options
+                    .into_iter()
+                    .map(|choice| Choice {
+                        key: choice.key,
+                        label: choice.label,
+                    })
+                    .collect();
+                Ok(Options {
+                    options,
+                    more: offered.more,
+                })
+            })
+            .await
+        }
+        name if name == call::Change::NAME => {
+            reply::<call::Change, _, _>(params, |asked: HandChange| async move {
+                let outcome = open(shared)?.change(asked.from, asked.changes).await;
+                let result = match outcome {
+                    Ok(result) => result,
+                    Err(error) => {
+                        tracing::error!(call = "change", "a hand change could not be carried out");
+                        return Err(failed(error));
+                    }
+                };
+                if result.done {
+                    shared.tell(Notice::Changed);
+                } else {
+                    tracing::warn!(
+                        call = "change",
+                        kind = result.kind,
+                        "the workspace refused a hand change"
+                    );
+                }
+                Ok(Changed {
+                    done: result.done,
+                    refusal: result.refusal,
+                    change: result.change,
+                    said: None,
+                })
+            })
+            .await
+        }
+        name if name == call::UndoChange::NAME => {
+            reply::<call::UndoChange, _, _>(params, |asked: ChangeRef| async move {
+                let id = asked.change;
+                let outcome = open(shared)?.undo_change(id).await;
+                let result = match outcome {
+                    Ok(result) => result,
+                    Err(error) => {
+                        tracing::error!(
+                            call = "undo_change",
+                            id,
+                            "a hand change could not be taken back"
+                        );
+                        return Err(failed(error));
+                    }
+                };
+                if result.done {
+                    shared.tell(Notice::Changed);
+                } else {
+                    tracing::warn!(
+                        call = "undo_change",
+                        id,
+                        kind = result.kind,
+                        "the workspace refused to take a hand change back"
+                    );
+                }
+                Ok(Changed {
+                    done: result.done,
+                    refusal: result.refusal,
+                    change: result.change,
+                    said: None,
+                })
             })
             .await
         }

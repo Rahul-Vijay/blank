@@ -105,6 +105,42 @@ impl Method for Undo {
     type Answer = Decided;
 }
 
+/// Reads one row's stored values for the columns an origin declares.
+pub struct Row;
+
+impl Method for Row {
+    const NAME: &'static str = "row";
+    type Params = crate::RowOf;
+    type Answer = crate::RowValues;
+}
+
+/// Offers the rows a link column can point at.
+pub struct Options;
+
+impl Method for Options {
+    const NAME: &'static str = "options";
+    type Params = crate::OptionsOf;
+    type Answer = crate::Options;
+}
+
+/// Applies changes a person makes by hand.
+pub struct Change;
+
+impl Method for Change {
+    const NAME: &'static str = "change";
+    type Params = crate::HandChange;
+    type Answer = crate::Changed;
+}
+
+/// Takes a hand change back.
+pub struct UndoChange;
+
+impl Method for UndoChange {
+    const NAME: &'static str = "undo_change";
+    type Params = crate::ChangeRef;
+    type Answer = crate::Changed;
+}
+
 /// Asks the AI for something. The answer says which turn the request became.
 pub struct Say;
 

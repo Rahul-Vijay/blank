@@ -7,6 +7,7 @@
 
 pub mod call;
 mod frame;
+mod hand;
 mod start;
 
 mod pages;
@@ -15,6 +16,7 @@ mod types;
 
 pub use call::Method;
 pub use frame::{Failure, Frame, Message, code};
+pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};
 pub use start::{Boot, Ready, SERVER_FLAG};
 
 pub use pages::{PageFound, PageRef, Pages};
