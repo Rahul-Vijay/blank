@@ -8,6 +8,17 @@ use gpui::{
     prelude::*, px, svg,
 };
 
+/// The weekdays in words, Monday first.
+const WEEKDAY_NAMES: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
 /// The weekdays as short names, Monday first.
 const WEEKDAY_SHORT: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -151,12 +162,23 @@ fn entries_from(items: &[CalendarItem]) -> Vec<Entry> {
         .collect()
 }
 
+/// The day written as Today's title writes it, such as `Wednesday, December 23`.
+fn day_heading(day: Day) -> String {
+    format!(
+        "{}, {} {}",
+        WEEKDAY_NAMES[weekday(day)],
+        MONTH_NAMES[usize::from(day.month - 1)],
+        day.day
+    )
+}
+
 /// A calendar block drawn as one month, with its days and items.
 pub struct CalendarView {
     title: String,
     entries: Vec<Entry>,
     today: Option<Day>,
     selected: Day,
+    opened: Option<Day>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -182,6 +204,7 @@ impl CalendarView {
             entries,
             today,
             selected,
+            opened: None,
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
         }
@@ -198,23 +221,45 @@ impl CalendarView {
     }
 
     /// Turns to the month `delta` months away, keeping the keys on the same day number or
-    /// on the month's last day when it has fewer.
+    /// on the month's last day when it has fewer. Turning closes an opened day.
     fn turn_month(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
         let moved = shift_month(self.selected, delta);
         if (moved.year, moved.month) != (self.selected.year, self.selected.month) {
             self.selected = moved;
+            self.opened = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
 
-    /// Shows today's month and puts the keys on today.
+    /// Shows today's month and puts the keys on today. Turning to another month closes an
+    /// opened day.
     fn go_today(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(today) = self.today else {
             return;
         };
-        if today != self.selected {
+        let turned = (today.year, today.month) != (self.selected.year, self.selected.month);
+        if today != self.selected || turned {
             self.selected = today;
+            if turned {
+                self.opened = None;
+            }
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
+
+    /// Opens `day` under the grid and puts the keys on it.
+    fn open_day(&mut self, day: Day, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = day;
+        self.opened = Some(day);
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Closes the opened day.
+    fn close_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opened.take().is_some() {
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -353,9 +398,13 @@ impl Render for CalendarView {
             for column in 0..7 {
                 let index = week * 7 + column;
                 let day_number = index as isize - first as isize + 1;
-                let mut cell = div().flex_1().min_w_0().when(column < 6, |this| {
-                    this.border_r_1().border_color(colors.hairline)
-                });
+                let mut cell = div()
+                    .id(("calendar-cell", index))
+                    .flex_1()
+                    .min_w_0()
+                    .when(column < 6, |this| {
+                        this.border_r_1().border_color(colors.hairline)
+                    });
                 if day_number >= 1 && day_number <= isize::from(len) {
                     let day = Day {
                         year,
@@ -364,12 +413,18 @@ impl Render for CalendarView {
                     };
                     let is_today = self.today == Some(day);
                     let is_selected = self.selected == day;
+                    let is_opened = self.opened == Some(day);
                     let number_color = if is_today { colors.ink } else { colors.ink_2 };
                     cell = cell
+                        .cursor_pointer()
                         .p(px(6.0))
                         .flex()
                         .flex_col()
-                        .when(is_selected, |this| this.bg(colors.raised))
+                        .when(is_opened, |this| this.bg(colors.pressed))
+                        .when(is_selected && !is_opened, |this| this.bg(colors.raised))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_day(day, window, cx);
+                        }))
                         .child(
                             div()
                                 .flex_none()
@@ -440,7 +495,7 @@ impl Render for CalendarView {
             grid = grid.child(row);
         }
 
-        let content = div()
+        let mut content = div()
             .id("calendar-scroll")
             .flex()
             .flex_col()
@@ -452,6 +507,87 @@ impl Render for CalendarView {
             .child(month_line)
             .child(weekday_line)
             .child(grid);
+
+        if let Some(opened) = self.opened {
+            let rows: Vec<&Entry> = self
+                .entries
+                .iter()
+                .filter(|entry| entry.day == opened)
+                .collect();
+            let header = div()
+                .flex()
+                .items_baseline()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .text_strong()
+                        .text_color(colors.ink)
+                        .child(day_heading(opened)),
+                )
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(colors.ink_3)
+                        .child(rows.len().to_string()),
+                );
+            let mut section = div()
+                .id("calendar-opened-day")
+                .flex_none()
+                .flex()
+                .flex_col()
+                .mt(px(16.0))
+                .on_click(cx.listener(|this, _, window, cx| this.close_opened(window, cx)))
+                .child(header);
+            if rows.is_empty() {
+                section = section.child(
+                    div()
+                        .mt(px(8.0))
+                        .text_body()
+                        .text_color(colors.ink_3)
+                        .child("Nothing on this day."),
+                );
+            } else {
+                for (row_index, entry) in rows.iter().enumerate() {
+                    section = section.child(
+                        div()
+                            .id(("calendar-opened-row", row_index))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.0))
+                            .h(px(40.0))
+                            .when(row_index == 0, |this| this.mt(px(8.0)))
+                            .border_t_1()
+                            .border_color(colors.hairline)
+                            .text_body()
+                            .text_color(colors.ink_2)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .flex_grow(1.2)
+                                    .flex_shrink(1.0)
+                                    .flex_basis(gpui::relative(0.0))
+                                    .min_w(px(120.0))
+                                    .text_strong()
+                                    .text_color(colors.ink)
+                                    .child(entry.item.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .flex_grow(2.4)
+                                    .flex_shrink(1.0)
+                                    .flex_basis(gpui::relative(0.0))
+                                    .child(entry.item.detail.clone()),
+                            ),
+                    );
+                }
+            }
+            content = content.child(section);
+        }
 
         div()
             .id("calendar-view")
