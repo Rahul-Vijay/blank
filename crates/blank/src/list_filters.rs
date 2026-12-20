@@ -3,9 +3,13 @@
 use blank_core::{ColumnKind, Filter, ListColumn, ValueCount};
 use blank_protocol::Values;
 use blank_theme::ActiveTheme;
-use blank_ui::{PickChoice, PickList, PickListEvent, TextStyles};
+use blank_ui::{
+    DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent, PickChoice, PickList,
+    PickListEvent, TextStyles,
+};
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, Focusable, IntoElement, Render, Subscription,
+    Window, div, prelude::*, px,
 };
 
 use crate::{actions::ListFilterEscape, store::Store};
@@ -40,6 +44,24 @@ enum Choosing {
         /// Counts the reads asked for, so an old answer is left out.
         generation: u64,
     },
+    /// It offers two days to keep rows between.
+    Dates {
+        /// The column's own name.
+        column: String,
+        /// The first day, or none.
+        from: Entity<DatePicker>,
+        /// The last day, or none.
+        to: Entity<DatePicker>,
+    },
+    /// It offers two numbers to keep rows between.
+    Numbers {
+        /// The column's own name.
+        column: String,
+        /// The lowest number, or none.
+        from: Entity<NumberField>,
+        /// The highest number, or none.
+        to: Entity<NumberField>,
+    },
 }
 
 /// The row of filters above a list's column names.
@@ -60,8 +82,8 @@ pub struct FilterBar {
     add_pick: Entity<PickList>,
     /// The subscription to the filter field's picks.
     _add_events: Subscription,
-    /// The subscription to the open values field's events.
-    _value_events: Option<Subscription>,
+    /// The subscriptions to the controls of the column being chosen.
+    choosing_events: Vec<Subscription>,
 }
 
 impl FilterBar {
@@ -108,11 +130,11 @@ impl FilterBar {
             choosing: Choosing::Add,
             add_pick,
             _add_events: add_events,
-            _value_events: None,
+            choosing_events: Vec::new(),
         }
     }
 
-    /// Begins asking for the values of `column` to keep.
+    /// Begins asking for what to keep of `column`.
     fn start_column(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = self
             .columns
@@ -122,9 +144,21 @@ impl FilterBar {
         else {
             return;
         };
-        if !matches!(kind, ColumnKind::Text | ColumnKind::Flag) {
-            return;
+        match kind {
+            ColumnKind::Text | ColumnKind::Flag => self.start_values(column, kind, window, cx),
+            ColumnKind::Date => self.start_dates(column, window, cx),
+            ColumnKind::Number => self.start_numbers(column, window, cx),
         }
+    }
+
+    /// Begins asking for the values of a text or yes-or-no column.
+    fn start_values(
+        &mut self,
+        column: &str,
+        kind: ColumnKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pick = cx.new(|cx| {
             PickList::new(window, cx)
                 .compact()
@@ -132,7 +166,8 @@ impl FilterBar {
                 .with_no_none()
                 .with_loading(true)
         });
-        let value_events = cx.subscribe_in(
+        self.choosing_events.clear();
+        self.choosing_events.push(cx.subscribe_in(
             &pick,
             window,
             move |this: &mut FilterBar, pick, event: &PickListEvent, _window, cx| {
@@ -146,15 +181,111 @@ impl FilterBar {
                     }
                 }
             },
-        );
+        ));
         self.choosing = Choosing::Values {
             column: column.to_string(),
             kind,
             pick: pick.clone(),
             generation: 1,
         };
-        self._value_events = Some(value_events);
         self.load_values(None, cx);
+        cx.notify();
+    }
+
+    /// Begins asking for two days of a day column.
+    fn start_dates(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self
+            .filters
+            .iter()
+            .find(|filter| filter.column == column)
+            .cloned();
+        let from_day = existing.as_ref().and_then(|filter| filter.from.as_deref());
+        let to_day = existing.as_ref().and_then(|filter| filter.to.as_deref());
+        let today = crate::sheet_edit::today_utc();
+        let from = cx.new(|cx| {
+            DatePicker::new(window, cx)
+                .with_size(FieldSize::Compact)
+                .with_today(&today)
+                .with_empty_label("From")
+                .with_clearable(true)
+                .with_day(from_day)
+        });
+        let to = cx.new(|cx| {
+            DatePicker::new(window, cx)
+                .with_size(FieldSize::Compact)
+                .with_today(&today)
+                .with_empty_label("To")
+                .with_clearable(true)
+                .with_day(to_day)
+        });
+        let mut events = Vec::new();
+        for picker in [&from, &to] {
+            events.push(cx.subscribe_in(
+                picker,
+                window,
+                |this: &mut FilterBar, _, event: &DatePickerEvent, _window, cx| {
+                    if matches!(event, DatePickerEvent::Picked(_) | DatePickerEvent::Cleared) {
+                        this.commit_range(cx);
+                    }
+                },
+            ));
+            let handle = picker.focus_handle(cx);
+            events.push(cx.on_blur(&handle, window, |this, window, cx| {
+                this.commit_if_left(window, cx);
+            }));
+        }
+        self.choosing_events = events;
+        self.choosing = Choosing::Dates {
+            column: column.to_string(),
+            from,
+            to,
+        };
+        cx.notify();
+    }
+
+    /// Begins asking for two numbers of a number column.
+    fn start_numbers(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self
+            .filters
+            .iter()
+            .find(|filter| filter.column == column)
+            .cloned();
+        let from_value = existing.as_ref().and_then(|filter| filter.from.as_deref());
+        let to_value = existing.as_ref().and_then(|filter| filter.to.as_deref());
+        let from = cx.new(|cx| {
+            NumberField::new(window, cx)
+                .with_size(FieldSize::Compact)
+                .with_placeholder("From")
+                .with_value(from_value)
+        });
+        let to = cx.new(|cx| {
+            NumberField::new(window, cx)
+                .with_size(FieldSize::Compact)
+                .with_placeholder("To")
+                .with_value(to_value)
+        });
+        let mut events = Vec::new();
+        for field in [&from, &to] {
+            events.push(cx.subscribe_in(
+                field,
+                window,
+                |this: &mut FilterBar, _, event: &NumberFieldEvent, _window, cx| match event {
+                    NumberFieldEvent::Submitted(_) => this.commit_range(cx),
+                    NumberFieldEvent::Cancelled => this.reset_choosing(cx),
+                    NumberFieldEvent::Changed => {}
+                },
+            ));
+            let handle = field.focus_handle(cx);
+            events.push(cx.on_blur(&handle, window, |this, window, cx| {
+                this.commit_if_left(window, cx);
+            }));
+        }
+        self.choosing_events = events;
+        self.choosing = Choosing::Numbers {
+            column: column.to_string(),
+            from,
+            to,
+        };
         cx.notify();
     }
 
@@ -274,19 +405,90 @@ impl FilterBar {
         cx.notify();
     }
 
-    /// Esc gives up asking for a column's values and puts `Add a filter` back.
-    fn on_escape(&mut self, _: &ListFilterEscape, _window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.choosing, Choosing::Add) {
-            self.choosing = Choosing::Add;
-            self._value_events = None;
+    /// Sets or replaces the range filter of the column being chosen from its two ends.
+    fn commit_range(&mut self, cx: &mut Context<Self>) {
+        let (column, from, to) = match &self.choosing {
+            Choosing::Dates {
+                column, from, to, ..
+            } => (column.clone(), from.read(cx).day(), to.read(cx).day()),
+            Choosing::Numbers {
+                column, from, to, ..
+            } => (column.clone(), from.read(cx).value(), to.read(cx).value()),
+            _ => return,
+        };
+        let filter = if from.is_none() && to.is_none() {
+            None
+        } else {
+            Some(Filter {
+                column: column.clone(),
+                keep: Vec::new(),
+                from,
+                to,
+            })
+        };
+        let position = self
+            .filters
+            .iter()
+            .position(|existing| existing.column == column);
+        let changed = match (filter, position) {
+            (None, None) => false,
+            (None, Some(position)) => {
+                self.filters.remove(position);
+                true
+            }
+            (Some(filter), Some(position)) => {
+                if self.filters[position] == filter {
+                    false
+                } else {
+                    self.filters[position] = filter;
+                    true
+                }
+            }
+            (Some(filter), None) => {
+                self.filters.push(filter);
+                true
+            }
+        };
+        if changed {
+            cx.emit(FilterBarEvent::Filters(self.filters.clone()));
             cx.notify();
         }
+    }
+
+    /// Sets the range filter when the keyboard has left both ends of the pair.
+    fn commit_if_left(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let still_here = match &self.choosing {
+            Choosing::Dates { from, to, .. } => {
+                from.focus_handle(cx).is_focused(window) || to.focus_handle(cx).is_focused(window)
+            }
+            Choosing::Numbers { from, to, .. } => {
+                from.focus_handle(cx).is_focused(window) || to.focus_handle(cx).is_focused(window)
+            }
+            _ => true,
+        };
+        if !still_here {
+            self.commit_range(cx);
+        }
+    }
+
+    /// Puts `Add a filter` back.
+    fn reset_choosing(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.choosing, Choosing::Add) {
+            self.choosing = Choosing::Add;
+            self.choosing_events.clear();
+            cx.notify();
+        }
+    }
+
+    /// Esc gives up asking for a column's values and puts `Add a filter` back.
+    fn on_escape(&mut self, _: &ListFilterEscape, _window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_choosing(cx);
         cx.stop_propagation();
     }
 }
 
 /// The choices a values pick-list shows: each value with its count, an empty value as
-/// `Empty`, a flag as `Yes` or `No`, and a quiet last row when there are more.
+/// `Empty`, a flag as `Yes` or `No`, and a last row when there are more.
 fn value_choices(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<PickChoice> {
     let mut choices: Vec<PickChoice> = values
         .iter()
@@ -315,9 +517,26 @@ fn value_choices(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<Pic
 impl Render for FilterBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let field = match &self.choosing {
-            Choosing::Add => self.add_pick.clone(),
-            Choosing::Values { pick, .. } => pick.clone(),
+        let cells: Vec<AnyElement> = match &self.choosing {
+            Choosing::Add => {
+                vec![
+                    div()
+                        .w(px(200.0))
+                        .child(self.add_pick.clone())
+                        .into_any_element(),
+                ]
+            }
+            Choosing::Values { pick, .. } => {
+                vec![div().w(px(200.0)).child(pick.clone()).into_any_element()]
+            }
+            Choosing::Dates { from, to, .. } => vec![
+                div().w(px(168.0)).child(from.clone()).into_any_element(),
+                div().w(px(168.0)).child(to.clone()).into_any_element(),
+            ],
+            Choosing::Numbers { from, to, .. } => vec![
+                div().w(px(128.0)).child(from.clone()).into_any_element(),
+                div().w(px(128.0)).child(to.clone()).into_any_element(),
+            ],
         };
         div()
             .flex()
@@ -334,6 +553,6 @@ impl Render for FilterBar {
             .text_body()
             .key_context("ListFilters")
             .on_action(cx.listener(Self::on_escape))
-            .child(div().w(px(200.0)).child(field))
+            .children(cells)
     }
 }
