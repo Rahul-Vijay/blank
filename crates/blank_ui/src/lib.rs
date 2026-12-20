@@ -27,6 +27,7 @@ mod charts;
 pub mod line_chart;
 pub mod number_tile;
 pub mod progress_bar;
+pub mod share_chart;
 pub mod tooltip;
 
 pub use back_link::BackLink;
@@ -56,6 +57,7 @@ pub use charts::{ChartSeries, FigureFormat};
 pub use line_chart::LineChart;
 pub use number_tile::{NumberTile, TileTone};
 pub use progress_bar::ProgressBar;
+pub use share_chart::ShareChart;
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
 
 /// Common UI imports for view crates.
@@ -65,7 +67,8 @@ pub mod prelude {
         ToastEvent, ToastHolder, ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
     };
     pub use crate::{
-        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, TileTone,
+        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, ShareChart,
+        TileTone,
     };
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
