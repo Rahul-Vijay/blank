@@ -1294,6 +1294,9 @@ impl ListView {
     /// Esc gives way to the nearest thing first: the form, then the ticked rows.
     /// Returns whether anything was closed or cleared.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dismiss_columns(cx) {
+            return true;
+        }
         if self.form.is_some() {
             self.close_form();
             cx.notify();
