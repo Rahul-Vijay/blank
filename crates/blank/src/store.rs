@@ -150,6 +150,9 @@ pub struct Store {
     /// Whether the person using Blank may ask the AI, as the server last said. True until
     /// it says otherwise.
     ai_allowed: bool,
+    /// Whether the person using Blank is the workspace's admin, as the server last said.
+    /// True until it says otherwise.
+    admin: bool,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -254,6 +257,7 @@ impl Store {
             ai: None,
             setup: AiSetup::default(),
             ai_allowed: true,
+            admin: true,
             reading: None,
             looking: None,
             setting_up: None,
@@ -333,6 +337,7 @@ impl Store {
             ai,
             setup,
             ai_allowed,
+            admin,
         } = status;
         if self.turns != turns {
             self.turns = turns;
@@ -348,6 +353,10 @@ impl Store {
         }
         if self.ai_allowed != ai_allowed {
             self.ai_allowed = ai_allowed;
+            cx.notify();
+        }
+        if self.admin != admin {
+            self.admin = admin;
             cx.notify();
         }
         match workspace {
@@ -395,6 +404,7 @@ impl Store {
         self.approving_all = None;
         self.setup = AiSetup::default();
         self.ai_allowed = true;
+        self.admin = true;
         self.conversation = None;
         let following = std::mem::take(&mut self.following);
         for follow in following {
@@ -602,6 +612,9 @@ impl Store {
     /// Which step of the first run a workspace is on, or `None` when it is past the first
     /// run or could not be opened.
     pub fn first_run(&self) -> Option<FirstRunStep> {
+        if !self.admin {
+            return None;
+        }
         first_run_step(
             &self.phase,
             self.fresh,
@@ -1155,6 +1168,7 @@ impl Store {
         self.approving_all = None;
         self.setup = AiSetup::default();
         self.ai_allowed = true;
+        self.admin = true;
         self.following.clear();
         self.conversation = None;
         self.generation += 1;

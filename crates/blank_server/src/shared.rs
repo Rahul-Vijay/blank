@@ -49,6 +49,9 @@ enum Workspace {
         db: Database,
         /// Whether the person may ask the AI, worked out once when the workspace opened.
         ai_allowed: bool,
+        /// Whether the person is the workspace's admin, worked out once when the workspace
+        /// opened.
+        admin: bool,
     },
     /// It could not be opened. The text says why.
     Failed(String),
@@ -189,9 +192,23 @@ impl Shared {
                         false
                     }
                 };
-                tracing::info!(ai_allowed, "the workspace is open");
+                let admin = match db.block_on(db.person_is_admin()) {
+                    Ok(admin) => admin,
+                    Err(error) => {
+                        tracing::warn!(
+                            reason = %format!("{error:#}"),
+                            "could not ask whether the person is the workspace's admin"
+                        );
+                        false
+                    }
+                };
+                tracing::info!(ai_allowed, admin, "the workspace is open");
                 *self.turns.lock().unwrap() = turns;
-                Workspace::Open { db, ai_allowed }
+                Workspace::Open {
+                    db,
+                    ai_allowed,
+                    admin,
+                }
             }
             Err(error) => {
                 let reason = format!("{error:#}");
@@ -214,19 +231,23 @@ impl Shared {
 
     /// Where the server stands.
     pub(crate) fn status(&self) -> Status {
-        let (workspace, ai_allowed) = match &*self.workspace.read().unwrap() {
-            Workspace::Opening => (WorkspacePhase::Opening, true),
-            Workspace::Open { ai_allowed, .. } => (WorkspacePhase::Open, *ai_allowed),
+        let (workspace, ai_allowed, admin) = match &*self.workspace.read().unwrap() {
+            Workspace::Opening => (WorkspacePhase::Opening, true, true),
+            Workspace::Open {
+                ai_allowed, admin, ..
+            } => (WorkspacePhase::Open, *ai_allowed, *admin),
             Workspace::Failed(reason) => (
                 WorkspacePhase::Failed {
                     reason: reason.clone(),
                 },
+                true,
                 true,
             ),
             Workspace::Closed => (
                 WorkspacePhase::Failed {
                     reason: "The workspace is closed.".to_string(),
                 },
+                true,
                 true,
             ),
         };
@@ -246,6 +267,7 @@ impl Shared {
                 failed,
             },
             ai_allowed,
+            admin,
         }
     }
 

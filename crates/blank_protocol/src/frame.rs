@@ -245,11 +245,12 @@ mod tests {
             ai: None,
             setup: AiSetup::default(),
             ai_allowed: true,
+            admin: true,
         });
         let notice = Frame::notice(&failed);
         assert_eq!(
             written(&notice),
-            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": [], "setup": {"can_install": false, "can_sign_in": false}, "ai_allowed": true}})
+            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": [], "setup": {"can_install": false, "can_sign_in": false}, "ai_allowed": true, "admin": true}})
         );
         let Some(Message::Notice { method, params }) = read(&notice) else {
             panic!("a notice reads as a notice");
@@ -285,6 +286,7 @@ mod tests {
                 ai: None,
                 setup: AiSetup::default(),
                 ai_allowed: true,
+                admin: true,
             }))
         );
 

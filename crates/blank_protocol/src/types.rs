@@ -30,10 +30,20 @@ pub struct Status {
     /// open, so the first run and a workspace that failed to open look as they always have.
     #[serde(default = "ai_allowed_by_default")]
     pub ai_allowed: bool,
+    /// Whether the person using Blank is the workspace's admin. True while the workspace is
+    /// not open, so the first run and a workspace that failed to open look as they always have.
+    #[serde(default = "admin_by_default")]
+    pub admin: bool,
 }
 
 /// Whether a person may ask the AI when a status does not say: true, as it always was.
 fn ai_allowed_by_default() -> bool {
+    true
+}
+
+/// Whether the person using Blank is the workspace's admin when a status does not say: true,
+/// as it always was.
+fn admin_by_default() -> bool {
     true
 }
 
