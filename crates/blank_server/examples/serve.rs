@@ -290,7 +290,22 @@ async fn ask(
     );
 
     let pages = link.call::<call::Pages>(Nothing {}).await?;
-    checks.record("an empty workspace has no pages", pages.pages.is_empty());
+    if sample {
+        let mut readable = true;
+        for summary in &pages.pages {
+            let found = link
+                .call::<call::Page>(PageRef {
+                    page: summary.id.clone(),
+                })
+                .await?;
+            if found.page.is_none() {
+                readable = false;
+            }
+        }
+        checks.record("every page on the sample workspace is read", readable);
+    } else {
+        checks.record("an empty workspace has no pages", pages.pages.is_empty());
+    }
     let page = link
         .call::<call::Page>(PageRef {
             page: "nothing".to_string(),
