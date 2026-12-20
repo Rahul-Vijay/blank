@@ -155,6 +155,8 @@ pub struct BlankWindow {
     toast_actions: HashMap<u64, attention::ToastAction>,
     /// The next id to give a toast.
     next_toast: u64,
+    /// The id of the last hand change told to this window.
+    last_hand_change: Option<i64>,
 }
 
 impl BlankWindow {
@@ -234,6 +236,7 @@ impl BlankWindow {
             _toast_events: toast_events,
             toast_actions: HashMap::new(),
             next_toast: 0,
+            last_hand_change: None,
         }
     }
 
@@ -1416,6 +1419,7 @@ impl BlankWindow {
         let events = cx.subscribe(&view, |this, _, event: &SheetEvent, cx| match event {
             SheetEvent::Back => this.back(cx),
             SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),
+            SheetEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
         });
         self.sheets.push(OpenSheet {
             at,
@@ -1470,6 +1474,20 @@ impl BlankWindow {
         // What is now on top may have changed while it was covered.
         self.load_sheet(cx);
         cx.notify();
+    }
+
+    /// Takes a line a change wants shown, and remembers the change it can take back.
+    fn told(
+        &mut self,
+        _words: String,
+        _tone: ToastTone,
+        undo: Option<i64>,
+        _cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = undo {
+            self.last_hand_change = Some(id);
+            tracing::info!(change = self.last_hand_change, "a hand change was saved");
+        }
     }
 
     /// Moves the keyboard to the next tab stop.

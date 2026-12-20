@@ -6,7 +6,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, Mark, MarkKind, NumberField,
     NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput, TextInputEvent, TextStyles,
-    TickBox, TickBoxEvent,
+    TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
@@ -29,6 +29,13 @@ pub enum SheetEvent {
     Back,
     /// Something that opens another sheet was clicked.
     Opened(SheetRef),
+    /// A change was saved. `words` is the toast's line, `tone` its tone, and `undo` the
+    /// change to take back when there is one.
+    Told {
+        words: String,
+        tone: ToastTone,
+        undo: Option<i64>,
+    },
 }
 
 enum State {
@@ -509,7 +516,9 @@ impl SheetView {
             return;
         }
         match result {
-            Ok(Changed { done: true, .. }) => {
+            Ok(Changed {
+                done: true, change, ..
+            }) => {
                 if let Some(flag) = self.flags.get_mut(&index) {
                     flag.busy = false;
                     flag.tick
@@ -524,6 +533,11 @@ impl SheetView {
                         },
                     );
                 }
+                cx.emit(SheetEvent::Told {
+                    words: "Saved".to_string(),
+                    tone: ToastTone::Good,
+                    undo: change,
+                });
                 cx.notify();
             }
             Ok(Changed {
@@ -1448,7 +1462,9 @@ impl SheetView {
             return;
         }
         match result {
-            Ok(Changed { done: true, .. }) => {
+            Ok(Changed {
+                done: true, change, ..
+            }) => {
                 let refocus = self.editing.take().is_some_and(|editing| editing.refocus);
                 if new_shown != old_shown {
                     self.overrides.insert(
@@ -1459,6 +1475,11 @@ impl SheetView {
                         },
                     );
                 }
+                cx.emit(SheetEvent::Told {
+                    words: "Saved".to_string(),
+                    tone: ToastTone::Good,
+                    undo: change,
+                });
                 cx.notify();
                 if refocus && let Some(handles) = self.field_handles.get(index) {
                     window.focus(&handles.value, cx);
