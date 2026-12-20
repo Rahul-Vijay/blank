@@ -593,6 +593,7 @@ mod macos {
             groups: vec![
                 SheetGroup {
                     name: "Jobs".to_string(),
+                    add: None,
                     rows: vec![
                         row(
                             "December retainer",
@@ -606,6 +607,7 @@ mod macos {
                 },
                 SheetGroup {
                     name: "Invoices".to_string(),
+                    add: None,
                     rows: vec![
                         row(
                             "1041",
@@ -678,6 +680,7 @@ mod macos {
             ],
             groups: vec![SheetGroup {
                 name: "Invoices".to_string(),
+                add: None,
                 rows: vec![SheetRow {
                     name: "1041".to_string(),
                     detail: "14 days overdue".to_string(),

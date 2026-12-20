@@ -86,11 +86,44 @@ pub struct SheetField {
     pub edit: Option<FieldSpec>,
 }
 
+/// What a group of a sheet says about adding a row to it by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupAdd {
+    /// The id of the list whose table a new row goes into.
+    pub list: String,
+    /// Columns of that table and the value every row added here gets by itself.
+    pub set: serde_json::Value,
+}
+
+impl GroupAdd {
+    /// Reads a group's `"add"` declaration leniently. `None` when it has no list, or a
+    /// `"set"` that is not an object.
+    fn from_object(object: &serde_json::Map<String, serde_json::Value>) -> Option<GroupAdd> {
+        let add = object.get("add")?.as_object()?;
+        let list = match add.get("list") {
+            Some(serde_json::Value::String(list)) if !list.is_empty() => list.clone(),
+            _ => return None,
+        };
+        let set = match add.get("set") {
+            None => serde_json::Map::new(),
+            Some(serde_json::Value::Object(set)) => set.clone(),
+            Some(_) => return None,
+        };
+        Some(GroupAdd {
+            list,
+            set: serde_json::Value::Object(set),
+        })
+    }
+}
+
 /// Linked things under one heading.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetGroup {
     pub name: String,
     pub rows: Vec<SheetRow>,
+    /// How a person may add a row to this group by hand, when the group declares it.
+    #[serde(default)]
+    pub add: Option<GroupAdd>,
 }
 
 /// One linked thing.
@@ -173,7 +206,11 @@ impl Sheet {
                             .collect(),
                         _ => Vec::new(),
                     };
-                    Some(SheetGroup { name, rows })
+                    Some(SheetGroup {
+                        name,
+                        rows,
+                        add: GroupAdd::from_object(item),
+                    })
                 })
                 .collect(),
             _ => Vec::new(),
@@ -303,6 +340,7 @@ mod tests {
                 groups: vec![
                     SheetGroup {
                         name: "Invoices".to_string(),
+                        add: None,
                         rows: vec![
                             SheetRow {
                                 name: "1041".to_string(),
@@ -323,6 +361,7 @@ mod tests {
                     },
                     SheetGroup {
                         name: "Empty".to_string(),
+                        add: None,
                         rows: Vec::new(),
                     },
                 ],
@@ -380,6 +419,40 @@ mod tests {
                         choices: Vec::new(),
                     }),
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_reads_what_it_lets_a_person_add_leniently() {
+        let built = r#"{
+            "title": "One project",
+            "groups": [
+                {"name": "Tasks",
+                 "add": {"list": "task_list", "set": {"project_id": 3}},
+                 "rows": []},
+                {"name": "No Set", "add": {"list": "task_list"}},
+                {"name": "Wrong Set", "add": {"list": "task_list", "set": ["project_id"]}},
+                {"name": "No List", "add": {"set": {"project_id": 3}}},
+                {"name": "Empty List", "add": {"list": "", "set": {}}}
+            ]
+        }"#;
+        let sheet = Sheet::from_json(built).unwrap();
+        let adds: Vec<Option<GroupAdd>> = sheet.groups.into_iter().map(|g| g.add).collect();
+        assert_eq!(
+            adds,
+            vec![
+                Some(GroupAdd {
+                    list: "task_list".to_string(),
+                    set: serde_json::json!({"project_id": 3}),
+                }),
+                Some(GroupAdd {
+                    list: "task_list".to_string(),
+                    set: serde_json::json!({}),
+                }),
+                None,
+                None,
+                None,
             ]
         );
     }

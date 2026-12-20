@@ -106,6 +106,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             ],
             groups: vec![SheetGroup {
                 name: "Jobs".to_string(),
+                add: None,
                 rows: vec![
                     SheetRow {
                         name: "Roof repair".to_string(),

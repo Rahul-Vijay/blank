@@ -28,7 +28,7 @@ pub use edit::{
 pub use find::{Filter, ListQuery, SavedView, SortBy, ValueCount};
 pub use history::{History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
-pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
+pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 
 pub use block::{
     ActionButton, AskField, Block, BlockRow, BoardCard, BoardColumn, BoardMove, CalendarItem,
