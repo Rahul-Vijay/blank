@@ -309,13 +309,14 @@ impl BoardView {
         cx.notify();
     }
 
-    /// The other columns' names and values, in the board's order, for a card in the column
-    /// at `column_index`.
+    /// The other columns a card in the column at `column_index` can be moved to, with their
+    /// names and values, in the board's order. A column with an empty value cannot be moved
+    /// to and is left out.
     fn move_targets(columns: &[BoardColumn], column_index: usize) -> Vec<(String, String)> {
         columns
             .iter()
             .enumerate()
-            .filter(|(index, _)| *index != column_index)
+            .filter(|(index, other)| *index != column_index && !other.value.is_empty())
             .map(|(_, other)| (other.name.clone(), other.value.clone()))
             .collect()
     }
@@ -368,14 +369,13 @@ impl BoardView {
                 }
             }
         }
-        let can_move = self.columns.len() > 1;
         let mut menus = Vec::with_capacity(self.columns.len());
         let mut subscriptions = Vec::new();
         for (column_index, column) in self.columns.iter().enumerate() {
             let targets = Self::move_targets(&self.columns, column_index);
             let mut column_menus = Vec::with_capacity(column.cards.len());
             for card in &column.cards {
-                if !can_move || card.row.is_none() {
+                if card.row.is_none() || targets.is_empty() {
                     column_menus.push(None);
                     continue;
                 }
