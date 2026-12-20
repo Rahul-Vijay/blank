@@ -1594,7 +1594,7 @@ impl Render for BlankWindow {
                 .active(active_list.is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
             let today = if waiting > 0 {
-                today.count(waiting.to_string()).pencil_count()
+                today.badge(u64::try_from(waiting).unwrap_or(u64::MAX))
             } else {
                 today
             };

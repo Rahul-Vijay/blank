@@ -4,7 +4,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use crate::{Mark, MarkKind, TextStyles};
+use crate::{Badge, Mark, MarkKind, TextStyles};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -278,6 +278,7 @@ pub struct TopBarMark {
     label: SharedString,
     count: Option<SharedString>,
     pencil_count: bool,
+    badge: Option<u64>,
     active: bool,
     on_click: Option<ClickHandler>,
 }
@@ -290,6 +291,7 @@ impl TopBarMark {
             label: label.into(),
             count: None,
             pencil_count: false,
+            badge: None,
             active: false,
             on_click: None,
         }
@@ -304,6 +306,12 @@ impl TopBarMark {
     /// Draws the count in the pencil colour.
     pub fn pencil_count(mut self) -> Self {
         self.pencil_count = true;
+        self
+    }
+
+    /// Shows a round prepared-tone badge after the name in place of the quiet count.
+    pub fn badge(mut self, count: u64) -> Self {
+        self.badge = Some(count);
         self
     }
 
@@ -331,6 +339,7 @@ impl RenderOnce for TopBarMark {
             label,
             count,
             pencil_count,
+            badge,
             active,
             on_click,
         } = self;
@@ -358,8 +367,13 @@ impl RenderOnce for TopBarMark {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .child(label)
-            .when_some(count, |this, count| {
-                this.child(div().text_meta().text_color(count_color).child(count))
+            .when_some(badge, |this, count| {
+                this.child(Badge::new(count).prepared())
+            })
+            .when(badge.is_none(), |this| {
+                this.when_some(count, |this, count| {
+                    this.child(div().text_meta().text_color(count_color).child(count))
+                })
             })
             .when(active, |this| {
                 this.child(
