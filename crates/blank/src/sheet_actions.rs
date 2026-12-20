@@ -366,6 +366,75 @@ impl ActionForm {
         cx.notify();
     }
 
+    /// Fills the field that writes `column` with `value`, for pictures and tests.
+    pub fn fill_for_scene(&mut self, column: &str, value: &str, cx: &mut Context<Self>) {
+        let Some(field) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.spec.column == column)
+        else {
+            return;
+        };
+        let mut ignore = 0;
+        match &mut field.control {
+            ActionControl::Text { input, .. } => {
+                if input.read(cx).text() != value {
+                    ignore += 1;
+                }
+                input.update(cx, |input, cx| input.set_text(value, cx));
+            }
+            ActionControl::LongText { input } => {
+                if input.read(cx).text() != value {
+                    ignore += 1;
+                }
+                input.update(cx, |input, cx| input.set_text(value, cx));
+            }
+            ActionControl::Number { input } => {
+                if input.read(cx).text() != value {
+                    ignore += 1;
+                }
+                input.update(cx, |input, cx| {
+                    input.set_value((!value.is_empty()).then_some(value), cx)
+                });
+            }
+            ActionControl::Date { picker } => {
+                picker.update(cx, |picker, cx| {
+                    picker.set_day((!value.is_empty()).then_some(value), cx)
+                });
+            }
+            ActionControl::Moment { picker, .. } => {
+                picker.update(cx, |picker, cx| {
+                    picker.set_day((!value.is_empty()).then_some(value), cx)
+                });
+            }
+            ActionControl::Flag { tick } => {
+                tick.update(cx, |tick, cx| tick.set_ticked(value == "true", cx));
+            }
+            ActionControl::Choice { pick } => {
+                pick.update(cx, |pick, cx| {
+                    pick.set_chosen(
+                        (!value.is_empty()).then(|| SharedString::from(value.to_string())),
+                        cx,
+                    )
+                });
+            }
+        }
+        self.ignore_changes += ignore;
+        cx.notify();
+    }
+
+    /// Marks the field that writes `column` as needing a value, for pictures and tests.
+    pub fn mark_missing_for_scene(&mut self, column: &str, cx: &mut Context<Self>) {
+        if let Some(field) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.spec.column == column)
+        {
+            field.missing = true;
+            cx.notify();
+        }
+    }
+
     /// Closes the form without running anything.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.running {
@@ -1160,6 +1229,78 @@ impl SheetView {
         if had {
             cx.notify();
         }
+    }
+
+    /// Opens an action's form without a server, for pictures.
+    pub fn preview_open_action(&mut self, act: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self
+            .actions
+            .offered
+            .iter()
+            .find(|action| action.act == act)
+            .cloned()
+        else {
+            return;
+        };
+        let form = cx.new(|cx| ActionForm::new(window, action.label.clone(), action.ask, cx));
+        let events = cx.subscribe(&form, |_: &mut SheetView, _, _: &ActionFormEvent, _| {});
+        self.actions.form = Some(OpenActionForm {
+            act: action.act,
+            form,
+            _events: events,
+        });
+        self.actions.refusal = None;
+        cx.notify();
+    }
+
+    /// Fills one field of the open action form, for pictures.
+    pub fn preview_action_fill(&mut self, column: &str, value: &str, cx: &mut Context<Self>) {
+        if let Some(open) = self.actions.form.as_ref() {
+            let form = open.form.clone();
+            form.update(cx, |form, cx| form.fill_for_scene(column, value, cx));
+        }
+    }
+
+    /// Marks one field of the open action form as needing a value, for pictures.
+    pub fn preview_action_missing(&mut self, column: &str, cx: &mut Context<Self>) {
+        if let Some(open) = self.actions.form.as_ref() {
+            let form = open.form.clone();
+            form.update(cx, |form, cx| form.mark_missing_for_scene(column, cx));
+        }
+    }
+
+    /// Shows a refusal in the open form or under the row of buttons, for pictures.
+    pub fn preview_action_refusal(&mut self, sentence: &str, cx: &mut Context<Self>) {
+        if let Some(open) = self.actions.form.as_ref() {
+            let form = open.form.clone();
+            form.update(cx, |form, cx| form.show_refusal(sentence.to_string(), cx));
+            self.actions.refusal = None;
+        } else {
+            self.actions.refusal = Some(sentence.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Shows an action running right now, with its buttons switched off, for pictures.
+    pub fn preview_action_running(&mut self, cx: &mut Context<Self>) {
+        self.actions.running = true;
+        if let Some(open) = self.actions.form.as_ref() {
+            let form = open.form.clone();
+            form.update(cx, |form, cx| form.set_running(true, cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens the sheet's action menu, for pictures.
+    pub fn preview_action_menu_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.actions.menu.clone() else {
+            return;
+        };
+        let handle = menu.focus_handle(cx);
+        window.defer(cx, move |window, cx| {
+            handle.focus(window, cx);
+            handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
+        });
     }
 
     /// A click or Enter on an action's button.

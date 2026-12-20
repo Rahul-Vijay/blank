@@ -17,10 +17,11 @@ mod macos {
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
-        AiSetup, AiStanding, AiState, ColumnKind, Fact, FailedSetup, FieldKind, FieldSpec,
-        ItemState, Json, ListColumn, ListPage, ListScope, ListSummary, Memory, Place, Proof,
-        ProofLine, QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
-        SheetField, SheetGroup, SheetRef, SheetRow, TodayItem, Workspace, parse_json,
+        ActionButton, AiSetup, AiStanding, AiState, AskField, ColumnKind, Fact, FailedSetup,
+        FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListPage, ListScope,
+        ListSummary, Memory, Place, Proof, ProofLine, QuotePiece, SetupFailure as CoreSetupFailure,
+        SetupStep as CoreSetupStep, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
+        Workspace, parse_json,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
@@ -5999,6 +6000,315 @@ mod macos {
         )
     }
 
+    /// One quiet field of the made-up bill sheets.
+    fn bill_field(label: &str, value: &str) -> SheetField {
+        SheetField {
+            label: label.to_string(),
+            value: value.to_string(),
+            opens: None,
+            edit: None,
+        }
+    }
+
+    /// One action button of the made-up bill sheets.
+    fn bill_action(label: &str, act: &str, ask: Vec<AskField>) -> ActionButton {
+        ActionButton {
+            label: label.to_string(),
+            act: act.to_string(),
+            ask,
+        }
+    }
+
+    /// One thing an action of the made-up bill sheets asks for.
+    fn bill_ask(
+        name: &str,
+        label: &str,
+        kind: FieldKind,
+        required: bool,
+        choices: &[&str],
+    ) -> AskField {
+        AskField {
+            name: name.to_string(),
+            label: label.to_string(),
+            kind,
+            required,
+            choices: choices.iter().map(|choice| choice.to_string()).collect(),
+        }
+    }
+
+    /// A made-up bill sheet with the actions it offers.
+    fn sample_bill_sheet(actions: Vec<ActionButton>) -> Sheet {
+        Sheet {
+            title: "Invoice 1041".to_string(),
+            sub: "Marlow Bakery, $1,250.00 due Dec 22".to_string(),
+            row: None,
+            fields: vec![
+                bill_field("Customer", "Marlow Bakery"),
+                bill_field("Amount", "$1,250.00"),
+                bill_field("Status", "Unpaid"),
+                bill_field("Due", "Dec 22, 2026"),
+            ],
+            groups: Vec::new(),
+            blocks: Vec::new(),
+            actions,
+            memory: Vec::new(),
+        }
+    }
+
+    /// The bill sheet with two actions.
+    fn sample_invoice_sheet() -> Sheet {
+        sample_bill_sheet(vec![
+            bill_action(
+                "Mark as paid",
+                "mark_paid",
+                vec![bill_ask("paid_on", "Paid on", FieldKind::Date, false, &[])],
+            ),
+            bill_action("Send a reminder", "send_reminder", Vec::new()),
+        ])
+    }
+
+    /// The bill sheet whose action asks for a payment of each kind.
+    fn sample_payment_sheet() -> Sheet {
+        sample_bill_sheet(vec![
+            bill_action(
+                "Record a payment",
+                "record_payment",
+                vec![
+                    bill_ask("paid_on", "Paid on", FieldKind::Date, false, &[]),
+                    bill_ask("amount", "Amount", FieldKind::Money, true, &[]),
+                    bill_ask(
+                        "method",
+                        "Method",
+                        FieldKind::Choice,
+                        false,
+                        &["Card", "Bank transfer", "Cash"],
+                    ),
+                    bill_ask("note", "Note", FieldKind::LongText, false, &[]),
+                ],
+            ),
+            bill_action("Send a reminder", "send_reminder", Vec::new()),
+        ])
+    }
+
+    /// The bill sheet with five actions, the last two under the menu.
+    fn sample_many_actions_sheet() -> Sheet {
+        sample_bill_sheet(vec![
+            bill_action("Mark as paid", "mark_paid", Vec::new()),
+            bill_action("Send a reminder", "send_reminder", Vec::new()),
+            bill_action("Add a note", "add_note", Vec::new()),
+            bill_action("Copy invoice", "copy_invoice", Vec::new()),
+            bill_action("Void invoice", "void_invoice", Vec::new()),
+        ])
+    }
+
+    /// The fields a new task of the made-up project sheet fills in.
+    fn sample_task_fields() -> Vec<(String, FieldSpec)> {
+        vec![
+            (
+                "Title".to_string(),
+                FieldSpec {
+                    column: "title".to_string(),
+                    kind: FieldKind::Text,
+                    required: true,
+                    choices: Vec::new(),
+                },
+            ),
+            (
+                "Due".to_string(),
+                FieldSpec {
+                    column: "due_on".to_string(),
+                    kind: FieldKind::Date,
+                    required: false,
+                    choices: Vec::new(),
+                },
+            ),
+            (
+                "Stage".to_string(),
+                FieldSpec {
+                    column: "stage".to_string(),
+                    kind: FieldKind::Choice,
+                    required: false,
+                    choices: vec![
+                        "To do".to_string(),
+                        "In progress".to_string(),
+                        "Done".to_string(),
+                    ],
+                },
+            ),
+            (
+                "Notes".to_string(),
+                FieldSpec {
+                    column: "notes".to_string(),
+                    kind: FieldKind::LongText,
+                    required: false,
+                    choices: Vec::new(),
+                },
+            ),
+        ]
+    }
+
+    /// A made-up project with a group of tasks that can take a new row.
+    fn sample_project_sheet() -> Sheet {
+        let row = |name: &str, detail: &str, amount: &str| SheetRow {
+            name: name.to_string(),
+            detail: detail.to_string(),
+            amount: amount.to_string(),
+            opens: None,
+        };
+        Sheet {
+            title: "Launch a spring menu".to_string(),
+            sub: "Project, Marlow Bakery".to_string(),
+            row: None,
+            fields: vec![
+                bill_field("Status", "In progress"),
+                bill_field("Owner", "Sarah"),
+                bill_field("Due", "Jan 15, 2027"),
+            ],
+            groups: vec![SheetGroup {
+                name: "Tasks".to_string(),
+                add: Some(GroupAdd {
+                    list: "task_list".to_string(),
+                    set: parse_json(r#"{"project_id": 3}"#).expect("the picture's own JSON reads"),
+                }),
+                rows: vec![
+                    row("Write the launch post", "To do", "Dec 23"),
+                    row("Print menu cards", "In progress", "Dec 30"),
+                ],
+            }],
+            blocks: Vec::new(),
+            actions: Vec::new(),
+            memory: Vec::new(),
+        }
+    }
+
+    /// A made-up project whose group of tasks has no rows yet.
+    fn sample_empty_group_sheet() -> Sheet {
+        Sheet {
+            title: "New project".to_string(),
+            sub: "Project, Marlow Bakery".to_string(),
+            row: None,
+            fields: vec![bill_field("Status", "To do"), bill_field("Owner", "Sarah")],
+            groups: vec![SheetGroup {
+                name: "Tasks".to_string(),
+                add: Some(GroupAdd {
+                    list: "task_list".to_string(),
+                    set: parse_json(r#"{"project_id": 3}"#).expect("the picture's own JSON reads"),
+                }),
+                rows: Vec::new(),
+            }],
+            blocks: Vec::new(),
+            actions: Vec::new(),
+            memory: Vec::new(),
+        }
+    }
+
+    /// A bare sheet put into one state without a server.
+    fn action_sheet_scene(
+        window: &mut Window,
+        cx: &mut App,
+        sheet_data: Sheet,
+        setup: impl FnOnce(&mut SheetView, &mut Window, &mut Context<SheetView>),
+    ) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sheet_data, cx);
+            setup(sheet, window, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
+    fn sheet_actions_rest(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_invoice_sheet(), |_, _, _| {})
+    }
+
+    fn sheet_actions_menu(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(
+            window,
+            cx,
+            sample_many_actions_sheet(),
+            |sheet, window, cx| {
+                sheet.preview_action_menu_open(window, cx);
+            },
+        )
+    }
+
+    fn sheet_action_form(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_payment_sheet(), |sheet, window, cx| {
+            sheet.preview_open_action("record_payment", window, cx);
+            sheet.preview_action_fill("paid_on", "2026-12-20", cx);
+            sheet.preview_action_fill("amount", "1250", cx);
+        })
+    }
+
+    fn sheet_action_form_needed(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_payment_sheet(), |sheet, window, cx| {
+            sheet.preview_open_action("record_payment", window, cx);
+            sheet.preview_action_fill("paid_on", "2026-12-20", cx);
+            sheet.preview_action_missing("amount", cx);
+        })
+    }
+
+    fn sheet_action_refused(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_invoice_sheet(), |sheet, _, cx| {
+            sheet.preview_action_refusal("This invoice is already paid.", cx);
+        })
+    }
+
+    fn sheet_action_form_refused(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_payment_sheet(), |sheet, window, cx| {
+            sheet.preview_open_action("record_payment", window, cx);
+            sheet.preview_action_fill("paid_on", "2026-12-20", cx);
+            sheet.preview_action_fill("amount", "1250", cx);
+            sheet.preview_action_refusal("This invoice is already paid.", cx);
+        })
+    }
+
+    fn sheet_action_working(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_invoice_sheet(), |sheet, _, cx| {
+            sheet.preview_action_running(cx);
+        })
+    }
+
+    fn sheet_group_new(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_project_sheet(), |_, _, _| {})
+    }
+
+    fn sheet_group_form(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_project_sheet(), |sheet, window, cx| {
+            sheet.preview_open_group_form(0, "tasks", sample_task_fields(), window, cx);
+            sheet.preview_fill_group("title", "Send the launch emails", cx);
+            sheet.preview_fill_group("due_on", "2027-01-05", cx);
+            sheet.preview_fill_group("stage", "In progress", cx);
+            sheet.preview_fill_group("notes", "Two hundred invites, plain text.", cx);
+        })
+    }
+
+    fn sheet_group_empty_new(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_empty_group_sheet(), |_, _, _| {})
+    }
+
+    fn window_sheet_action_form_900(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "invoice".to_string(),
+                    key: "1041".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| {
+                    sheet.show(sample_payment_sheet(), cx);
+                    sheet.preview_open_action("record_payment", window, cx);
+                    sheet.preview_action_fill("paid_on", "2026-12-20", cx);
+                    sheet.preview_action_fill("amount", "1250", cx);
+                });
+            }
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -7037,6 +7347,72 @@ mod macos {
                 name: "list-find-900",
                 size: (900.0, 900.0),
                 build: tickets_find_900_scene,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-actions-rest",
+                size: (1440.0, 620.0),
+                build: sheet_actions_rest,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-actions-menu",
+                size: (1440.0, 620.0),
+                build: sheet_actions_menu,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-action-form",
+                size: (1440.0, 780.0),
+                build: sheet_action_form,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-action-form-needed",
+                size: (1440.0, 760.0),
+                build: sheet_action_form_needed,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-action-refused",
+                size: (1440.0, 620.0),
+                build: sheet_action_refused,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-action-form-refused",
+                size: (1440.0, 780.0),
+                build: sheet_action_form_refused,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-action-working",
+                size: (1440.0, 620.0),
+                build: sheet_action_working,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-group-new",
+                size: (1440.0, 900.0),
+                build: sheet_group_new,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-group-form",
+                size: (1440.0, 900.0),
+                build: sheet_group_form,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-group-empty-new",
+                size: (1440.0, 620.0),
+                build: sheet_group_empty_new,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet-action-form-900",
+                size: (900.0, 640.0),
+                build: window_sheet_action_form_900,
                 hover: None,
             },
         ]

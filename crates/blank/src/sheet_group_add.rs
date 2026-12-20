@@ -167,6 +167,45 @@ impl SheetGroupAdd {
 }
 
 impl SheetView {
+    /// Opens a group's new-row form without a server, for pictures.
+    pub fn preview_open_group_form(
+        &mut self,
+        group_index: usize,
+        table: &str,
+        fields: Vec<(String, FieldSpec)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self
+            .shown()
+            .and_then(|sheet| sheet.groups.get(group_index))
+            .and_then(|group| group.add.as_ref())
+            .map(|add| add.list.clone())
+            .unwrap_or_default();
+        let origin = Origin::List { list };
+        let form =
+            cx.new(|cx| NewRowForm::new(window, origin, table.to_string(), fields, None, cx));
+        let events = cx.subscribe(&form, |_: &mut SheetView, _, _: &FormEvent, _| {});
+        self.group_add.open = Some(OpenGroupForm {
+            group: group_index,
+            form,
+            _events: events,
+        });
+        self.group_add.loading = None;
+        self.group_add.error = None;
+        cx.notify();
+    }
+
+    /// Fills one field of the open group form, for pictures.
+    pub fn preview_fill_group(&mut self, column: &str, value: &str, cx: &mut Context<Self>) {
+        if let Some(open) = self.group_add.open.as_ref() {
+            let form = open.form.clone();
+            form.update(cx, |form, cx| form.fill_for_scene(column, value, cx));
+        }
+    }
+}
+
+impl SheetView {
     /// Starts reading the list a group adds to, to open its new-row form.
     pub(crate) fn open_group_new_row(
         &mut self,
