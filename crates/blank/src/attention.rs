@@ -2,6 +2,30 @@
 
 use blank_core::TodayItem;
 
+/// The words of a toast that says a change made by hand was saved.
+pub const SAVED: &str = "Saved.";
+/// The words of a toast that says a row was added by hand.
+pub const ADDED: &str = "Added.";
+/// The words of a toast that says a row was deleted by hand.
+pub const DELETED: &str = "Deleted.";
+/// The words of a toast that says a change was taken back.
+pub const TAKEN_BACK: &str = "Taken back.";
+/// The words of a toast that says a hand change could not be taken back.
+pub const UNDO_FAILED: &str = "This could not be taken back.";
+/// The label of a toast's action that takes a change back.
+pub const UNDO: &str = "Undo";
+/// The label of a toast's action that shows a row on Today.
+pub const SHOW: &str = "Show";
+
+/// What a toast's action does when it is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastAction {
+    /// Take back the hand change with this id.
+    Undo(i64),
+    /// Go to Today and mark the row with this id.
+    Show(i64),
+}
+
 /// The ids of the rows on Today that ask a person to decide, in order.
 pub fn asking_ids(today: &[TodayItem]) -> Vec<i64> {
     let mut ids: Vec<i64> = today

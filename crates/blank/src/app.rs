@@ -8,9 +8,9 @@ use blank_core::{
 use blank_protocol::ContextItem;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastHolder, ToastTone, TopBar,
-    TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize,
-    ui_font_features,
+    HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
+    TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
+    WorkingRingSize, ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
@@ -143,6 +143,10 @@ pub struct BlankWindow {
     completion_watch: Option<Subscription>,
     /// The toast stack drawn above the bar on every view of the workspace.
     toasts: Entity<ToastHolder>,
+    /// Tells when a toast's action was clicked.
+    _toast_events: Subscription,
+    /// What each shown toast's action does, by the toast's id.
+    toast_actions: HashMap<u64, attention::ToastAction>,
     /// The next id to give a toast.
     next_toast: u64,
 }
@@ -176,6 +180,10 @@ impl BlankWindow {
                 this.first_run_event(event, window, cx);
             },
         );
+        let toasts = cx.new(ToastHolder::new);
+        let toast_events = cx.subscribe(&toasts, |this, _, event: &ToastEvent, cx| {
+            this.toast_event(event, cx);
+        });
         Self {
             workspace,
             place: Place::Today,
@@ -209,7 +217,9 @@ impl BlankWindow {
             asking_before: Vec::new(),
             pending_completion: None,
             completion_watch: None,
-            toasts: cx.new(ToastHolder::new),
+            toasts,
+            _toast_events: toast_events,
+            toast_actions: HashMap::new(),
             next_toast: 0,
         }
     }
@@ -282,18 +292,79 @@ impl BlankWindow {
         &self.bar
     }
 
-    /// Shows a toast above the bar with its words and its tone.
+    /// Shows a toast above the bar with its words, its tone and, when given, the action the
+    /// window carries out when it is clicked.
     pub fn show_toast(
         &mut self,
         words: impl Into<String>,
         tone: ToastTone,
+        action: Option<attention::ToastAction>,
         cx: &mut Context<Self>,
     ) {
         let id = self.next_toast;
         self.next_toast = self.next_toast.wrapping_add(1);
-        self.toasts.update(cx, |holder, cx| {
-            holder.push(Toast::new(id, words.into()).tone(tone), cx)
-        });
+        if let Some(action) = action {
+            self.toast_actions.insert(id, action);
+        }
+        let mut toast = Toast::new(id, words.into()).tone(tone);
+        match action {
+            Some(attention::ToastAction::Undo(_)) => toast = toast.action(attention::UNDO),
+            Some(attention::ToastAction::Show(_)) => toast = toast.action(attention::SHOW),
+            None => {}
+        }
+        self.toasts.update(cx, |holder, cx| holder.push(toast, cx));
+    }
+
+    /// Takes what a toast tells the window: its action was clicked.
+    fn toast_event(&mut self, event: &ToastEvent, cx: &mut Context<Self>) {
+        match event {
+            ToastEvent::Action(id) => {
+                let Some(action) = self.toast_actions.remove(id) else {
+                    return;
+                };
+                match action {
+                    attention::ToastAction::Undo(change) => self.undo_change(change, cx),
+                    attention::ToastAction::Show(row) => self.reveal_today_row(row, cx),
+                }
+            }
+        }
+    }
+
+    /// Takes back the hand change with `change` and says in a toast how that went.
+    fn undo_change(&mut self, change: i64, cx: &mut Context<Self>) {
+        let asked = self
+            .store
+            .as_ref()
+            .and_then(|store| store.update(cx, |store, cx| store.undo_change(change, cx)));
+        match asked {
+            Some(asked) => {
+                cx.spawn(async move |this, cx| {
+                    let result = asked.await;
+                    this.update(cx, |this, cx| match result {
+                        Ok(undone) if undone.done => {
+                            this.show_toast(attention::TAKEN_BACK, ToastTone::Good, None, cx);
+                        }
+                        Ok(undone) => {
+                            let words = undone
+                                .refusal
+                                .filter(|words| !words.trim().is_empty())
+                                .unwrap_or_else(|| attention::UNDO_FAILED.to_string());
+                            this.show_toast(words, ToastTone::Bad, None, cx);
+                        }
+                        Err(_) => {
+                            tracing::warn!(change, "a hand change could not be taken back");
+                            this.show_toast(attention::UNDO_FAILED, ToastTone::Bad, None, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            None => {
+                tracing::warn!(change, "a hand change could not be taken back");
+                self.show_toast(attention::UNDO_FAILED, ToastTone::Bad, None, cx);
+            }
+        }
     }
 
     /// Gives a window without a store the AI standing a store would hold.
