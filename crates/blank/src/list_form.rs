@@ -6,8 +6,9 @@ use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
 use blank_protocol::{Changed, Choice, Options};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, DatePicker, FieldSize, LongTextInput, NumberField, NumberFieldEvent, PickChoice,
-    PickList, PickListEvent, TextInput, TextInputEvent, TextStyles, TickBox,
+    Button, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, NumberField,
+    NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput, TextInputEvent, TextStyles,
+    TickBox, TickBoxEvent,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
@@ -150,6 +151,8 @@ struct FormField {
     spec: FieldSpec,
     /// The control a person uses.
     control: FormControl,
+    /// Whether a needed value was left empty when Add was pressed.
+    missing: bool,
 }
 
 /// A place the keyboard can stand in the form.
@@ -176,6 +179,8 @@ pub struct NewRowForm {
     cancel_focus: FocusHandle,
     /// Which focus target takes the keyboard on the next draw.
     focus_target: Option<usize>,
+    /// Why the row was not added, when it was not.
+    refusal: Option<String>,
     /// Whether the row is being saved right now.
     saving: bool,
     /// Whether the controls were last made switched off.
@@ -205,6 +210,7 @@ impl NewRowForm {
             add_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             focus_target: Some(0),
+            refusal: None,
             saving: false,
             controls_disabled: false,
             _subscriptions: Vec::new(),
@@ -212,13 +218,14 @@ impl NewRowForm {
         };
         for (index, (label, spec)) in fields.into_iter().enumerate() {
             let (control, mut subscriptions, mut focus_links) =
-                make_control(index, &spec, &today, false, window, cx);
+                make_control(index, &spec, &today, false, None, window, cx);
             form._subscriptions.append(&mut subscriptions);
             form._focus_links.append(&mut focus_links);
             form.fields.push(FormField {
                 label,
                 spec,
                 control,
+                missing: false,
             });
         }
         form
@@ -234,9 +241,27 @@ impl NewRowForm {
         if self.saving {
             return;
         }
+        self.refusal = None;
+        let values: Vec<Option<Json>> = self
+            .fields
+            .iter()
+            .map(|field| field_value(field, cx))
+            .collect();
+        let mut first_missing = None;
+        for (index, field) in self.fields.iter_mut().enumerate() {
+            field.missing = field.spec.required && values[index].is_none();
+            if field.missing && first_missing.is_none() {
+                first_missing = Some(index);
+            }
+        }
+        if let Some(index) = first_missing {
+            self.focus_target = Some(self.target_of_field(index));
+            cx.notify();
+            return;
+        }
         let mut row = JsonMap::new();
-        for field in &self.fields {
-            if let Some(value) = field_value(field, cx) {
+        for (field, value) in self.fields.iter().zip(values) {
+            if let Some(value) = value {
                 row.insert(field.spec.column.clone(), value);
             }
         }
@@ -273,16 +298,50 @@ impl NewRowForm {
                     change: changed.change,
                 });
             }
-            Ok(_) => {
+            Ok(changed) => {
+                tracing::info!("a new row was refused");
                 self.saving = false;
+                self.refusal = Some(changed.refusal.unwrap_or_else(|| {
+                    "This could not be saved, and nothing was changed.".to_string()
+                }));
+                self.focus_target = Some(0);
                 cx.notify();
             }
             Err(_) => {
                 tracing::warn!("a new row could not be added");
                 self.saving = false;
+                self.refusal = Some("Blank could not add this. Nothing was changed.".to_string());
+                self.focus_target = Some(0);
                 cx.notify();
             }
         }
+    }
+
+    /// Remembers that a person changed a value, so a refusal or needed note goes away.
+    fn value_changed(&mut self, index: usize, cx: &mut Context<Self>) {
+        let missing_cleared = if let Some(field) = self.fields.get_mut(index) {
+            let had = field.missing;
+            field.missing = false;
+            had
+        } else {
+            false
+        };
+        if missing_cleared || self.refusal.is_some() {
+            self.refusal = None;
+            cx.notify();
+        }
+    }
+
+    /// Which place in the tab order a field starts at.
+    fn target_of_field(&self, field_index: usize) -> usize {
+        let mut target = 0;
+        for field in self.fields.iter().take(field_index) {
+            target += match field.control {
+                FormControl::Moment { .. } => 2,
+                _ => 1,
+            };
+        }
+        target
     }
 
     /// Makes every control again, switched off when `disabled` is true, keeping its value.
@@ -296,9 +355,15 @@ impl NewRowForm {
         self._subscriptions.clear();
         self._focus_links.clear();
         for (index, (field, snapshot)) in self.fields.iter_mut().zip(snapshots).enumerate() {
-            let (mut control, mut subscriptions, mut focus_links) =
-                make_control(index, &field.spec, &today, disabled, window, cx);
-            apply_snapshot(&mut control, snapshot, cx);
+            let (control, mut subscriptions, mut focus_links) = make_control(
+                index,
+                &field.spec,
+                &today,
+                disabled,
+                Some(snapshot),
+                window,
+                cx,
+            );
             self._subscriptions.append(&mut subscriptions);
             self._focus_links.append(&mut focus_links);
             field.control = control;
@@ -331,6 +396,7 @@ impl NewRowForm {
                 {
                     feed.choose(picked.as_deref());
                 }
+                self.value_changed(index, cx);
             }
             PickListEvent::SearchChanged(text) => {
                 if let Some(field) = self.fields.get_mut(index)
@@ -598,7 +664,7 @@ impl NewRowForm {
                         .child("Needed"),
                 )
             });
-        div()
+        let mut column = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -616,7 +682,17 @@ impl NewRowForm {
                         cx,
                         self.saving,
                     ))),
-            )
+            );
+        if field.missing {
+            column = column.child(
+                div()
+                    .pl(px(116.0))
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child("This needs a value."),
+            );
+        }
+        column
     }
 }
 
@@ -824,12 +900,12 @@ fn make_control(
     spec: &FieldSpec,
     today: &str,
     disabled: bool,
+    snapshot: Option<FieldSnapshot>,
     window: &mut Window,
     cx: &mut Context<NewRowForm>,
 ) -> (FormControl, Vec<Subscription>, Vec<Subscription>) {
-    let mut subscriptions = Vec::new();
     let mut focus_links = Vec::new();
-    let control = match spec.kind {
+    let mut control = match spec.kind {
         FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web => {
             let input = cx.new(|cx| TextInput::new(window, cx));
             let tab = cx.focus_handle().tab_stop(!disabled);
@@ -837,15 +913,6 @@ fn make_control(
             focus_links.push(cx.on_focus(&tab, window, move |_this, window, cx| {
                 focus_input.focus_handle(cx).focus(window, cx);
             }));
-            subscriptions.push(cx.subscribe_in(
-                &input,
-                window,
-                move |this: &mut NewRowForm, _, event: &TextInputEvent, window, cx| {
-                    if let TextInputEvent::Submitted(_) = event {
-                        this.submit(window, cx);
-                    }
-                },
-            ));
             FormControl::Text { input, tab }
         }
         FieldKind::LongText => {
@@ -854,19 +921,6 @@ fn make_control(
                     .with_max_lines(4)
                     .disabled(disabled)
             });
-            subscriptions.push(cx.subscribe_in(
-                &input,
-                window,
-                move |this: &mut NewRowForm,
-                      _,
-                      event: &blank_ui::LongTextInputEvent,
-                      window,
-                      cx| {
-                    if let blank_ui::LongTextInputEvent::Submitted(_) = event {
-                        this.submit(window, cx);
-                    }
-                },
-            ));
             FormControl::LongText { input }
         }
         FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
@@ -882,15 +936,6 @@ fn make_control(
                 }
                 builder
             });
-            subscriptions.push(cx.subscribe_in(
-                &input,
-                window,
-                move |this: &mut NewRowForm, _, event: &NumberFieldEvent, window, cx| {
-                    if let NumberFieldEvent::Submitted(_) = event {
-                        this.submit(window, cx);
-                    }
-                },
-            ));
             FormControl::Number { input }
         }
         FieldKind::Date => {
@@ -915,15 +960,6 @@ fn make_control(
             focus_links.push(cx.on_focus(&time_tab, window, move |_this, window, cx| {
                 focus_time.focus_handle(cx).focus(window, cx);
             }));
-            subscriptions.push(cx.subscribe_in(
-                &time,
-                window,
-                move |this: &mut NewRowForm, _, event: &TextInputEvent, window, cx| {
-                    if let TextInputEvent::Submitted(_) = event {
-                        this.submit(window, cx);
-                    }
-                },
-            ));
             FormControl::Moment {
                 picker,
                 time,
@@ -959,25 +995,129 @@ fn make_control(
                     .with_disabled(disabled);
                 if required { pick.with_no_none() } else { pick }
             });
-            subscriptions.push(cx.subscribe_in(
-                &pick,
-                window,
-                move |this: &mut NewRowForm, _, event: &PickListEvent, _window, cx| {
-                    this.link_event(index, event, cx);
-                },
-            ));
-            let observed = pick.clone();
-            subscriptions.push(cx.observe(&pick, move |this: &mut NewRowForm, _, cx| {
-                let open = observed.read(cx).is_open();
-                this.link_pick_changed(index, open, cx);
-            }));
             FormControl::Link {
                 pick,
                 feed: LinkFeed::default(),
             }
         }
     };
+    if let Some(snapshot) = snapshot {
+        apply_snapshot(&mut control, snapshot, cx);
+    }
+    let subscriptions = subscribe_control(&control, index, window, cx);
     (control, subscriptions, focus_links)
+}
+
+/// Subscribes to a control's events once its starting value is in place.
+fn subscribe_control(
+    control: &FormControl,
+    index: usize,
+    window: &mut Window,
+    cx: &mut Context<NewRowForm>,
+) -> Vec<Subscription> {
+    let mut subscriptions = Vec::new();
+    match control {
+        FormControl::Text { input, .. } => {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                move |this: &mut NewRowForm, _, event: &TextInputEvent, window, cx| match event {
+                    TextInputEvent::Changed => this.value_changed(index, cx),
+                    TextInputEvent::Submitted(_) => this.submit(window, cx),
+                },
+            ));
+        }
+        FormControl::LongText { input } => {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                move |this: &mut NewRowForm, _, event: &LongTextInputEvent, window, cx| match event
+                {
+                    LongTextInputEvent::Changed => this.value_changed(index, cx),
+                    LongTextInputEvent::Submitted(_) => this.submit(window, cx),
+                    LongTextInputEvent::Cancelled => {}
+                },
+            ));
+        }
+        FormControl::Number { input } => {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                move |this: &mut NewRowForm, _, event: &NumberFieldEvent, window, cx| match event {
+                    NumberFieldEvent::Changed => this.value_changed(index, cx),
+                    NumberFieldEvent::Submitted(_) => this.submit(window, cx),
+                    NumberFieldEvent::Cancelled => {}
+                },
+            ));
+        }
+        FormControl::Date { picker } => {
+            subscriptions.push(cx.subscribe_in(
+                picker,
+                window,
+                move |this: &mut NewRowForm, _, event: &DatePickerEvent, _window, cx| match event {
+                    DatePickerEvent::Picked(_) | DatePickerEvent::Cleared => {
+                        this.value_changed(index, cx)
+                    }
+                    DatePickerEvent::Closed => {}
+                },
+            ));
+        }
+        FormControl::Moment { picker, time, .. } => {
+            subscriptions.push(cx.subscribe_in(
+                picker,
+                window,
+                move |this: &mut NewRowForm, _, event: &DatePickerEvent, _window, cx| match event {
+                    DatePickerEvent::Picked(_) | DatePickerEvent::Cleared => {
+                        this.value_changed(index, cx)
+                    }
+                    DatePickerEvent::Closed => {}
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                time,
+                window,
+                move |this: &mut NewRowForm, _, event: &TextInputEvent, window, cx| match event {
+                    TextInputEvent::Changed => this.value_changed(index, cx),
+                    TextInputEvent::Submitted(_) => this.submit(window, cx),
+                },
+            ));
+        }
+        FormControl::Flag { tick } => {
+            subscriptions.push(cx.subscribe_in(
+                tick,
+                window,
+                move |this: &mut NewRowForm, _, _: &TickBoxEvent, _window, cx| {
+                    this.value_changed(index, cx);
+                },
+            ));
+        }
+        FormControl::Choice { pick } => {
+            subscriptions.push(cx.subscribe_in(
+                pick,
+                window,
+                move |this: &mut NewRowForm, _, event: &PickListEvent, _window, cx| {
+                    if let PickListEvent::Picked(_) = event {
+                        this.value_changed(index, cx);
+                    }
+                },
+            ));
+        }
+        FormControl::Link { pick, .. } => {
+            subscriptions.push(cx.subscribe_in(
+                pick,
+                window,
+                move |this: &mut NewRowForm, _, event: &PickListEvent, _window, cx| {
+                    this.link_event(index, event, cx);
+                },
+            ));
+            let observed = pick.clone();
+            subscriptions.push(cx.observe(pick, move |this: &mut NewRowForm, _, cx| {
+                let open = observed.read(cx).is_open();
+                this.link_pick_changed(index, open, cx);
+            }));
+        }
+    }
+    subscriptions
 }
 
 /// The system clock's day in UTC, as `YYYY-MM-DD`.
@@ -1034,7 +1174,6 @@ impl Render for NewRowForm {
         }
 
         let buttons = div()
-            .mt(px(12.0))
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -1062,6 +1201,18 @@ impl Render for NewRowForm {
                     ),
             );
 
+        let mut footer = div().mt(px(12.0)).flex().flex_col();
+        if let Some(refusal) = &self.refusal {
+            footer = footer.child(
+                div()
+                    .mb(px(8.0))
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child(refusal.clone()),
+            );
+        }
+        footer = footer.child(buttons);
+
         div()
             .id("list-new-row-form")
             .flex_none()
@@ -1081,6 +1232,6 @@ impl Render for NewRowForm {
             .on_action(cx.listener(Self::on_activate))
             .on_action(cx.listener(Self::on_text_enter))
             .child(fields)
-            .child(buttons)
+            .child(footer)
     }
 }
