@@ -3026,6 +3026,36 @@ mod macos {
         cx.new(|_| ToastsGallery { holder }).into()
     }
 
+    struct ControlsChipsGallery;
+
+    impl Render for ControlsChipsGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(blank_ui::Chip::new("To do", blank_ui::ChipTone::Plain))
+                .child(blank_ui::Chip::new("Done", blank_ui::ChipTone::Good))
+                .child(blank_ui::Chip::new("Due soon", blank_ui::ChipTone::Warn))
+                .child(blank_ui::Chip::new("Overdue", blank_ui::ChipTone::Bad))
+                .child(blank_ui::Chip::new("Prepared", blank_ui::ChipTone::Ai))
+        }
+    }
+
+    fn controls_chips(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ControlsChipsGallery).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -3398,6 +3428,12 @@ mod macos {
                 name: "bar-reply",
                 size: (720.0, 280.0),
                 build: bar_reply_scene,
+                hover: None,
+            },
+            Scene {
+                name: "controls-chips",
+                size: (640.0, 420.0),
+                build: controls_chips,
                 hover: None,
             },
             Scene {
