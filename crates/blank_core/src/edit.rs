@@ -61,6 +61,8 @@ pub enum Origin {
     List { list: String },
     /// On a sheet.
     Sheet { at: SheetRef },
+    /// On a page, named by its id.
+    Page { page: String },
 }
 
 /// What a list lets a person change by hand.

@@ -180,6 +180,7 @@ fn check_changes(decl: &HandDecl, from: &Origin, changes: &[Json]) -> Option<Han
         None
     };
     match from {
+        Origin::Page { .. } => Some(cannot_by_hand()),
         Origin::Sheet { .. } => {
             if changes.len() != 1 {
                 return Some(cannot_by_hand());
@@ -602,6 +603,7 @@ pub(crate) async fn origin_declaration(
     match origin {
         Origin::List { list } => list_declaration(conn, list).await,
         Origin::Sheet { at } => sheet_declaration(conn, at).await,
+        Origin::Page { .. } => Ok(None),
     }
 }
 
