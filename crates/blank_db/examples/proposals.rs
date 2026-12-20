@@ -772,8 +772,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     drop(db);
 
     let db = Database::start(DbConfig {
-        install_dir,
-        state_dir,
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
         person: None,
     })?;
     let check13 = db.block_on(async {
@@ -790,11 +790,145 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         "proposals have the same ids and statuses after a restart",
         check13,
     );
+
+    let mut admin_proposal = 0i64;
+    let admin_today = db.block_on(async {
+        let migration = match db
+            .propose_migration("admin", "Add kim", "CREATE ROLE kim LOGIN", "DROP ROLE kim")
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let rule = db
+            .add_rule(
+                "admin",
+                migration.id,
+                r#"{"name":"Add kim","plan":"Make a person called kim."}"#,
+            )
+            .await?;
+        let approved = db.approve_proposal(rule.id, "admin").await?;
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Admin's row"}"#.to_string(),
+                    changes: r#"[{"op":"update","table":"customers","key":{"id":1},"set":{"email":"admin@example.com"}}]"#.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        admin_proposal = proposal.id;
+        let today = db.today().await?;
+        Ok::<_, anyhow::Error>(
+            approved == Outcome::Done && today.iter().any(|row| row.id == admin_proposal),
+        )
+    });
+    checks.result("a proposal made as admin is on admin's Today", admin_today);
     match db.stop() {
         Ok(()) => checks.record("database stops after restart", true),
         Err(error) => {
             println!("  error: {error:#}");
             checks.record("database stops after restart", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
+        person: Some("kim".to_string()),
+    })?;
+    let mut kim_proposal = 0i64;
+    let kim_own = db.block_on(async {
+        let error_text = |result: Result<Outcome, anyhow::Error>| match result {
+            Ok(_) => String::new(),
+            Err(error) => format!("{error:#}"),
+        };
+        let approve_missing = error_text(db.approve_proposal(999_999, "kim").await);
+        let approve_admin = error_text(db.approve_proposal(admin_proposal, "kim").await);
+        let undo_missing = error_text(db.undo_proposal(999_999, "kim").await);
+        let undo_admin = error_text(db.undo_proposal(admin_proposal, "kim").await);
+        let withdraw_missing = db.withdraw_proposal(999_999, "kim").await?;
+        let withdraw_admin = db.withdraw_proposal(admin_proposal, "kim").await?;
+        let same_approval = !approve_missing.is_empty()
+            && approve_missing.replace("999999", "{id}")
+                == approve_admin.replace(&admin_proposal.to_string(), "{id}");
+        let same_undo = !undo_missing.is_empty()
+            && undo_missing.replace("999999", "{id}")
+                == undo_admin.replace(&admin_proposal.to_string(), "{id}");
+        let same_withdraw =
+            matches!(&withdraw_missing, Outcome::Failed(reason) if reason.contains("There is no row"))
+                && matches!(
+                    &withdraw_admin,
+                    Outcome::Failed(reason)
+                        if reason == &format!("There is no row with number {admin_proposal}.")
+                );
+        let today = db.today().await?;
+        let admin_not_on_hers = today.iter().all(|row| row.id != admin_proposal);
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Kim's row"}"#.to_string(),
+                    changes: r#"[{"op":"update","table":"customers","key":{"id":2},"set":{"email":"kim@example.com"}}]"#.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        kim_proposal = proposal.id;
+        let today = db.today().await?;
+        let list = db.proposals().await?;
+        Ok::<_, anyhow::Error>(
+            admin_not_on_hers
+                && same_approval
+                && same_undo
+                && same_withdraw
+                && today.iter().any(|row| row.id == kim_proposal)
+                && today.iter().all(|row| row.id != admin_proposal)
+                && list.iter().any(|row| row.id == kim_proposal)
+                && list.iter().all(|row| row.id != admin_proposal),
+        )
+    });
+    checks.result(
+        "as kim admin's proposal is not on her Today, she cannot decide it, and her own is on hers",
+        kim_own,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops as kim", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops as kim", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+        person: None,
+    })?;
+    let admin_after = db.block_on(async {
+        let today = db.today().await?;
+        let list = db.proposals().await?;
+        Ok::<_, anyhow::Error>(
+            today.iter().any(|row| row.id == admin_proposal)
+                && today.iter().all(|row| row.id != kim_proposal)
+                && list
+                    .iter()
+                    .any(|row| row.id == admin_proposal && row.status == ProposalStatus::Waiting)
+                && list.iter().all(|row| row.id != kim_proposal),
+        )
+    });
+    checks.result(
+        "admin's proposal is still waiting on admin's Today and kim's is not there",
+        admin_after,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops after returning to admin", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops after returning to admin", false);
         }
     }
     drop(db);

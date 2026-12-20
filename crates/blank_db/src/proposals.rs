@@ -123,8 +123,9 @@ pub struct NewProposal {
 /// Whether the proposal with this id was withdrawn.
 async fn is_withdrawn(db: &Database, id: i64) -> anyhow::Result<bool> {
     let status: Option<String> =
-        sqlx::query_scalar("SELECT status FROM blank_core.proposals WHERE id = $1")
+        sqlx::query_scalar("SELECT status FROM blank_core.proposals WHERE id = $1 AND person = $2")
             .bind(id)
+            .bind(db.person())
             .fetch_optional(db.core())
             .await
             .context("read the proposal's status")?;
@@ -328,11 +329,12 @@ async fn add_rule_work(
         anyhow::bail!("migration {migration_id} already has a row on Today");
     }
     let (id, status, card, changes, error, migration): ProposalDbRow = sqlx::query_as(
-        "INSERT INTO blank_core.proposals (card, changes, status, migration_id) VALUES ($1::jsonb, $2::jsonb, 'waiting', $3) RETURNING id, status, card::text, changes::text, error, migration_id",
+        "INSERT INTO blank_core.proposals (card, changes, status, migration_id, person) VALUES ($1::jsonb, $2::jsonb, 'waiting', $3, $4) RETURNING id, status, card::text, changes::text, error, migration_id",
     )
     .bind(&card)
     .bind(&changes)
     .bind(migration_id)
+    .bind(db.person())
     .fetch_one(&mut *tx)
     .await
     .context("store the rule")?;
@@ -372,11 +374,12 @@ impl Database {
                 .await
                 .context("begin the proposal transaction")?;
             let (id, status, card, changes, error, migration): ProposalDbRow = sqlx::query_as(
-                "INSERT INTO blank_core.proposals (card, changes, status) VALUES ($1::jsonb, $2::jsonb, $3) RETURNING id, status, card::text, changes::text, error, migration_id",
+                "INSERT INTO blank_core.proposals (card, changes, status, person) VALUES ($1::jsonb, $2::jsonb, $3, $4) RETURNING id, status, card::text, changes::text, error, migration_id",
             )
             .bind(&proposal.card)
             .bind(&proposal.changes)
             .bind(status)
+            .bind(db.person())
             .fetch_one(&mut *tx)
             .await
             .context("store the proposal")?;
@@ -489,8 +492,9 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let rows: Vec<ProposalDbRow> = sqlx::query_as(
-                "SELECT id, status, card::text, changes::text, error, migration_id FROM blank_core.proposals ORDER BY id DESC",
+                "SELECT id, status, card::text, changes::text, error, migration_id FROM blank_core.proposals WHERE person = $1 ORDER BY id DESC",
             )
+            .bind(db.person())
             .fetch_all(db.core())
             .await
             .context("read the proposals")?;
@@ -523,9 +527,10 @@ impl Database {
                  decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint, \
                  error \
                  FROM blank_core.proposals \
-                 WHERE status <> 'withdrawn' AND (status IN ('waiting', 'held') OR decided_at::date = current_date) \
+                 WHERE person = $1 AND status <> 'withdrawn' AND (status IN ('waiting', 'held') OR decided_at::date = current_date) \
                  ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
             )
+            .bind(db.person())
             .fetch_all(db.core())
             .await
             .context("read what Today shows")?;
@@ -658,9 +663,10 @@ impl Database {
                 .await
                 .context("begin the withdraw transaction")?;
             let status: Option<String> = sqlx::query_scalar(
-                "SELECT status FROM blank_core.proposals WHERE id = $1 FOR UPDATE",
+                "SELECT status FROM blank_core.proposals WHERE id = $1 AND person = $2 FOR UPDATE",
             )
             .bind(id)
+            .bind(db.person())
             .fetch_optional(&mut *tx)
             .await
             .context("read the proposal's status")?;
@@ -718,10 +724,11 @@ impl Database {
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' RETURNING token::text, changes::text, migration_id",
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND person = $3 RETURNING token::text, changes::text, migration_id",
             )
             .bind(id)
             .bind(&actor)
+            .bind(db.person())
             .fetch_optional(db.core())
             .await
             .context("issue the approve key")?;
@@ -840,10 +847,11 @@ impl Database {
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' RETURNING token::text, undo::text, migration_id",
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' AND person = $3 RETURNING token::text, undo::text, migration_id",
             )
             .bind(id)
             .bind(&actor)
+            .bind(db.person())
             .fetch_optional(db.core())
             .await
             .context("issue the undo key")?;

@@ -284,10 +284,11 @@ impl Database {
                         .await
                         .context("begin the prepared fact transaction")?;
                     let ids = match sqlx::query_scalar::<_, i64>(
-                        "SELECT new_id FROM blank_core.fact_prepared($1, $2, $3::jsonb) AS new_id",
+                        "SELECT new_id FROM blank_core.fact_prepared($1, $2, $3, $4::jsonb) AS new_id",
                     )
                     .bind(id)
                     .bind(&actor)
+                    .bind(db.person())
                     .bind(&prepared)
                     .fetch_all(&mut *tx)
                     .await

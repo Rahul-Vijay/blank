@@ -148,9 +148,10 @@ pub(crate) async fn record_apply_failure(
 /// True when a proposal on Today points at this migration.
 async fn decided_on_today(db: &Database, id: i64) -> anyhow::Result<bool> {
     let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM blank_core.proposals WHERE migration_id = $1)",
+        "SELECT EXISTS (SELECT 1 FROM blank_core.proposals WHERE migration_id = $1 AND person = $2)",
     )
     .bind(id)
+    .bind(db.person())
     .fetch_one(db.core())
     .await
     .context("check whether the migration has a row on Today")?;
