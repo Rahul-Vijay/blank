@@ -40,6 +40,8 @@ pub struct SheetActions {
     running: bool,
     /// The open action form, if one is open.
     form: Option<OpenActionForm>,
+    /// Why an action was refused, when no form is open to show it in.
+    refusal: Option<String>,
 }
 
 impl Default for SheetActions {
@@ -56,6 +58,7 @@ impl SheetActions {
             handles: Vec::new(),
             running: false,
             form: None,
+            refusal: None,
         }
     }
 
@@ -79,10 +82,10 @@ impl SheetActions {
         self.form.as_ref().map(|open| open.form.clone())
     }
 
-    /// The row of action buttons under the sheet's title.
+    /// The row of action buttons under the sheet's title, and why one was refused.
     pub fn render_row(&self, _window: &mut Window, cx: &mut Context<SheetView>) -> AnyElement {
         let colors = cx.theme().colors;
-        let mut row = div().flex().items_center().gap(px(8.0)).mt(px(12.0));
+        let mut row = div().flex().items_center().gap(px(8.0));
         for (index, action) in self.offered.iter().take(MOST_BUTTONS).enumerate() {
             let label: SharedString = action.label.clone().into();
             let button = if index == 0 {
@@ -116,7 +119,23 @@ impl SheetActions {
         if self.running {
             row = row.child(div().text_meta().text_color(colors.ink_3).child("Working"));
         }
-        row.into_any_element()
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .mt(px(12.0))
+            .child(row);
+        if let Some(refusal) = &self.refusal {
+            column = column.child(
+                div()
+                    .mt(px(8.0))
+                    .max_w(px(560.0))
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child(refusal.clone()),
+            );
+        }
+        column.into_any_element()
     }
 }
 
@@ -190,6 +209,8 @@ pub struct ActionForm {
     label: SharedString,
     /// The fields, in the order the action asks for them.
     fields: Vec<ActionField>,
+    /// Why the action was refused, shown above the buttons.
+    refusal: Option<String>,
     /// The tab stop of the filled button.
     submit_focus: FocusHandle,
     /// The tab stop of the text button.
@@ -222,6 +243,7 @@ impl ActionForm {
         let mut form = Self {
             label: label.into(),
             fields: Vec::with_capacity(ask.len()),
+            refusal: None,
             submit_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             focus_target: Some(0),
@@ -258,6 +280,12 @@ impl ActionForm {
         cx.notify();
     }
 
+    /// Says why the action was refused, above the buttons.
+    pub fn show_refusal(&mut self, words: String, cx: &mut Context<Self>) {
+        self.refusal = Some(words);
+        cx.notify();
+    }
+
     /// Closes the form without running anything.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.running {
@@ -271,6 +299,7 @@ impl ActionForm {
         if self.running {
             return;
         }
+        self.refusal = None;
         let values: Vec<Option<Json>> = self
             .fields
             .iter()
@@ -306,10 +335,14 @@ impl ActionForm {
             self.ignore_changes -= 1;
             return;
         }
+        let mut changed = self.refusal.take().is_some();
         if let Some(field) = self.fields.get_mut(index)
             && field.missing
         {
             field.missing = false;
+            changed = true;
+        }
+        if changed {
             cx.notify();
         }
     }
@@ -1005,7 +1038,18 @@ impl Render for ActionForm {
                     ),
             );
 
-        let footer = div().mt(px(12.0)).flex().flex_col().child(buttons);
+        let mut footer = div().mt(px(12.0)).flex().flex_col();
+        if let Some(refusal) = &self.refusal {
+            footer = footer.child(
+                div()
+                    .mb(px(8.0))
+                    .max_w(px(560.0))
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child(refusal.clone()),
+            );
+        }
+        footer = footer.child(buttons);
 
         div()
             .id("sheet-action-form")
@@ -1043,6 +1087,7 @@ impl SheetView {
         let Some(action) = self.actions.offered.get(index).cloned() else {
             return;
         };
+        self.actions.refusal = None;
         if action.ask.is_empty() {
             self.actions.form = None;
             self.run_action(action.act, Json::Object(JsonMap::new()), window, cx);
@@ -1125,18 +1170,31 @@ impl SheetView {
         .detach();
     }
 
-    /// Puts an action that could not start back as it was.
+    /// Puts an action that could not start back as it was and says so.
     fn action_abort(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.action_refused(
+            "Blank could not do this. Nothing was changed.".to_string(),
+            cx,
+        );
+    }
+
+    /// Shows why an action was refused, in the form when one is open or under the buttons.
+    fn action_refused(&mut self, sentence: String, cx: &mut Context<Self>) {
         self.actions.running = false;
         if let Some(open) = self.actions.form.as_ref() {
-            open.form.update(cx, |form, cx| form.set_running(false, cx));
+            open.form.update(cx, |form, cx| {
+                form.set_running(false, cx);
+                form.show_refusal(sentence, cx);
+            });
+            self.actions.refusal = None;
+        } else {
+            self.actions.refusal = Some(sentence);
         }
         cx.notify();
     }
 
     /// Takes the answer to an action run from this sheet.
     fn action_done(&mut self, result: anyhow::Result<Changed>, cx: &mut Context<Self>) {
-        self.actions.running = false;
         match result {
             Ok(Changed {
                 done: true,
@@ -1144,7 +1202,9 @@ impl SheetView {
                 said,
                 ..
             }) => {
+                self.actions.running = false;
                 self.actions.form = None;
+                self.actions.refusal = None;
                 let words = said
                     .filter(|words| !words.is_empty())
                     .unwrap_or_else(|| "Done".to_string());
@@ -1153,13 +1213,27 @@ impl SheetView {
                     tone: ToastTone::Good,
                     undo: change,
                 });
+                cx.notify();
             }
-            _ => {
-                if let Some(open) = self.actions.form.as_ref() {
-                    open.form.update(cx, |form, cx| form.set_running(false, cx));
-                }
+            Ok(Changed {
+                done: false,
+                refusal,
+                ..
+            }) => {
+                let sentence = refusal.unwrap_or_else(|| {
+                    "This could not be done, and nothing was changed.".to_string()
+                });
+                self.action_refused(sentence, cx);
             }
+            Err(_) => self.action_abort_after_run(cx),
         }
-        cx.notify();
+    }
+
+    /// Says an action run got no answer.
+    fn action_abort_after_run(&mut self, cx: &mut Context<Self>) {
+        self.action_refused(
+            "Blank could not do this. Nothing was changed.".to_string(),
+            cx,
+        );
     }
 }
