@@ -5556,6 +5556,7 @@ mod macos {
     fn ticket_columns() -> Vec<ListColumn> {
         let text = |name: &str| ListColumn {
             name: name.to_string(),
+            label: name.to_string(),
             kind: ColumnKind::Text,
             sheet: None,
         };
@@ -5564,11 +5565,13 @@ mod macos {
             text("Priority"),
             ListColumn {
                 name: "Due".to_string(),
+                label: "Due".to_string(),
                 kind: ColumnKind::Date,
                 sheet: None,
             },
             ListColumn {
                 name: "Amount".to_string(),
+                label: "Amount".to_string(),
                 kind: ColumnKind::Number,
                 sheet: None,
             },
@@ -5616,6 +5619,7 @@ mod macos {
             edit: None,
             row_keys: Vec::new(),
             matching,
+            look: Default::default(),
         }
     }
 
@@ -6329,6 +6333,144 @@ mod macos {
             }
         });
         view.into()
+    }
+
+    /// The print orders list with a look already applied: an optional column renamed, and
+    /// columns hidden.
+    fn arranged_print_orders(rename: Option<(&str, &str)>, hide: &[&str]) -> ListPage {
+        let mut page = sample_print_orders();
+        let mut look = blank_core::ListLook::default();
+        if let Some((column, label)) = rename {
+            look.labels.insert(column.to_string(), label.to_string());
+        }
+        for column in hide {
+            look.hidden.push((*column).to_string());
+        }
+        let keep: Vec<usize> = page
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| !hide.contains(&column.name.as_str()))
+            .map(|(index, _)| index)
+            .collect();
+        page.columns = keep
+            .iter()
+            .map(|&index| {
+                let mut column = page.columns[index].clone();
+                if let Some(label) = look.labels.get(&column.name) {
+                    column.label = label.clone();
+                }
+                column
+            })
+            .collect();
+        page.rows = page
+            .rows
+            .into_iter()
+            .map(|row| {
+                keep.iter()
+                    .map(|&index| row.get(index).cloned().flatten())
+                    .collect()
+            })
+            .collect();
+        if !page.keys.is_empty() {
+            page.keys = page
+                .keys
+                .into_iter()
+                .map(|row| {
+                    keep.iter()
+                        .map(|&index| row.get(index).cloned().flatten())
+                        .collect()
+                })
+                .collect();
+        }
+        if let Some(edit) = &mut page.edit {
+            edit.fields = keep
+                .iter()
+                .map(|&index| edit.fields.get(index).cloned().flatten())
+                .collect();
+        }
+        page.look = look;
+        page
+    }
+
+    fn list_column_menu_middle(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.open_column_menu_for_scene("Progress", cx)
+            });
+        });
+        view.into()
+    }
+
+    fn list_column_menu_first(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| list.open_column_menu_for_scene("Order", cx));
+        });
+        view.into()
+    }
+
+    fn list_column_rename(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.start_column_rename_for_scene("Deposit", window, cx)
+            });
+        });
+        view.into()
+    }
+
+    fn list_columns_hidden(window: &mut Window, cx: &mut App) -> AnyView {
+        let page = arranged_print_orders(None, &["Phone", "Website"]);
+        let view = print_orders_window(page, window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| list.open_columns_list_for_scene(window, cx));
+        });
+        view.into()
+    }
+
+    fn list_columns_none(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| list.open_columns_list_for_scene(window, cx));
+        });
+        view.into()
+    }
+
+    fn list_add_column_choice(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.open_add_column_form_for_scene(window, cx);
+                list.choose_add_column_kind_for_scene("choice", cx);
+                list.fill_add_column_for_scene("Priority", "", cx);
+            });
+        });
+        view.into()
+    }
+
+    fn list_add_column_name_missing(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sample_print_orders(), window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.open_add_column_form_for_scene(window, cx);
+                list.show_add_column_name_missing_for_scene(cx);
+            });
+        });
+        view.into()
+    }
+
+    fn list_columns_renamed(window: &mut Window, cx: &mut App) -> AnyView {
+        let page = arranged_print_orders(Some(("Order", "Job")), &[]);
+        print_orders_window(page, window, cx).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -7435,6 +7577,54 @@ mod macos {
                 name: "window-sheet-action-form-900",
                 size: (900.0, 640.0),
                 build: window_sheet_action_form_900,
+                hover: None,
+            },
+            Scene {
+                name: "list-column-menu-middle",
+                size: (1440.0, 900.0),
+                build: list_column_menu_middle,
+                hover: None,
+            },
+            Scene {
+                name: "list-column-menu-first",
+                size: (1440.0, 900.0),
+                build: list_column_menu_first,
+                hover: None,
+            },
+            Scene {
+                name: "list-column-rename",
+                size: (1440.0, 900.0),
+                build: list_column_rename,
+                hover: None,
+            },
+            Scene {
+                name: "list-columns-hidden",
+                size: (1440.0, 900.0),
+                build: list_columns_hidden,
+                hover: None,
+            },
+            Scene {
+                name: "list-columns-none",
+                size: (1440.0, 900.0),
+                build: list_columns_none,
+                hover: None,
+            },
+            Scene {
+                name: "list-add-column-choice",
+                size: (1440.0, 900.0),
+                build: list_add_column_choice,
+                hover: None,
+            },
+            Scene {
+                name: "list-add-column-name-missing",
+                size: (1440.0, 900.0),
+                build: list_add_column_name_missing,
+                hover: None,
+            },
+            Scene {
+                name: "list-columns-renamed",
+                size: (1440.0, 900.0),
+                build: list_columns_renamed,
                 hover: None,
             },
         ]

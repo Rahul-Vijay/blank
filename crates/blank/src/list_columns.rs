@@ -70,6 +70,8 @@ pub(super) struct ColumnState {
     /// The workspace's lists, for a window without a store to fill the form's list
     /// pick-list.
     available_lists: Vec<(String, String)>,
+    /// A column whose menu the picture tool asks to see open.
+    pending_menu: RefCell<Option<String>>,
 }
 
 /// What the Columns list tells its list.
@@ -1049,6 +1051,7 @@ impl ColumnState {
         self.rename = None;
         self.popup = None;
         self.add_form = None;
+        *self.pending_menu.borrow_mut() = None;
     }
 
     /// Drops everything the header row was showing, when the list is cleared.
@@ -1103,6 +1106,16 @@ impl ListView {
 
         let count = self.page.as_ref().map_or(0, |page| page.columns.len());
         let menu = self.ensure_column_menu(&column.name, index, count, window, cx);
+        let open_now =
+            self.column_state.pending_menu.borrow().as_deref() == Some(column.name.as_str());
+        if open_now {
+            *self.column_state.pending_menu.borrow_mut() = None;
+            let handle = menu.focus_handle(cx);
+            window.defer(cx, move |window, cx| {
+                handle.focus(window, cx);
+                handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
+            });
+        }
         let menu_open = menu.read(cx).is_open();
         let menu_focused = menu.focus_handle(cx).is_focused(window);
         let hovered = self.column_state.hovered.as_deref() == Some(column.name.as_str());
@@ -1467,6 +1480,33 @@ impl ListView {
                 cx.notify();
             });
         }
+    }
+
+    /// Opens one column's menu, for pictures.
+    pub fn open_column_menu_for_scene(&mut self, column: &str, cx: &mut Context<Self>) {
+        self.column_state.hovered = Some(column.to_string());
+        *self.column_state.pending_menu.borrow_mut() = Some(column.to_string());
+        cx.notify();
+    }
+
+    /// Turns a column's name into its rename field, for pictures.
+    pub fn start_column_rename_for_scene(
+        &mut self,
+        column: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_rename(column, window, cx);
+    }
+
+    /// Opens the Columns list, for pictures.
+    pub fn open_columns_list_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_columns_list(window, cx);
+    }
+
+    /// Opens the add-column form, for pictures.
+    pub fn open_add_column_form_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_add_column_form(window, cx);
     }
 
     /// Draws the quiet Columns action at the right end of the header row, and its short
