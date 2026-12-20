@@ -1,4 +1,4 @@
-use blank_core::{ColumnKind, ListColumn, ListScope, ListSummary, SheetRef};
+use blank_core::{Block, ColumnKind, ListColumn, ListScope, ListSummary, SheetRef};
 use blank_db::{Database, DbConfig};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -452,6 +452,47 @@ COMMENT ON VIEW org.sneaky_list IS '{"list": {"name": "Sneaky"}}';"#,
     checks.result(
         "a list whose line cannot be worked out says nothing, and nothing is changed",
         check14,
+    );
+
+    let check15 = db.block_on(async {
+        sqlx::raw_sql(
+            r#"CREATE FUNCTION org.timed_out_tiles(scope text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+BEGIN
+    RAISE EXCEPTION 'the tiles took too long' USING ERRCODE = '57014';
+END $f$;
+CREATE FUNCTION org.fine_tiles(scope text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+BEGIN
+    RETURN jsonb_build_array(
+        jsonb_build_object('kind', 'number', 'label', 'Rows', 'value', '1'));
+END $f$;
+CREATE VIEW org.tile_failure_list AS SELECT 1 AS "N";
+COMMENT ON VIEW org.tile_failure_list IS '{"list": {"name": "Tile failure", "order": 3, "tiles": "timed_out_tiles"}}';
+CREATE VIEW org.tile_success_list AS SELECT 1 AS "N";
+COMMENT ON VIEW org.tile_success_list IS '{"list": {"name": "Tile success", "order": 4, "tiles": "fine_tiles"}}';"#,
+        )
+        .execute(db.org())
+        .await?;
+        let lists = db.lists().await?;
+        let failed = lists.iter().find(|list| list.id == "tile_failure_list");
+        let fine = lists.iter().find(|list| list.id == "tile_success_list");
+        let leads = lists.iter().find(|list| list.id == "open_leads");
+        Ok::<_, anyhow::Error>(
+            failed.is_some_and(|list| list.count == Some(1) && list.tiles.is_empty())
+                && fine.is_some_and(|list| {
+                    list.count == Some(1)
+                        && list.tiles.len() == 1
+                        && matches!(
+                            &list.tiles[0],
+                            Block::Number { label, value, .. }
+                                if label == "Rows" && value == "1"
+                        )
+                })
+                && leads.is_some_and(|list| list.count.is_some()),
+        )
+    });
+    checks.result(
+        "a tiles function whose statement is cancelled gives no tiles and the other lists keep theirs",
+        check15,
     );
 
     match db.stop() {

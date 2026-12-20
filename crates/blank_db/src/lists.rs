@@ -15,6 +15,42 @@ type ListRow = (
     Option<String>,
 );
 
+/// Reads the tiles of a list or of one of its scopes inside a savepoint, so a failed read
+/// leaves the transaction usable. `None` when they cannot be read, including when the
+/// statement is cancelled. Only the list's id is logged.
+async fn tiles_of(
+    conn: &mut PgConnection,
+    list_id: &str,
+    scope: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    sqlx::query("SAVEPOINT blank_list_tiles")
+        .execute(&mut *conn)
+        .await?;
+    let read = sqlx::query_scalar::<_, Option<String>>("SELECT blank.list_tiles($1, $2)::text")
+        .bind(list_id)
+        .bind(scope)
+        .fetch_one(&mut *conn)
+        .await;
+    match read {
+        Ok(tiles) => {
+            sqlx::query("RELEASE SAVEPOINT blank_list_tiles")
+                .execute(&mut *conn)
+                .await?;
+            Ok(tiles)
+        }
+        Err(_) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT blank_list_tiles")
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query("RELEASE SAVEPOINT blank_list_tiles")
+                .execute(&mut *conn)
+                .await?;
+            tracing::warn!(list = %list_id, "the tiles of a list could not be read");
+            Ok(None)
+        }
+    }
+}
+
 fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
     match text {
         "text" => Ok(ColumnKind::Text),
@@ -101,33 +137,19 @@ impl Database {
                     }
                 }
                 let kinds = sheet_kinds(&mut *conn).await?;
-                type TileRow = (String, Option<String>, Option<String>, Option<String>);
-                let tile_rows: Vec<TileRow> = sqlx::query_as(
-                    "WITH l AS MATERIALIZED ( \
-                         SELECT f.id, f.place \
-                           FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)), \
-                       t AS MATERIALIZED ( \
-                         SELECT l.id, l.place, (blank.list_tiles(l.id))::text AS tiles FROM l) \
-                     SELECT t.id, t.tiles, s.name, \
-                            CASE WHEN s.name IS NOT NULL THEN (blank.list_tiles(t.id, s.name))::text END \
-                       FROM t \
-                       LEFT JOIN LATERAL blank.list_scopes(t.id) WITH ORDINALITY \
-                            AS s(name, row_count, place) ON true \
-                      ORDER BY t.place, s.place",
-                )
-                .fetch_all(&mut *conn)
-                .await?;
-                for (id, whole, scope, scope_tiles) in tile_rows {
-                    if let Some(list) = lists.iter_mut().find(|list| list.id == id) {
-                        if let Some(whole) = whole {
-                            list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
-                        }
-                        if let (Some(scope), Some(scope_tiles)) = (scope, scope_tiles)
+                for list in &mut lists {
+                    let id = list.id.clone();
+                    if let Some(whole) = tiles_of(&mut *conn, &id, None).await? {
+                        list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
+                    }
+                    let scopes: Vec<String> =
+                        list.scopes.iter().map(|scope| scope.name.clone()).collect();
+                    for scope in scopes {
+                        if let Some(scope_tiles) = tiles_of(&mut *conn, &id, Some(&scope)).await?
                             && let Some(part) =
                                 list.scopes.iter_mut().find(|part| part.name == scope)
                         {
-                            part.tiles =
-                                blank_core::Block::tiles_from_json(Some(&scope_tiles));
+                            part.tiles = blank_core::Block::tiles_from_json(Some(&scope_tiles));
                         }
                     }
                 }
