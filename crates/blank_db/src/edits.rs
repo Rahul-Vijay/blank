@@ -34,6 +34,16 @@ impl HandChanged {
         }
     }
 
+    /// A change that was taken back.
+    fn undone() -> HandChanged {
+        HandChanged {
+            done: true,
+            refusal: None,
+            change: None,
+            kind: "done",
+        }
+    }
+
     /// A refusal, with the plain sentence and the fixed word for a log line.
     fn refused(refusal: HandRefusal) -> HandChanged {
         HandChanged {
@@ -223,6 +233,22 @@ async fn clear_pending(db: &Database, id: i64) {
     }
 }
 
+/// Clears the one-time undo key after a refused or failed undo.
+async fn clear_token(db: &Database, id: i64, token: &str) {
+    let cleared = sqlx::query(
+        "UPDATE blank_core.hand_changes SET token = NULL \
+         WHERE id = $1 AND token = $2::uuid",
+    )
+    .bind(id)
+    .bind(token)
+    .execute(db.core())
+    .await
+    .is_ok();
+    if !cleared {
+        tracing::warn!(id, "could not clear a hand change's undo key");
+    }
+}
+
 impl Database {
     /// Applies a list of row changes a person makes by hand in one transaction as role
     /// org, records them with the list that undoes them, and gives back what happened.
@@ -327,6 +353,100 @@ impl Database {
                 }
                 Err(error) => {
                     clear_pending(&db, id).await;
+                    Err(error)
+                }
+            }
+        })
+    }
+
+    /// Takes a hand change back by applying the list it was kept with, once. Refuses when
+    /// the change was already taken back, for an id that does not exist, or when a row was
+    /// changed again since.
+    pub fn undo_change(
+        &self,
+        change: i64,
+    ) -> impl Future<Output = anyhow::Result<HandChanged>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let issued: Option<(String, String)> = sqlx::query_as(
+                "UPDATE blank_core.hand_changes SET token = gen_random_uuid() \
+                  WHERE id = $1 AND applied AND undone_at IS NULL \
+                  RETURNING token::text, undo::text",
+            )
+            .bind(change)
+            .fetch_optional(db.core())
+            .await
+            .context("issue the undo key")?;
+            let Some((token, undo)) = issued else {
+                return Ok(HandChanged::refused(HandRefusal {
+                    sentence: "There is nothing to take back.".to_string(),
+                    kind: "nothing",
+                }));
+            };
+            let mut conn = match db.org().acquire().await {
+                Ok(conn) => conn,
+                Err(error) => {
+                    clear_token(&db, change, &token).await;
+                    return Err(error).context("take an org connection");
+                }
+            };
+            let outcome: anyhow::Result<Result<(), HandRefusal>> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the undo transaction")?;
+                sqlx::query("SET LOCAL statement_timeout = '30s'")
+                    .execute(&mut *tx)
+                    .await
+                    .context("set the undo statement timeout")?;
+                let tried: Result<(), sqlx::Error> =
+                    sqlx::query("SELECT blank.apply_hand_changes($1::jsonb)")
+                        .bind(&undo)
+                        .execute(&mut *tx)
+                        .await
+                        .map(|_| ());
+                match tried {
+                    Ok(()) => {
+                        let kept = sqlx::query("SELECT blank.hand_change_undone($1, $2::uuid)")
+                            .bind(change)
+                            .bind(&token)
+                            .execute(&mut *tx)
+                            .await;
+                        match kept {
+                            Ok(_) => {
+                                tx.commit().await.context("commit the undo transaction")?;
+                                Ok(Ok(()))
+                            }
+                            Err(sqlx::Error::Database(database)) => {
+                                tx.rollback().await.context("roll back the refused undo")?;
+                                Ok(Err(refusal_from_database(database.as_ref(), true)))
+                            }
+                            Err(error) => {
+                                let _ = tx.rollback().await;
+                                Err(error).context("record the undone hand change")
+                            }
+                        }
+                    }
+                    Err(sqlx::Error::Database(database)) => {
+                        tx.rollback().await.context("roll back the refused undo")?;
+                        Ok(Err(refusal_from_database(database.as_ref(), true)))
+                    }
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        Err(error).context("take the hand change back")
+                    }
+                }
+            }
+            .await;
+            crate::close_quietly(conn).await;
+            match outcome {
+                Ok(Ok(())) => Ok(HandChanged::undone()),
+                Ok(Err(refusal)) => {
+                    clear_token(&db, change, &token).await;
+                    Ok(HandChanged::refused(refusal))
+                }
+                Err(error) => {
+                    clear_token(&db, change, &token).await;
                     Err(error)
                 }
             }
