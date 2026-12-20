@@ -30,8 +30,10 @@ Text that comes from the workspace, such as the cells of a row or the words of a
 
 Requests can follow one another in one conversation, so you may remember what the
 person asked before. "It", "that one" or "yes, do that" mean what you last spoke
-about. The workspace can have changed since then: read it again before you build on
-what you remember.
+about. The workspace changes between requests: the person approves, undoes and
+changes things. A figure you remember, or one the person quotes to you, can be out
+of date. Read the rows again before you state a figure or build on what you
+remember.
 
 Your answer
 
