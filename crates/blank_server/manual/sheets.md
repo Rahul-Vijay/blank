@@ -80,3 +80,20 @@ and from a row on Today whose card says what it is about (the guide on `cards`).
 
 Under what the function returns, Blank shows by itself what was captured about the
 thing: the source and the words of every row on Today whose card is about it.
+
+## Adding to a group by hand
+
+A group can let a person add to it without asking you. Give the group `"add"`: the list
+its rows belong to, and the values every row added here gets by itself.
+
+```json
+{"name": "Tasks",
+ "add": {"list": "task_list", "set": {"project_id": 3}},
+ "rows": [{"name": "Write the launch post", "detail": "To do", "amount": "Dec 23",
+           "sheet": "task", "key": "41"}]}
+```
+
+`"list"` is the list's view by its name. The person gets that list's own form for a new
+row (the guide on `editing`), without the columns that `"set"` names. `"set"` holds columns
+of the list's table and their values, so a task added on a project's sheet belongs to that
+project. The list must declare `"rows"` and allow adding, or the group offers nothing.
