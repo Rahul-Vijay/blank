@@ -1,6 +1,6 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, Corners, IntoElement, RenderOnce, SharedString, Window, canvas, fill, point,
+    App, Bounds, Corners, IntoElement, RenderOnce, SharedString, Window, canvas, div, fill, point,
     prelude::*, px, size,
 };
 
@@ -57,22 +57,31 @@ impl RenderOnce for BarChart {
             series,
             format,
         } = self;
-        canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                let ctx = DrawContext {
-                    bounds,
-                    colors: &colors,
-                    format: &format,
-                };
-                draw_bar_chart(&ctx, &title, &labels, &series, window, cx);
-            },
-        )
-        .w_full()
-        .h_full()
-        .min_w_0()
-        .min_h(px(160.0))
-        .overflow_hidden()
+        div()
+            .relative()
+            .w_full()
+            .h_full()
+            .min_w_0()
+            .min_h(px(160.0))
+            .overflow_hidden()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        let ctx = DrawContext {
+                            bounds,
+                            colors: &colors,
+                            format: &format,
+                        };
+                        draw_bar_chart(&ctx, &title, &labels, &series, window, cx);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h_full(),
+            )
     }
 }
 

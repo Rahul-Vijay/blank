@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, IntoElement, Path, PathBuilder, Pixels, Point, RenderOnce, SharedString,
-    TextAlign, Window, canvas, fill, point, prelude::*, px, size,
+    TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
@@ -59,22 +59,31 @@ impl RenderOnce for ShareChart {
             series,
             format,
         } = self;
-        canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                let ctx = DrawContext {
-                    bounds,
-                    colors: &colors,
-                    format: &format,
-                };
-                draw_share_chart(&ctx, &title, &labels, &series, window, cx);
-            },
-        )
-        .w_full()
-        .h_full()
-        .min_w_0()
-        .min_h(px(160.0))
-        .overflow_hidden()
+        div()
+            .relative()
+            .w_full()
+            .h_full()
+            .min_w_0()
+            .min_h(px(160.0))
+            .overflow_hidden()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        let ctx = DrawContext {
+                            bounds,
+                            colors: &colors,
+                            format: &format,
+                        };
+                        draw_share_chart(&ctx, &title, &labels, &series, window, cx);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h_full(),
+            )
     }
 }
 
