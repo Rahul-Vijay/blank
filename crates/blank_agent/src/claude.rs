@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blank_core::{AiStanding, AiState, TurnFailure};
+use blank_core::{AiStanding, AiState, Named, TurnFailure};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -22,6 +22,45 @@ use crate::{
 
 /// Claude Code's name as a person knows it.
 pub(crate) const NAME: &str = "Claude Code";
+
+/// The models Claude Code lets a person choose, as the id it knows each by and the name a
+/// person reads.
+pub(crate) const MODELS: &[(&str, &str)] = &[
+    ("fable", "Fable"),
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+];
+
+/// The efforts Claude Code lets a person choose, as the level it knows each by and the name a
+/// person reads.
+pub(crate) const EFFORTS: &[(&str, &str)] = &[
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+    ("max", "Maximum"),
+];
+
+/// The models and efforts Claude Code offers.
+pub(crate) fn choices() -> crate::Choices {
+    crate::Choices {
+        models: MODELS
+            .iter()
+            .map(|(id, name)| Named {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+            })
+            .collect(),
+        efforts: EFFORTS
+            .iter()
+            .map(|(id, name)| Named {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+            })
+            .collect(),
+    }
+}
 
 /// The line a person types in a terminal to sign in to Claude Code.
 const SIGN_IN: &str = "claude auth login";

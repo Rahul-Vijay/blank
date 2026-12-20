@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use blank_core::{AiStanding, AiState};
+use blank_core::{AiStanding, AiState, Named};
 
 mod claude;
 #[cfg(unix)]
@@ -31,6 +31,28 @@ pub const SCRIPTED_FRESH: &str = "scripted_fresh";
 
 /// The name of Claude Code, run as an AI on this computer.
 pub const CLAUDE: &str = "claude";
+
+/// The models and efforts an AI lets a person choose for a request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// The models it offers.
+    pub models: Vec<Named>,
+    /// The efforts it offers.
+    pub efforts: Vec<Named>,
+}
+
+/// The models and efforts the AI named `agent` offers. An AI this copy of Blank cannot run,
+/// or one that offers no choice, gives two empty lists.
+pub fn choices(agent: &str) -> Choices {
+    if setup::is_fresh(agent) {
+        return scripted::choices();
+    }
+    match agent {
+        SCRIPTED => scripted::choices(),
+        CLAUDE => claude::choices(),
+        _ => Choices::default(),
+    }
+}
 
 /// Tells a look at how an AI stands, or a part of setting it up, to give up. Clones share
 /// the same word.

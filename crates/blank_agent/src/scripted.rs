@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use blank_core::TurnFailure;
+use blank_core::{Named, TurnFailure};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -26,6 +26,27 @@ use crate::{
 
 /// The stand-in's name as a person knows it.
 pub(crate) const NAME: &str = "Stand-in";
+
+/// The models and efforts the stand-in offers, made up so that Blank's checks can choose
+/// without a real AI.
+pub(crate) fn choices() -> crate::Choices {
+    crate::Choices {
+        models: [("quick", "Quick"), ("careful", "Careful")]
+            .iter()
+            .map(|(id, name)| Named {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+            })
+            .collect(),
+        efforts: [("brief", "Brief"), ("thorough", "Thorough")]
+            .iter()
+            .map(|(id, name)| Named {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+            })
+            .collect(),
+    }
+}
 
 /// What the stand-in spends on each step of a request.
 const STEP: Duration = Duration::from_millis(40);

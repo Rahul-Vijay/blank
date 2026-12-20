@@ -101,6 +101,15 @@ pub struct FailedSetup {
     pub why: SetupFailure,
 }
 
+/// One of the choices an AI offers a person in Settings, such as a model or an effort.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    /// The fixed word the AI knows the choice by.
+    pub id: String,
+    /// What a person reads for the choice.
+    pub name: String,
+}
+
 /// How setting the AI up stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
