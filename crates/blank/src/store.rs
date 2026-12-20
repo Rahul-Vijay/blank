@@ -1,7 +1,11 @@
 //! The workspace as the windows see it. The app's own Blank server holds it, and the store
 //! asks the server.
 
-use std::{path::PathBuf, sync::mpsc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Setup};
@@ -11,7 +15,7 @@ use blank_core::{
 };
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
-    Status, TodayRows, WorkspacePhase, call,
+    Status, TodayRows, WorkspacePhase, call, code,
 };
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use rand::{RngExt, distr::Alphanumeric};
@@ -21,6 +25,10 @@ pub const LIST_ROWS: u32 = 500;
 
 /// How long quitting waits for a server that is still starting.
 const STARTING_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a conversation may rest after its last request before the next request starts a
+/// new one.
+const CONVERSATION_REST: Duration = Duration::from_secs(30 * 60);
 
 /// What the window says when the server went away while the app was running.
 const SERVER_GONE: &str = "Blank stopped working in the background. Quit Blank and open it again.";
@@ -80,6 +88,17 @@ struct Started {
     notices: Notices,
 }
 
+/// The conversation the window keeps its requests in.
+#[derive(Clone, Debug)]
+struct Conversation {
+    /// The server's number for the conversation.
+    thread: i64,
+    /// The AI the conversation was started with, by the name of its adapter.
+    agent: Option<String>,
+    /// When the last request was sent or ended.
+    at: Instant,
+}
+
 /// A request this store sent, as the window that sent it knows it.
 struct Follow {
     /// The id the window knows the request by.
@@ -90,6 +109,8 @@ struct Follow {
     told: Option<Turn>,
     /// Whether the window asked for the turn to be stopped.
     asked_to_stop: bool,
+    /// The AI the window was using when it sent the request.
+    agent: Option<String>,
 }
 
 /// What the windows show of the workspace, and the server it is read from.
@@ -132,6 +153,8 @@ pub struct Store {
     turns: Vec<Turn>,
     /// The requests the windows sent that are still under way.
     following: Vec<Follow>,
+    /// The conversation the window's requests go on in, while it is still fresh.
+    conversation: Option<Conversation>,
     /// Takes what the server says unasked. Stops when the store closes.
     _hearing: Option<Task<()>>,
 }
@@ -207,6 +230,7 @@ impl Store {
             approving_all: None,
             turns: Vec::new(),
             following: Vec::new(),
+            conversation: None,
             _hearing: None,
         }
     }
@@ -553,25 +577,47 @@ impl Store {
         let Some(link) = self.link.clone() else {
             return Err(NOT_CONNECTED.to_string());
         };
+        let agent = self.ai.as_ref().map(|standing| standing.adapter.clone());
+        let thread =
+            thread_to_continue(self.conversation.as_ref(), agent.as_deref(), Instant::now());
         let request = new_request();
         let ask = Ask {
             request: request.clone(),
             text,
             context,
-            thread: None,
+            thread,
         };
-        let asked = link.call::<call::Say>(ask);
+        let asked = async move {
+            let mut ask = ask;
+            let mut forgot = false;
+            let result = match link.call::<call::Say>(ask.clone()).await {
+                Err(error) if ask.thread.is_some() && unknown_conversation(&error) => {
+                    tracing::info!(
+                        thread = ask.thread,
+                        "the server does not know the conversation, starting a new one"
+                    );
+                    forgot = true;
+                    ask.thread = None;
+                    link.call::<call::Say>(ask).await
+                }
+                other => other,
+            };
+            (result, forgot)
+        };
         self.following.push(Follow {
             request: request.clone(),
             turn: None,
             told: None,
             asked_to_stop: false,
+            agent,
         });
         let named = request.clone();
         cx.spawn(async move |this, cx| {
-            let result = asked.await;
-            this.update(cx, |store: &mut Store, cx| store.said(named, result, cx))
-                .ok();
+            let (result, forgot) = asked.await;
+            this.update(cx, |store: &mut Store, cx| {
+                store.said(named, forgot, result, cx)
+            })
+            .ok();
         })
         .detach();
         Ok(request)
@@ -613,7 +659,14 @@ impl Store {
     }
 
     /// Takes the server's answer to a request: the turn it became, or why it was not taken.
-    fn said(&mut self, request: String, result: anyhow::Result<Asked>, cx: &mut Context<Self>) {
+    /// `forgot` says the server did not know the conversation the request asked to go on in.
+    fn said(
+        &mut self,
+        request: String,
+        forgot: bool,
+        result: anyhow::Result<Asked>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(at) = self
             .following
             .iter()
@@ -621,9 +674,18 @@ impl Store {
         else {
             return;
         };
+        if forgot {
+            self.conversation = None;
+        }
         match result {
             Ok(asked) => {
+                let agent = self.following[at].agent.clone();
                 self.following[at].turn = Some(asked.turn);
+                self.conversation = Some(Conversation {
+                    thread: asked.thread,
+                    agent,
+                    at: Instant::now(),
+                });
                 tracing::info!(turn = asked.turn, "a request became a turn");
                 if self.following[at].asked_to_stop {
                     self.send_stop(asked.turn, cx);
@@ -656,6 +718,11 @@ impl Store {
     fn tell_follows(&mut self, cx: &mut Context<Self>) {
         let mut told = Vec::new();
         let mut finished = Vec::new();
+        let conversation = self
+            .conversation
+            .as_ref()
+            .map(|conversation| conversation.thread);
+        let mut ended = false;
         for follow in &mut self.following {
             let Some(id) = follow.turn else {
                 continue;
@@ -669,6 +736,9 @@ impl Store {
             follow.told = Some(now.clone());
             if now.state.is_over() {
                 finished.push(follow.request.clone());
+                if conversation == Some(now.thread) {
+                    ended = true;
+                }
             }
             told.push((follow.request.clone(), now));
         }
@@ -677,6 +747,9 @@ impl Store {
         }
         self.following
             .retain(|follow| !finished.contains(&follow.request));
+        if ended && let Some(conversation) = self.conversation.as_mut() {
+            conversation.at = Instant::now();
+        }
     }
 
     /// Approves a prepared row, then reads the workspace again.
@@ -837,6 +910,31 @@ impl Store {
         cx.try_global::<SharedStore>()
             .map(|shared| shared.0.clone())
     }
+}
+
+/// The conversation the next request goes on in, or `None` when it starts a new one. A
+/// conversation goes on while the AI is still the one it started with and its last request
+/// was not more than half an hour ago.
+fn thread_to_continue(
+    conversation: Option<&Conversation>,
+    agent: Option<&str>,
+    now: Instant,
+) -> Option<i64> {
+    let conversation = conversation?;
+    if conversation.agent.as_deref() != agent {
+        return None;
+    }
+    if now.saturating_duration_since(conversation.at) > CONVERSATION_REST {
+        return None;
+    }
+    Some(conversation.thread)
+}
+
+/// Whether a failure says that the server does not know the conversation a request named.
+fn unknown_conversation(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<Failure>().is_some_and(|failure| {
+        failure.code == code::FAILED && failure.message.starts_with("there is no thread ")
+    })
 }
 
 /// The step of the first run a workspace is on, by what the store holds.
@@ -1179,5 +1277,40 @@ mod tests {
             step(&open, true, &[], &[], &[], Some(&ready)),
             Some(FirstRunStep::Describe)
         );
+    }
+
+    #[test]
+    fn a_conversation_goes_on_until_it_rests_for_half_an_hour_or_the_ai_changes() {
+        let now = Instant::now();
+        let fresh = Conversation {
+            thread: 7,
+            agent: Some("claude".to_string()),
+            at: now - Duration::from_secs(60),
+        };
+        // With no conversation, the request starts one.
+        assert_eq!(thread_to_continue(None, Some("claude"), now), None);
+        // With the same AI, it goes on in the same conversation.
+        assert_eq!(
+            thread_to_continue(Some(&fresh), Some("claude"), now),
+            Some(7)
+        );
+        // With another AI, or none named, it starts a new one.
+        assert_eq!(thread_to_continue(Some(&fresh), Some("other"), now), None);
+        assert_eq!(thread_to_continue(Some(&fresh), None, now), None);
+        // Exactly half an hour later it still goes on, and after that it starts anew.
+        let boundary = Conversation {
+            thread: 7,
+            agent: Some("claude".to_string()),
+            at: now - CONVERSATION_REST,
+        };
+        assert_eq!(
+            thread_to_continue(Some(&boundary), Some("claude"), now),
+            Some(7)
+        );
+        let rested = Conversation {
+            at: now - CONVERSATION_REST - Duration::from_secs(1),
+            ..boundary
+        };
+        assert_eq!(thread_to_continue(Some(&rested), Some("claude"), now), None);
     }
 }
