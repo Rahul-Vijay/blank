@@ -1,5 +1,5 @@
-use blank_core::{Block, ColumnKind, ListColumn, ListScope, ListSummary, SheetRef};
-use blank_db::{Database, DbConfig};
+use blank_core::{Block, ColumnKind, Filter, ListColumn, ListScope, ListSummary, SheetRef, SortBy};
+use blank_db::{Database, DbConfig, FindError, ListFind};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -498,6 +498,682 @@ COMMENT ON VIEW org.tile_success_list IS '{"list": {"name": "Tile success", "ord
         check15,
     );
 
+    db.block_on(async { sqlx::raw_sql(FIND_SETUP).execute(db.org()).await })?;
+
+    checks.result(
+        "a plain read gives exactly what it gave before",
+        db.block_on(async {
+            let plain = db.list_page("find_list", None, 50, 0).await?;
+            let found = db
+                .find_list_page(ListFind {
+                    list: "find_list".to_string(),
+                    scope: None,
+                    limit: 50,
+                    offset: 0,
+                    sort: None,
+                    search: None,
+                    filters: Vec::new(),
+                })
+                .await?;
+            Ok::<_, anyhow::Error>(plain == found && found.matching.is_none())
+        }),
+    );
+
+    checks.result(
+        "a list sorts by a text column both ways, without regard to capitals, empty values last",
+        db.block_on(async {
+            let ascending = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Title", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let descending = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Title", true),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let by_owner_up = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Owner", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let by_owner_down = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Owner", true),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let ts = titles(&ascending);
+            let td = titles(&descending);
+            Ok::<_, anyhow::Error>(
+                ts.len() == 15
+                    && td.len() == 15
+                    && text_is_ordered(&ts, false)
+                    && text_is_ordered(&td, true)
+                    && ts.first().map(String::as_str) == Some("100% done_now \\ path")
+                    && td.last().map(String::as_str) == Some("100% done_now \\ path")
+                    && ts.iter().position(|title| title == "site survey")
+                        < ts.iter().position(|title| title == "Tie 01")
+                    && owner_empty_last(&by_owner_up)
+                    && owner_empty_last(&by_owner_down)
+                    && by_owner_up.rows.len() == 15
+                    && by_owner_down.rows.len() == 15,
+            )
+        }),
+    );
+
+    checks.result(
+        "a list sorts by a number column and a day column both ways, empty values last",
+        db.block_on(async {
+            let amounts_up = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Amount", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let amounts_down = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Amount", true),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let due_up = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Due", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let due_down = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Due", true),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let amount_values = raw_column_numbers(&db, &amounts_up, "amount").await?;
+            let amount_values_down = raw_column_numbers(&db, &amounts_down, "amount").await?;
+            let due_values = raw_column_strings(&db, &due_up, "due").await?;
+            let due_values_down = raw_column_strings(&db, &due_down, "due").await?;
+            Ok::<_, anyhow::Error>(
+                ordered_numbers(&amount_values, false)
+                    && ordered_numbers(&amount_values_down, true)
+                    && ordered_strings(&due_values, false)
+                    && ordered_strings(&due_values_down, true)
+                    && amount_values.last().copied().flatten().is_none()
+                    && amount_values_down.last().copied().flatten().is_none()
+                    && due_values.last().cloned().flatten().is_none()
+                    && due_values_down.last().cloned().flatten().is_none()
+                    && titles(&amounts_up).first().map(String::as_str) == Some("site survey")
+                    && titles(&amounts_down).first().map(String::as_str)
+                        == Some("O'Brien's job; -- done")
+                    && titles(&due_up).first().map(String::as_str) == Some("Gutter clean")
+                    && titles(&due_down).first().map(String::as_str) == Some("site survey"),
+            )
+        }),
+    );
+
+    checks.result(
+        "two pages of a sorted list with many ties hold every row once",
+        db.block_on(async {
+            let all = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    500,
+                    0,
+                    sort_by("Amount", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            let all_ids = ids(&all);
+            let mut paged = Vec::new();
+            let mut offset = 0;
+            loop {
+                let page = db
+                    .find_list_page(find_ask(
+                        "find_list",
+                        None,
+                        2,
+                        offset,
+                        sort_by("Amount", false),
+                        None,
+                        Vec::new(),
+                    ))
+                    .await?;
+                if page.rows.is_empty() {
+                    break;
+                }
+                paged.extend(ids(&page));
+                offset += 2;
+            }
+            let mut unique = paged.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            Ok::<_, anyhow::Error>(
+                paged.len() == 15 && unique.len() == 15 && paged == all_ids && all_ids.len() == 15,
+            )
+        }),
+    );
+
+    checks.result(
+        "a search finds words in any shown column, in two columns, and a day as the list shows it",
+        db.block_on(async {
+            let roof = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("ROOF"),
+                    Vec::new(),
+                ))
+                .await?;
+            let two_words = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("Rahul roof"),
+                    Vec::new(),
+                ))
+                .await?;
+            let owner = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("dev"),
+                    Vec::new(),
+                ))
+                .await?;
+            let day = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some("DEC"),
+                    Vec::new(),
+                ))
+                .await?;
+            let long_search = format!("roof{}zzzz", " ".repeat(196));
+            let capped = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    Some(&long_search),
+                    Vec::new(),
+                ))
+                .await?;
+            Ok::<_, anyhow::Error>(
+                titles(&roof) == vec!["Roof repair".to_string()]
+                    && roof.matching == Some(1)
+                    && titles(&two_words) == vec!["Roof repair".to_string()]
+                    && owner.rows.len() == 2
+                    && owner.matching == Some(2)
+                    && day.rows.len() == 13
+                    && day.matching == Some(13)
+                    && day.rows.iter().all(|row| {
+                        row.get(3)
+                            .and_then(|cell| cell.as_deref())
+                            .is_some_and(|cell| cell.to_lowercase().contains("dec"))
+                    })
+                    && titles(&capped) == vec!["Roof repair".to_string()],
+            )
+        }),
+    );
+
+    checks.result(
+        "a search with SQL characters in it is harmless and matches only rows that hold them",
+        db.block_on(async {
+            let before = table_fingerprint(&db).await?;
+            let mut ok = true;
+            for (needle, expected) in [
+                ("%", "100% done_now \\ path"),
+                ("_", "100% done_now \\ path"),
+                ("\\", "100% done_now \\ path"),
+                ("'", "O'Brien's job; -- done"),
+                (";", "O'Brien's job; -- done"),
+                ("--", "O'Brien's job; -- done"),
+            ] {
+                let page = db
+                    .find_list_page(find_ask(
+                        "find_list",
+                        None,
+                        50,
+                        0,
+                        None,
+                        Some(needle),
+                        Vec::new(),
+                    ))
+                    .await?;
+                if titles(&page) != vec![expected.to_string()] || page.matching != Some(1) {
+                    ok = false;
+                }
+            }
+            let after = table_fingerprint(&db).await?;
+            Ok::<_, anyhow::Error>(ok && before == after)
+        }),
+    );
+
+    checks.result(
+        "filters keep values, the empty value, ranges, two at once and with a scope, with matching right",
+        db.block_on(async {
+            let two = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Owner", &["Rahul", "Dev"], None, None)],
+                ))
+                .await?;
+            let empty = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Owner", &[""], None, None)],
+                ))
+                .await?;
+            let days = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter(
+                        "Due",
+                        &[],
+                        Some(&format!("{year}-12-01")),
+                        Some(&format!("{year}-12-24")),
+                    )],
+                ))
+                .await?;
+            let numbers = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Amount", &[], Some("1000"), Some("4200"))],
+                ))
+                .await?;
+            let both = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![
+                        filter("Owner", &["Rahul"], None, None),
+                        filter("Amount", &[], Some("4000"), None),
+                    ],
+                ))
+                .await?;
+            let scoped = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    Some("Sales"),
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Amount", &[], None, Some("1000"))],
+                ))
+                .await?;
+            let sorted_plain = db
+                .find_list_page(find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Title", false),
+                    None,
+                    Vec::new(),
+                ))
+                .await?;
+            Ok::<_, anyhow::Error>(
+                two.rows.len() == 14
+                    && two.matching == Some(14)
+                    && empty.rows.len() == 1
+                    && titles(&empty) == vec!["100% done_now \\ path".to_string()]
+                    && empty.matching == Some(1)
+                    && days.rows.len() == 13
+                    && days.matching == Some(13)
+                    && numbers.rows.len() == 12
+                    && numbers.matching == Some(12)
+                    && both.rows.len() == 1
+                    && titles(&both) == vec!["Roof repair".to_string()]
+                    && both.matching == Some(1)
+                    && scoped.rows.len() == 1
+                    && titles(&scoped) == vec!["site survey".to_string()]
+                    && scoped.matching == Some(1)
+                    && sorted_plain.matching.is_none(),
+            )
+        }),
+    );
+
+    checks.result(
+        "a column the list does not show or does not have is refused in sort, filter and values",
+        db.block_on(async {
+            let sentence = Some("This list has no such column.".to_string());
+            let sort_missing = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Nope", false),
+                    None,
+                    Vec::new(),
+                ),
+            )
+            .await?;
+            let sort_hidden = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("Stage", false),
+                    None,
+                    Vec::new(),
+                ),
+            )
+            .await?;
+            let sort_key = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    sort_by("item_id", false),
+                    None,
+                    Vec::new(),
+                ),
+            )
+            .await?;
+            let filter_missing = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Nope", &["x"], None, None)],
+                ),
+            )
+            .await?;
+            let filter_hidden = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("item_id", &["1"], None, None)],
+                ),
+            )
+            .await?;
+            let values_missing = match db
+                .column_values("find_list".to_string(), "Nope".to_string(), None, 10)
+                .await
+            {
+                Ok(_) => None,
+                Err(error) => error_sentence(&error),
+            };
+            let values_hidden = match db
+                .column_values("find_list".to_string(), "item_id".to_string(), None, 10)
+                .await
+            {
+                Ok(_) => None,
+                Err(error) => error_sentence(&error),
+            };
+            Ok::<_, anyhow::Error>(
+                sort_missing == sentence
+                    && sort_hidden == sentence
+                    && sort_key == sentence
+                    && filter_missing == sentence
+                    && filter_hidden == sentence
+                    && values_missing == sentence
+                    && values_hidden == sentence,
+            )
+        }),
+    );
+
+    checks.result(
+        "a range on a text column and a from that is no day are refused with their sentences",
+        db.block_on(async {
+            let not_range = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Title", &[], Some("a"), Some("b"))],
+                ),
+            )
+            .await?;
+            let bad_day = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Due", &[], Some("not a day"), None)],
+                ),
+            )
+            .await?;
+            let bad_number = refusal(
+                &db,
+                find_ask(
+                    "find_list",
+                    None,
+                    50,
+                    0,
+                    None,
+                    None,
+                    vec![filter("Amount", &[], Some("lots"), None)],
+                ),
+            )
+            .await?;
+            Ok::<_, anyhow::Error>(
+                not_range.as_deref()
+                    == Some("That column cannot be filtered from one value to another.")
+                    && bad_day.as_deref()
+                        == Some("That is not a value this column can be filtered by.")
+                    && bad_number.as_deref()
+                        == Some("That is not a value this column can be filtered by."),
+            )
+        }),
+    );
+
+    checks.result(
+        "saved views arrive as declared, and nameless, hidden-column and ninth views are left out",
+        db.block_on(async {
+            let lists = db.lists().await?;
+            let Some(list) = lists.iter().find(|list| list.id == "find_list") else {
+                return Ok(false);
+            };
+            let names: Vec<&str> = list.views.iter().map(|view| view.name.as_str()).collect();
+            let mine = list.views.iter().find(|view| view.name == "Mine");
+            let big = list.views.iter().find(|view| view.name == "Big");
+            Ok::<_, anyhow::Error>(
+                names == vec!["Mine", "Big", "V3", "V4", "V5", "V6", "V7", "V8"]
+                    && mine.is_some_and(|view| {
+                        view.filters
+                            == vec![Filter {
+                                column: "Owner".to_string(),
+                                keep: vec!["Rahul".to_string()],
+                                from: None,
+                                to: None,
+                            }]
+                            && view.sort
+                                == Some(SortBy {
+                                    column: "Due".to_string(),
+                                    descending: false,
+                                })
+                    })
+                    && big.is_some_and(|view| {
+                        view.filters
+                            == vec![Filter {
+                                column: "Amount".to_string(),
+                                keep: Vec::new(),
+                                from: Some("1000".to_string()),
+                                to: Some("5000".to_string()),
+                            }]
+                            && view.sort
+                                == Some(SortBy {
+                                    column: "Amount".to_string(),
+                                    descending: true,
+                                })
+                    }),
+            )
+        }),
+    );
+
+    checks.result(
+        "values come in enum order, alphabet order with empty last, capped, with more, and for a scope column",
+        db.block_on(async {
+            let priority = db
+                .column_values("find_list".to_string(), "Priority".to_string(), None, 10)
+                .await?;
+            let priority_values: Vec<(String, u64)> = priority
+                .values
+                .iter()
+                .map(|count| (count.value.clone(), count.count))
+                .collect();
+            let owner = db
+                .column_values("find_list".to_string(), "Owner".to_string(), None, 10)
+                .await?;
+            let owner_values: Vec<(String, u64)> = owner
+                .values
+                .iter()
+                .map(|count| (count.value.clone(), count.count))
+                .collect();
+            let capped = db
+                .column_values("find_list".to_string(), "Owner".to_string(), None, 2)
+                .await?;
+            let scoped = db
+                .column_values(
+                    "find_list".to_string(),
+                    "Stage".to_string(),
+                    Some("Repairs".to_string()),
+                    10,
+                )
+                .await?;
+            let scoped_values: Vec<(String, u64)> = scoped
+                .values
+                .iter()
+                .map(|count| (count.value.clone(), count.count))
+                .collect();
+            let many = db
+                .column_values("many_values_list".to_string(), "Label".to_string(), None, 200)
+                .await?;
+            Ok::<_, anyhow::Error>(
+                priority_values
+                    == vec![
+                        ("Low".to_string(), 1),
+                        ("Medium".to_string(), 11),
+                        ("High".to_string(), 3),
+                    ]
+                    && !priority.more
+                    && owner_values
+                        == vec![
+                            ("Dev".to_string(), 2),
+                            ("Rahul".to_string(), 12),
+                            (String::new(), 1),
+                        ]
+                    && !owner.more
+                    && capped.values.len() == 2
+                    && capped.more
+                    && scoped_values == vec![("Repairs".to_string(), 3)]
+                    && !scoped.more
+                    && many.values.len() == 100
+                    && many.more
+                    && many.values.first().map(|value| value.value.as_str()) == Some("V001")
+                    && many.values.last().map(|value| value.value.as_str()) == Some("V100"),
+            )
+        }),
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
@@ -519,6 +1195,253 @@ fn column(name: &str, kind: ColumnKind) -> ListColumn {
 
 fn cells(cells: &[Option<&str>]) -> Vec<Option<String>> {
     cells.iter().map(|cell| cell.map(str::to_string)).collect()
+}
+
+const FIND_SETUP: &str = r#"
+CREATE TYPE org.find_priority AS ENUM ('Low', 'Medium', 'High');
+CREATE TABLE org.find_items (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title text,
+    owner text,
+    amount numeric(12,2),
+    due date,
+    stage text NOT NULL DEFAULT 'Repairs',
+    priority org.find_priority NOT NULL DEFAULT 'Low',
+    kind text
+);
+INSERT INTO org.find_items (title, owner, amount, due, stage, priority, kind) VALUES
+    ('Roof repair', 'Rahul', 4200, make_date(date_part('year', current_date)::int, 12, 24), 'Repairs', 'High', 'Job'),
+    ('Gutter clean', 'Rahul', 1200.5, make_date(date_part('year', current_date)::int, 12, 1), 'Repairs', 'Low', 'Job'),
+    ('site survey', 'Dev', 800, make_date(date_part('year', current_date)::int + 1, 1, 4), 'Sales', 'Medium', 'Quote'),
+    ('100% done_now \ path', NULL, NULL, NULL, 'Office', 'High', NULL),
+    ('O''Brien''s job; -- done', 'Dev', 5000, make_date(date_part('year', current_date)::int, 12, 24), 'Repairs', 'High', 'Note: paid');
+INSERT INTO org.find_items (title, owner, amount, due, stage, priority, kind)
+SELECT 'Tie ' || lpad(g::text, 2, '0'), 'Rahul', 1200.5,
+       make_date(date_part('year', current_date)::int, 12, 24), 'Sales', 'Medium', 'Job'
+  FROM generate_series(1, 10) g;
+CREATE VIEW org.find_list AS
+    SELECT f.id AS item_id, f.title AS "Title", f.owner AS "Owner",
+           f.amount AS "Amount", f.due AS "Due", f.stage AS "Stage",
+           f.priority AS "Priority", f.kind AS "Kind"
+      FROM org.find_items f ORDER BY f.id;
+COMMENT ON VIEW org.find_list IS '{"list": {"name": "Find", "order": 10,
+    "scope": "Stage",
+    "rows": {"table": "find_items", "key": {"id": "item_id"}},
+    "views": [
+      {"name": "Mine", "filters": [{"column": "Owner", "keep": ["Rahul"]}],
+       "sort": {"column": "Due", "descending": false}},
+      {"name": "Big", "filters": [{"column": "Amount", "from": "1000", "to": "5000"}],
+       "sort": {"column": "Amount", "descending": true}},
+      {"filters": []},
+      {"name": "Hidden", "filters": [{"column": "Stage", "keep": ["New"]}]},
+      {"name": "Missing column", "filters": [{"column": "No such column", "keep": ["x"]}]},
+      {"name": "Sort hidden", "sort": {"column": "Stage", "descending": true}},
+      {"name": "V3"}, {"name": "V4"}, {"name": "V5"}, {"name": "V6"},
+      {"name": "V7"}, {"name": "V8"}, {"name": "V9"}
+    ]}}';
+CREATE TABLE org.many_values (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    label text NOT NULL
+);
+INSERT INTO org.many_values (label)
+SELECT 'V' || lpad(g::text, 3, '0') FROM generate_series(1, 105) g;
+CREATE VIEW org.many_values_list AS SELECT m.label AS "Label" FROM org.many_values m;
+COMMENT ON VIEW org.many_values_list IS '{"list": {"name": "Many", "order": 11}}';
+"#;
+
+fn sort_by(column: &str, descending: bool) -> Option<SortBy> {
+    Some(SortBy {
+        column: column.to_string(),
+        descending,
+    })
+}
+
+fn filter(column: &str, keep: &[&str], from: Option<&str>, to: Option<&str>) -> Filter {
+    Filter {
+        column: column.to_string(),
+        keep: keep.iter().map(|value| value.to_string()).collect(),
+        from: from.map(str::to_string),
+        to: to.map(str::to_string),
+    }
+}
+
+fn find_ask(
+    list: &str,
+    scope: Option<&str>,
+    limit: u32,
+    offset: u32,
+    sort: Option<SortBy>,
+    search: Option<&str>,
+    filters: Vec<Filter>,
+) -> ListFind {
+    ListFind {
+        list: list.to_string(),
+        scope: scope.map(str::to_string),
+        limit,
+        offset,
+        sort,
+        search: search.map(str::to_string),
+        filters,
+    }
+}
+
+fn titles(page: &blank_core::ListPage) -> Vec<String> {
+    let index = page
+        .columns
+        .iter()
+        .position(|column| column.name == "Title")
+        .unwrap_or(0);
+    page.rows
+        .iter()
+        .map(|row| {
+            row.get(index)
+                .and_then(|cell| cell.clone())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+fn ids(page: &blank_core::ListPage) -> Vec<i64> {
+    page.row_keys
+        .iter()
+        .filter_map(|key| key.get("id").and_then(|id| id.as_i64()))
+        .collect()
+}
+
+fn text_is_ordered(titles: &[String], descending: bool) -> bool {
+    titles.windows(2).all(|pair| {
+        let left = pair[0].to_lowercase();
+        let right = pair[1].to_lowercase();
+        if descending {
+            left >= right
+        } else {
+            left <= right
+        }
+    })
+}
+
+fn owner_empty_last(page: &blank_core::ListPage) -> bool {
+    let index = page
+        .columns
+        .iter()
+        .position(|column| column.name == "Owner")
+        .unwrap_or(0);
+    let cells: Vec<Option<&str>> = page
+        .rows
+        .iter()
+        .map(|row| row.get(index).and_then(|cell| cell.as_deref()))
+        .collect();
+    let Some(first_empty) = cells.iter().position(|cell| cell.is_none()) else {
+        return false;
+    };
+    cells[first_empty..].iter().all(|cell| cell.is_none())
+}
+
+fn ordered_numbers(values: &[Option<f64>], descending: bool) -> bool {
+    let mut empty_seen = false;
+    let mut previous = None;
+    for value in values {
+        match value {
+            None => empty_seen = true,
+            Some(number) => {
+                if empty_seen {
+                    return false;
+                }
+                if let Some(prev) = previous {
+                    if descending && *number > prev {
+                        return false;
+                    }
+                    if !descending && *number < prev {
+                        return false;
+                    }
+                }
+                previous = Some(*number);
+            }
+        }
+    }
+    true
+}
+
+fn ordered_strings(values: &[Option<String>], descending: bool) -> bool {
+    let mut empty_seen = false;
+    let mut previous: Option<&str> = None;
+    for value in values {
+        match value {
+            None => empty_seen = true,
+            Some(text) => {
+                if empty_seen {
+                    return false;
+                }
+                if let Some(prev) = previous {
+                    if descending && text.as_str() > prev {
+                        return false;
+                    }
+                    if !descending && text.as_str() < prev {
+                        return false;
+                    }
+                }
+                previous = Some(text.as_str());
+            }
+        }
+    }
+    true
+}
+
+async fn raw_column_numbers(
+    db: &Database,
+    page: &blank_core::ListPage,
+    column: &str,
+) -> anyhow::Result<Vec<Option<f64>>> {
+    let mut values = Vec::new();
+    let sql = format!("SELECT {column}::double precision FROM org.find_items WHERE id = $1");
+    for id in ids(page) {
+        let value: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(id)
+            .fetch_one(db.org())
+            .await?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
+async fn raw_column_strings(
+    db: &Database,
+    page: &blank_core::ListPage,
+    column: &str,
+) -> anyhow::Result<Vec<Option<String>>> {
+    let mut values = Vec::new();
+    let sql = format!("SELECT {column}::text FROM org.find_items WHERE id = $1");
+    for id in ids(page) {
+        let value: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(id)
+            .fetch_one(db.org())
+            .await?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
+async fn table_fingerprint(db: &Database) -> anyhow::Result<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(string_agg(coalesce(title, '') || ':' || coalesce(owner, '') || ':' || \
+            coalesce(amount::text, '') || ':' || coalesce(due::text, '') || ':' || \
+            coalesce(kind, ''), '|' ORDER BY id), '') FROM org.find_items",
+    )
+    .fetch_one(db.org())
+    .await?)
+}
+
+async fn refusal(db: &Database, asked: ListFind) -> anyhow::Result<Option<String>> {
+    match db.find_list_page(asked).await {
+        Ok(_) => Ok(None),
+        Err(error) => Ok(error_sentence(&error)),
+    }
+}
+
+fn error_sentence(error: &anyhow::Error) -> Option<String> {
+    error
+        .downcast_ref::<FindError>()
+        .map(|refusal| refusal.sentence().to_string())
 }
 
 fn throwaway_state_dir() -> PathBuf {
