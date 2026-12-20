@@ -16,6 +16,7 @@ mod dry_run;
 mod edits;
 mod facts;
 mod finds;
+mod history;
 mod lists;
 mod migrations;
 mod org_schema;
