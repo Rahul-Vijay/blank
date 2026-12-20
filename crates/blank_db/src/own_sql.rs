@@ -205,6 +205,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0049_list_values.sql"),
     ),
     (
+        52,
+        "0052_list_looks.sql",
+        include_str!("../sql/0052_list_looks.sql"),
+    ),
+    (
         55,
         "0055_row_history.sql",
         include_str!("../sql/0055_row_history.sql"),

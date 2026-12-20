@@ -18,6 +18,7 @@ mod facts;
 mod finds;
 mod history;
 mod lists;
+mod looks;
 mod migrations;
 mod org_schema;
 
@@ -36,6 +37,7 @@ pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
 pub use edits::{HandChanged, LinkChoice, LinkOptions};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use finds::{ColumnValues, FindError, ListFind};
+pub use looks::LookArranged;
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use proposals::{NewProposal, Proposal, ProposalStatus};

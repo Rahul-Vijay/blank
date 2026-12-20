@@ -1,8 +1,147 @@
 //! A list as a window shows it. Plain data, filled in by whatever reads the workspace.
 
+use std::collections::{BTreeMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
-use crate::{ListEdit, SheetRef};
+use crate::{Json, ListEdit, SheetRef};
+
+/// How a person arranged a list's columns for themselves. Empty means the list as it was
+/// built. A column is always named by the view's own column name, never by a label.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListLook {
+    /// The view's own column names in the order to show them.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// The view's own column names the person hid.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    /// The name the person gave a column, by the view's own column name.
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+}
+
+/// Why a look could not be put in place; one plain sentence for the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookRefusal {
+    /// Every column would be hidden.
+    AllHidden,
+    /// Two columns the person sees would stand under one name.
+    SameName,
+}
+
+impl LookRefusal {
+    /// The one plain sentence the person reads.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            LookRefusal::AllHidden => "A list needs at least one column.",
+            LookRefusal::SameName => "Another column already has that name.",
+        }
+    }
+
+    /// A short fixed word for a log line.
+    pub fn kind(self) -> &'static str {
+        match self {
+            LookRefusal::AllHidden => "all_hidden",
+            LookRefusal::SameName => "same_name",
+        }
+    }
+}
+
+impl ListLook {
+    /// Whether the person has not arranged this list at all.
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty() && self.hidden.is_empty() && self.labels.is_empty()
+    }
+
+    /// The name a column stands under, which is the person's own name or its own name.
+    pub fn label_of(&self, column: &str) -> String {
+        self.labels
+            .get(column)
+            .cloned()
+            .unwrap_or_else(|| column.to_string())
+    }
+
+    /// The look with only the columns the view has now, labels trimmed and cut at 60
+    /// characters. A column that has gone is forgotten without a word.
+    pub fn clean(&self, columns: &[String]) -> ListLook {
+        let mut order = Vec::new();
+        for name in &self.order {
+            if columns.contains(name) && !order.contains(name) {
+                order.push(name.clone());
+            }
+        }
+        let mut hidden = Vec::new();
+        for name in &self.hidden {
+            if columns.contains(name) && !hidden.contains(name) {
+                hidden.push(name.clone());
+            }
+        }
+        let mut labels = BTreeMap::new();
+        for (column, label) in &self.labels {
+            if !columns.contains(column) {
+                continue;
+            }
+            let label: String = label.trim().chars().take(60).collect();
+            if label.is_empty() || label == *column {
+                continue;
+            }
+            labels.insert(column.clone(), label);
+        }
+        ListLook {
+            order,
+            hidden,
+            labels,
+        }
+    }
+
+    /// The indices of the view's shown columns in the order the person sees them, without
+    /// the hidden ones. A column the look does not place comes after the placed ones, in
+    /// the view's order.
+    pub fn shown(&self, columns: &[String]) -> Vec<usize> {
+        let mut shown: Vec<usize> = Vec::new();
+        for name in &self.order {
+            if self.hidden.contains(name) {
+                continue;
+            }
+            if let Some(index) = columns.iter().position(|column| column == name)
+                && !shown.contains(&index)
+            {
+                shown.push(index);
+            }
+        }
+        for (index, name) in columns.iter().enumerate() {
+            if !self.hidden.contains(name) && !shown.contains(&index) {
+                shown.push(index);
+            }
+        }
+        shown
+    }
+
+    /// The look as JSON, for keeping in Blank's own table.
+    pub fn to_json(&self) -> Result<Json, serde_json::Error> {
+        serde_json::to_value(self)
+    }
+
+    /// Cleans the look against the view's columns and checks that the arrangement can be
+    /// used: not every column hidden, and no two columns the person sees under one name.
+    pub fn arrange(&self, columns: &[String]) -> Result<ListLook, LookRefusal> {
+        let cleaned = self.clean(columns);
+        if columns.iter().all(|column| cleaned.hidden.contains(column)) {
+            return Err(LookRefusal::AllHidden);
+        }
+        let mut names = HashSet::new();
+        for column in columns {
+            if cleaned.hidden.contains(column) {
+                continue;
+            }
+            if !names.insert(cleaned.label_of(column)) {
+                return Err(LookRefusal::SameName);
+            }
+        }
+        Ok(cleaned)
+    }
+}
 
 /// What a column holds, which decides how the window lays it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +326,62 @@ impl ListPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_cleans_and_checks_the_arrangement() {
+        let columns: Vec<String> = ["Stage", "Owner", "Type", "Value"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let look = ListLook {
+            order: vec![
+                "Owner".to_string(),
+                "Gone".to_string(),
+                "Owner".to_string(),
+                "Type".to_string(),
+            ],
+            hidden: vec!["Type".to_string(), "Missing".to_string()],
+            labels: BTreeMap::from([
+                ("Owner".to_string(), "  Assigned to  ".to_string()),
+                ("Stage".to_string(), "Stage".to_string()),
+                ("Gone".to_string(), "X".to_string()),
+                ("Value".to_string(), " ".to_string()),
+            ]),
+        };
+        let cleaned = look.clean(&columns);
+        assert_eq!(cleaned.order, vec!["Owner", "Type"]);
+        assert_eq!(cleaned.hidden, vec!["Type"]);
+        assert_eq!(
+            cleaned.labels,
+            BTreeMap::from([("Owner".to_string(), "Assigned to".to_string())])
+        );
+        assert_eq!(cleaned.label_of("Owner"), "Assigned to");
+        assert_eq!(cleaned.label_of("Stage"), "Stage");
+        assert_eq!(cleaned.shown(&columns), vec![1, 0, 3]);
+
+        let long = ListLook {
+            labels: BTreeMap::from([("Owner".to_string(), "x".repeat(70))]),
+            ..ListLook::default()
+        };
+        assert_eq!(long.clean(&columns).labels["Owner"].chars().count(), 60);
+
+        let all_hidden = ListLook {
+            hidden: columns.clone(),
+            ..ListLook::default()
+        };
+        assert_eq!(all_hidden.arrange(&columns), Err(LookRefusal::AllHidden));
+        let same_name = ListLook {
+            labels: BTreeMap::from([("Owner".to_string(), "Stage".to_string())]),
+            ..ListLook::default()
+        };
+        assert_eq!(same_name.arrange(&columns), Err(LookRefusal::SameName));
+        let hidden_same = ListLook {
+            hidden: vec!["Stage".to_string()],
+            labels: BTreeMap::from([("Owner".to_string(), "Stage".to_string())]),
+            ..ListLook::default()
+        };
+        assert!(hidden_same.arrange(&columns).is_ok());
+    }
 
     #[test]
     fn rooms_follow_what_each_column_holds() {
