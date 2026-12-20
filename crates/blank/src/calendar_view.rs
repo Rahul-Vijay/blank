@@ -7,7 +7,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
-    Render, ScrollHandle, Window, actions, div, prelude::*, px, svg,
+    Render, ScrollHandle, Subscription, Window, actions, div, prelude::*, px, svg,
 };
 
 actions!(
@@ -299,6 +299,10 @@ pub struct CalendarView {
     scroll: ScrollHandle,
     /// The height the calendar was laid out at last time, shared with its prepaint listener.
     layout_height: Rc<Cell<Option<f32>>>,
+    /// Whether the keyboard was on the calendar or one of its opened day's rows.
+    keyboard_inside: bool,
+    /// Restores the keyboard when a focused row of the opened day is no longer drawn.
+    focus_lost_subscription: Option<Subscription>,
 }
 
 impl CalendarView {
@@ -327,6 +331,8 @@ impl CalendarView {
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             layout_height: Rc::new(Cell::new(None)),
+            keyboard_inside: false,
+            focus_lost_subscription: None,
         }
     }
 
@@ -450,13 +456,18 @@ impl CalendarView {
     /// Opens the day the keys are on, or closes it when it is the opened one. On a focused
     /// row of the opened day, opens the row's sheet.
     fn on_enter(&mut self, _: &CalendarEnter, window: &mut Window, cx: &mut Context<Self>) {
+        let opened_rows = self.opened.map_or(0, |day| {
+            self.entries.iter().filter(|entry| entry.day == day).count()
+        });
         if let Some(index) = self
             .row_handles
             .iter()
+            .take(opened_rows)
             .position(|handle| handle.is_focused(window))
-            && let Some(sheet) = self.opened_sheet(index)
         {
-            cx.emit(CalendarEvent::Opened(sheet));
+            if let Some(sheet) = self.opened_sheet(index) {
+                cx.emit(CalendarEvent::Opened(sheet));
+            }
             return;
         }
         if self.opened == Some(self.selected) {
@@ -502,6 +513,31 @@ impl EventEmitter<CalendarEvent> for CalendarView {}
 
 impl Render for CalendarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keyboard_inside = self.focus_handle.is_focused(_window)
+            || self
+                .row_handles
+                .iter()
+                .any(|handle| handle.is_focused(_window));
+        if self.focus_lost_subscription.is_none() {
+            self.focus_lost_subscription = Some(cx.on_focus_lost(_window, |this, window, cx| {
+                if !this.keyboard_inside {
+                    return;
+                }
+                let Some(opened) = this.opened else {
+                    return;
+                };
+                let rows = this
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.day == opened)
+                    .count();
+                if rows == 0 {
+                    window.focus(&this.focus_handle, cx);
+                } else if let Some(handle) = this.row_handles.get(rows - 1) {
+                    window.focus(handle, cx);
+                }
+            }));
+        }
         let colors = cx.theme().colors;
         let year = self.selected.year;
         let month = self.selected.month;
@@ -789,7 +825,15 @@ impl Render for CalendarView {
                 .filter(|entry| entry.day == opened)
                 .collect();
             while self.row_handles.len() < rows.len() {
-                self.row_handles.push(cx.focus_handle().tab_stop(true));
+                let index = self.row_handles.len();
+                let opens = item_sheet(&rows[index].item).is_some();
+                self.row_handles.push(cx.focus_handle().tab_stop(opens));
+            }
+            for (index, entry) in rows.iter().enumerate() {
+                let opens = item_sheet(&entry.item).is_some();
+                if self.row_handles[index].tab_stop != opens {
+                    self.row_handles[index] = self.row_handles[index].clone().tab_stop(opens);
+                }
             }
             let header = div()
                 .flex()
@@ -859,12 +903,10 @@ impl Render for CalendarView {
                                 .flex_basis(gpui::relative(0.0))
                                 .child(entry.item.detail.clone()),
                         );
-                    if sheet.is_some() {
-                        let handle = self.row_handles[row_index].clone();
-                        row = row
-                            .track_focus(&handle)
-                            .on_key_down(cx.listener(Self::key_down));
-                    }
+                    let handle = self.row_handles[row_index].clone();
+                    row = row
+                        .track_focus(&handle)
+                        .on_key_down(cx.listener(Self::key_down));
                     if let Some(sheet) = sheet {
                         row = row
                             .cursor_pointer()
