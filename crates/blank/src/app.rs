@@ -190,9 +190,7 @@ impl BlankWindow {
         let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
-            // The toast holder and Cmd+Z belong to another piece; this arm calls the
-            // window's `told` once the window has it.
-            ListEvent::Told { .. } => {}
+            ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
             // The window still has to show these words with Undo and send the look back
             // through `arrange_again` when Undo is taken.
             ListEvent::Arranged { .. } => {}
@@ -1606,18 +1604,15 @@ impl BlankWindow {
         cx.notify();
     }
 
-    /// Takes a line a change wants shown, and remembers the change it can take back.
-    fn told(
-        &mut self,
-        _words: String,
-        _tone: ToastTone,
-        undo: Option<i64>,
-        _cx: &mut Context<Self>,
-    ) {
+    /// Takes a line a change wants shown, shows it as a toast, and remembers the change it
+    /// can take back.
+    fn told(&mut self, words: String, tone: ToastTone, undo: Option<i64>, cx: &mut Context<Self>) {
         if let Some(id) = undo {
             self.last_hand_change = Some(id);
             tracing::info!(change = self.last_hand_change, "a hand change was saved");
         }
+        let action = undo.map(attention::ToastAction::Undo);
+        self.show_toast(words, tone, action, cx);
     }
 
     /// Takes the last hand change this window was told about back.
