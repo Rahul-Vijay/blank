@@ -9,10 +9,13 @@ structure is two SQL scripts:
 Blank tries both before anything is kept: up, then down, inside a transaction that is
 rolled back. A change is refused when a script fails, or when after down anything in
 `org` differs from before, a single row included. `try_change` does this and says what
-the change would add, remove or alter. Call it until the change passes, then call
-`propose_change` once: it tries the change again and puts it on Today. Nothing changes
-until a person approves. Approving runs up. Undoing runs down, and is refused once rows
-were put into what the change made, so that nothing a person entered is lost.
+the change would add, remove or alter. Call it until the change passes. Its answer then
+ends with a number for what was tried. Call `propose_change` once with that number in
+`tried`: it tries the change again and puts it on Today. Do not send the scripts a
+second time. Blank keeps a tried change for half an hour; when it says it no longer has
+one, send `up`, `down` and `rows` to `propose_change` yourself. Nothing changes until a
+person approves. Approving runs up. Undoing runs down, and is refused once rows were put
+into what the change made, so that nothing a person entered is lost.
 
 ## Scripts
 
@@ -80,13 +83,16 @@ DROP TABLE org.suppliers;
 ## What propose_change takes
 
 - `title`: one plain sentence for the record, such as "Add a list of suppliers".
-- `up` and `down`: the scripts.
+- `tried`: the number `try_change` gave for the change. It stands for `up`, `down` and
+  `rows` as they were tried.
+- `up` and `down`: the scripts, only when you give no `tried`.
 - `card`: what the row on Today says (the guide on `cards`).
 
 ## A change with its rows
 
 When new structure needs rows to be useful (a new column and its values, a new list
 and its first rows, a new status and the things that move into it), give the rows to
-`try_change` and `propose_change` in `rows`, in the shape the topic `rows` describes.
-They are tried and applied after the structure change, as one step with it, and the
-person approves once. Never tell the person to approve and then ask again.
+`try_change` in `rows`, in the shape the topic `rows` describes. The number it answers
+with stands for the rows too. They are tried and applied after the structure change, as
+one step with it, and the person approves once. Never tell the person to approve and
+then ask again.

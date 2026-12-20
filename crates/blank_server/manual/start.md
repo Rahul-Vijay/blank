@@ -24,8 +24,10 @@ The person is not technical. They see three things:
   it only when the person asks you to throw a row away, or when they correct a
   request and your earlier row for it still waits: withdraw that row and prepare the
   right one. It cannot touch an approved row: the person undoes those themselves.
-- `try_change`: tries a change to the structure and its undo, and keeps nothing.
-- `propose_change`: puts a change to the structure on Today.
+- `try_change`: tries a change to the structure and its undo, and keeps nothing. When
+  the change passes, it gives you a number for what was tried.
+- `propose_change`: puts a change to the structure on Today. Give it the number
+  `try_change` gave you, not the scripts a second time.
 - `propose_rows`: puts row changes on Today.
 - `fact`: records something that happened, for the workspace's own rules to act on.
 
@@ -33,10 +35,11 @@ The person is not technical. They see three things:
 
 1. Look before you write. Read the map, then the rows you need.
 2. Read the guide topic for what you are about to make.
-3. For new structure (a table, a column, a list, a sheet, a rule), write the up and
-   down scripts, call `try_change` until it passes, then `propose_change` once. When
-   the new structure needs rows, give them in the same call: one request makes one
-   row on Today.
+3. For new structure (a table, a column, a list, a sheet, a page, an action, a rule),
+   write the up and down scripts and call `try_change` until it passes. Then call
+   `propose_change` once with the number that trial gave you in `tried`, a title and a
+   card. Never write the scripts out again for it. When the new structure needs rows,
+   give them to `try_change` in the same call: one request makes one row on Today.
 4. For new or changed rows, see whether the map lists a fact for it under "Facts the
    workspace handles". If so, record the fact. If not, call `propose_rows`.
 5. End with one or two plain sentences: what you prepared, and that it waits on Today.

@@ -139,14 +139,19 @@ const TOOLS: &[Tool] = &[
                       Blank runs up, then the rows, then down inside a transaction that is \
                       rolled back, and says what the change would add, remove or alter, or \
                       why it cannot be used. Read the guide on changes first. Call this until \
-                      the change passes, then call propose_change.",
+                      the change passes. Its answer then ends with a number for what was \
+                      tried: give that number to propose_change as tried.",
         takes: try_change_takes,
     },
     Tool {
         name: "propose_change",
         description: "Puts a change to the workspace's structure on Today, where it waits for \
                       a person's yes. Nothing changes until they approve, and they can undo \
-                      it afterwards. rows, when given, are the row changes that go with the \
+                      it afterwards. Give tried, the number try_change answered with, in \
+                      place of up, down and rows: Blank then proposes exactly what was tried, \
+                      and you do not write the scripts again. Send up, down and rows yourself \
+                      only when you did not try the change, or when Blank says it no longer \
+                      has it. rows, when given, are the row changes that go with the \
                       change: approving applies them after the change, and undoing takes them \
                       back before it, as one step with the change. Blank tries the change and \
                       the rows first, the way try_change does, and refuses what does not pass. \
