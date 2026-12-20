@@ -5,6 +5,7 @@ use blank_core::{Filter, SortBy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use blank_core::History;
 pub use blank_core::{AiChoice, AiSettings, Named, Settings};
 
 /// Asked with nothing.
@@ -83,6 +84,16 @@ pub struct RowsOf {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetFound {
     pub sheet: Option<Sheet>,
+}
+
+/// Asks for the history of one row, as a sheet declares it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryOf {
+    pub row: blank_core::RowRef,
+    pub from: blank_core::Origin,
+    pub limit: u32,
+    #[serde(default)]
+    pub offset: u32,
 }
 
 /// A decision about a prepared row.

@@ -1159,6 +1159,26 @@ impl Store {
         let link = self.open_link()?.clone();
         Some(cx.background_spawn(async move { link.call::<call::SetAi>(choice).await }))
     }
+
+    /// Reads the history of one row, as a sheet declares it. `None` while the workspace is
+    /// not open.
+    pub fn history(
+        &self,
+        row: RowRef,
+        from: Origin,
+        limit: u32,
+        offset: u32,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<blank_protocol::History>>> {
+        let asked = blank_protocol::HistoryOf {
+            row,
+            from,
+            limit,
+            offset,
+        };
+        let link = self.open_link()?.clone();
+        Some(cx.background_spawn(async move { link.call::<call::History>(asked).await }))
+    }
 }
 
 /// The conversation the next request goes on in, or `None` when it starts a new one. A

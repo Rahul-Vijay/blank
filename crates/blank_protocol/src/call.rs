@@ -159,6 +159,15 @@ impl Method for Values {
     type Answer = crate::Values;
 }
 
+/// Reads what has happened to one row of a sheet.
+pub struct History;
+
+impl Method for History {
+    const NAME: &'static str = "history";
+    type Params = crate::HistoryOf;
+    type Answer = crate::History;
+}
+
 /// Asks the AI for something. The answer says which turn the request became.
 pub struct Say;
 

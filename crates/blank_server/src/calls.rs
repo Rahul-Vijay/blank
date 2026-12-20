@@ -265,6 +265,15 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::History::NAME => {
+            reply::<call::History, _, _>(params, |asked: blank_protocol::HistoryOf| async move {
+                open(shared)?
+                    .history(asked.from, asked.row, asked.limit, asked.offset)
+                    .await
+                    .map_err(failed)
+            })
+            .await
+        }
         name if name == call::Say::NAME => {
             reply::<call::Say, _, _>(params, |ask: Ask| async move {
                 turns::say(shared, &open(shared)?, ask).await
