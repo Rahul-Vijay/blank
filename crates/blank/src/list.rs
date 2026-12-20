@@ -5,7 +5,10 @@ use blank_core::{
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
-use blank_ui::{EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
+use blank_ui::{
+    EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, TickBox,
+    TickBoxEvent,
+};
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
     IntoElement, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
@@ -16,6 +19,7 @@ use gpui::{
 use crate::{
     actions::OpenRow,
     list_form::{FormEvent, NewRowForm},
+    list_select,
     store::Store,
 };
 
@@ -55,6 +59,12 @@ struct RowMenuEntry {
     _events: Subscription,
 }
 
+/// A row's tick box and the subscription to its changes.
+struct TickBoxEntry {
+    tick: Entity<TickBox>,
+    _events: Subscription,
+}
+
 /// One list's rows under its column names.
 pub struct ListView {
     /// The id of the list this view shows, so changes name it as their origin.
@@ -75,6 +85,10 @@ pub struct ListView {
     hovered_row: Option<usize>,
     /// Each row's menu, made when its mark is first shown.
     row_menus: Rc<RefCell<HashMap<usize, RowMenuEntry>>>,
+    /// The keys of the rows a person ticked.
+    selected: Vec<Json>,
+    /// Each row's tick box, made when its box is first shown.
+    tick_boxes: Rc<RefCell<HashMap<usize, TickBoxEntry>>>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -105,6 +119,8 @@ impl Default for ListView {
             rows_bounds: Rc::new(RefCell::new(None)),
             hovered_row: None,
             row_menus: Rc::new(RefCell::new(HashMap::new())),
+            selected: Vec::new(),
+            tick_boxes: Rc::new(RefCell::new(HashMap::new())),
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -129,6 +145,8 @@ impl ListView {
         let list = list.into();
         if self.list_id.as_deref() != Some(list.as_str()) {
             self.list_id = Some(list);
+            self.selected.clear();
+            self.tick_boxes.borrow_mut().clear();
             cx.notify();
         }
     }
@@ -149,6 +167,8 @@ impl ListView {
     /// Shows these columns and rows.
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
         self.row_menus.borrow_mut().clear();
+        self.tick_boxes.borrow_mut().clear();
+        list_select::prune(&mut self.selected, &page.row_keys);
         self.hovered_row = None;
         self.rooms = page.rooms();
         self.name_column = page.name_column();
@@ -166,6 +186,8 @@ impl ListView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.close_form();
         self.row_menus.borrow_mut().clear();
+        self.tick_boxes.borrow_mut().clear();
+        self.selected.clear();
         self.hovered_row = None;
         self.page = None;
         self.rooms.clear();
@@ -185,6 +207,8 @@ impl ListView {
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
         self.close_form();
         self.row_menus.borrow_mut().clear();
+        self.tick_boxes.borrow_mut().clear();
+        self.selected.clear();
         self.hovered_row = None;
         self.cursor = None;
         self.scroll = UniformListScrollHandle::new();
@@ -374,6 +398,8 @@ impl ListView {
         self.problem = Some(reason.into());
         self.close_form();
         self.row_menus.borrow_mut().clear();
+        self.tick_boxes.borrow_mut().clear();
+        self.selected.clear();
         self.hovered_row = None;
         self.page = None;
         self.rooms.clear();
@@ -398,6 +424,82 @@ impl ListView {
         if let Some(at) = opens {
             cx.emit(ListEvent::Opened(at));
         }
+    }
+
+    /// Whether the row at `row_index` is ticked.
+    fn row_selected(&self, row_index: usize) -> bool {
+        self.page
+            .as_ref()
+            .and_then(|page| page.row_keys.get(row_index))
+            .is_some_and(|key| list_select::holds(&self.selected, key))
+    }
+
+    /// Ticks or unticks the row the keyboard is on.
+    pub fn toggle_cursor_ticked(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.cursor else {
+            return;
+        };
+        let ticked = !self.row_selected(row);
+        self.set_row_ticked(row, ticked, cx);
+    }
+
+    /// Ticks or unticks one row, by its key.
+    fn set_row_ticked(&mut self, row_index: usize, ticked: bool, cx: &mut Context<Self>) {
+        let Some(key) = self
+            .page
+            .as_ref()
+            .and_then(|page| page.row_keys.get(row_index))
+            .cloned()
+        else {
+            return;
+        };
+        if key.is_null() {
+            return;
+        }
+        list_select::set_held(&mut self.selected, key, ticked);
+        self.refresh_tick_boxes(cx);
+        cx.notify();
+    }
+
+    /// Gives every tick box shown its row's ticked state.
+    fn refresh_tick_boxes(&self, cx: &mut Context<Self>) {
+        let entries: Vec<(usize, Entity<TickBox>)> = self
+            .tick_boxes
+            .borrow()
+            .iter()
+            .map(|(row, entry)| (*row, entry.tick.clone()))
+            .collect();
+        for (row, tick) in entries {
+            let want = self.row_selected(row);
+            if tick.read(cx).is_ticked() != want {
+                tick.update(cx, |tick, cx| tick.set_ticked(want, cx));
+            }
+        }
+    }
+
+    /// The tick box of a row, made the first time its box is shown.
+    fn ensure_tick_box(
+        &self,
+        row_index: usize,
+        ticked: bool,
+        cx: &mut Context<Self>,
+    ) -> Entity<TickBox> {
+        if let Some(entry) = self.tick_boxes.borrow().get(&row_index) {
+            return entry.tick.clone();
+        }
+        let tick = cx.new(|cx| TickBox::new(cx).with_ticked(ticked));
+        let events = cx.subscribe(&tick, move |this, _, event: &TickBoxEvent, cx| {
+            let TickBoxEvent::Changed(ticked) = event;
+            this.set_row_ticked(row_index, *ticked, cx);
+        });
+        self.tick_boxes.borrow_mut().insert(
+            row_index,
+            TickBoxEntry {
+                tick: tick.clone(),
+                _events: events,
+            },
+        );
+        tick
     }
 
     /// The row the pointer is over, from where the rows stand on screen.
@@ -557,6 +659,13 @@ impl ListView {
         };
         let row = &page.rows[row_index];
         let can_delete = page.edit.as_ref().is_some_and(|edit| edit.can_delete);
+        let has_selection = !self.selected.is_empty();
+        let show_tick = page.edit.is_some()
+            && (has_selection
+                || self.hovered_row == Some(row_index)
+                || self.cursor == Some(row_index));
+        let tick =
+            show_tick.then(|| self.ensure_tick_box(row_index, self.row_selected(row_index), cx));
         let menu_open = self
             .row_menus
             .borrow()
@@ -639,6 +748,22 @@ impl ListView {
             } else {
                 element = element.child(row_cell.child(text));
             }
+        }
+        if let Some(tick) = tick {
+            element = element.child(
+                div()
+                    .id(("list-row-tick", row_index))
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(8.0))
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    .child(tick),
+            );
         }
         if let Some(menu) = menu {
             element = element.child(
