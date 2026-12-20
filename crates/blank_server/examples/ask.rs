@@ -442,6 +442,11 @@ async fn afterwards(
         told.state == TurnState::Completed
             && told_second(words(&told)) == Some("Nothing waits on Today."),
     );
+    checks.record(
+        "the stand-in AI is told who it works for on the third line",
+        told.state == TurnState::Completed
+            && told_third(words(&told)) == Some("You work for admin, the workspace's admin."),
+    );
 
     // A list and a row of it, put there through the AI's tools and approved as the app does.
     let made = ask_about(
@@ -728,8 +733,8 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// What a `stand-in: told` turn says back: its folder, how many characters its briefing
-/// has, and the lines of the view after its first two, which say the day, the time and
-/// the time zone of every request and what waits on Today.
+/// has, and the lines of the view after its first three, which say the day, the time and
+/// the time zone of every request, what waits on Today and who the AI works for.
 fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
     let rest = words.strip_prefix("folder: ")?;
     let (folder, rest) = rest.split_once('\n')?;
@@ -737,10 +742,7 @@ fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
     let (count, view) = rest.split_once('\n')?;
     let view = view.strip_prefix("view:")?;
     let view = view.strip_prefix('\n').unwrap_or(view);
-    let looking = view
-        .split_once('\n')
-        .and_then(|(_, rest)| rest.split_once('\n'))
-        .map_or("", |(_, looking)| looking);
+    let looking = view.splitn(4, '\n').nth(3).unwrap_or("");
     Some((folder, count.parse().ok()?, looking))
 }
 
@@ -756,6 +758,13 @@ fn told_when(words: &str) -> Option<&str> {
 fn told_second(words: &str) -> Option<&str> {
     let (_, view) = words.split_once("\nview:\n")?;
     view.lines().nth(1)
+}
+
+/// The third line of the view a `stand-in: told` turn says it was given: who the AI works
+/// for. `None` when it says none.
+fn told_third(words: &str) -> Option<&str> {
+    let (_, view) = words.split_once("\nview:\n")?;
+    view.lines().nth(2)
 }
 
 /// Whether `line` names a day, a time and a time zone the way every request's first line

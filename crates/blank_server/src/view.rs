@@ -165,18 +165,27 @@ fn name_word(name: &str) -> String {
 
 /// What an AI is told before the person's words for the turn with this id: the day, the
 /// time and the time zone the workspace's database is on now, then what waits on Today at
-/// that moment, then what the person was looking at when they typed `context`. The first
-/// two lines are always there; the lines after them are absent when the person was looking
-/// at nothing in particular.
+/// that moment, then who the AI works for, then what the person was looking at when they
+/// typed `context`. The first three lines are always there; the lines after them are absent
+/// when the person was looking at nothing in particular.
 pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Result<String> {
     let now = db
         .now()
         .await
         .context("read the workspace database's now")?;
     let today = db.today().await.context("read what waits on Today")?;
+    let admin = db
+        .person_is_admin()
+        .await
+        .context("read who the AI works for")?;
     let first = when_line(&now);
     let second = waiting_line(&today);
-    let lines = format!("{first}\n{second}");
+    let third = if admin {
+        format!("You work for {}, the workspace's admin.", db.person())
+    } else {
+        format!("You work for {}.", db.person())
+    };
+    let lines = format!("{first}\n{second}\n{third}");
     let Ok(items) = serde_json::from_str::<Vec<ContextItem>>(context) else {
         return Ok(lines);
     };

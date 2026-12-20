@@ -208,6 +208,18 @@ impl Database {
         })
     }
 
+    /// Whether the person using Blank is the workspace's admin: whether Postgres lets them
+    /// act as `org`.
+    pub fn person_is_admin(&self) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query_scalar("SELECT pg_has_role(session_user, 'org', 'SET')")
+                .fetch_one(db.org())
+                .await
+                .context("read whether the person is the workspace's admin")
+        })
+    }
+
     /// Takes the turn that has waited longest and marks it running. `None` when none waits.
     pub fn claim_turn(
         &self,
