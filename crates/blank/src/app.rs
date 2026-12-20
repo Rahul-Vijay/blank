@@ -29,6 +29,7 @@ use crate::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
     list::{ListEvent, ListView},
+    page::PageView,
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
         SetupStep, failure_line, state_line,
@@ -115,6 +116,10 @@ pub struct BlankWindow {
     /// How many rows of the open list are read when it is read again.
     list_rows: u32,
     _list_events: Subscription,
+    page: Entity<PageView>,
+    /// The read of the open page that is under way. Dropping it stops waiting for its
+    /// answer.
+    page_load: Option<Task<()>>,
     /// The process chosen in each list, by the list's id. A list that is not here shows
     /// all its rows.
     chosen_scopes: HashMap<String, String>,
@@ -172,6 +177,7 @@ impl BlankWindow {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
         });
+        let page = cx.new(|_| PageView::new());
         let first_run = cx.new(|_| FirstRunView::new());
         let first_run_events = cx.subscribe_in(
             &first_run,
@@ -204,6 +210,8 @@ impl BlankWindow {
             list_more: None,
             list_rows: LIST_ROWS,
             _list_events: list_events,
+            page,
+            page_load: None,
             chosen_scopes: HashMap::new(),
             sheets: Vec::new(),
             settings: None,
@@ -226,15 +234,17 @@ impl BlankWindow {
 
     /// Takes what the store last read.
     fn copy_from(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
-        let (lists, items, day) = {
+        let (lists, pages, items, day) = {
             let store = store.read(cx);
             (
                 store.lists().to_vec(),
+                store.page_summaries().to_vec(),
                 store.today().to_vec(),
                 store.day().map(str::to_string),
             )
         };
         self.workspace.lists = lists;
+        self.workspace.pages = pages;
         self.workspace.day = day;
         self.today
             .update(cx, |today, cx| today.set_items(items, cx));
@@ -250,6 +260,7 @@ impl BlankWindow {
                 this.refresh_settings(cx);
                 this.load_list(cx);
                 this.load_sheet(cx);
+                this.load_page(cx);
                 this.refresh_first_run(window, cx);
                 cx.notify();
             }));
@@ -287,6 +298,10 @@ impl BlankWindow {
 
     pub fn list(&self) -> &Entity<ListView> {
         &self.list
+    }
+
+    pub fn page(&self) -> &Entity<PageView> {
+        &self.page
     }
 
     /// The bar at the bottom of the window.
@@ -960,6 +975,7 @@ impl BlankWindow {
                     context.push(row);
                 }
             }
+            Place::Page(_) => {}
         }
         context
     }
@@ -1138,6 +1154,13 @@ impl BlankWindow {
                 .find(|list| list.id == id)
                 .map(|list| list.name.clone())
                 .unwrap_or_else(|| "Today".to_string()),
+            Place::Page(id) => self
+                .workspace
+                .pages
+                .iter()
+                .find(|page| page.id == id)
+                .map(|page| page.name.clone())
+                .unwrap_or_else(|| "Today".to_string()),
             Place::Today => "Today".to_string(),
         }
     }
@@ -1145,30 +1168,35 @@ impl BlankWindow {
     /// The one line of context beside the open view's title: the day on Today, and in a
     /// list what the workspace says about it, or about the process that is shown.
     pub fn aside(&self) -> Option<String> {
-        let Place::List(id) = self.current_place() else {
-            return self.workspace.day.clone();
-        };
-        let list = self.workspace.lists.iter().find(|list| list.id == id)?;
-        match self.current_scope() {
-            Some(chosen) => list
-                .scopes
-                .iter()
-                .find(|scope| scope.name == chosen)
-                .and_then(|scope| scope.aside.clone()),
-            None => list.aside.clone(),
+        match self.current_place() {
+            Place::Today => self.workspace.day.clone(),
+            Place::Page(_) => None,
+            Place::List(id) => {
+                let list = self.workspace.lists.iter().find(|list| list.id == id)?;
+                match self.current_scope() {
+                    Some(chosen) => list
+                        .scopes
+                        .iter()
+                        .find(|scope| scope.name == chosen)
+                        .and_then(|scope| scope.aside.clone()),
+                    None => list.aside.clone(),
+                }
+            }
         }
     }
 
-    /// Opens Today or one of the lists.
+    /// Opens Today, one of the pages or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
         self.sheets.clear();
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
+            self.page.update(cx, |page, cx| page.clear(cx));
             self.list_rows = LIST_ROWS;
         }
         self.place = place;
         self.load_list(cx);
+        self.load_page(cx);
         cx.notify();
     }
 
@@ -1204,6 +1232,39 @@ impl BlankWindow {
                         list.set_more(more, cx);
                     }
                     Err(error) => list.fail(format!("{error:#}"), cx),
+                });
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the open page again. Does nothing when the window is not on a page or has no
+    /// workspace.
+    fn load_page(&mut self, cx: &mut Context<Self>) {
+        self.page_load = None;
+        let Place::Page(id) = self.current_place() else {
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Some(read) = store.read(cx).page(&id, cx) else {
+            return;
+        };
+        self.page_load = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this: &mut BlankWindow, cx| {
+                this.page_load = None;
+                if this.current_place() != Place::Page(id.clone()) {
+                    return;
+                }
+                this.page.update(cx, |page, cx| match result {
+                    Ok(Some(found)) => page.show(found, cx),
+                    Ok(None) => page.miss(cx),
+                    Err(_) => {
+                        tracing::warn!(page = %id, "a page could not be read");
+                        page.fail(cx);
+                    }
                 });
             })
             .ok();
@@ -1412,6 +1473,9 @@ impl BlankWindow {
             Place::List(id) if self.workspace.lists.iter().any(|list| &list.id == id) => {
                 self.place.clone()
             }
+            Place::Page(id) if self.workspace.pages.iter().any(|page| &page.id == id) => {
+                self.place.clone()
+            }
             _ => Place::Today,
         }
     }
@@ -1537,6 +1601,7 @@ impl BlankWindow {
         }
         match self.current_place() {
             Place::List(_) => self.list.update(cx, |list, cx| list.move_cursor(by, cx)),
+            Place::Page(_) => {}
             Place::Today => self.today.update(cx, |today, cx| today.move_cursor(by, cx)),
         }
     }
@@ -1551,6 +1616,7 @@ impl BlankWindow {
             Place::List(_) => self
                 .list
                 .update(cx, |list, cx| list.move_cursor_page(down, cx)),
+            Place::Page(_) => {}
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_page(down, cx)),
@@ -1567,6 +1633,7 @@ impl BlankWindow {
             Place::List(_) => self
                 .list
                 .update(cx, |list, cx| list.move_cursor_to_end(last, cx)),
+            Place::Page(_) => {}
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_to_end(last, cx)),
@@ -1584,6 +1651,7 @@ impl BlankWindow {
         }
         match self.current_place() {
             Place::List(_) => self.list.update(cx, |list, cx| list.open_cursor(cx)),
+            Place::Page(_) => {}
             Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
     }
@@ -1781,9 +1849,10 @@ impl Render for BlankWindow {
         let colors = cx.theme().colors;
         let place = self.current_place();
         let active_list = match &place {
-            Place::Today => None,
+            Place::Today | Place::Page(_) => None,
             Place::List(id) => self.workspace.lists.iter().find(|list| &list.id == id),
         };
+        let active_page = matches!(&place, Place::Page(_));
         let title = self.place_title();
 
         let waiting = self.today.read(cx).waiting();
@@ -1809,7 +1878,7 @@ impl Render for BlankWindow {
             }
         } else {
             let today = TopBarMark::new("top-bar-today", "Today")
-                .active(active_list.is_none())
+                .active(matches!(&place, Place::Today))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
             let today = if waiting > 0 {
                 today.badge(u64::try_from(waiting).unwrap_or(u64::MAX))
@@ -1817,6 +1886,16 @@ impl Render for BlankWindow {
                 today
             };
             top_bar = top_bar.mark(today);
+            for (index, page) in self.workspace.pages.iter().enumerate() {
+                let page_id = page.id.clone();
+                let active = matches!(&place, Place::Page(open) if open == &page.id);
+                let mark = TopBarMark::new(("top-bar-page", index), page.name.clone())
+                    .active(active)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.go_to(Place::Page(page_id.clone()), cx)
+                    }));
+                top_bar = top_bar.mark(mark);
+            }
             for (index, list) in self.workspace.lists.iter().enumerate() {
                 let list_id = list.id.clone();
                 let active = matches!(&place, Place::List(open) if open == &list.id);
@@ -1917,7 +1996,7 @@ impl Render for BlankWindow {
                             })
                             .when(self.sheets.is_empty(), |this| {
                                 this.child(header)
-                                .when(active_list.is_none(), |this| match &phase {
+                                .when(active_list.is_none() && !active_page, |this| match &phase {
                                     Some(Phase::Opening | Phase::Restarting) => {
                                         let words = if matches!(&phase, Some(Phase::Restarting))
                                         {
@@ -2005,6 +2084,7 @@ impl Render for BlankWindow {
                                     _ => this.child(self.today.clone()),
                                 })
                                 .when(active_list.is_some(), |this| this.child(self.list.clone()))
+                                .when(active_page, |this| this.child(self.page.clone()))
                             })
                         }
                     }),

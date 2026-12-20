@@ -119,13 +119,15 @@ pub struct ListSummary {
     pub tiles: Vec<Block>,
 }
 
-/// Where a window is: on Today or in one of the lists.
+/// Where a window is: on Today, on one of the pages or in one of the lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Place {
     #[default]
     Today,
     /// The id of a list.
     List(String),
+    /// The id of a page.
+    Page(String),
 }
 
 #[cfg(test)]

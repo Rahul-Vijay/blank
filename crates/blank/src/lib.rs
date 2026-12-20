@@ -8,6 +8,7 @@ pub mod board_view;
 pub mod calendar_view;
 pub mod first_run;
 pub mod list;
+pub mod page;
 pub mod quote;
 pub mod settings;
 pub mod sheet;
