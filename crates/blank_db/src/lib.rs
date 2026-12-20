@@ -29,7 +29,7 @@ mod workspace;
 
 pub use audit::AuditEntry;
 pub use dry_run::{ChangeKind, DryRun, DryRunFailure, DryRunStep, SchemaChange};
-pub use edits::HandChanged;
+pub use edits::{HandChanged, LinkChoice, LinkOptions};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;

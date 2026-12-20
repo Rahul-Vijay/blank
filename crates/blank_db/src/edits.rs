@@ -374,6 +374,26 @@ impl Database {
         })
     }
 
+    /// Offers the rows a link column a person edits can point at, by label, filtered by
+    /// `search` without regard to capitals. At most `limit` rows and never more than 50.
+    pub fn options(
+        &self,
+        from: Origin,
+        table: String,
+        column: String,
+        search: Option<String>,
+        limit: u32,
+    ) -> impl Future<Output = anyhow::Result<LinkOptions>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| {
+                options_of(&mut *conn, &from, &table, &column, search.as_deref(), limit).await
+            })
+            .await
+            .context("read the rows a link can point at")
+        })
+    }
+
     /// Takes a hand change back by applying the list it was kept with, once. Refuses when
     /// the change was already taken back, for an id that does not exist, or when a row was
     /// changed again since.
@@ -469,6 +489,20 @@ impl Database {
     }
 }
 
+/// One row a link column can point at.
+pub struct LinkChoice {
+    /// The value of the column the link points at.
+    pub key: Json,
+    /// What a person reads for it.
+    pub label: String,
+}
+
+/// The rows a link column offers, and whether there were more than were asked for.
+pub struct LinkOptions {
+    pub options: Vec<LinkChoice>,
+    pub more: bool,
+}
+
 /// One column a list or sheet declares a person may edit.
 #[derive(Clone, Debug)]
 pub(crate) struct HandColumn {
@@ -478,6 +512,8 @@ pub(crate) struct HandColumn {
     pub spec: FieldSpec,
     /// The view column that edits it, for a list.
     pub view_column: Option<String>,
+    /// The column of the other table that names a link's row, when declared.
+    pub label: Option<String>,
 }
 
 /// What a list or sheet lets a person change by hand, already checked against the
@@ -564,6 +600,7 @@ pub(crate) async fn sheet_declaration(
                 table_column: decl.column,
                 spec,
                 view_column: None,
+                label: decl.label,
             });
         }
     }
@@ -646,6 +683,7 @@ pub(crate) async fn list_declaration(
                 table_column: decl.column,
                 spec,
                 view_column: Some(view_name.clone()),
+                label: decl.label,
             });
         }
     }
@@ -769,7 +807,7 @@ async fn column_spec(
             _ if type_kind == "e" => {
                 let labels: Vec<String> = sqlx::query_scalar(
                     "SELECT enumlabel::text FROM pg_enum \
-                      WHERE enumtypid = $1::oid ORDER BY enumsortorder",
+                      WHERE enumtypid = $1::bigint::oid ORDER BY enumsortorder",
                 )
                 .bind(type_oid)
                 .fetch_all(&mut *conn)
@@ -977,6 +1015,150 @@ pub(crate) async fn row_values(
         Some(Json::Object(values)) => Ok(Some(Json::Object(values))),
         _ => anyhow::bail!("a row's values are not an object"),
     }
+}
+
+/// Where a link column points: the table, the column its key is, and the column that
+/// names a row to a person.
+struct LinkTarget {
+    table: String,
+    key_column: String,
+    label_column: String,
+}
+
+/// Reads the table and columns a declared link column points at. The declared label is
+/// used when the other table has it, otherwise that table's first text column.
+async fn link_target(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &str,
+    label_hint: Option<&str>,
+) -> anyhow::Result<Option<LinkTarget>> {
+    let found: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT c2.relname::text, a2.attname::text, c2.oid::bigint \
+           FROM pg_constraint con \
+           JOIN pg_class c1 ON c1.oid = con.conrelid \
+           JOIN pg_attribute a1 ON a1.attrelid = con.conrelid AND a1.attnum = ANY (con.conkey) \
+           JOIN pg_class c2 ON c2.oid = con.confrelid \
+           JOIN pg_attribute a2 ON a2.attrelid = con.confrelid AND a2.attnum = ANY (con.confkey) \
+          WHERE con.contype = 'f' \
+            AND c1.relnamespace = 'org'::regnamespace AND c1.relname = $1 \
+            AND c1.relkind IN ('r', 'p') AND a1.attname = $2 \
+            AND array_length(con.conkey, 1) = 1 AND array_length(con.confkey, 1) = 1 \
+            AND c2.relnamespace = 'org'::regnamespace AND c2.relkind IN ('r', 'p') \
+          ORDER BY con.conname LIMIT 1",
+    )
+    .bind(table)
+    .bind(column)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the link column's foreign key")?;
+    let Some((target_table, key_column, target_oid)) = found else {
+        return Ok(None);
+    };
+    let mut label_column = None;
+    if let Some(hint) = label_hint {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_attribute \
+                             WHERE attrelid = $1::bigint::oid AND attname = $2 \
+                               AND attnum > 0 AND NOT attisdropped)",
+        )
+        .bind(target_oid)
+        .bind(hint)
+        .fetch_one(&mut *conn)
+        .await
+        .context("check the link's label column")?;
+        if exists {
+            label_column = Some(hint.to_string());
+        }
+    }
+    let label_column = match label_column {
+        Some(label) => label,
+        None => {
+            let first_text: Option<String> = sqlx::query_scalar(
+                "SELECT a.attname::text \
+                   FROM pg_attribute a \
+                   JOIN pg_type t ON t.oid = a.atttypid \
+                  WHERE a.attrelid = $1::bigint::oid AND a.attnum > 0 \
+                    AND NOT a.attisdropped AND t.typname IN ('text', 'varchar') \
+                  ORDER BY a.attnum LIMIT 1",
+            )
+            .bind(target_oid)
+            .fetch_optional(&mut *conn)
+            .await
+            .context("read the other table's first text column")?;
+            first_text.unwrap_or_else(|| key_column.clone())
+        }
+    };
+    Ok(Some(LinkTarget {
+        table: target_table,
+        key_column,
+        label_column,
+    }))
+}
+
+/// Reads the rows a declared link column can point at.
+async fn options_of(
+    conn: &mut PgConnection,
+    origin: &Origin,
+    table: &str,
+    column: &str,
+    search: Option<&str>,
+    limit: u32,
+) -> anyhow::Result<LinkOptions> {
+    let empty = || LinkOptions {
+        options: Vec::new(),
+        more: false,
+    };
+    let Some(decl) = origin_declaration(conn, origin).await? else {
+        return Ok(empty());
+    };
+    if table != decl.table {
+        return Ok(empty());
+    }
+    let Some(declared) = decl
+        .columns
+        .iter()
+        .find(|declared| declared.table_column == column && declared.spec.kind == FieldKind::Link)
+    else {
+        return Ok(empty());
+    };
+    let Some(target) = link_target(conn, &decl.table, column, declared.label.as_deref()).await?
+    else {
+        return Ok(empty());
+    };
+    let target_table = quote_ident(&target.table);
+    let key_expr = format!("to_jsonb(t.{})", quote_ident(&target.key_column));
+    let label_expr = format!(
+        "coalesce(t.{}::text, '')",
+        quote_ident(&target.label_column)
+    );
+    let effective = i64::from(limit.min(50));
+    let fetch = effective + 1;
+    let search = search.filter(|search| !search.is_empty());
+    // Every table and column name in `sql` was checked against the catalog and quoted;
+    // the search text and the limit are bound.
+    let sql = format!(
+        "SELECT ({key_expr})::text, {label_expr} FROM org.{target_table} t \
+          WHERE $1::text IS NULL OR strpos(lower({label_expr}), lower($1::text)) > 0 \
+          ORDER BY lower({label_expr}), {label_expr}, ({key_expr})::text \
+          LIMIT $2"
+    );
+    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(search)
+        .bind(fetch)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the link's rows")?;
+    let take = usize::try_from(effective).unwrap_or(0);
+    let more = rows.len() > take;
+    let mut options = Vec::with_capacity(rows.len().min(take));
+    for (key, label) in rows.into_iter().take(take) {
+        let Some(key) = parse_json(&key) else {
+            anyhow::bail!("a link row's key is not JSON");
+        };
+        options.push(LinkChoice { key, label });
+    }
+    Ok(LinkOptions { options, more })
 }
 
 /// Quotes an identifier for SQL after it has been checked against the catalog.
