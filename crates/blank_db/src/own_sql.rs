@@ -183,6 +183,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0036_list_row_key_map_values.sql",
         include_str!("../sql/0036_list_row_key_map_values.sql"),
     ),
+    (
+        37,
+        "0037_hand_delete_refuses_children.sql",
+        include_str!("../sql/0037_hand_delete_refuses_children.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
