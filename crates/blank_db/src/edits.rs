@@ -1,0 +1,234 @@
+//! Reading what a list or sheet lets a person change by hand, and doing the changes.
+
+use anyhow::Context;
+use blank_core::{EditDecl, FieldKind, FieldSpec, Json, ListColumn, ListEdit, parse_json};
+use sqlx::PgConnection;
+
+/// One column a list declares a person may edit.
+#[derive(Clone, Debug)]
+pub(crate) struct HandColumn {
+    /// What the window needs to edit it.
+    pub spec: FieldSpec,
+    /// The view column that edits it, for a list.
+    pub view_column: Option<String>,
+}
+
+/// What a list lets a person change by hand, already checked against the workspace's
+/// tables.
+#[derive(Clone, Debug)]
+pub(crate) struct HandDecl {
+    pub table: String,
+    pub columns: Vec<HandColumn>,
+    pub can_add: bool,
+    pub can_delete: bool,
+}
+
+/// Reads a list's "rows", "edit", "add" and "delete" declarations, checking them against
+/// the tables and the list's shown columns. `None` when the declaration is missing or
+/// wrong, or when it names nothing a person may change.
+pub(crate) async fn list_declaration(
+    conn: &mut PgConnection,
+    list_id: &str,
+) -> anyhow::Result<Option<HandDecl>> {
+    let settings: Option<String> = sqlx::query_scalar(
+        "SELECT blank.list_settings(obj_description(c.oid, 'pg_class'))::text \
+           FROM pg_class c \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p', 'v', 'm') \
+          LIMIT 1",
+    )
+    .bind(list_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the list's settings")?
+    .flatten();
+    let Some(settings) = settings else {
+        return Ok(None);
+    };
+    let settings = match parse_json(&settings) {
+        Some(Json::Object(settings)) => settings,
+        _ => return Ok(None),
+    };
+    let settings = Json::Object(settings);
+
+    let map: Option<String> = sqlx::query_scalar("SELECT blank.list_row_key_map($1)::text")
+        .bind(list_id)
+        .fetch_one(&mut *conn)
+        .await
+        .context("read the list's row key declaration")?;
+    let Some(map) = map else {
+        return Ok(None);
+    };
+    if !matches!(parse_json(&map), Some(Json::Object(_))) {
+        return Ok(None);
+    }
+    let table = settings
+        .get("rows")
+        .and_then(|rows| rows.get("table"))
+        .and_then(Json::as_str)
+        .map(str::to_string);
+    let Some(table) = table else {
+        return Ok(None);
+    };
+
+    let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+        .bind(list_id)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the list's shown columns")?;
+
+    let mut columns = Vec::new();
+    if let Some(Json::Object(edit)) = settings.get("edit") {
+        for (view_name, value) in edit {
+            if !shown.iter().any(|shown| shown == view_name) {
+                continue;
+            }
+            let Some(decl) = EditDecl::read(Some(value)) else {
+                continue;
+            };
+            let Some(spec) = column_spec(conn, &table, &decl).await? else {
+                continue;
+            };
+            columns.push(HandColumn {
+                spec,
+                view_column: Some(view_name.clone()),
+            });
+        }
+    }
+    let can_add = !matches!(settings.get("add"), Some(Json::Bool(false)));
+    let can_delete = !matches!(settings.get("delete"), Some(Json::Bool(false)));
+    Ok(Some(HandDecl {
+        table,
+        columns,
+        can_add,
+        can_delete,
+    }))
+}
+
+/// Builds what a list's window is told about changing rows by hand. `None` when the list
+/// declares nothing valid by hand.
+pub(crate) async fn list_edit(
+    conn: &mut PgConnection,
+    list_id: &str,
+    columns: &[ListColumn],
+) -> anyhow::Result<Option<ListEdit>> {
+    let Some(decl) = list_declaration(conn, list_id).await? else {
+        return Ok(None);
+    };
+    let fields = columns
+        .iter()
+        .map(|column| {
+            decl.columns
+                .iter()
+                .find(|declared| declared.view_column.as_deref() == Some(column.name.as_str()))
+                .map(|declared| declared.spec.clone())
+        })
+        .collect();
+    Ok(Some(ListEdit {
+        table: decl.table,
+        fields,
+        can_add: decl.can_add,
+        can_delete: decl.can_delete,
+    }))
+}
+
+/// Works out the field a declared table column is edited as, from the table itself and
+/// the hints in the declaration. `None` when the table or column is not there.
+async fn column_spec(
+    conn: &mut PgConnection,
+    table: &str,
+    decl: &EditDecl,
+) -> anyhow::Result<Option<FieldSpec>> {
+    let found: Option<(bool, String, String, bool, String, String, i64)> = sqlx::query_as(
+        "SELECT a.attnotnull, a.attidentity::text, a.attgenerated::text, \
+                (d.adbin IS NOT NULL), t.typname::text, t.typtype::text, t.oid::bigint \
+           FROM pg_attribute a \
+           JOIN pg_class c ON c.oid = a.attrelid \
+           JOIN pg_type t ON t.oid = a.atttypid \
+           LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p') AND a.attname = $2 \
+            AND a.attnum > 0 AND NOT a.attisdropped \
+          LIMIT 1",
+    )
+    .bind(table)
+    .bind(&decl.column)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the table column")?;
+    let Some((not_null, identity, generated, has_default, type_name, type_kind, type_oid)) = found
+    else {
+        return Ok(None);
+    };
+    let required = not_null && identity.is_empty() && generated.is_empty() && !has_default;
+
+    let linked: Option<(String, String)> = sqlx::query_as(
+        "SELECT c2.relname::text, a2.attname::text \
+           FROM pg_constraint con \
+           JOIN pg_class c1 ON c1.oid = con.conrelid \
+           JOIN pg_attribute a1 ON a1.attrelid = con.conrelid AND a1.attnum = ANY (con.conkey) \
+           JOIN pg_class c2 ON c2.oid = con.confrelid \
+           JOIN pg_attribute a2 ON a2.attrelid = con.confrelid AND a2.attnum = ANY (con.confkey) \
+          WHERE con.contype = 'f' \
+            AND c1.relnamespace = 'org'::regnamespace AND c1.relname = $1 \
+            AND c1.relkind IN ('r', 'p') AND a1.attname = $2 \
+            AND array_length(con.conkey, 1) = 1 AND array_length(con.confkey, 1) = 1 \
+            AND c2.relnamespace = 'org'::regnamespace AND c2.relkind IN ('r', 'p') \
+          ORDER BY con.conname LIMIT 1",
+    )
+    .bind(table)
+    .bind(&decl.column)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the column's foreign key")?;
+
+    let (kind, choices) = if linked.is_some() {
+        (FieldKind::Link, Vec::new())
+    } else {
+        match type_name.as_str() {
+            "text" | "varchar" => {
+                if let Some(choices) = &decl.choices {
+                    (FieldKind::Choice, choices.clone())
+                } else {
+                    let kind = match decl.as_kind.as_deref() {
+                        Some("long_text") => FieldKind::LongText,
+                        Some("email") => FieldKind::Email,
+                        Some("phone") => FieldKind::Phone,
+                        Some("web") => FieldKind::Web,
+                        _ => FieldKind::Text,
+                    };
+                    (kind, Vec::new())
+                }
+            }
+            "int2" | "int4" | "int8" | "numeric" | "float4" | "float8" => {
+                let kind = match decl.as_kind.as_deref() {
+                    Some("money") => FieldKind::Money,
+                    Some("percent") => FieldKind::Percent,
+                    _ => FieldKind::Number,
+                };
+                (kind, Vec::new())
+            }
+            "date" => (FieldKind::Date, Vec::new()),
+            "timestamp" | "timestamptz" => (FieldKind::Moment, Vec::new()),
+            "bool" => (FieldKind::Flag, Vec::new()),
+            _ if type_kind == "e" => {
+                let labels: Vec<String> = sqlx::query_scalar(
+                    "SELECT enumlabel::text FROM pg_enum \
+                      WHERE enumtypid = $1::oid ORDER BY enumsortorder",
+                )
+                .bind(type_oid)
+                .fetch_all(&mut *conn)
+                .await
+                .context("read the enum's values")?;
+                (FieldKind::Choice, labels)
+            }
+            _ => (FieldKind::Text, Vec::new()),
+        }
+    };
+    Ok(Some(FieldSpec {
+        column: decl.column.clone(),
+        kind,
+        required,
+        choices,
+    }))
+}

@@ -202,6 +202,7 @@ impl Database {
                         })
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
+                let edit = crate::edits::list_edit(&mut *conn, &id, &columns).await?;
                 let read: Vec<PageRow> =
                     sqlx::query_as("SELECT cells, keys FROM blank.list_rows($1, $2, $3, $4)")
                         .bind(&id)
@@ -215,6 +216,7 @@ impl Database {
                     columns,
                     rows,
                     keys,
+                    edit,
                 })
             })
             .await

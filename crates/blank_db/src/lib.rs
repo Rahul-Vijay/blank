@@ -12,6 +12,7 @@ use tokio::runtime::Runtime;
 
 mod audit;
 mod dry_run;
+mod edits;
 mod facts;
 mod lists;
 mod migrations;

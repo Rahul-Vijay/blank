@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::SheetRef;
+use crate::{ListEdit, SheetRef};
 
 /// What a column holds, which decides how the window lays it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +34,9 @@ pub struct ListPage {
     /// For each row, one entry per column: the key of the sheet that cell opens, if it
     /// opens one. May be empty when no cell opens anything.
     pub keys: Vec<Vec<Option<String>>>,
+    /// What a person may change by hand in the list. `None` when it declares nothing.
+    #[serde(default)]
+    pub edit: Option<ListEdit>,
 }
 
 /// How much room a column asks for across the window.
@@ -231,6 +234,7 @@ mod tests {
                 ],
             ],
             keys: Vec::new(),
+            edit: None,
         };
 
         assert_eq!(page.name_column(), Some(1));
@@ -282,12 +286,14 @@ mod tests {
             columns: columns.clone(),
             rows: vec![row("Crestline Roof")],
             keys: Vec::new(),
+            edit: None,
         };
 
         assert!(page.append(ListPage {
             columns: columns.clone(),
             rows: vec![row("Harbor Plumbing")],
             keys: vec![row("7")],
+            edit: None,
         }));
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.opens(0, 0), None);
@@ -308,6 +314,7 @@ mod tests {
             columns: other,
             rows: vec![row("Storm check")],
             keys: Vec::new(),
+            edit: None,
         }));
         assert_eq!(page.rows.len(), 2);
     }
