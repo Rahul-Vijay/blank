@@ -134,19 +134,23 @@ const TOOLS: &[Tool] = &[
         name: "try_change",
         description: "Tries a change to the workspace's structure and keeps nothing. up is the \
                       SQL script that makes the change and down the script that undoes it. \
-                      Blank runs up and then down inside a transaction that is rolled back, \
-                      and says what the change would add, remove or alter, or why it cannot \
-                      be used. Read the guide on changes first. Call this until the change \
-                      passes, then call propose_change.",
+                      rows, when given, are the row changes that go with the change, tried \
+                      after up and before down, in the shape the guide on rows describes. \
+                      Blank runs up, then the rows, then down inside a transaction that is \
+                      rolled back, and says what the change would add, remove or alter, or \
+                      why it cannot be used. Read the guide on changes first. Call this until \
+                      the change passes, then call propose_change.",
         takes: try_change_takes,
     },
     Tool {
         name: "propose_change",
         description: "Puts a change to the workspace's structure on Today, where it waits for \
                       a person's yes. Nothing changes until they approve, and they can undo \
-                      it afterwards. Blank tries the change first, the way try_change does, \
-                      and refuses one that does not pass. card is what the row on Today \
-                      says: read the guide on cards.",
+                      it afterwards. rows, when given, are the row changes that go with the \
+                      change: approving applies them after the change, and undoing takes them \
+                      back before it, as one step with the change. Blank tries the change and \
+                      the rows first, the way try_change does, and refuses what does not pass. \
+                      card is what the row on Today says: read the guide on cards.",
         takes: propose_change_takes,
     },
     Tool {
@@ -493,12 +497,14 @@ async fn withdraw(db: &Database, actor: &str, given: Value) -> Said {
     }
 }
 
-/// The two scripts of a change to the structure.
+/// The two scripts of a change to the structure, and the row changes that go with it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChangeAsked {
     up: String,
     down: String,
+    #[serde(default)]
+    rows: Option<Vec<Value>>,
 }
 
 fn try_change_takes() -> Value {
@@ -514,13 +520,68 @@ fn try_change_takes() -> Value {
                 "description": "The SQL script that undoes it and leaves the workspace \
                                 exactly as it was.",
             },
+            "rows": rows_takes(),
         },
         "required": ["up", "down"],
         "additionalProperties": false,
     })
 }
 
-/// Tries a change to the structure and its undo, and says what the change would do.
+/// What the optional `rows` argument of the change tools takes: the row changes in the
+/// shape `propose_rows` takes them.
+fn rows_takes() -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MOST_CHANGES,
+        "description": "Row changes that go with the structure change, applied after it \
+                        when the person approves and taken back before it when they undo. \
+                        The guide on rows says how one is written.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["insert", "update", "delete"] },
+                "table": {
+                    "type": "string",
+                    "description": "The table's name, without org.",
+                },
+                "row": {
+                    "type": "object",
+                    "description": "For an insert: the columns and their values.",
+                },
+                "key": {
+                    "type": "object",
+                    "description": "For an update or a delete: the row's primary key.",
+                },
+                "set": {
+                    "type": "object",
+                    "description": "For an update: the columns to change, with their \
+                                    new values.",
+                },
+                "as": {
+                    "type": "string",
+                    "description": "A name for the row this change touches, for a \
+                                    later change to refer to.",
+                },
+                "expect": {
+                    "type": "object",
+                    "description": "For an update or a delete: values the row must \
+                                    still hold when the person approves.",
+                },
+            },
+            "required": ["op", "table"],
+        },
+    })
+}
+
+/// Checks the optional row changes a change tool was given and gives them as JSON text,
+/// or `None` when it was given none.
+fn optional_rows(rows: Option<Vec<Value>>) -> Result<Option<String>, Said> {
+    rows.map(changes_text).transpose()
+}
+
+/// Tries a change to the structure and its undo, with any row changes that go with it,
+/// and says what the change would do.
 async fn try_change(db: &Database, given: Value) -> Said {
     let asked: ChangeAsked = match arguments(given) {
         Ok(asked) => asked,
@@ -529,7 +590,15 @@ async fn try_change(db: &Database, given: Value) -> Said {
     if let Err(said) = scripts(&asked.up, &asked.down) {
         return said;
     }
-    match db.dry_run(asked.up, asked.down).await {
+    let rows = match optional_rows(asked.rows) {
+        Ok(rows) => rows,
+        Err(said) => return said,
+    };
+    let trial = match rows {
+        Some(rows) => db.dry_run_with_rows(asked.up, asked.down, rows).await,
+        None => db.dry_run(asked.up, asked.down).await,
+    };
+    match trial {
         Ok(trial) => match trial.problem() {
             Some(problem) => Said::no(refused_change(&problem, &trial)),
             None => Said::yes(format!(
@@ -584,6 +653,8 @@ struct ProposeChangeAsked {
     up: String,
     down: String,
     card: Value,
+    #[serde(default)]
+    rows: Option<Vec<Value>>,
 }
 
 fn propose_change_takes() -> Value {
@@ -603,6 +674,7 @@ fn propose_change_takes() -> Value {
                 "description": "The SQL script that undoes it and leaves the workspace \
                                 exactly as it was.",
             },
+            "rows": rows_takes(),
             "card": card_takes(),
         },
         "required": ["title", "up", "down", "card"],
@@ -630,7 +702,8 @@ fn card_takes() -> Value {
     })
 }
 
-/// Puts a change to the structure on Today, after trying it.
+/// Puts a change to the structure on Today, after trying it and any row changes that go
+/// with it.
 async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
     let asked: ProposeChangeAsked = match arguments(given) {
         Ok(asked) => asked,
@@ -647,9 +720,20 @@ async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
         Ok(card) => card,
         Err(said) => return said,
     };
-    let proposed = db
-        .propose_migration(actor, title, asked.up, asked.down)
-        .await;
+    let rows = match optional_rows(asked.rows) {
+        Ok(rows) => rows,
+        Err(said) => return said,
+    };
+    let proposed = match rows.as_deref() {
+        Some(rows) => {
+            db.propose_migration_with_rows(actor, title, asked.up, asked.down, rows)
+                .await
+        }
+        None => {
+            db.propose_migration(actor, title, asked.up, asked.down)
+                .await
+        }
+    };
     let change = match proposed {
         Ok(MigrationProposal::Recorded(change)) => change,
         Ok(MigrationProposal::Refused(trial)) => {
@@ -663,7 +747,11 @@ async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
         }
         Err(error) => return broke(error),
     };
-    match db.add_rule(actor, change.id, card).await {
+    let added = match rows.as_deref() {
+        Some(rows) => db.add_rule_with_rows(actor, change.id, card, rows).await,
+        None => db.add_rule(actor, change.id, card).await,
+    };
+    match added {
         Ok(_) => Said::changed(
             "The change now waits on Today for a person's yes. Nothing changes until then.",
         ),
