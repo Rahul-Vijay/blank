@@ -80,11 +80,13 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let expected = Sheet {
             title: "First customer".to_string(),
             sub: "Customer".to_string(),
+            row: None,
             fields: vec![
                 SheetField {
                     label: "Jobs".to_string(),
                     value: "2".to_string(),
                     opens: None,
+                    edit: None,
                 },
                 SheetField {
                     label: "Latest job".to_string(),
@@ -93,11 +95,13 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                         kind: "job".to_string(),
                         key: "2".to_string(),
                     }),
+                    edit: None,
                 },
                 SheetField {
                     label: "Account".to_string(),
                     value: "A-17".to_string(),
                     opens: None,
+                    edit: None,
                 },
             ],
             groups: vec![SheetGroup {
@@ -167,6 +171,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         let expected = Sheet {
             title: "Gutter clean".to_string(),
             sub: "Job".to_string(),
+            row: None,
             fields: vec![SheetField {
                 label: "Customer".to_string(),
                 value: "First customer".to_string(),
@@ -174,6 +179,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     kind: "customer".to_string(),
                     key: "1".to_string(),
                 }),
+                edit: None,
             }],
             groups: Vec::new(),
             blocks: Vec::new(),

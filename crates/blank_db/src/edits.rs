@@ -1,7 +1,9 @@
 //! Reading what a list or sheet lets a person change by hand, and doing the changes.
 
 use anyhow::Context;
-use blank_core::{EditDecl, FieldKind, FieldSpec, Json, ListColumn, ListEdit, parse_json};
+use blank_core::{
+    EditDecl, FieldKind, FieldSpec, Json, ListColumn, ListEdit, RowRef, Sheet, parse_json,
+};
 use sqlx::PgConnection;
 
 /// One column a list declares a person may edit.
@@ -231,6 +233,110 @@ async fn column_spec(
         required,
         choices,
     }))
+}
+
+/// Reads a sheet's "row" and field "edit" declarations against the tables, replacing the
+/// first guesses `Sheet::from_json` made with each column's real field. A wrong
+/// declaration leaves the field and the row uneditable, and the sheet still opens.
+pub(crate) async fn resolve_sheet(
+    conn: &mut PgConnection,
+    built: &str,
+    sheet: &mut Sheet,
+) -> anyhow::Result<()> {
+    let built = match parse_json(built) {
+        Some(Json::Object(built)) => built,
+        _ => {
+            sheet.row = None;
+            for field in &mut sheet.fields {
+                field.edit = None;
+            }
+            return Ok(());
+        }
+    };
+    let row = match sheet.row.take() {
+        Some(candidate) => check_row_ref(conn, candidate).await?,
+        None => None,
+    };
+    let table = row.as_ref().map(|row| row.table.clone());
+    let mut edits: Vec<Option<EditDecl>> = Vec::new();
+    if let Some(Json::Array(items)) = built.get("fields") {
+        for item in items {
+            let Some(item) = item.as_object() else {
+                continue;
+            };
+            let Some(_label) = json_text(item.get("label")) else {
+                continue;
+            };
+            let declared = EditDecl::read(item.get("edit"));
+            let has_value = json_text(item.get("value")).is_some();
+            if has_value || declared.is_some() {
+                edits.push(declared);
+            }
+        }
+    }
+    for (index, field) in sheet.fields.iter_mut().enumerate() {
+        field.edit = match (
+            table.as_deref(),
+            edits
+                .get(index)
+                .and_then(|declaration| declaration.as_ref()),
+        ) {
+            (Some(table), Some(declaration)) => column_spec(conn, table, declaration).await?,
+            _ => None,
+        };
+    }
+    sheet.row = row;
+    Ok(())
+}
+
+/// Checks a sheet's row declaration against the table and its primary key.
+async fn check_row_ref(conn: &mut PgConnection, raw: RowRef) -> anyhow::Result<Option<RowRef>> {
+    let key_columns = table_key_columns(conn, &raw.table).await?;
+    if key_columns.is_empty() {
+        return Ok(None);
+    }
+    let key = match &raw.key {
+        Json::Object(key) => key,
+        _ => return Ok(None),
+    };
+    if key.len() != key_columns.len()
+        || key_columns.iter().any(|column| !key.contains_key(column))
+        || key
+            .values()
+            .any(|value| matches!(value, Json::Null | Json::Array(_) | Json::Object(_)))
+    {
+        return Ok(None);
+    }
+    Ok(Some(raw))
+}
+
+/// Every column of a table's primary key, in key order. Empty when the table is not
+/// there or has no primary key.
+async fn table_key_columns(conn: &mut PgConnection, table: &str) -> anyhow::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT a.attname::text \
+           FROM pg_class c \
+           JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary \
+           CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord) \
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p') \
+          ORDER BY k.ord",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the table's key columns")
+}
+
+/// Text of a JSON value that holds words: a non-empty string or a number. `None` for
+/// anything else.
+fn json_text(value: Option<&Json>) -> Option<String> {
+    match value {
+        Some(Json::String(text)) if !text.is_empty() => Some(text.clone()),
+        Some(Json::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
 }
 
 /// The key object of a row, from the JSON text `blank.list_rows` returned for it.

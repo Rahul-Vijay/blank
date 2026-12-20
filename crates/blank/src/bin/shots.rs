@@ -562,6 +562,7 @@ mod macos {
             label: label.to_string(),
             value: value.to_string(),
             opens: None,
+            edit: None,
         };
         let row = |name: &str, detail: &str, amount: &str, kind: &str, key: &str| SheetRow {
             name: name.to_string(),
@@ -575,6 +576,7 @@ mod macos {
         Sheet {
             title: "Northstar Co.".to_string(),
             sub: "Customer, on a monthly retainer since January".to_string(),
+            row: None,
             fields: vec![
                 field("Contact", "Mike Alvarez"),
                 field("Owner", "Sarah"),
@@ -649,10 +651,12 @@ mod macos {
             label: label.to_string(),
             value: value.to_string(),
             opens,
+            edit: None,
         };
         Sheet {
             title: "December retainer".to_string(),
             sub: "Job, due Dec 22".to_string(),
+            row: None,
             fields: vec![
                 field(
                     "Customer",

@@ -37,6 +37,9 @@ impl Database {
                 let mut sheet = built.as_deref().and_then(Sheet::from_json);
                 if let Some(sheet) = &mut sheet {
                     sheet.keep_links_to(&kinds);
+                    if let Some(built) = built.as_deref() {
+                        crate::edits::resolve_sheet(&mut *conn, built, sheet).await?;
+                    }
                 }
                 Ok(sheet)
             })

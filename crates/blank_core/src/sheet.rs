@@ -3,9 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::QuotePiece;
 use crate::today::{quote_pieces, text};
 use crate::{ActionButton, Block};
+use crate::{EditDecl, FieldSpec, QuotePiece, RowRef};
 
 /// Names one sheet: a kind of thing and which one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +36,9 @@ pub struct Sheet {
     pub title: String,
     /// A few words under the title.
     pub sub: String,
+    /// The table row the sheet is about, when it says so.
+    #[serde(default)]
+    pub row: Option<RowRef>,
     pub fields: Vec<SheetField>,
     /// What it is linked to, each under its own heading.
     pub groups: Vec<SheetGroup>,
@@ -78,6 +81,9 @@ pub struct SheetField {
     pub value: String,
     /// The sheet the value opens, if it opens one.
     pub opens: Option<SheetRef>,
+    /// How a person may edit the field by hand, when the sheet declares it.
+    #[serde(default)]
+    pub edit: Option<FieldSpec>,
 }
 
 /// Linked things under one heading.
@@ -111,15 +117,36 @@ impl Sheet {
         };
         let title = text(built.get("title"))?;
         let sub = text(built.get("sub")).unwrap_or_default();
+        let row = built.get("row").and_then(|value| {
+            let object = value.as_object()?;
+            let table = match object.get("table") {
+                Some(serde_json::Value::String(table)) if !table.is_empty() => table.clone(),
+                _ => return None,
+            };
+            let key = match object.get("key") {
+                Some(serde_json::Value::Object(key)) => serde_json::Value::Object(key.clone()),
+                _ => return None,
+            };
+            Some(RowRef { table, key })
+        });
         let fields = match built.get("fields") {
             Some(serde_json::Value::Array(items)) => items
                 .iter()
                 .filter_map(|item| {
                     let item = item.as_object()?;
+                    let label = text(item.get("label"))?;
+                    let declared = EditDecl::read(item.get("edit"));
+                    let value = match text(item.get("value")) {
+                        Some(value) => value,
+                        None if declared.is_some() => String::new(),
+                        None => return None,
+                    };
+                    let edit = declared.map(|declared| declared.draft_spec());
                     Some(SheetField {
-                        label: text(item.get("label"))?,
-                        value: text(item.get("value"))?,
+                        label,
+                        value,
                         opens: SheetRef::from_object(item),
+                        edit,
                     })
                 })
                 .collect(),
@@ -187,6 +214,7 @@ impl Sheet {
         Some(Sheet {
             title,
             sub,
+            row,
             fields,
             groups,
             blocks,
@@ -254,11 +282,13 @@ mod tests {
             Some(Sheet {
                 title: "Northstar Co.".to_string(),
                 sub: "Customer, 2 jobs".to_string(),
+                row: None,
                 fields: vec![
                     SheetField {
                         label: "Open balance".to_string(),
                         value: "$8,400".to_string(),
                         opens: None,
+                        edit: None,
                     },
                     SheetField {
                         label: "Job".to_string(),
@@ -267,6 +297,7 @@ mod tests {
                             kind: "job".to_string(),
                             key: "5".to_string(),
                         }),
+                        edit: None,
                     },
                 ],
                 groups: vec![
@@ -303,5 +334,53 @@ mod tests {
         assert_eq!(Sheet::from_json("null"), None);
         assert_eq!(Sheet::from_json(r#""hello""#), None);
         assert_eq!(Sheet::from_json(r#"{"sub": "no title"}"#), None);
+    }
+
+    #[test]
+    fn a_sheet_keeps_an_editable_field_with_no_value_and_reads_its_row() {
+        let built = r#"{
+            "title": "One task",
+            "row": {"table": "tasks", "key": {"id": 12}},
+            "fields": [
+                {"label": "Due", "value": "", "edit": "due_on"},
+                {"label": "Notes", "edit": "notes"},
+                {"label": "Empty", "value": ""}
+            ]
+        }"#;
+        let sheet = Sheet::from_json(built).unwrap();
+        assert_eq!(
+            sheet.row,
+            Some(RowRef {
+                table: "tasks".to_string(),
+                key: serde_json::json!({"id": 12}),
+            })
+        );
+        assert_eq!(
+            sheet.fields,
+            vec![
+                SheetField {
+                    label: "Due".to_string(),
+                    value: String::new(),
+                    opens: None,
+                    edit: Some(FieldSpec {
+                        column: "due_on".to_string(),
+                        kind: crate::FieldKind::Text,
+                        required: false,
+                        choices: Vec::new(),
+                    }),
+                },
+                SheetField {
+                    label: "Notes".to_string(),
+                    value: String::new(),
+                    opens: None,
+                    edit: Some(FieldSpec {
+                        column: "notes".to_string(),
+                        kind: crate::FieldKind::Text,
+                        required: false,
+                        choices: Vec::new(),
+                    }),
+                },
+            ]
+        );
     }
 }
