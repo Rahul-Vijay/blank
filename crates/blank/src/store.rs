@@ -1315,6 +1315,7 @@ mod tests {
             aside: None,
             scopes: Vec::new(),
             tiles: Vec::new(),
+            views: Vec::new(),
         }
     }
 

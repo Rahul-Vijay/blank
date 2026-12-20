@@ -102,8 +102,9 @@ pub struct ListScope {
     pub tiles: Vec<Block>,
 }
 
-/// One list as the top bar shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One list as the top bar shows it. It has no derived `Debug`, so that the values a
+/// saved view filters by are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSummary {
     /// Stays the same when the list is renamed.
     pub id: String,
@@ -119,6 +120,23 @@ pub struct ListSummary {
     /// The figures the list shows above its table. Empty when it shows none.
     #[serde(default)]
     pub tiles: Vec<Block>,
+    /// The views the list's comment saves for the person to pick.
+    #[serde(default)]
+    pub views: Vec<SavedView>,
+}
+
+impl std::fmt::Debug for ListSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ListSummary")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("count", &self.count)
+            .field("aside", &self.aside)
+            .field("scopes", &self.scopes)
+            .field("tiles", &self.tiles)
+            .field("views", &self.views.len())
+            .finish()
+    }
 }
 
 /// Where a window is: on Today, on one of the pages or in one of the lists.

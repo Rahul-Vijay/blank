@@ -123,6 +123,7 @@ mod macos {
                     aside: None,
                     scopes: Vec::new(),
                     tiles: Vec::new(),
+                    views: Vec::new(),
                 },
                 ListSummary {
                     id: "jobs".to_string(),
@@ -131,6 +132,7 @@ mod macos {
                     aside: None,
                     scopes: Vec::new(),
                     tiles: Vec::new(),
+                    views: Vec::new(),
                 },
                 ListSummary {
                     id: "invoices".to_string(),
@@ -139,6 +141,7 @@ mod macos {
                     aside: None,
                     scopes: Vec::new(),
                     tiles: Vec::new(),
+                    views: Vec::new(),
                 },
             ],
             day: None,

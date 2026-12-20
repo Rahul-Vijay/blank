@@ -148,6 +148,7 @@ impl Database {
                             aside,
                             scopes: Vec::new(),
                             tiles: Vec::new(),
+                            views: Vec::new(),
                         });
                     }
                     if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
@@ -167,6 +168,18 @@ impl Database {
                     if let Some(whole) = tiles_of(&mut *conn, &id, None).await? {
                         list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
                     }
+                    let shown: Vec<String> =
+                        sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+                            .bind(&id)
+                            .fetch_all(&mut *conn)
+                            .await?;
+                    let views: Option<String> =
+                        sqlx::query_scalar("SELECT blank.list_views($1)::text")
+                            .bind(&id)
+                            .fetch_one(&mut *conn)
+                            .await?;
+                    let views = views.as_deref().and_then(blank_core::parse_json);
+                    list.views = blank_core::SavedView::read_all(views.as_ref(), &shown);
                     let scopes: Vec<String> =
                         list.scopes.iter().map(|scope| scope.name.clone()).collect();
                     for scope in scopes {

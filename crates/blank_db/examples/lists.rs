@@ -112,6 +112,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 aside: None,
                 scopes: Vec::new(),
                 tiles: Vec::new(),
+                views: Vec::new(),
             },
             ListSummary {
                 id: "open_leads".to_string(),
@@ -120,6 +121,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 aside: None,
                 scopes: Vec::new(),
                 tiles: Vec::new(),
+                views: Vec::new(),
             },
             ListSummary {
                 id: "zz_last".to_string(),
@@ -128,6 +130,7 @@ COMMENT ON VIEW org.zz_last IS '{"list": {"name": "", "order": "first"}}';"#,
                 aside: None,
                 scopes: Vec::new(),
                 tiles: Vec::new(),
+                views: Vec::new(),
             },
         ];
         Ok::<_, anyhow::Error>(lists == expected)
