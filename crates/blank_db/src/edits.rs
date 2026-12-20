@@ -359,6 +359,21 @@ impl Database {
         })
     }
 
+    /// Reads the stored values of one row, for the columns the origin declares for its
+    /// table. `None` when there is no such row or the origin declares nothing by hand.
+    pub fn row(
+        &self,
+        from: Origin,
+        row: RowRef,
+    ) -> impl Future<Output = anyhow::Result<Option<Json>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| row_values(&mut *conn, &from, &row).await)
+                .await
+                .context("read the row's values")
+        })
+    }
+
     /// Takes a hand change back by applying the list it was kept with, once. Refuses when
     /// the change was already taken back, for an id that does not exist, or when a row was
     /// changed again since.
@@ -875,6 +890,103 @@ fn json_text(value: Option<&Json>) -> Option<String> {
         Some(Json::Number(number)) => Some(number.to_string()),
         _ => None,
     }
+}
+
+/// Reads a row's stored values for the columns an origin declares, giving `None` when
+/// the row is not there or the origin declares nothing by hand.
+pub(crate) async fn row_values(
+    conn: &mut PgConnection,
+    origin: &Origin,
+    row: &RowRef,
+) -> anyhow::Result<Option<Json>> {
+    let Some(decl) = origin_declaration(conn, origin).await? else {
+        return Ok(None);
+    };
+    if row.table != decl.table {
+        return Ok(None);
+    }
+    let key_columns = table_key_columns(conn, &decl.table).await?;
+    if key_columns.is_empty() {
+        return Ok(None);
+    }
+    let key = match &row.key {
+        Json::Object(key) => key,
+        _ => return Ok(None),
+    };
+    if key.len() != key_columns.len()
+        || key_columns.iter().any(|column| !key.contains_key(column))
+        || key
+            .values()
+            .any(|value| matches!(value, Json::Null | Json::Array(_) | Json::Object(_)))
+    {
+        return Ok(None);
+    }
+    let mut columns: Vec<&str> = Vec::new();
+    for column in &decl.columns {
+        if !columns.contains(&column.table_column.as_str()) {
+            columns.push(&column.table_column);
+        }
+    }
+    let table = quote_ident(&decl.table);
+    let select = if columns.is_empty() {
+        "'{}'::jsonb".to_string()
+    } else {
+        let pairs = columns
+            .iter()
+            .map(|column| {
+                format!(
+                    "{}, to_jsonb(t.{})",
+                    quote_literal(column),
+                    quote_ident(column)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("jsonb_build_object({pairs})")
+    };
+    let key_tuple = key_columns
+        .iter()
+        .map(|column| format!("t.{}", quote_ident(column)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let key_select = key_columns
+        .iter()
+        .map(|column| quote_ident(column))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT ({select})::text FROM org.{table} t \
+          WHERE ({key_tuple}) = (SELECT {key_select} FROM jsonb_populate_record(NULL::org.{table}, $1::jsonb)) \
+          LIMIT 1"
+    );
+    // Every table and column name in `sql` was checked against the catalog and quoted;
+    // the key is bound.
+    let values: Option<String> = match sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(row.key.to_string())
+        .fetch_optional(&mut *conn)
+        .await
+    {
+        Ok(values) => values,
+        Err(sqlx::Error::Database(_)) => return Ok(None),
+        Err(error) => return Err(error).context("read the row's values"),
+    };
+    let Some(values) = values else {
+        return Ok(None);
+    };
+    match parse_json(&values) {
+        Some(Json::Object(values)) => Ok(Some(Json::Object(values))),
+        _ => anyhow::bail!("a row's values are not an object"),
+    }
+}
+
+/// Quotes an identifier for SQL after it has been checked against the catalog.
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Quotes a string as a SQL literal.
+fn quote_literal(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
 }
 
 /// The key object of a row, from the JSON text `blank.list_rows` returned for it.
