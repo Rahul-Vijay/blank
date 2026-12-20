@@ -265,6 +265,7 @@ struct FlagState {
     tick: Entity<TickBox>,
     _events: Subscription,
     busy: bool,
+    message: Option<String>,
 }
 
 /// Whether a shown flag value says yes.
@@ -312,6 +313,8 @@ pub struct SheetView {
     overrides: HashMap<usize, ShownOverride>,
     /// The tick boxes of editable flag fields, by field index.
     flags: HashMap<usize, FlagState>,
+    /// Sentences shown under fields at rest after an edit could not start.
+    field_errors: HashMap<usize, String>,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -331,6 +334,7 @@ impl SheetView {
             next_edit: 0,
             overrides: HashMap::new(),
             flags: HashMap::new(),
+            field_errors: HashMap::new(),
         }
     }
 
@@ -407,6 +411,7 @@ impl SheetView {
                         tick,
                         _events: events,
                         busy: false,
+                        message: None,
                     },
                 );
             }
@@ -437,15 +442,24 @@ impl SheetView {
             return;
         };
         let Some(store) = self.store.clone() else {
-            self.flag_failed(index, !ticked, cx);
+            self.flag_failed(
+                index,
+                "Blank could not save this. Nothing was changed.".to_string(),
+                cx,
+            );
             return;
         };
         let Some(at) = self.origin.clone() else {
-            self.flag_failed(index, !ticked, cx);
+            self.flag_failed(
+                index,
+                "Blank could not save this. Nothing was changed.".to_string(),
+                cx,
+            );
             return;
         };
         if let Some(flag) = self.flags.get_mut(&index) {
             flag.busy = true;
+            flag.message = None;
             flag.tick.update(cx, |tick, cx| tick.set_disabled(true, cx));
         }
         cx.notify();
@@ -462,7 +476,11 @@ impl SheetView {
         let new_shown = if ticked { "Yes" } else { "No" }.to_string();
         tracing::info!(table = %row.table, "changing a flag on a sheet by hand");
         let Some(task) = store.read(cx).change(origin, vec![change], cx) else {
-            self.flag_failed(index, !ticked, cx);
+            self.flag_failed(
+                index,
+                "Blank could not save this. Nothing was changed.".to_string(),
+                cx,
+            );
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -471,7 +489,7 @@ impl SheetView {
                 tracing::warn!("a flag change from a sheet did not answer");
             }
             this.update(cx, |this, cx| {
-                this.flag_done(index, ticked, old_shown, new_shown, result, cx)
+                this.flag_done(index, old_shown, new_shown, result, cx)
             })
             .ok();
         })
@@ -482,7 +500,6 @@ impl SheetView {
     fn flag_done(
         &mut self,
         index: usize,
-        ticked: bool,
         old_shown: String,
         new_shown: String,
         result: anyhow::Result<Changed>,
@@ -509,18 +526,32 @@ impl SheetView {
                 }
                 cx.notify();
             }
-            _ => self.flag_failed(index, !ticked, cx),
+            Ok(Changed {
+                done: false,
+                refusal,
+                ..
+            }) => self.flag_failed(
+                index,
+                refusal.unwrap_or_else(|| {
+                    "This could not be saved, and nothing was changed.".to_string()
+                }),
+                cx,
+            ),
+            Err(_) => self.flag_failed(
+                index,
+                "Blank could not save this. Nothing was changed.".to_string(),
+                cx,
+            ),
         }
     }
 
-    /// Puts a flag back when its change could not be made.
-    fn flag_failed(&mut self, index: usize, previous: bool, cx: &mut Context<Self>) {
+    /// Leaves a flag as the person set it and says why it could not be saved.
+    fn flag_failed(&mut self, index: usize, message: String, cx: &mut Context<Self>) {
         if let Some(flag) = self.flags.get_mut(&index) {
             flag.busy = false;
-            flag.tick.update(cx, |tick, cx| {
-                tick.set_disabled(false, cx);
-                tick.set_ticked(previous, cx);
-            });
+            flag.message = Some(message);
+            flag.tick
+                .update(cx, |tick, cx| tick.set_disabled(false, cx));
         }
         cx.notify();
     }
@@ -894,6 +925,7 @@ impl SheetView {
                 }
             }
         }
+        self.field_errors.remove(&index);
         let Some(sheet) = self.shown() else {
             return;
         };
@@ -975,7 +1007,12 @@ impl SheetView {
                 })
                 .detach();
             }
-            None => self.row_read_failed(id, window, cx),
+            None => self.row_read_failed(
+                id,
+                "Blank could not save this. Nothing was changed.".to_string(),
+                window,
+                cx,
+            ),
         }
     }
 
@@ -994,14 +1031,28 @@ impl SheetView {
         {
             return;
         }
-        let values = match result {
+        let (values, failure) = match result {
             Ok(RowValues {
                 values: Some(Json::Object(values)),
-            }) => Some(values),
-            _ => None,
+            }) => (Some(values), None),
+            Ok(_) => (
+                None,
+                Some("This could not be saved, and nothing was changed.".to_string()),
+            ),
+            Err(_) => (
+                None,
+                Some("Blank could not save this. Nothing was changed.".to_string()),
+            ),
         };
         let Some(values) = values else {
-            self.row_read_failed(id, window, cx);
+            self.row_read_failed(
+                id,
+                failure.unwrap_or_else(|| {
+                    "This could not be saved, and nothing was changed.".to_string()
+                }),
+                window,
+                cx,
+            );
             return;
         };
         let Some(mut editing) = self.editing.take() else {
@@ -1052,15 +1103,23 @@ impl SheetView {
     }
 
     /// Says editing could not start because the row could not be read.
-    fn row_read_failed(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if !self
+    fn row_read_failed(
+        &mut self,
+        id: u64,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
             .editing
             .as_ref()
-            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Reading)
-        {
+            .filter(|editing| editing.id == id && editing.phase == Phase::Reading)
+            .map(|editing| editing.index)
+        else {
             return;
-        }
+        };
         self.pending_start = None;
+        self.field_errors.insert(index, message);
         self.finish_editing(true, window, cx);
     }
 
@@ -1406,32 +1465,86 @@ impl SheetView {
                 }
                 self.start_pending(window, cx);
             }
-            _ => self.save_failed(id, window, cx),
+            Ok(Changed {
+                done: false,
+                refusal,
+                ..
+            }) => {
+                let message = refusal.unwrap_or_else(|| {
+                    "This could not be saved, and nothing was changed.".to_string()
+                });
+                self.enter_refusal(id, message, window, cx);
+            }
+            Err(_) => self.save_failed(id, window, cx),
         }
     }
 
-    /// Ends editing when a change could not be sent or was refused.
-    fn save_failed(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let info = if self
+    /// Keeps the field open with the person's value and says why it was refused.
+    fn enter_refusal(
+        &mut self,
+        id: u64,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
             .editing
             .as_ref()
             .is_some_and(|editing| editing.id == id && editing.phase == Phase::Saving)
         {
-            self.editing
-                .as_ref()
-                .map(|editing| (editing.index, editing.refocus))
-        } else {
-            None
-        };
-        let Some((index, refocus)) = info else {
+            return;
+        }
+        self.pending_start = None;
+        let Some(mut editing) = self.editing.take() else {
             return;
         };
-        self.pending_start = None;
-        self.editing = None;
-        cx.notify();
-        if refocus && let Some(handles) = self.field_handles.get(index) {
-            window.focus(&handles.value, cx);
+        let mut values = ControlValues::from_control(&editing.control, cx);
+        if editing.spec.kind == FieldKind::Link {
+            values.link_key = values
+                .choice
+                .as_ref()
+                .and_then(|key| editing.link_keys.get(key).cloned())
+                .or_else(|| values.link_key.clone());
+            values.link_label = values.choice.as_ref().map(|key| {
+                editing
+                    .link_labels
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| key.clone())
+            });
         }
+        editing.phase = Phase::Editing;
+        editing.message = Some(message);
+        let refocus = editing.refocus;
+        let built = self.build_control(
+            ControlRequest {
+                id,
+                spec: &editing.spec,
+                values,
+                shown: &editing.shown,
+                phase: Phase::Editing,
+            },
+            window,
+            cx,
+        );
+        editing.control = built.control;
+        editing.subs = built.subs;
+        editing.blurs = built.blurs;
+        self.editing = Some(editing);
+        cx.notify();
+        if refocus {
+            self.focus_editing(id, window, cx);
+        }
+    }
+
+    /// Keeps the field open and says a change got no answer.
+    fn save_failed(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_refusal(
+            id,
+            "Blank could not save this. Nothing was changed.".to_string(),
+            window,
+            cx,
+        );
     }
 
     /// The control being edited, drawn in the place its value stood.
@@ -2003,6 +2116,15 @@ impl Render for SheetView {
                                         );
                                     }
                                     value_col = value_col.child(row);
+                                    if let Some(message) = &flag.message {
+                                        value_col = value_col.child(
+                                            div()
+                                                .mt(px(2.0))
+                                                .text_meta()
+                                                .text_color(colors.red)
+                                                .child(message.clone()),
+                                        );
+                                    }
                                 }
                             } else {
                                 let mut value_row =
@@ -2106,6 +2228,15 @@ impl Render for SheetView {
                                     value_row = value_row.child(value);
                                 }
                                 value_col = value_col.child(value_row);
+                            }
+                            if let Some(message) = self.field_errors.get(&index) {
+                                value_col = value_col.child(
+                                    div()
+                                        .mt(px(2.0))
+                                        .text_meta()
+                                        .text_color(colors.red)
+                                        .child(message.clone()),
+                                );
                             }
                             field_line = field_line.child(
                                 div()
