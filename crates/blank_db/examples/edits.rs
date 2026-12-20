@@ -97,7 +97,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         .collect();
     let expected_columns = vec![
         "Title", "Notes", "Email", "Phone", "Website", "Estimate", "Progress", "Count", "Due",
-        "Remind", "Done", "Priority", "Grade", "Project", "Owner", "Score", "Slug",
+        "Remind", "Done", "Priority", "Grade", "Project", "Owner", "Score", "Slug", "Status",
+        "Extra", "Doubled", "Id",
     ];
     let specs_ok = edit.table == "tasks"
         && edit.can_add
@@ -132,7 +133,17 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         && spec("Project") == Some(expected("project_id", FieldKind::Link, false, &[]))
         && spec("Owner") == Some(expected("owner_id", FieldKind::Link, false, &[]))
         && spec("Score") == Some(expected("score", FieldKind::Number, false, &[]))
-        && spec("Slug") == Some(expected("slug", FieldKind::Text, false, &[]));
+        && spec("Slug") == Some(expected("slug", FieldKind::Text, false, &[]))
+        && spec("Status")
+            == Some(expected(
+                "status",
+                FieldKind::Choice,
+                false,
+                &["Open", "Closed"],
+            ))
+        && spec("Extra").is_none()
+        && spec("Doubled").is_none()
+        && spec("Id").is_none();
     checks.record(
         "a list gives each declared column its field, with every kind and its hints",
         specs_ok,
@@ -272,6 +283,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     && object.get("priority").and_then(Json::as_str) == Some("High")
                     && object.get("project_id").and_then(Json::as_i64) == Some(1)
                     && object.get("done").and_then(Json::as_bool) == Some(true)
+                    && object.get("status").and_then(Json::as_str) == Some("Open")
                     && !object.contains_key("id")
                     && !object.contains_key("task_id")
                     && !object.contains_key("internal_note")
@@ -482,6 +494,36 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }),
     );
 
+    checks.result(
+        "a sheet whose function raises is refused in plain words",
+        db.block_on(async {
+            let broken = Origin::Sheet {
+                at: SheetRef {
+                    kind: "broken".to_string(),
+                    key: "1".to_string(),
+                },
+            };
+            let refused = db
+                .change(
+                    broken,
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"title":"Nope"}}]"#,
+                    ),
+                )
+                .await?;
+            let title: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref()
+                        == Some("This could not be saved, and nothing was changed.")
+                    && title != "Nope",
+            )
+        }),
+    );
+
     let mut first_newer = 0i64;
     checks.result(
         "an undo after a newer change is refused and the newer value stays",
@@ -581,6 +623,147 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                     && hidden == "hidden two"
                     && project == "Alpha project"
                     && count == 3,
+            )
+        }),
+    );
+
+    checks.result(
+        "a generated column, a jsonb column and an identity column are refused by hand",
+        db.block_on(async {
+            let generated = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"doubled":99}}]"#,
+                    ),
+                )
+                .await?;
+            let json = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"extra":{"a":1}}}]"#,
+                    ),
+                )
+                .await?;
+            let identity = db
+                .change(
+                    list_origin.clone(),
+                    changes(r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"id":99}}]"#),
+                )
+                .await?;
+            let id: i64 = sqlx::query_scalar("SELECT id FROM org.tasks WHERE id = 1")
+                .fetch_one(db.org())
+                .await?;
+            let doubled: Option<i32> =
+                sqlx::query_scalar("SELECT doubled FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let extra: Option<String> =
+                sqlx::query_scalar("SELECT extra::text FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let sentence = Some("That cannot be changed by hand.");
+            Ok::<_, anyhow::Error>(
+                !generated.done
+                    && !json.done
+                    && !identity.done
+                    && generated.refusal.as_deref() == sentence
+                    && json.refusal.as_deref() == sentence
+                    && identity.refusal.as_deref() == sentence
+                    && id == 1
+                    && doubled == Some(6)
+                    && extra.is_none(),
+            )
+        }),
+    );
+
+    checks.result(
+        "a value outside a column's declared choices is refused and one inside is saved",
+        db.block_on(async {
+            let outside = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"status":"Maybe"}}]"#,
+                    ),
+                )
+                .await?;
+            let after_outside: String =
+                sqlx::query_scalar("SELECT status FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let inside = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"status":"Closed"}}]"#,
+                    ),
+                )
+                .await?;
+            let after_inside: String =
+                sqlx::query_scalar("SELECT status FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                !outside.done
+                    && outside.refusal.as_deref()
+                        == Some("That value is not allowed here. Nothing was saved.")
+                    && after_outside == "Open"
+                    && inside.done
+                    && after_inside == "Closed",
+            )
+        }),
+    );
+
+    checks.result(
+        "a delete of a row a child points at is refused even when the child would cascade or lose its link",
+        db.block_on(async {
+            let project_origin = Origin::List {
+                list: "hand_projects".to_string(),
+            };
+            let cascade = db
+                .change(
+                    project_origin.clone(),
+                    changes(r#"[{"op":"delete","table":"projects","key":{"id":3}}]"#),
+                )
+                .await?;
+            let set_null = db
+                .change(
+                    project_origin,
+                    changes(r#"[{"op":"delete","table":"projects","key":{"id":4}}]"#),
+                )
+                .await?;
+            let project_three: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org.projects WHERE id = 3)",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let child: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org.project_notes WHERE project_id = 3)",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let project_four: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org.projects WHERE id = 4)",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let linked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org.project_links WHERE project_id = 4)",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let sentence = Some("Other things still point to this, so it cannot be deleted.");
+            Ok::<_, anyhow::Error>(
+                !cascade.done
+                    && cascade.refusal.as_deref() == sentence
+                    && !set_null.done
+                    && set_null.refusal.as_deref() == sentence
+                    && project_three
+                    && child
+                    && project_four
+                    && linked,
             )
         }),
     );
@@ -735,6 +918,69 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }),
     );
 
+    checks.result(
+        "an error from a deferred constraint is a refusal with its sentence and nothing is changed",
+        db.block_on(async {
+            let refused = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"title":"Together one"}}]"#,
+                    ),
+                )
+                .await?;
+            let title: String = sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 2")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref()
+                        == Some("Another row already has that value. Nothing was saved.")
+                    && title == "Together two",
+            )
+        }),
+    );
+
+    checks.result(
+        "an error from a deferred constraint on an undo is a refusal with its sentence",
+        db.block_on(async {
+            let first = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":3},"set":{"title":"Moved"}}]"#,
+                    ),
+                )
+                .await?;
+            let second = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"title":"Third task"}}]"#,
+                    ),
+                )
+                .await?;
+            let back = db.undo_change(first.change.unwrap_or(0)).await?;
+            let third_title: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 3")
+                    .fetch_one(db.org())
+                    .await?;
+            let second_title: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 2")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                first.done
+                    && second.done
+                    && !back.done
+                    && back.refusal.as_deref()
+                        == Some("This could not be taken back, and nothing was changed.")
+                    && third_title == "Moved"
+                    && second_title == "Third task",
+            )
+        }),
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
@@ -772,11 +1018,30 @@ CREATE TABLE org.tasks (
     owner_id bigint REFERENCES org.projects (id),
     score integer CHECK (score >= 0),
     slug text UNIQUE,
-    internal_note text
+    internal_note text,
+    status text NOT NULL DEFAULT 'Open',
+    extra jsonb,
+    doubled integer GENERATED ALWAYS AS (count * 2) STORED
+);
+ALTER TABLE org.tasks ADD CONSTRAINT tasks_title_unique
+    UNIQUE (title) DEFERRABLE INITIALLY DEFERRED;
+CREATE TABLE org.project_notes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES org.projects (id) ON DELETE CASCADE,
+    body text
+);
+CREATE TABLE org.project_links (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint REFERENCES org.projects (id) ON DELETE SET NULL,
+    note text
 );
 INSERT INTO org.projects (code, name) VALUES
     ('PRJ-A', 'Alpha project'), ('PRJ-B', 'Beta project'),
     ('PRJ-C', 'Gamma works'), ('PRJ-D', 'Delta site');
+INSERT INTO org.project_notes (project_id, body)
+    SELECT id, 'Gamma child' FROM org.projects WHERE code = 'PRJ-C';
+INSERT INTO org.project_links (project_id, note)
+    SELECT id, 'Delta link' FROM org.projects WHERE code = 'PRJ-D';
 INSERT INTO org.tasks (title, notes, email, phone, website, estimate, progress,
                        count, due_on, remind_at, done, priority, grade,
                        project_id, owner_id, score, slug, internal_note) VALUES
@@ -805,7 +1070,9 @@ CREATE VIEW org.hand_tasks AS
            t.due_on AS "Due", t.remind_at AS "Remind", t.done AS "Done",
            t.priority AS "Priority", t.grade AS "Grade",
            t.project_id AS "Project", t.owner_id AS "Owner",
-           t.score AS "Score", t.slug AS "Slug"
+           t.score AS "Score", t.slug AS "Slug",
+           t.status AS "Status", t.extra AS "Extra", t.doubled AS "Doubled",
+           t.id AS "Id"
       FROM org.tasks t ORDER BY t.id;
 COMMENT ON VIEW org.hand_tasks IS '{"list": {"name": "Hand tasks", "order": 1,
     "rows": {"table": "tasks", "key": {"id": "task_id"}},
@@ -826,7 +1093,11 @@ COMMENT ON VIEW org.hand_tasks IS '{"list": {"name": "Hand tasks", "order": 1,
         "Project": {"column": "project_id", "label": "name"},
         "Owner": {"column": "owner_id"},
         "Score": "score",
-        "Slug": "slug"
+        "Slug": "slug",
+        "Status": {"column": "status", "choices": ["Open", "Closed"]},
+        "Extra": "extra",
+        "Doubled": "doubled",
+        "Id": "id"
     }, "add": true, "delete": true}}';
 CREATE VIEW org.plain_tasks AS
     SELECT t.id AS "N", t.title AS "Title" FROM org.tasks t ORDER BY t.id;
@@ -873,6 +1144,10 @@ BEGIN
                 'edit', jsonb_build_object('column', 'notes', 'as', 'long_text')),
             jsonb_build_object('label', 'Empty without edit', 'value', ''),
             jsonb_build_object('label', 'No value at all')));
+END $f$;
+CREATE FUNCTION org.sheet_broken(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+BEGIN
+    RAISE EXCEPTION 'The broken sheet cannot be read.';
 END $f$;
 "#;
 
