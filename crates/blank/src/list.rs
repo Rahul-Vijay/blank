@@ -25,7 +25,7 @@ use gpui::{
 use crate::{
     actions::{ListSearchDown, ListSearchEscape, OpenRow},
     list_choices::{FindBook, ListChoices, MatchingCell},
-    list_filters::FilterBar,
+    list_filters::{FilterBar, FilterBarEvent},
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
@@ -201,6 +201,10 @@ pub struct ListView {
     filter_columns: Vec<ListColumn>,
     /// The row of filters above the column names, made when it is first shown.
     filter_bar: Option<Entity<FilterBar>>,
+    /// The subscription to the row of filters' events.
+    filter_events: Option<Subscription>,
+    /// The process whose rows are shown, when only one.
+    scope: Option<String>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -245,6 +249,8 @@ impl Default for ListView {
             tiles: Vec::new(),
             filter_columns: Vec::new(),
             filter_bar: None,
+            filter_events: None,
+            scope: None,
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -274,7 +280,7 @@ impl ListView {
             self.selection_bar = None;
             self.selection_events = None;
             self.search_debounce = None;
-            self.filter_bar = None;
+            self.drop_filter_bar();
             let text = self
                 .choices
                 .borrow()
@@ -295,6 +301,21 @@ impl ListView {
     /// Tells the view the window's own focus handle, to give the keyboard back to.
     pub fn set_window_focus(&mut self, handle: FocusHandle) {
         self.window_focus = Some(handle);
+    }
+
+    /// Tells the view which process's rows it shows, for the row of filters to ask with.
+    pub fn set_scope(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
+        if self.scope != scope {
+            self.scope = scope;
+            self.drop_filter_bar();
+            cx.notify();
+        }
+    }
+
+    /// Drops the row of filters, so it is made again with the current columns and process.
+    fn drop_filter_bar(&mut self) {
+        self.filter_bar = None;
+        self.filter_events = None;
     }
 
     /// The search field at the right end of a list's header line.
@@ -461,11 +482,33 @@ impl ListView {
             bar
         } else {
             let columns = self.filter_columns.clone();
-            let bar = cx.new(|cx| FilterBar::new(window, &columns, cx));
+            let list_id = self.list_id.clone().unwrap_or_default();
+            let scope = self.scope.clone();
+            let store = self.store.clone();
+            let filters = choices.filters.clone();
+            let bar =
+                cx.new(|cx| FilterBar::new(window, &columns, list_id, scope, store, filters, cx));
+            let events = cx.subscribe_in(
+                &bar,
+                window,
+                |this: &mut ListView, _, event: &FilterBarEvent, _window, cx| {
+                    this.filter_bar_event(event, cx);
+                },
+            );
             self.filter_bar = Some(bar.clone());
+            self.filter_events = Some(events);
             bar
         };
         Some(bar.into_any_element())
+    }
+
+    /// Takes a change to the filters the row of filters made.
+    fn filter_bar_event(&mut self, event: &FilterBarEvent, cx: &mut Context<Self>) {
+        let FilterBarEvent::Filters(filters) = event;
+        let filters = filters.clone();
+        self.change_choices(|choices| choices.filters = filters);
+        cx.emit(ListNotice::FindChanged);
+        cx.notify();
     }
 
     /// One click on a column's name: lowest first, then highest first, then the view's own
@@ -540,7 +583,7 @@ impl ListView {
         self.hovered_row = None;
         if self.filter_columns != page.columns {
             self.filter_columns = page.columns.clone();
-            self.filter_bar = None;
+            self.drop_filter_bar();
         }
         self.rooms = page.rooms();
         self.name_column = page.name_column();
@@ -567,7 +610,7 @@ impl ListView {
         self.hovered_row = None;
         self.tiles.clear();
         self.filter_columns.clear();
-        self.filter_bar = None;
+        self.drop_filter_bar();
         self.matching.set(None);
         self.page = None;
         self.rooms.clear();
@@ -594,7 +637,7 @@ impl ListView {
         self.hovered_row = None;
         self.cursor = None;
         self.matching.set(None);
-        self.filter_bar = None;
+        self.drop_filter_bar();
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
         cx.notify();

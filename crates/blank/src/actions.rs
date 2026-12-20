@@ -28,7 +28,8 @@ actions!(
         FormActivate,
         FocusListSearch,
         ListSearchDown,
-        ListSearchEscape
+        ListSearchEscape,
+        ListFilterEscape
     ]
 );
 
@@ -62,6 +63,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("space", FormActivate, Some("ListFormButton")),
         KeyBinding::new("down", ListSearchDown, Some("ListSearch")),
         KeyBinding::new("escape", ListSearchEscape, Some("ListSearch")),
+        KeyBinding::new("escape", ListFilterEscape, Some("ListFilters")),
         KeyBinding::new("cmd-f", FocusListSearch, Some("BlankWindow")),
     ]);
 
@@ -93,6 +95,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("space", FormActivate, Some("ListFormButton")),
         KeyBinding::new("down", ListSearchDown, Some("ListSearch")),
         KeyBinding::new("escape", ListSearchEscape, Some("ListSearch")),
+        KeyBinding::new("escape", ListFilterEscape, Some("ListFilters")),
         KeyBinding::new("ctrl-f", FocusListSearch, Some("BlankWindow")),
     ]);
 }

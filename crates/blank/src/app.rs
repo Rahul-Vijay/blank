@@ -1274,6 +1274,8 @@ impl BlankWindow {
             list.set_window_focus(window_focus);
         });
         let scope = self.current_scope();
+        self.list
+            .update(cx, |list, cx| list.set_scope(scope.clone(), cx));
         let tiles = self
             .workspace
             .lists
