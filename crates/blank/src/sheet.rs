@@ -1,9 +1,12 @@
 use std::collections::HashMap;
 
-use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef};
+use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, parse_json};
 use blank_protocol::{Changed, RowValues};
 use blank_theme::ActiveTheme;
-use blank_ui::{BackLink, Mark, MarkKind, TextInput, TextInputEvent, TextStyles};
+use blank_ui::{
+    BackLink, FieldSize, Mark, MarkKind, NumberField, NumberFieldEvent, TextInput, TextInputEvent,
+    TextStyles,
+};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, relative,
@@ -12,7 +15,7 @@ use gpui::{
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
 use crate::quote::quoted;
-use crate::sheet_edit::{stored_text, value_equal};
+use crate::sheet_edit::{money_sign, shown_number, stored_text, value_equal};
 use crate::store::Store;
 
 /// What a sheet tells the window.
@@ -54,6 +57,7 @@ enum Phase {
 /// The control a field is edited with.
 enum Control {
     Text(Entity<TextInput>),
+    Number(Entity<NumberField>),
 }
 
 impl Control {
@@ -61,6 +65,7 @@ impl Control {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
             Control::Text(input) => input.focus_handle(cx),
+            Control::Number(input) => input.focus_handle(cx),
         }
     }
 }
@@ -69,13 +74,30 @@ impl Control {
 #[derive(Clone, Default)]
 struct ControlValues {
     text: String,
+    number: Option<String>,
 }
 
 impl ControlValues {
     /// The values read from a stored row value.
-    fn from_stored(stored: &Json) -> Self {
-        Self {
-            text: stored_text(stored),
+    fn from_stored(kind: FieldKind, stored: &Json) -> Self {
+        match kind {
+            FieldKind::Number | FieldKind::Money | FieldKind::Percent => Self {
+                number: match stored {
+                    Json::Null => None,
+                    Json::Number(number) => Some(number.to_string()),
+                    Json::String(text) if text.is_empty() => None,
+                    other => Some(
+                        other
+                            .as_str()
+                            .map_or_else(|| other.to_string(), str::to_string),
+                    ),
+                },
+                ..Self::default()
+            },
+            _ => Self {
+                text: stored_text(stored),
+                ..Self::default()
+            },
         }
     }
 
@@ -84,6 +106,11 @@ impl ControlValues {
         match control {
             Control::Text(input) => Self {
                 text: input.read(cx).text().to_string(),
+                ..Self::default()
+            },
+            Control::Number(input) => Self {
+                number: input.read(cx).value().filter(|value| !value.is_empty()),
+                ..Self::default()
             },
         }
     }
@@ -94,6 +121,15 @@ struct BuiltControl {
     control: Control,
     subs: Vec<Subscription>,
     blurs: Vec<Subscription>,
+}
+
+/// What is needed to make a control for a field.
+struct ControlRequest<'a> {
+    id: u64,
+    spec: &'a FieldSpec,
+    values: ControlValues,
+    shown: &'a str,
+    phase: Phase,
 }
 
 /// How a save was asked for.
@@ -259,19 +295,78 @@ impl SheetView {
         }
         let handle = editing.control.focus_handle(cx);
         window.focus(&handle, cx);
-        let Control::Text(input) = &editing.control;
-        input.update(cx, |input, cx| input.select_all(cx));
+        match &editing.control {
+            Control::Text(input) => input.update(cx, |input, cx| input.select_all(cx)),
+            Control::Number(input) => input.update(cx, |input, cx| input.select_all(cx)),
+        }
     }
 
     /// Makes the control for the kind of field and listens to what it says.
     fn build_control(
         &mut self,
-        id: u64,
-        values: ControlValues,
-        phase: Phase,
+        ask: ControlRequest<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> BuiltControl {
+        let ControlRequest {
+            id,
+            spec,
+            values,
+            shown,
+            phase,
+        } = ask;
+        let enabled = phase == Phase::Editing;
+        if matches!(
+            spec.kind,
+            FieldKind::Number | FieldKind::Money | FieldKind::Percent
+        ) {
+            let kind = spec.kind;
+            let number = values.number;
+            let sign = (kind == FieldKind::Money)
+                .then(|| money_sign(shown))
+                .flatten();
+            let input = cx.new(|cx| {
+                let mut field = NumberField::new(window, cx)
+                    .with_size(FieldSize::Compact)
+                    .disabled(!enabled);
+                match kind {
+                    FieldKind::Money => {
+                        field = field.with_decimals(2);
+                        if let Some(sign) = sign {
+                            field = field.money(sign);
+                        }
+                    }
+                    FieldKind::Percent => field = field.with_suffix("%"),
+                    _ => {}
+                }
+                field.with_value(number.as_deref())
+            });
+            let mut subs = Vec::new();
+            let mut blurs = Vec::new();
+            if enabled {
+                subs.push(cx.subscribe_in(
+                    &input,
+                    window,
+                    move |this: &mut SheetView, _, event: &NumberFieldEvent, window, cx| match event
+                    {
+                        NumberFieldEvent::Changed => this.edit_value_changed(id, cx),
+                        NumberFieldEvent::Submitted(_) => {
+                            this.commit_editing(id, CommitCause::Enter, window, cx)
+                        }
+                        NumberFieldEvent::Cancelled => this.cancel_editing_by_id(id, window, cx),
+                    },
+                ));
+                let handle = input.focus_handle(cx);
+                blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                    this.control_blurred(id, window, cx)
+                }));
+            }
+            return BuiltControl {
+                control: Control::Number(input),
+                subs,
+                blurs,
+            };
+        }
         let text = values.text;
         let input = cx.new(|cx| {
             let mut input = TextInput::new(window, cx);
@@ -282,7 +377,7 @@ impl SheetView {
         });
         let mut subs = Vec::new();
         let mut blurs = Vec::new();
-        if phase == Phase::Editing {
+        if enabled {
             subs.push(cx.subscribe_in(
                 &input,
                 window,
@@ -343,7 +438,13 @@ impl SheetView {
         };
         if !matches!(
             spec.kind,
-            FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web
+            FieldKind::Text
+                | FieldKind::Email
+                | FieldKind::Phone
+                | FieldKind::Web
+                | FieldKind::Number
+                | FieldKind::Money
+                | FieldKind::Percent
         ) {
             return;
         }
@@ -359,7 +460,17 @@ impl SheetView {
         };
         self.next_edit = self.next_edit.wrapping_add(1);
         let id = self.next_edit;
-        let built = self.build_control(id, ControlValues::default(), Phase::Reading, window, cx);
+        let built = self.build_control(
+            ControlRequest {
+                id,
+                spec: &spec,
+                values: ControlValues::default(),
+                shown: &shown,
+                phase: Phase::Reading,
+            },
+            window,
+            cx,
+        );
         self.editing = Some(Editing {
             id,
             index,
@@ -423,8 +534,18 @@ impl SheetView {
             .cloned()
             .unwrap_or(Json::Null);
         editing.stored = stored.clone();
-        let values = ControlValues::from_stored(&stored);
-        let built = self.build_control(id, values, Phase::Editing, window, cx);
+        let values = ControlValues::from_stored(editing.spec.kind, &stored);
+        let built = self.build_control(
+            ControlRequest {
+                id,
+                spec: &editing.spec,
+                values,
+                shown: &editing.shown,
+                phase: Phase::Editing,
+            },
+            window,
+            cx,
+        );
         editing.control = built.control;
         editing.subs = built.subs;
         editing.blurs = built.blurs;
@@ -508,23 +629,53 @@ impl SheetView {
             return;
         }
         let values = ControlValues::from_control(&editing.control, cx);
+        let kind = editing.spec.kind;
         let required = editing.spec.required;
         let stored = editing.stored.clone();
         let column = editing.spec.column.clone();
         let index = editing.index;
         let old_shown = editing.shown.clone();
-        if required && values.text.trim().is_empty() {
-            self.pending_start = None;
-            if let Some(editing) = self.editing.as_mut() {
-                editing.message = Some("This needs a value.".to_string());
+        let (new_json, new_shown) = match kind {
+            FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
+                let number = values
+                    .number
+                    .clone()
+                    .filter(|number| !number.trim().is_empty());
+                if required && number.is_none() {
+                    self.show_edit_message("This needs a value.", cx);
+                    return;
+                }
+                let new_json = match &number {
+                    Some(text) => match parse_json(text).filter(|json| json.is_number()) {
+                        Some(json) => json,
+                        None => {
+                            self.show_edit_message(
+                                "This could not be saved, and nothing was changed.",
+                                cx,
+                            );
+                            return;
+                        }
+                    },
+                    None => Json::Null,
+                };
+                let shown = match &number {
+                    Some(text) => shown_number(kind, text, &old_shown),
+                    None => String::new(),
+                };
+                (new_json, shown)
             }
-            cx.notify();
-            return;
-        }
-        let new_json = if values.text.is_empty() {
-            Json::Null
-        } else {
-            Json::String(values.text.clone())
+            _ => {
+                if required && values.text.trim().is_empty() {
+                    self.show_edit_message("This needs a value.", cx);
+                    return;
+                }
+                let new_json = if values.text.is_empty() {
+                    Json::Null
+                } else {
+                    Json::String(values.text.clone())
+                };
+                (new_json, values.text.clone())
+            }
         };
         if value_equal(&stored, &new_json) {
             let focus_back = matches!(cause, CommitCause::Enter);
@@ -532,14 +683,23 @@ impl SheetView {
             self.start_pending(window, cx);
             return;
         }
-        let new_shown = values.text.clone();
         let Some(mut editing) = self.editing.take() else {
             return;
         };
         editing.phase = Phase::Saving;
         editing.message = None;
         editing.refocus = matches!(cause, CommitCause::Enter);
-        let built = self.build_control(id, values, Phase::Saving, window, cx);
+        let built = self.build_control(
+            ControlRequest {
+                id,
+                spec: &editing.spec,
+                values,
+                shown: &editing.shown,
+                phase: Phase::Saving,
+            },
+            window,
+            cx,
+        );
         editing.control = built.control;
         editing.subs = built.subs;
         editing.blurs = built.blurs;
@@ -743,6 +903,13 @@ impl SheetView {
                         .into_any_element()
                 }
             },
+            Control::Number(input) => div()
+                .flex()
+                .items_center()
+                .key_context("SheetEdit")
+                .w_full()
+                .child(div().w_full().child(input.clone()))
+                .into_any_element(),
         }
     }
 
@@ -780,6 +947,27 @@ impl SheetView {
         }
     }
 
+    /// Says under the open control why the value cannot be saved and keeps it open.
+    fn show_edit_message(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.pending_start = None;
+        if let Some(editing) = self.editing.as_mut() {
+            editing.message = Some(message.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Gives up editing the field with `id`, putting the keyboard back on the field.
+    fn cancel_editing_by_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.phase == Phase::Editing)
+        {
+            self.pending_start = None;
+            self.finish_editing(true, window, cx);
+        }
+    }
+
     /// Esc while editing gives up the edit and puts back what was there.
     fn cancel_edit_action(
         &mut self,
@@ -787,13 +975,13 @@ impl SheetView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
+        if let Some(id) = self
             .editing
             .as_ref()
-            .is_some_and(|editing| editing.phase == Phase::Editing)
+            .filter(|editing| editing.phase == Phase::Editing)
+            .map(|editing| editing.id)
         {
-            self.pending_start = None;
-            self.finish_editing(true, window, cx);
+            self.cancel_editing_by_id(id, window, cx);
         }
     }
 

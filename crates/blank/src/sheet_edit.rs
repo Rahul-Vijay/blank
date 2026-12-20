@@ -1,6 +1,6 @@
 //! Small pieces of logic for changing a value on a sheet by hand.
 
-use blank_core::Json;
+use blank_core::{FieldKind, Json};
 
 /// Whether two stored values are the same value. Numbers compare by what they hold,
 /// so `6500` and `6500.0` are the same.
@@ -20,6 +20,25 @@ pub fn stored_text(value: &Json) -> String {
         Json::String(text) => text.clone(),
         Json::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+/// What stands before the first digit of a shown money value, such as `£` or `-$`.
+pub fn money_sign(shown: &str) -> Option<String> {
+    let index = shown.find(|ch: char| ch.is_ascii_digit())?;
+    let sign = &shown[..index];
+    (!sign.trim().is_empty()).then(|| sign.to_string())
+}
+
+/// A new number as a list shows it, keeping a money sign or percent mark the field had.
+pub fn shown_number(kind: FieldKind, number: &str, old_shown: &str) -> String {
+    match kind {
+        FieldKind::Money => match money_sign(old_shown) {
+            Some(sign) => format!("{sign}{number}"),
+            None => number.to_string(),
+        },
+        FieldKind::Percent if old_shown.ends_with('%') => format!("{number}%"),
+        _ => number.to_string(),
     }
 }
 
