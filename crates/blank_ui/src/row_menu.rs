@@ -1,0 +1,395 @@
+//! Row menus: a small mark on a row that opens a short list of things to do with it.
+
+use blank_theme::ActiveTheme;
+use gpui::{
+    Anchor, AnchoredPositionMode, AnyElement, App, ClickEvent, ElementId, EntityId, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent, Render, SharedString, Window,
+    actions, anchored, deferred, div, point, prelude::*, px, svg,
+};
+
+use crate::TextStyles;
+
+actions!(row_menu, [Activate, MoveDown, MoveUp, Dismiss]);
+
+/// The size of the mark's box.
+const MARK_SIZE: f32 = 24.0;
+/// The size of the three dots inside the mark.
+const DOTS_SIZE: f32 = 16.0;
+/// The height of one item in the list.
+const ITEM_HEIGHT: f32 = 32.0;
+/// The smallest width of the list.
+const MIN_LIST_WIDTH: f32 = 160.0;
+/// The largest width of the list.
+const MAX_LIST_WIDTH: f32 = 280.0;
+/// How far below the mark the list starts.
+const LIST_GAP: f32 = 4.0;
+/// How much room the list keeps from the window's edges.
+const WINDOW_MARGIN: f32 = 8.0;
+/// The drawing priority that puts the list above everything else in the window.
+const LIST_PRIORITY: usize = 100;
+
+/// The three dots inside the mark.
+const DOTS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.5" fill="#000"/><circle cx="8" cy="8" r="1.5" fill="#000"/><circle cx="12.5" cy="8" r="1.5" fill="#000"/></svg>"##;
+
+/// One named thing to do with a row.
+#[derive(Clone)]
+pub struct RowMenuItem {
+    label: SharedString,
+    dangerous: bool,
+    disabled: bool,
+}
+
+impl RowMenuItem {
+    /// Creates an item with its name.
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            dangerous: false,
+            disabled: false,
+        }
+    }
+
+    /// Shows the item in red, for the one thing that cannot be taken back.
+    pub fn dangerous(mut self) -> Self {
+        self.dangerous = true;
+        self
+    }
+
+    /// Switches the item off: its words are quiet and it cannot be taken.
+    pub fn disabled(mut self) -> Self {
+        self.disabled = true;
+        self
+    }
+}
+
+/// What a [`RowMenu`] tells its owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowMenuEvent {
+    /// The person took the item at this position in the list.
+    Taken(usize),
+}
+
+/// The "more" mark on a row and the list it opens. Create it with
+/// `cx.new(|cx| RowMenu::new(items, cx))`.
+pub struct RowMenu {
+    focus_handle: FocusHandle,
+    items: Vec<RowMenuItem>,
+    open: bool,
+    active: Option<usize>,
+    mark_hovered: bool,
+}
+
+impl RowMenu {
+    /// Creates a closed row menu holding `items`, with its mark in the tab order.
+    pub fn new(items: Vec<RowMenuItem>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle().tab_stop(true),
+            items,
+            open: false,
+            active: None,
+            mark_hovered: false,
+        }
+    }
+
+    /// Whether the list is open.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Whether the item at `index` can be taken.
+    fn enabled(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(|item| !item.disabled)
+    }
+
+    /// The first item that can be taken.
+    fn first_enabled(&self) -> Option<usize> {
+        (0..self.items.len()).find(|&index| self.enabled(index))
+    }
+
+    /// The last item that can be taken.
+    fn last_enabled(&self) -> Option<usize> {
+        (0..self.items.len())
+            .rev()
+            .find(|&index| self.enabled(index))
+    }
+
+    /// The next item after `from` that can be taken.
+    fn next_enabled(&self, from: usize) -> Option<usize> {
+        ((from + 1)..self.items.len()).find(|&index| self.enabled(index))
+    }
+
+    /// The item before `from` that can be taken.
+    fn prev_enabled(&self, from: usize) -> Option<usize> {
+        (0..from).rev().find(|&index| self.enabled(index))
+    }
+
+    /// Opens the list with its first item under the keys.
+    fn open_list(&mut self, cx: &mut Context<Self>) {
+        self.open = true;
+        self.active = self.first_enabled();
+        cx.notify();
+    }
+
+    /// Closes the list and puts the keyboard back on the mark.
+    fn close_to_mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = false;
+        self.active = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Takes the item at `index`, closes the list and tells the owner.
+    fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.enabled(index) {
+            return;
+        }
+        self.open = false;
+        self.active = None;
+        window.focus(&self.focus_handle, cx);
+        cx.emit(RowMenuEvent::Taken(index));
+        cx.notify();
+    }
+
+    /// Takes the item under the keys.
+    fn take_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.active {
+            self.take(index, window, cx);
+        }
+    }
+
+    /// Opens the list, or takes the item under the keys when it is open.
+    fn on_activate(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.take_active(window, cx);
+        } else {
+            self.open_list(cx);
+        }
+    }
+
+    /// Moves down through the items that are not switched off.
+    fn on_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let next = match self.active {
+            Some(index) => self.next_enabled(index).or(Some(index)),
+            None => self.first_enabled(),
+        };
+        if next != self.active {
+            self.active = next;
+            cx.notify();
+        }
+    }
+
+    /// Moves up through the items that are not switched off.
+    fn on_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let previous = match self.active {
+            Some(index) => self.prev_enabled(index).or(Some(index)),
+            None => self.last_enabled(),
+        };
+        if previous != self.active {
+            self.active = previous;
+            cx.notify();
+        }
+    }
+
+    /// Closes the list with Esc and puts the keyboard back on the mark.
+    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        self.close_to_mark(window, cx);
+    }
+
+    /// Opens the list when the mark is clicked.
+    fn on_mark_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        self.open_list(cx);
+    }
+
+    /// Notes whether the pointer rests on the mark.
+    fn on_mark_hover(&mut self, hovered: &bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.mark_hovered != *hovered {
+            self.mark_hovered = *hovered;
+            cx.notify();
+        }
+    }
+
+    /// Puts the item under the pointer under the keys too.
+    fn on_item_hover(
+        &mut self,
+        index: usize,
+        hovered: &bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if *hovered && self.enabled(index) && self.active != Some(index) {
+            self.active = Some(index);
+            cx.notify();
+        }
+    }
+
+    /// Takes an item clicked in the list.
+    fn on_item_click(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.take(index, window, cx);
+    }
+
+    /// Closes the list when the pointer is pressed outside it.
+    fn on_click_outside(
+        &mut self,
+        _: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open {
+            self.open = false;
+            self.active = None;
+            cx.notify();
+        }
+    }
+
+    /// Builds the floating list of items, put under the mark and kept inside the window.
+    fn render_list(&self, menu_id: EntityId, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let items = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let base: ElementId = ("row-menu-item", menu_id).into();
+                let id = (base, index.to_string());
+                let active = self.active == Some(index);
+                let words = if item.disabled {
+                    colors.ink_4
+                } else if item.dangerous {
+                    colors.red
+                } else {
+                    colors.ink
+                };
+
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(ITEM_HEIGHT))
+                    .px(px(12.0))
+                    .text_body()
+                    .text_color(words)
+                    .when(active, |this| this.bg(colors.raised))
+                    .hover(move |style| style.bg(colors.raised))
+                    .when(!item.disabled, |this| {
+                        this.cursor_pointer()
+                            .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                this.on_item_hover(index, hovered, window, cx)
+                            }))
+                            .on_click(cx.listener(move |this, _event, window, cx| {
+                                this.on_item_click(index, window, cx)
+                            }))
+                    })
+                    .child(div().min_w_0().truncate().child(item.label.clone()))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+
+        let list = div()
+            .id(("row-menu-list", menu_id))
+            .occlude()
+            .on_mouse_down_out(cx.listener(Self::on_click_outside))
+            .flex()
+            .flex_col()
+            .min_w(px(MIN_LIST_WIDTH))
+            .max_w(px(MAX_LIST_WIDTH))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(colors.window)
+            .border_1()
+            .border_color(colors.hairline_strong)
+            .children(items);
+
+        deferred(
+            anchored()
+                .position_mode(AnchoredPositionMode::Local)
+                .anchor(Anchor::TopRight)
+                .position(point(px(MARK_SIZE), px(MARK_SIZE)))
+                .offset(point(px(0.0), px(LIST_GAP)))
+                .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                .child(list),
+        )
+        .with_priority(LIST_PRIORITY)
+        .into_any_element()
+    }
+}
+
+impl Render for RowMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let menu_id = cx.entity_id();
+        let context = if self.open {
+            "RowMenuOpen"
+        } else {
+            "RowMenuClosed"
+        };
+        let highlighted = self.focus_handle.is_focused(window) || self.mark_hovered;
+        let dots_color = if highlighted {
+            colors.ink
+        } else {
+            colors.ink_3
+        };
+
+        let mark = div()
+            .id(("row-menu-mark", menu_id))
+            .track_focus(&self.focus_handle)
+            .key_context(context)
+            .on_action(cx.listener(Self::on_activate))
+            .on_action(cx.listener(Self::on_move_down))
+            .on_action(cx.listener(Self::on_move_up))
+            .on_action(cx.listener(Self::on_dismiss))
+            .on_click(cx.listener(Self::on_mark_click))
+            .on_hover(cx.listener(Self::on_mark_hover))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(MARK_SIZE))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .when(highlighted, |this| this.bg(colors.pressed))
+            .child(
+                svg()
+                    .data(DOTS)
+                    .flex_none()
+                    .size(px(DOTS_SIZE))
+                    .text_color(dots_color),
+            );
+
+        let mut wrapper = div().relative().flex_none().child(mark);
+        if self.open {
+            wrapper = wrapper.child(self.render_list(menu_id, cx));
+        }
+        wrapper
+    }
+}
+
+impl Focusable for RowMenu {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl EventEmitter<RowMenuEvent> for RowMenu {}
+
+/// Registers the row menu's key bindings (key contexts "RowMenuClosed" and
+/// "RowMenuOpen"). Call once at start-up.
+pub fn bind_row_menu_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", Activate, Some("RowMenuClosed")),
+        KeyBinding::new("enter", Activate, Some("RowMenuOpen")),
+        KeyBinding::new("down", MoveDown, Some("RowMenuOpen")),
+        KeyBinding::new("up", MoveUp, Some("RowMenuOpen")),
+        KeyBinding::new("escape", Dismiss, Some("RowMenuOpen")),
+    ]);
+}
