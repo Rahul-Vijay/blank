@@ -5429,6 +5429,101 @@ mod macos {
         print_orders_form(empty_print_orders(), window, cx, |_, _| {})
     }
 
+    /// The editable sheet with the row its history belongs to.
+    fn sample_history_sheet() -> Sheet {
+        let mut sheet = sample_order_sheet();
+        sheet.row = Some(blank_core::RowRef {
+            table: "tasks".to_string(),
+            key: stored(r#"{"id": 7}"#),
+        });
+        sheet
+    }
+
+    /// Five lines of history, newest first, for the picture tool.
+    fn sample_history_entries() -> Vec<blank_core::HistoryEntry> {
+        use blank_core::{HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
+        let change = |label: &str, before: &str, after: &str| HistoryChange {
+            label: label.to_string(),
+            before: before.to_string(),
+            after: after.to_string(),
+        };
+        vec![
+            HistoryEntry {
+                at: "Dec 19, 9:12 am".to_string(),
+                who: HistoryWho::You,
+                what: HistoryWhat::Changed,
+                changes: vec![change("Tables", "12", "14")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 18, 4:05 pm".to_string(),
+                who: HistoryWho::Ai,
+                what: HistoryWhat::Changed,
+                changes: vec![
+                    change("Stage", "To do", "In progress"),
+                    change("Customer", "Marlow Bakery", "Kestrel Foods"),
+                ],
+                others: 2,
+            },
+            HistoryEntry {
+                at: "Dec 17, 11:40 am".to_string(),
+                who: HistoryWho::You,
+                what: HistoryWhat::Changed,
+                changes: vec![change("Due", "", "Dec 24")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 16, 2:20 pm".to_string(),
+                who: HistoryWho::Undo,
+                what: HistoryWhat::Changed,
+                changes: vec![change("Tables", "14", "12")],
+                others: 0,
+            },
+            HistoryEntry {
+                at: "Dec 15, 10:02 am".to_string(),
+                who: HistoryWho::You,
+                what: HistoryWhat::Added,
+                changes: Vec::new(),
+                others: 0,
+            },
+        ]
+    }
+
+    /// A sheet with five lines of history.
+    fn sheet_history_ready(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sample_history_sheet(), cx);
+            sheet.preview_history(sample_history_entries(), false, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
+    /// The same sheet with `Show more` under its last history line.
+    fn sheet_history_more(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sample_history_sheet(), cx);
+            sheet.preview_history(sample_history_entries(), true, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
+    /// A sheet with nothing in its history yet.
+    fn sheet_history_none(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sample_history_sheet(), cx);
+            sheet.preview_history(Vec::new(), false, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
+    /// A narrow sheet whose long history line wraps.
+    fn sheet_history_narrow(window: &mut Window, cx: &mut App) -> AnyView {
+        sheet_history_ready(window, cx)
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -6377,6 +6472,30 @@ mod macos {
                 name: "list-hand-form-900",
                 size: (900.0, 900.0),
                 build: print_orders_form_open,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-history",
+                size: (1440.0, 760.0),
+                build: sheet_history_ready,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-history-more",
+                size: (1440.0, 800.0),
+                build: sheet_history_more,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-history-none",
+                size: (1440.0, 680.0),
+                build: sheet_history_none,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-history-narrow",
+                size: (620.0, 900.0),
+                build: sheet_history_narrow,
                 hover: None,
             },
         ]

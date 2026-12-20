@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use blank_core::{
-    History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho, Origin, RowRef, Sheet, SheetRef,
+    History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho, Json, Origin, RowRef, Sheet,
+    SheetRef,
 };
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles};
@@ -218,6 +219,43 @@ fn finish_more(cx: &mut Context<SheetView>, epoch: u64, result: Option<History>)
         true
     });
     if updated {
+        cx.notify();
+    }
+}
+
+impl SheetView {
+    /// Shows a history in the picture tool without a server.
+    pub fn preview_history(
+        &mut self,
+        entries: Vec<HistoryEntry>,
+        more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let id = cx.entity_id();
+        let focus = cx.focus_handle().tab_stop(true);
+        HISTORIES.with(|histories| {
+            histories.borrow_mut().insert(
+                id,
+                SheetHistory {
+                    epoch: 1,
+                    load: Load::Ready { entries, more },
+                    origin: Origin::Sheet {
+                        at: SheetRef {
+                            kind: String::new(),
+                            key: String::new(),
+                        },
+                    },
+                    row: RowRef {
+                        table: String::new(),
+                        key: Json::Null,
+                    },
+                    store: None,
+                    focus,
+                    loading_more: false,
+                    more_failed: false,
+                },
+            );
+        });
         cx.notify();
     }
 }
