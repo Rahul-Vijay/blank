@@ -4,6 +4,7 @@
 //! from GPUI and compile quickly during iteration.
 
 mod ai;
+mod block;
 mod list;
 mod sheet;
 mod today;
@@ -12,6 +13,10 @@ mod turn;
 use serde::{Deserialize, Serialize};
 
 pub use ai::{AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep};
+pub use block::{
+    ActionButton, AskField, Block, BlockRow, BoardCard, BoardColumn, BoardMove, CalendarItem,
+    ChartSeries, ChartShape, Open, Tone,
+};
 pub use list::{ColumnKind, ColumnRoom, ListColumn, ListPage, columns_that_fit};
 pub use sheet::{Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};
