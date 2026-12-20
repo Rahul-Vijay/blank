@@ -1939,13 +1939,16 @@ impl BlankWindow {
             }
             return;
         }
+        if self.list.update(cx, |list, cx| list.dismiss(cx)) {
+            return;
+        }
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
         } else if self.settings.is_some() {
             self.close_settings(cx);
         } else if !self.sheets.is_empty() {
             self.back(cx);
-        } else if !self.list.update(cx, |list, cx| list.dismiss(cx)) {
+        } else {
             self.list.update(cx, |list, cx| list.clear_cursor(cx));
             self.today.update(cx, |today, cx| today.clear_cursor(cx));
         }
