@@ -153,6 +153,67 @@ fn step_sideways(columns: &[BoardColumn], cursor: Option<Spot>, right: bool) -> 
     }
 }
 
+/// Where the keys go when a new board is given: the same card by its `row` key when it is
+/// still there, in whichever column it is now; otherwise the nearest card left.
+fn carry_cursor(
+    old_columns: &[BoardColumn],
+    cursor: Option<Spot>,
+    columns: &[BoardColumn],
+) -> Option<Spot> {
+    let old_spot = cursor?;
+    let old_card = old_columns
+        .get(old_spot.column)
+        .and_then(|column| column.cards.get(old_spot.card));
+    if let Some(row) = old_card.and_then(|card| card.row.as_ref()) {
+        for (column, entry) in columns.iter().enumerate() {
+            for (card, candidate) in entry.cards.iter().enumerate() {
+                if candidate.row.as_ref() == Some(row) {
+                    return Some(Spot { column, card });
+                }
+            }
+        }
+    }
+    let mut best: Option<((usize, usize, usize), Spot)> = None;
+    for (column, entry) in columns.iter().enumerate() {
+        if entry.cards.is_empty() {
+            continue;
+        }
+        let card = old_spot.card.min(entry.cards.len() - 1);
+        let key = (
+            column.abs_diff(old_spot.column),
+            card.abs_diff(old_spot.card),
+            column,
+        );
+        if best.is_none_or(|(best_key, _)| key < best_key) {
+            best = Some((key, Spot { column, card }));
+        }
+    }
+    best.map(|(_, spot)| spot)
+}
+
+/// Each column's scroll handle, kept for a column with the same name when a new board is
+/// given. A new column starts at its top.
+fn keep_column_scrolls(
+    old_columns: &[BoardColumn],
+    old_scrolls: &[ScrollHandle],
+    columns: &[BoardColumn],
+) -> Vec<ScrollHandle> {
+    let mut used = vec![false; old_columns.len()];
+    let mut scrolls = Vec::with_capacity(columns.len());
+    for column in columns {
+        let mut kept = None;
+        for (index, old) in old_columns.iter().enumerate() {
+            if !used[index] && old.name == column.name {
+                used[index] = true;
+                kept = old_scrolls.get(index).cloned();
+                break;
+            }
+        }
+        scrolls.push(kept.unwrap_or_default());
+    }
+    scrolls
+}
+
 /// One board block: its columns of cards, shown side by side.
 pub struct BoardView {
     /// The keyboard's handle on the board.
@@ -204,11 +265,13 @@ impl BoardView {
             } => (title, columns, move_to),
             _ => (String::new(), Vec::new(), None),
         };
+        let cursor = carry_cursor(&self.columns, self.cursor, &columns);
+        let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
         self.title = title;
         self.columns = columns;
         self.move_to = move_to;
-        self.cursor = None;
-        self.column_scrolls = self.columns.iter().map(|_| ScrollHandle::new()).collect();
+        self.cursor = cursor;
+        self.column_scrolls = column_scrolls;
         self.build_menus(cx);
         cx.notify();
     }
@@ -681,5 +744,140 @@ impl Render for BoardView {
         }
         root = root.child(columns);
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for where the board's keys go.
+
+    use super::*;
+
+    /// The columns of a board block written as JSON.
+    fn columns(json: &str) -> Vec<BoardColumn> {
+        match Block::from_json(json) {
+            Some(Block::Board { columns, .. }) => columns,
+            _ => panic!("expected a board"),
+        }
+    }
+
+    #[test]
+    fn keys_move_between_cards_and_stay_on_a_card_when_the_board_changes() {
+        let board = columns(
+            r#"{"kind":"board","title":"Jobs","columns":[
+                {"name":"Quoted","cards":[{"name":"a","row":{"id":1}},{"name":"b","row":{"id":2}}]},
+                {"name":"Waiting","cards":[]},
+                {"name":"Scheduled","cards":[{"name":"c","row":{"id":3}}]},
+                {"name":"Done","cards":[{"name":"d","row":{"id":4}},{"name":"e","row":{"id":5}},{"name":"f","row":{"id":6}}]}
+            ]}"#,
+        );
+
+        // The first press lands on the first card; Up stops at the top.
+        assert_eq!(step_down(&board, None), Some(Spot { column: 0, card: 0 }));
+        assert_eq!(
+            step_up(&board, Some(Spot { column: 0, card: 0 })),
+            Some(Spot { column: 0, card: 0 })
+        );
+        assert_eq!(
+            step_last(&board, Some(Spot { column: 0, card: 0 })),
+            Some(Spot { column: 0, card: 1 })
+        );
+        assert_eq!(
+            step_first(&board, Some(Spot { column: 0, card: 1 })),
+            Some(Spot { column: 0, card: 0 })
+        );
+        assert_eq!(
+            step_down(&board, Some(Spot { column: 0, card: 1 })),
+            Some(Spot { column: 0, card: 1 })
+        );
+
+        // Right skips the empty column and takes the last card when the column has fewer.
+        assert_eq!(
+            step_sideways(&board, Some(Spot { column: 0, card: 1 }), true),
+            Some(Spot { column: 2, card: 0 })
+        );
+        assert_eq!(
+            step_sideways(&board, Some(Spot { column: 2, card: 0 }), true),
+            Some(Spot { column: 3, card: 0 })
+        );
+        assert_eq!(
+            step_down(&board, Some(Spot { column: 3, card: 0 })),
+            Some(Spot { column: 3, card: 1 })
+        );
+        assert_eq!(
+            step_down(&board, Some(Spot { column: 3, card: 1 })),
+            Some(Spot { column: 3, card: 2 })
+        );
+        assert_eq!(
+            step_down(&board, Some(Spot { column: 3, card: 2 })),
+            Some(Spot { column: 3, card: 2 })
+        );
+        // Ends stop still.
+        assert_eq!(
+            step_sideways(&board, Some(Spot { column: 3, card: 2 }), true),
+            Some(Spot { column: 3, card: 2 })
+        );
+        assert_eq!(
+            step_sideways(&board, Some(Spot { column: 0, card: 0 }), false),
+            Some(Spot { column: 0, card: 0 })
+        );
+        // Left skips the empty column and clamps to the shorter column.
+        assert_eq!(
+            step_sideways(&board, Some(Spot { column: 3, card: 2 }), false),
+            Some(Spot { column: 2, card: 0 })
+        );
+        assert_eq!(
+            step_sideways(&board, Some(Spot { column: 2, card: 0 }), false),
+            Some(Spot { column: 0, card: 0 })
+        );
+
+        let before = columns(
+            r#"{"kind":"board","title":"Jobs","columns":[
+                {"name":"Quoted","cards":[{"name":"a","row":{"id":1}},{"name":"b","row":{"id":2}}]},
+                {"name":"Scheduled","cards":[{"name":"c","row":{"id":3}},{"name":"d","row":{"id":4}},{"name":"e","row":{"id":5}}]},
+                {"name":"Done","cards":[{"name":"f","row":{"id":6}}]}
+            ]}"#,
+        );
+        let on_e = Some(Spot { column: 1, card: 2 });
+
+        // The card moved to another column: the keys go with it.
+        let moved = columns(
+            r#"{"kind":"board","title":"Jobs","columns":[
+                {"name":"Quoted","cards":[{"name":"a","row":{"id":1}},{"name":"b","row":{"id":2}}]},
+                {"name":"Scheduled","cards":[{"name":"d","row":{"id":4}},{"name":"c","row":{"id":3}}]},
+                {"name":"Done","cards":[{"name":"f","row":{"id":6}},{"name":"e","row":{"id":5}}]}
+            ]}"#,
+        );
+        assert_eq!(
+            carry_cursor(&before, on_e, &moved),
+            Some(Spot { column: 2, card: 1 })
+        );
+
+        // The card is gone: the keys go to the nearest card left.
+        let gone = columns(
+            r#"{"kind":"board","title":"Jobs","columns":[
+                {"name":"Quoted","cards":[{"name":"a","row":{"id":1}},{"name":"b","row":{"id":2}}]},
+                {"name":"Scheduled","cards":[{"name":"d","row":{"id":4}},{"name":"c","row":{"id":3}}]},
+                {"name":"Done","cards":[{"name":"f","row":{"id":6}}]}
+            ]}"#,
+        );
+        assert_eq!(
+            carry_cursor(&before, on_e, &gone),
+            Some(Spot { column: 1, card: 1 })
+        );
+        // With that column empty too, the nearest column is the one on the left.
+        let emptied = columns(
+            r#"{"kind":"board","title":"Jobs","columns":[
+                {"name":"Quoted","cards":[{"name":"a","row":{"id":1}},{"name":"b","row":{"id":2}}]},
+                {"name":"Scheduled","cards":[]},
+                {"name":"Done","cards":[{"name":"f","row":{"id":6}}]}
+            ]}"#,
+        );
+        assert_eq!(
+            carry_cursor(&before, on_e, &emptied),
+            Some(Spot { column: 0, card: 1 })
+        );
+        assert_eq!(carry_cursor(&before, None, &moved), None);
+        assert_eq!(carry_cursor(&before, on_e, &[]), None);
     }
 }
