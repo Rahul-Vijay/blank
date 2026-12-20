@@ -364,12 +364,15 @@ impl NumberField {
         }
         let had_focus = self.focus_handle.is_focused(window);
         window.focus(&self.focus_handle, cx);
-        self.is_selecting = true;
         window.request_virtual_keyboard();
 
         if !had_focus {
+            self.is_selecting = false;
             self.move_to(self.content.len(), window, cx);
-        } else if event.modifiers.shift {
+            return;
+        }
+        self.is_selecting = true;
+        if event.modifiers.shift {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
         } else {
             self.move_to(self.index_for_mouse_position(event.position), window, cx)
@@ -386,7 +389,7 @@ impl NumberField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_selecting {
+        if self.is_selecting && self.layout_is_current() {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
         }
     }
@@ -445,6 +448,15 @@ impl NumberField {
         } else {
             self.selected_range.end
         }
+    }
+
+    /// Whether the last shaped line still matches the text on screen, with its bounds.
+    fn layout_is_current(&self) -> bool {
+        self.last_bounds.is_some()
+            && self
+                .last_layout
+                .as_ref()
+                .is_some_and(|line| line.text == self.display_text())
     }
 
     fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
