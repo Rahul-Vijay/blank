@@ -3496,6 +3496,14 @@ mod macos {
     fn chart_bar_awkward(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| ChartGridScene {
             build: || {
+                let campaign_series: Vec<ChartSeries> = (1..=20)
+                    .map(|index| {
+                        ChartSeries::new(
+                            format!("Campaign channel {index}"),
+                            vec![index as f64, (index * 2) as f64],
+                        )
+                    })
+                    .collect();
                 vec![
                     vec![
                         BarChart::new("Invoices sent")
@@ -3506,8 +3514,6 @@ mod macos {
                             .labels(vec!["Oct", "Nov", "Dec"])
                             .series(vec![ChartSeries::new("Refunds", vec![0.0, 0.0, 0.0])])
                             .into_any_element(),
-                    ],
-                    vec![
                         BarChart::new("Profit by month")
                             .labels(vec!["Sep", "Oct", "Nov", "Dec"])
                             .series(vec![ChartSeries::new(
@@ -3516,7 +3522,31 @@ mod macos {
                             )])
                             .format(FigureFormat::new().prefix("£"))
                             .into_any_element(),
+                    ],
+                    vec![
                         chart_bar_visits().into_any_element(),
+                        BarChart::new("Visits by hour")
+                            .labels((1..=200).map(|hour| hour.to_string()))
+                            .series(vec![ChartSeries::new(
+                                "Visits",
+                                (1..=200)
+                                    .map(|hour| ((hour * 37) % 50 + 10) as f64)
+                                    .collect(),
+                            )])
+                            .into_any_element(),
+                        BarChart::new("Total balance")
+                            .labels(vec!["Now"])
+                            .series(vec![ChartSeries::new(
+                                "Balance",
+                                vec![1_000_000_000_000_000.0],
+                            )])
+                            .into_any_element(),
+                    ],
+                    vec![
+                        BarChart::new("Revenue by channel")
+                            .labels(vec!["Jan", "Feb"])
+                            .series(campaign_series)
+                            .into_any_element(),
                     ],
                 ]
             },
@@ -3568,6 +3598,15 @@ mod macos {
                             vec![6.5, 7.0, f64::NAN, 8.0, 5.5],
                         )])
                         .format(FigureFormat::new().decimals(1))
+                        .into_any_element(),
+                    LineChart::new("Requests by hour")
+                        .labels((1..=200).map(|hour| hour.to_string()))
+                        .series(vec![ChartSeries::new(
+                            "Requests",
+                            (1..=200)
+                                .map(|hour| ((hour * 17) % 80 + 20) as f64)
+                                .collect(),
+                        )])
                         .into_any_element(),
                 ]]
             },

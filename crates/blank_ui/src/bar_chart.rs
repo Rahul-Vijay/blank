@@ -6,7 +6,7 @@ use gpui::{
 
 use crate::charts::{
     ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale, draw_grid,
-    draw_legend, draw_no_data, draw_title, draw_x_labels, series_color,
+    draw_legend, draw_no_data, draw_title, draw_x_labels, fitting_labels, series_color,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -142,18 +142,28 @@ fn draw_bar_chart(
     let count = labels.len();
     let series_count = series.len();
     let width = f32::from(plot_width);
-    let fit = width / (1.5 * count as f32 - 0.5);
-    let bar_width = (fit / series_count as f32).clamp(2.0, 48.0);
+    let fit_bar = width / ((1.5 * count as f32 - 0.5) * series_count as f32);
+    let (bar_width, group_gap, visible) = if fit_bar >= 1.0 {
+        (fit_bar.min(48.0), 0.5_f32, 0..count)
+    } else {
+        let visible = fitting_labels(count, width, series_count as f32);
+        (1.0_f32, 0.0_f32, visible)
+    };
+    let visible_count = visible.len();
+    if visible_count == 0 {
+        return;
+    }
     let group_width = bar_width * series_count as f32;
-    let total_width = group_width * (1.5 * count as f32 - 0.5);
+    let group_step = group_width * (1.0 + group_gap);
+    let total_width = group_width + group_step * (visible_count as f32 - 1.0);
     let start_x = plot.left + px((width - total_width) * 0.5);
     let zero_y = plot.y_for(0.0, &scale);
-    let mut centers = Vec::with_capacity(count);
-    for index in 0..count {
-        let group_x = start_x + px(index as f32 * 1.5 * group_width);
+    let mut centers = Vec::with_capacity(visible_count);
+    for (local_index, original_index) in visible.clone().enumerate() {
+        let group_x = start_x + px(local_index as f32 * group_step);
         centers.push(group_x + px(group_width * 0.5));
         for (series_index, item) in series.iter().enumerate() {
-            let Some(value) = item.values.get(index).copied() else {
+            let Some(value) = item.values.get(original_index).copied() else {
                 continue;
             };
             if !value.is_finite() || value == 0.0 {
@@ -197,7 +207,7 @@ fn draw_bar_chart(
     draw_x_labels(
         window,
         cx,
-        labels,
+        &labels[visible],
         &centers,
         plot,
         plot.bottom + px(6.0),

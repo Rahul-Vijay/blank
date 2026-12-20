@@ -6,7 +6,7 @@ use gpui::{
 
 use crate::charts::{
     ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale, draw_grid,
-    draw_legend, draw_no_data, draw_title, draw_x_labels, series_color,
+    draw_legend, draw_no_data, draw_title, draw_x_labels, fitting_labels, series_color,
 };
 
 /// A line chart: one line per series through its values in label order.
@@ -143,12 +143,17 @@ fn draw_line_chart(
     let width = f32::from(plot_width);
     let inset = px(4.0_f32.min(width * 0.5));
     let usable = (plot_width - inset * 2.0).max(px(0.0));
-    let xs: Vec<Pixels> = if count == 1 {
+    let visible = fitting_labels(count, f32::from(usable) + 1.0, 1.0);
+    let visible_count = visible.len();
+    if visible_count == 0 {
+        return;
+    }
+    let xs: Vec<Pixels> = if visible_count == 1 {
         vec![plot.left + plot_width * 0.5]
     } else {
-        (0..count)
+        (0..visible_count)
             .map(|index| {
-                let fraction = index as f32 / (count - 1) as f32;
+                let fraction = index as f32 / (visible_count - 1) as f32;
                 plot.left + inset + usable * fraction
             })
             .collect()
@@ -163,7 +168,8 @@ fn draw_line_chart(
                 ..Default::default()
             }));
         let mut started = false;
-        for (index, x) in xs.iter().copied().enumerate() {
+        for (local_index, x) in xs.iter().copied().enumerate() {
+            let index = visible.start + local_index;
             let value = item
                 .values
                 .get(index)
@@ -185,7 +191,8 @@ fn draw_line_chart(
             window.paint_path(path, color);
         }
         if count <= 24 {
-            for (index, x) in xs.iter().copied().enumerate() {
+            for (local_index, x) in xs.iter().copied().enumerate() {
+                let index = visible.start + local_index;
                 let Some(value) = item
                     .values
                     .get(index)
@@ -203,7 +210,7 @@ fn draw_line_chart(
     draw_x_labels(
         window,
         cx,
-        labels,
+        &labels[visible],
         &xs,
         plot,
         plot.bottom + px(6.0),

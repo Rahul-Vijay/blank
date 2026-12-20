@@ -424,7 +424,62 @@ pub(crate) fn draw_title(
     bounds.top() + px(STRONG.line_height)
 }
 
+/// Where the next legend entry stands after the ones before it.
+#[derive(Clone, Copy)]
+struct LegendCursor {
+    /// The next left edge to use.
+    x: Pixels,
+    /// The line the next entry will stand on, from zero.
+    line: usize,
+    /// Whether the line already holds an entry.
+    row_has_entry: bool,
+}
+
+impl LegendCursor {
+    /// Places one entry of `width`, wrapping to the next line when it does not fit.
+    /// Returns the left edge, the line and the cursor after it, or `None` when a third
+    /// line would be needed.
+    fn place(self, bounds: Bounds<Pixels>, width: Pixels) -> Option<(Pixels, usize, Self)> {
+        let wraps = self.row_has_entry && self.x + width > bounds.right() + px(0.5);
+        let line = if wraps { self.line + 1 } else { self.line };
+        if line >= 2 {
+            return None;
+        }
+        let left = if wraps { bounds.left() } else { self.x };
+        let next = Self {
+            x: left + width + px(16.0),
+            line,
+            row_has_entry: true,
+        };
+        Some((left, line, next))
+    }
+}
+
+/// One series named in a chart's legend, placed on a line.
+struct LegendEntry {
+    /// The series index, which gives its colour.
+    index: usize,
+    /// The words shown, already cut to fit.
+    name: SharedString,
+    /// The left edge of the square.
+    left: Pixels,
+    /// The line, from zero.
+    line: usize,
+}
+
+/// The last legend entry, standing in for the series that did not fit.
+struct LegendOverflow {
+    /// The words shown, such as `and 12 more`.
+    text: SharedString,
+    /// The left edge of the words.
+    left: Pixels,
+    /// The line, from zero.
+    line: usize,
+}
+
 /// Draws the series legend under the title and returns its bottom edge.
+/// The legend takes at most two lines; what does not fit is cut and the last entry
+/// shown reads `and N more`.
 pub(crate) fn draw_legend(
     window: &mut Window,
     cx: &mut App,
@@ -433,37 +488,88 @@ pub(crate) fn draw_legend(
     series: &[ChartSeries],
     colors: &ThemeColors,
 ) -> Pixels {
+    if series.is_empty() {
+        return top;
+    }
     let max_name_width = (bounds.size.width - px(14.0)).max(px(0.0));
-    let mut x = bounds.left();
-    let mut y = top;
-    let mut row_has_entry = false;
+    let mut cursor = LegendCursor {
+        x: bounds.left(),
+        line: 0,
+        row_has_entry: false,
+    };
+    let mut cursors = vec![cursor];
+    let mut entries = Vec::new();
     for (index, item) in series.iter().enumerate() {
         let name = ellipsize(window, &item.name, max_name_width, META, colors.ink_2);
-        let line = shape_line(window, &name, META, colors.ink_2);
-        let entry_width = px(14.0) + line.width();
-        if row_has_entry && x + entry_width > bounds.right() + px(0.5) {
-            x = bounds.left();
-            y += px(META.line_height);
+        let width = px(14.0) + text_width(window, &name, META, colors.ink_2);
+        let Some((left, line, next)) = cursor.place(bounds, width) else {
+            break;
+        };
+        entries.push(LegendEntry {
+            index,
+            name,
+            left,
+            line,
+        });
+        cursor = next;
+        cursors.push(cursor);
+    }
+    let mut overflow = None;
+    if entries.len() < series.len() {
+        for shown in (0..=entries.len()).rev() {
+            let remaining = series.len() - shown;
+            let raw = format!("and {remaining} more");
+            let text = ellipsize(
+                window,
+                &raw,
+                bounds.size.width.max(px(0.0)),
+                META,
+                colors.ink_3,
+            );
+            let width = text_width(window, &text, META, colors.ink_3);
+            if let Some((left, line, _next)) = cursors[shown].place(bounds, width) {
+                overflow = Some(LegendOverflow { text, left, line });
+                entries.truncate(shown);
+                break;
+            }
         }
+    }
+    let mut last_line = 0usize;
+    for entry in &entries {
+        let y = top + px(entry.line as f32 * META.line_height);
         window.paint_quad(
             fill(
-                Bounds::new(point(x, y + px(4.0)), size(px(8.0), px(8.0))),
-                series_color(colors, index),
+                Bounds::new(point(entry.left, y + px(4.0)), size(px(8.0), px(8.0))),
+                series_color(colors, entry.index),
             )
             .corner_radii(px(2.0)),
         );
+        let line = shape_line(window, &entry.name, META, colors.ink_2);
         let _ = line.paint(
-            point(x + px(14.0), y),
+            point(entry.left + px(14.0), y),
             px(META.line_height),
             TextAlign::Left,
             None,
             window,
             cx,
         );
-        x += entry_width + px(16.0);
-        row_has_entry = true;
+        last_line = last_line.max(entry.line);
     }
-    y + px(META.line_height)
+    if let Some(overflow) = &overflow {
+        let y = top + px(overflow.line as f32 * META.line_height);
+        let line = shape_line(window, &overflow.text, META, colors.ink_3);
+        let _ = line.paint(
+            point(overflow.left, y),
+            px(META.line_height),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+        last_line = last_line.max(overflow.line);
+    }
+    let lines = last_line + 1;
+    top + px(lines as f32 * META.line_height)
 }
 
 /// Draws the no-data title and centred message.
@@ -546,6 +652,34 @@ pub(crate) fn draw_grid(
             cx,
         );
     }
+}
+
+/// The range of the last labels that fit in `available_width`, each needing `slot_width`.
+/// The newest labels stand at the end, so the earliest ones are left out.
+pub(crate) fn fitting_labels(
+    count: usize,
+    available_width: f32,
+    slot_width: f32,
+) -> std::ops::Range<usize> {
+    if count == 0 {
+        return 0..0;
+    }
+    if !available_width.is_finite()
+        || !slot_width.is_finite()
+        || available_width <= 0.0
+        || slot_width <= 0.0
+    {
+        return count..count;
+    }
+    let slots = (available_width / slot_width).floor();
+    let keep = if slots >= count as f32 {
+        count
+    } else if slots <= 0.0 {
+        0
+    } else {
+        slots as usize
+    };
+    count - keep..count
 }
 
 /// Draws the labels under the drawing, thinning them evenly so none overlap.
@@ -642,6 +776,18 @@ mod tests {
             "15.00%"
         );
         assert_eq!(write(6.5, &FigureFormat::new().decimals(1)), "6.5");
+    }
+
+    /// When labels outnumber the room, the last ones that fit are kept.
+    #[test]
+    fn fitting_labels_keeps_the_last_ones_that_fit() {
+        assert_eq!(fitting_labels(0, 212.0, 1.0), 0..0);
+        assert_eq!(fitting_labels(60, 212.0, 1.0), 0..60);
+        assert_eq!(fitting_labels(300, 212.0, 1.0), 88..300);
+        assert_eq!(fitting_labels(300, 212.0, 2.0), 194..300);
+        assert_eq!(fitting_labels(10, 5.5, 1.0), 5..10);
+        assert_eq!(fitting_labels(10, 0.5, 1.0), 10..10);
+        assert_eq!(fitting_labels(10, f32::NAN, 1.0), 10..10);
     }
 
     /// Scale lines are round values, cover the range and never number more than five.
