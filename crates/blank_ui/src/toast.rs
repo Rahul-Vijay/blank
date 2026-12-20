@@ -319,15 +319,18 @@ impl Render for ToastHolder {
                         .child(words),
                 );
 
+                let has_action = action.is_some();
                 let mut toast = div()
                     .flex()
                     .items_center()
+                    .justify_between()
                     .gap(px(ACTION_GAP))
                     .min_w(px(MIN_WIDTH))
                     .max_w(px(MAX_WIDTH))
                     .h(px(40.0))
                     .py(px(10.0))
-                    .px(px(12.0))
+                    .pl(px(12.0))
+                    .pr(if has_action { px(16.0) } else { px(12.0) })
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(colors.hairline_strong)
