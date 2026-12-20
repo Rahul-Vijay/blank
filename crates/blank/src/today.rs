@@ -150,6 +150,14 @@ impl Today {
         self.cursor
     }
 
+    /// Marks the row with `id` for the keyboard and keeps it in view. Does nothing when
+    /// there is no such row.
+    pub fn mark(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(index) = self.items.iter().position(|item| item.id == id) {
+            self.set_cursor(index, cx);
+        }
+    }
+
     /// Takes the keyboard off the rows.
     pub fn clear_cursor(&mut self, cx: &mut Context<Self>) {
         if self.cursor.take().is_some() {
