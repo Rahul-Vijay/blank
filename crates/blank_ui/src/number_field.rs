@@ -581,7 +581,6 @@ impl EntityInputHandler for NumberField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.keep_caret_on(cx);
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -595,6 +594,7 @@ impl EntityInputHandler for NumberField {
         ) else {
             return;
         };
+        self.keep_caret_on(cx);
         self.content = new_content.into();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
@@ -1072,6 +1072,9 @@ fn insert_number(
     let allow_minus = allow_negative && prefix.is_empty() && !suffix.starts_with('-');
     let allow_point = decimals > 0 && !prefix.contains('.') && !suffix.contains('.');
     let inserted = clean_inserted(new_text, decimals, allow_minus, allow_point);
+    if !new_text.is_empty() && inserted.is_empty() {
+        return None;
+    }
     let combined = format!("{prefix}{inserted}{suffix}");
     if combined == content || !is_number_shape(&combined) {
         return None;
@@ -1326,6 +1329,9 @@ mod tests {
             Some(("1200.50".to_string(), 7))
         );
         assert_eq!(inserted("123456789012345678", 18, "9", 0), None);
+        assert_eq!(insert_number("12", 0..2, "a", 6, true), None);
+        assert_eq!(insert_number("1.25", 2..4, ".", 2, true), None);
+        assert_eq!(insert_number("12", 0..2, "-", 6, false), None);
     }
 
     #[test]
