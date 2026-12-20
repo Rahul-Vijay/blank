@@ -2799,7 +2799,8 @@ mod macos {
     }
 
     use blank_ui::{
-        Badge, BadgeTone, EmptyState, RowMenu, RowMenuItem, TextStyles, Tooltip, bind_row_menu_keys,
+        Badge, BadgeTone, EmptyState, RowMenu, RowMenuItem, TextStyles, Toast, ToastHolder,
+        ToastTone, Tooltip, bind_row_menu_keys,
     };
 
     /// The count badges shown in the badges picture: a count and its tone.
@@ -2985,6 +2986,44 @@ mod macos {
         let menu = cx.new(|cx| RowMenu::new(row_menu_items(), cx));
         menu.focus_handle(cx).focus(window, cx);
         cx.new(|_| RowMenuGallery { menu }).into()
+    }
+
+    /// A stack of three toasts: good, plain with an action, and bad.
+    struct ToastsGallery {
+        holder: Entity<ToastHolder>,
+    }
+
+    impl Render for ToastsGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .child(self.holder.clone())
+        }
+    }
+
+    fn toasts_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        let holder = cx.new(ToastHolder::new);
+        holder.update(cx, |holder, cx| {
+            holder.push(Toast::new(1, "Saved.").tone(ToastTone::Good), cx);
+            holder.push(Toast::new(2, "Row deleted.").action("Undo"), cx);
+            holder.push(
+                Toast::new(3, "That could not be saved. Nothing was changed.").tone(ToastTone::Bad),
+                cx,
+            );
+        });
+        cx.new(|_| ToastsGallery { holder }).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -3516,6 +3555,12 @@ mod macos {
                 size: (360.0, 220.0),
                 build: row_menu_gallery,
                 hover: Some((324.0, 44.0)),
+            },
+            Scene {
+                name: "toasts",
+                size: (560.0, 240.0),
+                build: toasts_gallery,
+                hover: Some((290.0, 120.0)),
             },
         ]
     }
