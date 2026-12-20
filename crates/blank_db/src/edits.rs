@@ -6,6 +6,7 @@ use blank_core::{
     parse_json,
 };
 use sqlx::PgConnection;
+use sqlx::postgres::PgDatabaseError;
 
 use crate::Database;
 
@@ -50,11 +51,75 @@ struct HandRefusal {
     kind: &'static str,
 }
 
-/// Reads a database refusal of a hand change into plain words for the person.
-fn refusal_from_database(_database: &(dyn sqlx::error::DatabaseError + 'static)) -> HandRefusal {
+/// Reads a database refusal of a hand change or an undo into plain words for the person.
+/// Keywords in the database's own error code tell the cases apart where they can; a
+/// message raised by the workspace's own function or trigger is shown as it is.
+fn refusal_from_database(
+    database: &(dyn sqlx::error::DatabaseError + 'static),
+    undo: bool,
+) -> HandRefusal {
+    let refusal = crate::dry_run::refusal(database);
+    if refusal.kind == crate::dry_run::RefusalKind::Rule {
+        let message = refusal
+            .for_person
+            .strip_prefix(crate::dry_run::RULE_REFUSAL_PREFIX)
+            .unwrap_or(&refusal.for_person);
+        return HandRefusal {
+            sentence: message.to_string(),
+            kind: "rule",
+        };
+    }
+    let code = database
+        .try_downcast_ref::<PgDatabaseError>()
+        .map(PgDatabaseError::code)
+        .unwrap_or("");
+    let (sentence, kind) = if undo {
+        match code {
+            "BK101" => (
+                "This was changed again since, so it cannot be taken back.",
+                "out_of_date",
+            ),
+            _ => (
+                "This could not be taken back, and nothing was changed.",
+                "other",
+            ),
+        }
+    } else {
+        match code {
+            "BK101" => (
+                "This was changed since you opened it. Nothing was saved.",
+                "out_of_date",
+            ),
+            "BK102" => (
+                "Other things still point to this, so it cannot be deleted.",
+                "referenced",
+            ),
+            "BK103" | "23503" => (
+                "The thing it points to is no longer there. Nothing was saved.",
+                "foreign_key",
+            ),
+            "23502" => (
+                "A value that is needed was left empty. Nothing was saved.",
+                "missing",
+            ),
+            "23505" => (
+                "Another row already has that value. Nothing was saved.",
+                "unique",
+            ),
+            "23514" => (
+                "That value is not allowed here. Nothing was saved.",
+                "value",
+            ),
+            other if other.starts_with("22") => (
+                "That value is not allowed here. Nothing was saved.",
+                "value",
+            ),
+            _ => ("This could not be saved, and nothing was changed.", "other"),
+        }
+    };
     HandRefusal {
-        sentence: "This could not be saved, and nothing was changed.".to_string(),
-        kind: "other",
+        sentence: sentence.to_string(),
+        kind,
     }
 }
 
@@ -232,7 +297,7 @@ impl Database {
                                 tx.rollback()
                                     .await
                                     .context("roll back the refused hand change")?;
-                                Ok(Err(refusal_from_database(database.as_ref())))
+                                Ok(Err(refusal_from_database(database.as_ref(), false)))
                             }
                             Err(error) => {
                                 let _ = tx.rollback().await;
@@ -244,7 +309,7 @@ impl Database {
                         tx.rollback()
                             .await
                             .context("roll back the refused hand change")?;
-                        Ok(Err(refusal_from_database(database.as_ref())))
+                        Ok(Err(refusal_from_database(database.as_ref(), false)))
                     }
                     Err(error) => {
                         let _ = tx.rollback().await;
