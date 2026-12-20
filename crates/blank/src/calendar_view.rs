@@ -4,9 +4,24 @@ use blank_core::{Block, CalendarItem, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle, Window,
-    div, prelude::*, px, svg,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
+    Render, ScrollHandle, Window, actions, div, prelude::*, px, svg,
 };
+
+actions!(
+    calendar,
+    [
+        CalendarLeft,
+        CalendarRight,
+        CalendarUp,
+        CalendarDown,
+        CalendarPageUp,
+        CalendarPageDown,
+        CalendarHome,
+        CalendarEnd,
+        CalendarEnter
+    ]
+);
 
 /// The weekdays in words, Monday first.
 const WEEKDAY_NAMES: [&str; 7] = [
@@ -108,6 +123,34 @@ fn days_from_civil(day: Day) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// The day that is `days` days from 1 January 1970.
+fn day_from_days(days: i64) -> Day {
+    let shifted = days + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = month_part + if month_part < 10 { 3 } else { -9 };
+    Day {
+        year: (year + if month <= 2 { 1 } else { 0 }) as i32,
+        month: month as u8,
+        day: day as u8,
+    }
+}
+
+/// The day `delta` days away.
+fn add_days(day: Day, delta: i64) -> Day {
+    day_from_days(days_from_civil(day) + delta)
+}
+
 /// The day `delta` months away, keeping its number or taking the month's last day when the
 /// month has fewer.
 fn shift_month(day: Day, delta: i32) -> Day {
@@ -119,6 +162,39 @@ fn shift_month(day: Day, delta: i32) -> Day {
         month,
         day: day.day.min(month_len(year, month)),
     }
+}
+
+/// Where a key moves the keys on the month grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeysMove {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+}
+
+/// The day the keys land on from `selected` after `step`, and whether the month turned.
+fn move_day(selected: Day, step: KeysMove) -> (Day, bool) {
+    let before = (selected.year, selected.month);
+    let moved = match step {
+        KeysMove::Left => add_days(selected, -1),
+        KeysMove::Right => add_days(selected, 1),
+        KeysMove::Up => add_days(selected, -7),
+        KeysMove::Down => add_days(selected, 7),
+        KeysMove::PageUp => shift_month(selected, -1),
+        KeysMove::PageDown => shift_month(selected, 1),
+        KeysMove::Home => Day { day: 1, ..selected },
+        KeysMove::End => Day {
+            day: month_len(selected.year, selected.month),
+            ..selected
+        },
+    };
+    let turned = (moved.year, moved.month) != before;
+    (moved, turned)
 }
 
 /// The weekday of `day`, from 0 for Monday to 6 for Sunday.
@@ -196,6 +272,7 @@ pub struct CalendarView {
     today: Option<Day>,
     selected: Day,
     opened: Option<Day>,
+    row_handles: Vec<FocusHandle>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -222,6 +299,7 @@ impl CalendarView {
             today,
             selected,
             opened: None,
+            row_handles: Vec::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
         }
@@ -280,6 +358,94 @@ impl CalendarView {
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
+    }
+
+    /// Moves the keys by `step`, turning to another month when they cross the month's edge.
+    /// Turning closes an opened day and puts the keyboard back on the calendar.
+    fn move_keys(&mut self, step: KeysMove, window: &mut Window, cx: &mut Context<Self>) {
+        let (moved, turned) = move_day(self.selected, step);
+        self.selected = moved;
+        if turned {
+            self.opened = None;
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn on_left(&mut self, _: &CalendarLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::Left, window, cx);
+    }
+
+    fn on_right(&mut self, _: &CalendarRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::Right, window, cx);
+    }
+
+    fn on_up(&mut self, _: &CalendarUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::Up, window, cx);
+    }
+
+    fn on_down(&mut self, _: &CalendarDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::Down, window, cx);
+    }
+
+    fn on_page_up(&mut self, _: &CalendarPageUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::PageUp, window, cx);
+    }
+
+    fn on_page_down(&mut self, _: &CalendarPageDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::PageDown, window, cx);
+    }
+
+    fn on_home(&mut self, _: &CalendarHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::Home, window, cx);
+    }
+
+    fn on_end(&mut self, _: &CalendarEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_keys(KeysMove::End, window, cx);
+    }
+
+    /// Opens the day the keys are on, or closes it when it is the opened one. On a focused
+    /// row of the opened day, opens the row's sheet.
+    fn on_enter(&mut self, _: &CalendarEnter, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self
+            .row_handles
+            .iter()
+            .position(|handle| handle.is_focused(window))
+            && let Some(sheet) = self.opened_sheet(index)
+        {
+            cx.emit(CalendarEvent::Opened(sheet));
+            return;
+        }
+        if self.opened == Some(self.selected) {
+            self.opened = None;
+        } else {
+            self.opened = Some(self.selected);
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Moves the keyboard between the calendar and the rows of the opened day.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key.as_str() != "tab" {
+            return;
+        }
+        cx.stop_propagation();
+        if event.keystroke.modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+
+    /// The sheet opened by the row at `row_index` of the opened day, when it has one.
+    fn opened_sheet(&self, row_index: usize) -> Option<SheetRef> {
+        let opened = self.opened?;
+        self.entries
+            .iter()
+            .filter(|entry| entry.day == opened)
+            .nth(row_index)
+            .and_then(|entry| item_sheet(&entry.item))
     }
 }
 
@@ -540,6 +706,9 @@ impl Render for CalendarView {
                 .iter()
                 .filter(|entry| entry.day == opened)
                 .collect();
+            while self.row_handles.len() < rows.len() {
+                self.row_handles.push(cx.focus_handle().tab_stop(true));
+            }
             let header = div()
                 .flex()
                 .items_baseline()
@@ -575,6 +744,7 @@ impl Render for CalendarView {
                 );
             } else {
                 for (row_index, entry) in rows.iter().enumerate() {
+                    let sheet = item_sheet(&entry.item);
                     let mut row = div()
                         .id(("calendar-opened-row", row_index))
                         .flex_none()
@@ -608,7 +778,13 @@ impl Render for CalendarView {
                                 .flex_basis(gpui::relative(0.0))
                                 .child(entry.item.detail.clone()),
                         );
-                    if let Some(sheet) = item_sheet(&entry.item) {
+                    if sheet.is_some() {
+                        let handle = self.row_handles[row_index].clone();
+                        row = row
+                            .track_focus(&handle)
+                            .on_key_down(cx.listener(Self::key_down));
+                    }
+                    if let Some(sheet) = sheet {
                         row = row
                             .cursor_pointer()
                             .hover(move |style| style.bg(colors.raised))
@@ -629,14 +805,45 @@ impl Render for CalendarView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .key_context("Calendar")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_left))
+            .on_action(cx.listener(Self::on_right))
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_page_up))
+            .on_action(cx.listener(Self::on_page_down))
+            .on_action(cx.listener(Self::on_home))
+            .on_action(cx.listener(Self::on_end))
+            .on_action(cx.listener(Self::on_enter))
+            .on_key_down(cx.listener(Self::key_down))
             .child(content)
     }
+}
+
+/// Registers the calendar's key bindings under the key context `Calendar`. Call once at
+/// start-up.
+pub fn bind_calendar_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("left", CalendarLeft, Some("Calendar")),
+        KeyBinding::new("right", CalendarRight, Some("Calendar")),
+        KeyBinding::new("up", CalendarUp, Some("Calendar")),
+        KeyBinding::new("down", CalendarDown, Some("Calendar")),
+        KeyBinding::new("pageup", CalendarPageUp, Some("Calendar")),
+        KeyBinding::new("pagedown", CalendarPageDown, Some("Calendar")),
+        KeyBinding::new("home", CalendarHome, Some("Calendar")),
+        KeyBinding::new("end", CalendarEnd, Some("Calendar")),
+        KeyBinding::new("enter", CalendarEnter, Some("Calendar")),
+    ]);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn day(text: &str) -> Day {
+        parse_day(text).expect("a real day")
+    }
 
     #[test]
     fn months_start_on_their_weekday_and_take_four_to_six_weeks() {
@@ -649,6 +856,37 @@ mod tests {
         assert_eq!(first_weekday(2028, 2), 1);
         assert_eq!(month_len(2028, 2), 29);
         assert_eq!(weeks_in_month(2028, 2), 5);
-        assert_eq!(weekday(parse_day("2026-12-20").expect("a real day")), 6);
+        assert_eq!(weekday(day("2026-12-20")), 6);
+    }
+
+    #[test]
+    fn the_keys_move_by_a_day_and_a_week_and_turn_at_the_edges() {
+        let (moved, turned) = move_day(day("2026-12-31"), KeysMove::Right);
+        assert_eq!(moved, day("2027-01-01"));
+        assert!(turned);
+        let (moved, turned) = move_day(day("2026-12-01"), KeysMove::Left);
+        assert_eq!(moved, day("2026-11-30"));
+        assert!(turned);
+        let (moved, turned) = move_day(day("2026-12-03"), KeysMove::Up);
+        assert_eq!(moved, day("2026-11-26"));
+        assert!(turned);
+        let (moved, turned) = move_day(day("2027-01-31"), KeysMove::PageDown);
+        assert_eq!(moved, day("2027-02-28"));
+        assert!(turned);
+        let (moved, turned) = move_day(day("2026-12-20"), KeysMove::Down);
+        assert_eq!(moved, day("2026-12-27"));
+        assert!(!turned);
+        assert_eq!(
+            move_day(day("2026-12-20"), KeysMove::Home).0,
+            day("2026-12-01")
+        );
+        assert_eq!(
+            move_day(day("2026-12-20"), KeysMove::End).0,
+            day("2026-12-31")
+        );
+        assert_eq!(
+            move_day(day("2026-12-20"), KeysMove::PageUp).0,
+            day("2026-11-20")
+        );
     }
 }
