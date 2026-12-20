@@ -4797,24 +4797,27 @@ mod macos {
         view.into()
     }
 
-    /// The page shown in the page-stand-ins picture.
-    fn sample_stand_ins_page() -> blank_core::Page {
-        let built = r#"{
-          "rows": [[
-            {"kind":"board","title":"Jobs by stage","columns":[]},
-            {"kind":"calendar","title":"Visits","items":[]},
-            {"kind":"action","label":"Add a lead","act":"add_lead"}
-          ]]
-        }"#;
-        blank_core::Page::from_json(built).expect("the sample stand-ins page reads")
+    /// The page shown in the page-board-calendar-action picture.
+    fn sample_board_calendar_action_page() -> blank_core::Page {
+        blank_core::Page {
+            rows: vec![vec![
+                sample_board(true),
+                calendar_block("Visits and due dates", calendar_busy_items()),
+                blank_core::Block::Action {
+                    label: "Add a lead".to_string(),
+                    act: "add_lead".to_string(),
+                    ask: Vec::new(),
+                },
+            ]],
+        }
     }
 
-    fn page_stand_ins(window: &mut Window, cx: &mut App) -> AnyView {
+    fn page_board_calendar_action(window: &mut Window, cx: &mut App) -> AnyView {
         let view = overview_window(window, cx);
         view.update(cx, |view, cx| {
-            view.page()
-                .clone()
-                .update(cx, |page, cx| page.show(sample_stand_ins_page(), cx));
+            view.page().clone().update(cx, |page, cx| {
+                page.show_on_day(sample_board_calendar_action_page(), Some("2026-12-20"), cx)
+            });
         });
         view.into()
     }
@@ -7268,9 +7271,9 @@ mod macos {
                 hover: None,
             },
             Scene {
-                name: "page-stand-ins",
-                size: (1440.0, 480.0),
-                build: page_stand_ins,
+                name: "page-board-calendar-action",
+                size: (1440.0, 900.0),
+                build: page_board_calendar_action,
                 hover: None,
             },
             Scene {
