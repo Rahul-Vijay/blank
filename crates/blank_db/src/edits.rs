@@ -10,8 +10,9 @@ use sqlx::postgres::PgDatabaseError;
 
 use crate::Database;
 
-/// How a hand change or an undo of one went.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How a hand change or an undo of one went. It has no `Debug`, so a refusal's words are
+/// never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HandChanged {
     /// True when the workspace kept the change.
     pub done: bool,

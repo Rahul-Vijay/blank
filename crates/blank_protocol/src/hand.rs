@@ -71,7 +71,7 @@ pub struct ChangeRef {
 }
 
 /// How a hand change or an undo of one went.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changed {
     /// True when the workspace kept the change.
     pub done: bool,
