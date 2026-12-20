@@ -4,7 +4,7 @@
 //! and never part of an error.
 
 use anyhow::Context;
-use blank_core::{ItemState, SheetRef, TodayItem};
+use blank_core::{ItemState, ListLook, SheetRef, TodayItem};
 use blank_db::{Database, Now};
 use blank_protocol::{Cell, ContextItem};
 
@@ -66,6 +66,8 @@ enum Found {
         name: Option<String>,
         /// The process the list showed only, when it did and it is still one of its own.
         scope: Option<String>,
+        /// How the person arranged the list's columns for themselves.
+        look: ListLook,
     },
     /// The person was on a page. The name is `None` when the page is no longer there.
     Page {
@@ -96,6 +98,8 @@ enum Found {
         cells: Vec<Cell>,
         /// The sheet the row opens, if it opens one.
         opens: Option<SheetRef>,
+        /// How the person arranged the list's columns for themselves.
+        look: ListLook,
     },
 }
 
@@ -217,11 +221,23 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                 let known = lists
                     .as_ref()
                     .and_then(|lists| lists.iter().find(|known| known.id == list));
+                let look = if known.is_some() {
+                    match db.list_look(list.clone()).await {
+                        Ok(look) => look,
+                        Err(_) => {
+                            incomplete = true;
+                            ListLook::default()
+                        }
+                    }
+                } else {
+                    ListLook::default()
+                };
                 match known {
                     None => Found::List {
                         id: list,
                         name: None,
                         scope: None,
+                        look,
                     },
                     Some(summary) => {
                         let scope = scope.and_then(|asked| {
@@ -235,6 +251,7 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                             id: list,
                             name: Some(summary.name.clone()),
                             scope,
+                            look,
                         }
                     }
                 }
@@ -268,11 +285,23 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                     .as_ref()
                     .and_then(|lists| lists.iter().find(|known| known.id == list))
                     .map(|summary| summary.name.clone());
+                let look = if name.is_some() {
+                    match db.list_look(list.clone()).await {
+                        Ok(look) => look,
+                        Err(_) => {
+                            incomplete = true;
+                            ListLook::default()
+                        }
+                    }
+                } else {
+                    ListLook::default()
+                };
                 Found::ListRow {
                     list,
                     name,
                     cells,
                     opens,
+                    look,
                 }
             }
         });
@@ -326,23 +355,31 @@ fn render(found: &[Found]) -> String {
 fn line(found: &Found) -> String {
     match found {
         Found::Today => "- They were on Today.".to_string(),
-        Found::List { id, name, scope } => match name {
-            None => format!(
-                "- They were in a list that is no longer there ({}).",
-                flat(id)
-            ),
-            Some(name) => {
-                let start = format!(
-                    "- They were in the list \"{}\" ({} in the map)",
-                    flat(name),
+        Found::List {
+            id,
+            name,
+            scope,
+            look,
+        } => {
+            let base = match name {
+                None => format!(
+                    "- They were in a list that is no longer there ({}).",
                     flat(id)
-                );
-                match scope {
-                    Some(scope) => format!("{start}, showing only \"{}\".", flat(scope)),
-                    None => format!("{start}."),
+                ),
+                Some(name) => {
+                    let start = format!(
+                        "- They were in the list \"{}\" ({} in the map)",
+                        flat(name),
+                        flat(id)
+                    );
+                    match scope {
+                        Some(scope) => format!("{start}, showing only \"{}\".", flat(scope)),
+                        None => format!("{start}."),
+                    }
                 }
-            }
-        },
+            };
+            with_look(base, look)
+        }
         Found::Page { id, name } => match name {
             Some(name) => format!(
                 "- They were on the page \"{}\" (the function org.page_{}).",
@@ -402,6 +439,7 @@ fn line(found: &Found) -> String {
             name,
             cells,
             opens,
+            look,
         } => {
             let details = cells
                 .iter()
@@ -437,8 +475,38 @@ fn line(found: &Found) -> String {
                     flat(&opens.key)
                 ));
             }
-            line
+            with_look(line, look)
         }
+    }
+}
+
+/// Adds the line that says how the person arranged a list's columns, when they arranged
+/// them in a way that can be told: renames first, then hidden columns. Nothing is added
+/// when only the order changed or there is no look.
+fn with_look(base: String, look: &ListLook) -> String {
+    let mut parts = Vec::new();
+    for (column, label) in &look.labels {
+        let column = name_word(column);
+        let label = name_word(label);
+        if !label.is_empty() && label != column {
+            parts.push(format!("\"{column}\" is shown as \"{label}\""));
+        }
+    }
+    let hidden: Vec<String> = look
+        .hidden
+        .iter()
+        .map(|column| format!("\"{}\"", name_word(column)))
+        .collect();
+    if !hidden.is_empty() {
+        parts.push(format!("hidden: {}", hidden.join(", ")));
+    }
+    if parts.is_empty() {
+        base
+    } else {
+        format!(
+            "{base}\nThe person arranged this list for themselves: {}.",
+            parts.join("; ")
+        )
     }
 }
 
@@ -617,16 +685,31 @@ mod tests {
                 id: "leads".to_string(),
                 name: Some("Leads".to_string()),
                 scope: None,
+                look: ListLook::default(),
             },
             Found::List {
                 id: "leads".to_string(),
                 name: Some("Leads".to_string()),
                 scope: Some("Open".to_string()),
+                look: ListLook::default(),
             },
             Found::List {
                 id: "gone".to_string(),
                 name: None,
                 scope: None,
+                look: ListLook::default(),
+            },
+            Found::List {
+                id: "leads".to_string(),
+                name: Some("Leads".to_string()),
+                scope: None,
+                look: ListLook {
+                    order: vec!["Owner".to_string()],
+                    hidden: vec!["Type".to_string()],
+                    labels: [("Assigned to".to_string(), "Owner".to_string())]
+                        .into_iter()
+                        .collect(),
+                },
             },
             Found::Sheet {
                 at: sheet("customer", "12"),
@@ -690,12 +773,14 @@ mod tests {
                     cell("Stage", "Quote sent"),
                 ],
                 opens: Some(sheet("customer", "12")),
+                look: ListLook::default(),
             },
             Found::ListRow {
                 list: "leads".to_string(),
                 name: Some("Leads".to_string()),
                 cells: vec![cell("Customer", "Harbor Plumbing"), cell("Stage", "New")],
                 opens: None,
+                look: ListLook::default(),
             },
             // A cell with no column name is given alone.
             Found::ListRow {
@@ -703,6 +788,7 @@ mod tests {
                 name: Some("Leads".to_string()),
                 cells: vec![cell("", "Only one")],
                 opens: None,
+                look: ListLook::default(),
             },
             // The list is gone: the cells still carry their own column names.
             Found::ListRow {
@@ -710,6 +796,7 @@ mod tests {
                 name: None,
                 cells: vec![cell("A", "one"), cell("B", "two")],
                 opens: Some(sheet("job", "7")),
+                look: ListLook::default(),
             },
             Found::Page {
                 id: "overview".to_string(),
@@ -726,6 +813,7 @@ mod tests {
             "- They were in the list \"Leads\" (leads in the map).",
             "- They were in the list \"Leads\" (leads in the map), showing only \"Open\".",
             "- They were in a list that is no longer there (gone).",
+            "- They were in the list \"Leads\" (leads in the map).\nThe person arranged this list for themselves: \"Assigned to\" is shown as \"Owner\"; hidden: \"Type\".",
             "- They had the sheet \"Northstar Co.\" open (a customer sheet, key 12).",
             "- They had a sheet open that is no longer there (a customer sheet, key 99).",
             "- They had marked this row on Today: \"Crestline Roof\". It says: \"Send the quote for the roof repair.\" It shows the figure $4,200. It is about a customer sheet, key 12. It waits for a yes.",
@@ -753,6 +841,7 @@ mod tests {
             name: Some("Leads\nlist".to_string()),
             cells: vec![cell("A\nB", "one\r\ntwo")],
             opens: None,
+            look: ListLook::default(),
         };
         assert_eq!(
             line(&broken),
@@ -766,6 +855,7 @@ mod tests {
                 "a\u{000B}b\u{000C}c\u{0085}d\u{2028}e\u{2029}f\r\ng",
             )],
             opens: None,
+            look: ListLook::default(),
         };
         assert_eq!(
             line(&all_breaks),
@@ -779,6 +869,7 @@ mod tests {
             name: Some("Leads".to_string()),
             cells: vec![cell("A", &long)],
             opens: None,
+            look: ListLook::default(),
         };
         assert_eq!(
             line(&cut),
@@ -836,6 +927,7 @@ mod tests {
             name: Some("Leads".to_string()),
             cells: many,
             opens: None,
+            look: ListLook::default(),
         }]);
         assert_eq!(full.chars().count(), MOST_VIEW + 3);
         assert!(full.ends_with("..."));

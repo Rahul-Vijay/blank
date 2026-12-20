@@ -62,6 +62,20 @@ impl LookArranged {
 }
 
 impl Database {
+    /// Reads how a person arranged one list's columns for themselves. Empty when they
+    /// never arranged it or the list is gone.
+    pub fn list_look(
+        &self,
+        list: String,
+    ) -> impl Future<Output = anyhow::Result<ListLook>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| read_look(&mut *conn, &list).await)
+                .await
+                .context("read the list's look")
+        })
+    }
+
     /// Keeps how a person arranged one list's columns, cleaned against the list's shown
     /// columns. Refuses to hide every column or to show two under one name, and keeps the
     /// look that was there. An empty look removes the arrangement.
