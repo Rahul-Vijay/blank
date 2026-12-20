@@ -51,6 +51,21 @@ pub struct ValueCount {
     pub count: u64,
 }
 
+/// What a read of a list asks beyond its page: a sort, a search and filters. It has no
+/// `Debug`, so that a search text or a filter's values are never printed by accident.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListQuery {
+    /// How to order the rows. `None` keeps the view's own order.
+    #[serde(default)]
+    pub sort: Option<SortBy>,
+    /// Words a person typed. Only the first 200 characters count.
+    #[serde(default)]
+    pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+}
+
 /// The most saved views a list keeps.
 const MOST_SAVED_VIEWS: usize = 8;
 

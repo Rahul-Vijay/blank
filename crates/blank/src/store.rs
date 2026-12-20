@@ -9,11 +9,13 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{Connection, LocalServer, Notices, Restarts, Setup};
+use blank_core::ListQuery;
 use blank_core::{
     APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, PageSummary, Sheet,
     SheetRef, TodayItem, Turn, TurnState,
 };
 use blank_core::{Json, Origin, RowRef};
+use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{
     Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
     Status, TodayRows, WorkspacePhase, call, code,
@@ -725,6 +727,67 @@ impl Store {
     pub fn undo_change(&self, change: i64, cx: &App) -> Option<Task<anyhow::Result<Changed>>> {
         let asked = ChangeRef { change };
         let answer = self.open_link()?.call::<call::UndoChange>(asked);
+        Some(cx.background_spawn(answer))
+    }
+
+    /// Reads a list's rows with a sort, a search and filters. `None` while the workspace
+    /// is not open.
+    pub fn list_find(
+        &self,
+        id: &str,
+        scope: Option<&str>,
+        limit: u32,
+        offset: u32,
+        query: ListQuery,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<ListPage>>> {
+        let asked = RowsOf {
+            list: id.to_string(),
+            scope: scope.map(str::to_string),
+            limit,
+            offset,
+            sort: query.sort,
+            search: query.search,
+            filters: query.filters,
+        };
+        let page = self.open_link()?.call::<call::Rows>(asked);
+        Some(cx.background_spawn(page))
+    }
+
+    /// Reads the different values of one shown column of a list, or its scope column, with
+    /// their counts. `None` while the workspace is not open.
+    pub fn values(
+        &self,
+        list: &str,
+        column: &str,
+        scope: Option<&str>,
+        limit: u32,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Values>>> {
+        let asked = ValuesOf {
+            list: list.to_string(),
+            column: column.to_string(),
+            scope: scope.map(str::to_string),
+            limit,
+        };
+        let answer = self.open_link()?.call::<call::Values>(asked);
+        Some(cx.background_spawn(answer))
+    }
+
+    /// Runs an action a sheet or a page offers. `None` while the workspace is not open.
+    pub fn act(
+        &self,
+        from: Origin,
+        act: &str,
+        input: Json,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Changed>>> {
+        let asked = Act {
+            from,
+            act: act.to_string(),
+            input,
+        };
+        let answer = self.open_link()?.call::<call::Act>(asked);
         Some(cx.background_spawn(answer))
     }
 
