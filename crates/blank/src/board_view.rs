@@ -306,6 +306,9 @@ impl BoardView {
             old_subscriptions,
             cx,
         );
+        if let Some(spot) = self.cursor {
+            self.scroll_cursor(spot);
+        }
         cx.notify();
     }
 
@@ -540,6 +543,9 @@ impl BoardView {
     /// Puts the keys on `next`, scrolls it into view and draws the board again.
     fn set_cursor(&mut self, next: Option<Spot>, cx: &mut Context<Self>) {
         if next == self.cursor {
+            if let Some(spot) = next {
+                self.scroll_cursor(spot);
+            }
             return;
         }
         self.cursor = next;
