@@ -100,13 +100,13 @@ impl Database {
             let _guard = db.inner.org_writes.lock().await;
             let Some(ask) = db.act_offer(from.clone(), act.clone()).await? else {
                 return Ok(ActChanged::refused(
-                    "This could not be done, and nothing was changed.",
+                    "That cannot be done from here.",
                     "not_offered",
                 ));
             };
             let Ok(kept_input) = input_for(&ask, &input) else {
                 return Ok(ActChanged::refused(
-                    "This could not be done, and nothing was changed.",
+                    "A value that is needed was left empty. Nothing was changed.",
                     "missing",
                 ));
             };
@@ -117,7 +117,16 @@ impl Database {
             let built = match db.run_action(act, key, kept_input).await {
                 Ok(built) => built,
                 Err(error) => {
-                    if action_database_error(&error).is_some() {
+                    if let Some(database) = action_database_error(&error) {
+                        let refusal = crate::dry_run::refusal(database);
+                        if refusal.kind == crate::dry_run::RefusalKind::Rule {
+                            let words = refusal
+                                .for_person
+                                .strip_prefix(crate::dry_run::RULE_REFUSAL_PREFIX)
+                                .unwrap_or(&refusal.for_person)
+                                .to_string();
+                            return Ok(ActChanged::refused(words, "rule"));
+                        }
                         return Ok(ActChanged::refused(
                             "This could not be done, and nothing was changed.",
                             "other",
@@ -140,7 +149,7 @@ impl Database {
                     } else {
                         Ok(ActChanged::refused(
                             applied.refusal.unwrap_or_else(|| {
-                                "This could not be done, and nothing was changed.".to_string()
+                                "This could not be saved, and nothing was changed.".to_string()
                             }),
                             applied.kind,
                         ))
