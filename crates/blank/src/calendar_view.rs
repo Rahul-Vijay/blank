@@ -548,9 +548,11 @@ impl Render for CalendarView {
                     .child(next_button),
             );
 
+        // The 1 px sides line the weekday names up with the cells inside the grid's border.
         let weekday_line = div()
             .flex_none()
             .h(px(24.0))
+            .px(px(1.0))
             .flex()
             .items_center()
             .children(WEEKDAY_SHORT.into_iter().map(|name| {
@@ -585,10 +587,20 @@ impl Render for CalendarView {
                 let day_number = index as isize - first as isize + 1;
                 let mut cell = div()
                     .id(("calendar-cell", index))
+                    .relative()
+                    .flex()
                     .flex_1()
                     .min_w_0()
                     .when(column < 6, |this| {
-                        this.border_r_1().border_color(colors.hairline)
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .h_full()
+                                .w(px(1.0))
+                                .bg(colors.hairline),
+                        )
                     });
                 if day_number >= 1 && day_number <= isize::from(len) {
                     let day = Day {
@@ -600,11 +612,14 @@ impl Render for CalendarView {
                     let is_selected = self.selected == day;
                     let is_opened = self.opened == Some(day);
                     let number_color = if is_today { colors.ink } else { colors.ink_2 };
-                    cell = cell
-                        .cursor_pointer()
-                        .p(px(6.0))
+                    let mut inner = div()
+                        .id(("calendar-cell-content", index))
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .p(px(6.0))
+                        .cursor_pointer()
                         .when(is_opened, |this| this.bg(colors.pressed))
                         .when(is_selected && !is_opened, |this| this.bg(colors.raised))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -679,8 +694,9 @@ impl Render for CalendarView {
                                     .child(format!("{} more", day_entries.len() - 3)),
                             );
                         }
-                        cell = cell.child(list);
+                        inner = inner.child(list);
                     }
+                    cell = cell.child(inner);
                 }
                 row = row.child(cell);
             }
