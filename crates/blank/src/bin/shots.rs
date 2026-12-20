@@ -5103,6 +5103,7 @@ mod macos {
             bind_row_menu_keys(cx);
             blank_ui::bind_control_keys(cx);
             blank_ui::bind_field_keys(cx);
+            blank::board_view::bind_board_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 

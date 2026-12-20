@@ -5,7 +5,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{EmptyState, TextStyles};
 use gpui::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, ScrollHandle, Window, actions, div, prelude::*, px, relative,
+    KeyBinding, Render, ScrollHandle, Window, actions, div, prelude::*, px, relative,
 };
 
 actions!(
@@ -467,6 +467,19 @@ impl BoardView {
 }
 
 impl EventEmitter<BoardEvent> for BoardView {}
+
+/// Registers the board's key bindings (key context "Board"). Call once at start-up.
+pub fn bind_board_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("down", MoveDown, Some("Board")),
+        KeyBinding::new("up", MoveUp, Some("Board")),
+        KeyBinding::new("left", MoveLeft, Some("Board")),
+        KeyBinding::new("right", MoveRight, Some("Board")),
+        KeyBinding::new("home", MoveToFirst, Some("Board")),
+        KeyBinding::new("end", MoveToLast, Some("Board")),
+        KeyBinding::new("enter", Open, Some("Board")),
+    ]);
+}
 
 impl Focusable for BoardView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
