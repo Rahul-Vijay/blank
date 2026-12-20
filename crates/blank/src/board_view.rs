@@ -234,6 +234,14 @@ pub struct BoardView {
     menus: Vec<Vec<Option<Entity<RowMenu>>>>,
     /// Keeps the menu events connected to this board.
     _menu_subscriptions: Vec<Subscription>,
+    /// Keeps the menu open-state observers connected to this board.
+    _menu_observers: Vec<Subscription>,
+    /// Whether the current menus still need their open-state observers.
+    observe_menus: bool,
+    /// Whether the keyboard is on the board or one of its menus.
+    keyboard_here: bool,
+    /// Keeps the board's focus listeners connected.
+    _focus_subscriptions: Vec<Subscription>,
 }
 
 impl BoardView {
@@ -250,6 +258,10 @@ impl BoardView {
             column_scrolls: Vec::new(),
             menus: Vec::new(),
             _menu_subscriptions: Vec::new(),
+            _menu_observers: Vec::new(),
+            observe_menus: true,
+            keyboard_here: false,
+            _focus_subscriptions: Vec::new(),
         };
         view.show(block, cx);
         view
@@ -280,6 +292,8 @@ impl BoardView {
     /// board's order.
     fn build_menus(&mut self, cx: &mut Context<Self>) {
         self._menu_subscriptions.clear();
+        self._menu_observers.clear();
+        self.observe_menus = true;
         self.menus = Vec::new();
         let Some(move_to) = self.move_to.clone() else {
             return;
@@ -335,6 +349,69 @@ impl BoardView {
         self._menu_subscriptions = subscriptions;
     }
 
+    /// Watches the open state of each menu of the current board so that closing one
+    /// puts the keyboard back on the board.
+    fn watch_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.observe_menus {
+            return;
+        }
+        self.observe_menus = false;
+        self._menu_observers.clear();
+        let mut entries = Vec::new();
+        for (column_index, column_menus) in self.menus.iter().enumerate() {
+            for (card_index, menu) in column_menus.iter().enumerate() {
+                if let Some(menu) = menu {
+                    entries.push((
+                        Spot {
+                            column: column_index,
+                            card: card_index,
+                        },
+                        menu.clone(),
+                    ));
+                }
+            }
+        }
+        for (spot, menu) in entries {
+            let mut was_open = menu.read(cx).is_open();
+            let observer = cx.observe_in(&menu, window, move |this, menu, window, cx| {
+                let open = menu.read(cx).is_open();
+                if open == was_open {
+                    return;
+                }
+                was_open = open;
+                if open {
+                    this.cursor = Some(spot);
+                    this.keyboard_here = true;
+                    cx.notify();
+                } else {
+                    this.menu_closed(&menu, window, cx);
+                }
+            });
+            self._menu_observers.push(observer);
+        }
+    }
+
+    /// Puts the keyboard back on the board after a menu closes, unless the person moved
+    /// it somewhere else.
+    fn menu_closed(&mut self, menu: &Entity<RowMenu>, window: &mut Window, cx: &mut Context<Self>) {
+        let menu_focused = menu.read(cx).focus_handle(cx).is_focused(window);
+        let board_focused = self.focus_handle.is_focused(window);
+        let none_focused = window.focused(cx).is_none();
+        if menu_focused || board_focused || none_focused {
+            self.keyboard_here = true;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        } else {
+            let another_menu_focused = self
+                .menus
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|other| other.read(cx).focus_handle(cx).is_focused(window));
+            self.keyboard_here = another_menu_focused;
+        }
+    }
+
     /// Whether a move menu is open on any card.
     fn any_menu_open(&self, cx: &App) -> bool {
         self.menus
@@ -375,6 +452,7 @@ impl BoardView {
             return;
         }
         self.cursor = Some(spot);
+        self.keyboard_here = true;
         cx.notify();
         if let Some(opens) = opens {
             cx.emit(BoardEvent::Opened(opens));
@@ -478,6 +556,7 @@ impl BoardView {
         let handle = menu.focus_handle(cx);
         handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
         window.focus(&handle, cx);
+        self.keyboard_here = true;
     }
 
     /// What stands above the columns.
@@ -701,6 +780,28 @@ impl Focusable for BoardView {
 
 impl Render for BoardView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._focus_subscriptions.is_empty() {
+            let focus_handle = self.focus_handle.clone();
+            let on_focus = cx.on_focus(&focus_handle, _window, |this, _window, _cx| {
+                this.keyboard_here = true;
+            });
+            let on_blur = cx.on_blur(&focus_handle, _window, |this, window, cx| {
+                let on_menu = this
+                    .menus
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .any(|menu| menu.read(cx).focus_handle(cx).is_focused(window));
+                this.keyboard_here = on_menu;
+            });
+            let on_focus_lost = cx.on_focus_lost(_window, |this, window, cx| {
+                if this.keyboard_here {
+                    window.focus(&this.focus_handle, cx);
+                }
+            });
+            self._focus_subscriptions = vec![on_focus, on_blur, on_focus_lost];
+        }
+        self.watch_menus(_window, cx);
         let mut root = div()
             .id(("board-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
