@@ -190,6 +190,21 @@ impl Day {
     }
 }
 
+/// The column the 1st of a month sits in, Monday first or Sunday first.
+fn first_column(year: i32, month: u8, sunday_first: bool) -> usize {
+    let weekday = Day {
+        year,
+        month,
+        day: 1,
+    }
+    .weekday_monday_zero();
+    if sunday_first {
+        ((weekday + 1) % 7) as usize
+    } else {
+        weekday as usize
+    }
+}
+
 /// Reads `YYYY-MM-DD`, or `None` when the text is not a real day.
 fn parse_day(text: &str) -> Option<Day> {
     let bytes = text.as_bytes();
@@ -564,12 +579,7 @@ impl DatePicker {
             day: 1,
         });
         let days = days_in_month(cursor.year, cursor.month) as usize;
-        let weekday = cursor.weekday_monday_zero();
-        let offset = if self.sunday_first {
-            (weekday + 1) % 7
-        } else {
-            weekday
-        } as usize;
+        let offset = first_column(cursor.year, cursor.month, self.sunday_first);
         let rows = (offset + days).div_ceil(7);
         let weekdays = if self.sunday_first {
             WEEKDAYS_SUNDAY
@@ -878,12 +888,7 @@ impl Render for DatePicker {
                 day: 1,
             });
             let days = days_in_month(cursor.year, cursor.month) as usize;
-            let weekday = cursor.weekday_monday_zero();
-            let offset = if self.sunday_first {
-                (weekday + 1) % 7
-            } else {
-                weekday
-            } as usize;
+            let offset = first_column(cursor.year, cursor.month, self.sunday_first);
             let rows = (offset + days).div_ceil(7) as f32;
             let popup_height = panel_height + rows * DAY_CELL;
 
@@ -1040,6 +1045,33 @@ mod tests {
         assert!(parse_day("2026-13-01").is_none());
         assert!(parse_day("24/12/2026").is_none());
         assert!(parse_day("").is_none());
-        assert!("2026-12-24".len() == 10);
+    }
+
+    #[test]
+    fn puts_the_first_day_of_a_month_in_its_own_column() {
+        // December 2026 starts on a Tuesday, wherever the keys are.
+        for day in [1, 8, 15, 22, 23, 29, 31] {
+            let keys = parse_day(&format!("2026-12-{day:02}")).unwrap();
+            assert_eq!(first_column(keys.year, keys.month, false), 1);
+            assert_eq!(first_column(keys.year, keys.month, true), 2);
+        }
+        // January 2027 starts on a Friday.
+        for day in [1, 15, 31] {
+            let keys = parse_day(&format!("2027-01-{day:02}")).unwrap();
+            assert_eq!(first_column(keys.year, keys.month, false), 4);
+            assert_eq!(first_column(keys.year, keys.month, true), 5);
+        }
+        // February 2024 starts on a Thursday.
+        for day in [1, 10, 29] {
+            let keys = parse_day(&format!("2024-02-{day:02}")).unwrap();
+            assert_eq!(first_column(keys.year, keys.month, false), 3);
+            assert_eq!(first_column(keys.year, keys.month, true), 4);
+        }
+        // February 2026 starts on a Sunday.
+        for day in [1, 14, 28] {
+            let keys = parse_day(&format!("2026-02-{day:02}")).unwrap();
+            assert_eq!(first_column(keys.year, keys.month, false), 6);
+            assert_eq!(first_column(keys.year, keys.month, true), 0);
+        }
     }
 }
