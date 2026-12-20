@@ -487,6 +487,39 @@ impl FilterBar {
         }
     }
 
+    /// Opens the list of columns to filter by, for pictures.
+    pub fn open_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choosing = Choosing::Add;
+        self.choosing_events.clear();
+        let pick = self.add_pick.clone();
+        pick.update(cx, |pick, cx| pick.open(window, cx));
+        cx.notify();
+    }
+
+    /// Shows the values of `column` open with the given counts, for pictures.
+    pub fn show_values_for_scene(
+        &mut self,
+        window: &mut Window,
+        column: &str,
+        values: Vec<ValueCount>,
+        more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = self
+            .columns
+            .iter()
+            .find(|info| info.name == column)
+            .map(|info| info.kind)
+            .unwrap_or(ColumnKind::Text);
+        self.start_values(column, kind, window, cx);
+        self.load_values(Some((values, more)), cx);
+        if let Choosing::Values { pick, .. } = &self.choosing {
+            let pick = pick.clone();
+            pick.update(cx, |pick, cx| pick.open(window, cx));
+        }
+        cx.notify();
+    }
+
     /// Shows the filters chosen elsewhere, such as by a saved view.
     pub fn set_filters(&mut self, filters: Vec<Filter>, cx: &mut Context<Self>) {
         self.filters = filters;

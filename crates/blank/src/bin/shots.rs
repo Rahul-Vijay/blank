@@ -5524,6 +5524,478 @@ mod macos {
         sheet_history_ready(window, cx)
     }
 
+    use blank_core::{Block, Filter, SavedView, SortBy, Tone, ValueCount};
+
+    /// The columns of the support tickets sample list.
+    fn ticket_columns() -> Vec<ListColumn> {
+        let text = |name: &str| ListColumn {
+            name: name.to_string(),
+            kind: ColumnKind::Text,
+            sheet: None,
+        };
+        vec![
+            text("Ticket"),
+            text("Priority"),
+            ListColumn {
+                name: "Due".to_string(),
+                kind: ColumnKind::Date,
+                sheet: None,
+            },
+            ListColumn {
+                name: "Amount".to_string(),
+                kind: ColumnKind::Number,
+                sheet: None,
+            },
+        ]
+    }
+
+    /// One row of the support tickets sample list.
+    fn ticket_row(
+        ticket: &str,
+        priority: Option<&str>,
+        due: &str,
+        amount: &str,
+    ) -> Vec<Option<String>> {
+        vec![
+            Some(ticket.to_string()),
+            priority.map(str::to_string),
+            Some(due.to_string()),
+            Some(amount.to_string()),
+        ]
+    }
+
+    /// The rows of the support tickets sample list, by ticket name.
+    fn ticket_rows() -> Vec<Vec<Option<String>>> {
+        vec![
+            ticket_row("Gift wrapping request", None, "Dec 29", "25"),
+            ticket_row(
+                "Invoice missing a discount",
+                Some("Medium"),
+                "Dec 24",
+                "340",
+            ),
+            ticket_row("Late delivery on order 4821", Some("High"), "Dec 18", "620"),
+            ticket_row("Password reset by phone", Some("Low"), "Dec 27", "40"),
+            ticket_row("Refund not showing on card", Some("High"), "Dec 21", "180"),
+            ticket_row("Wrong size sent for lamp", Some("Medium"), "Dec 22", "95"),
+        ]
+    }
+
+    /// The support tickets sample list with these rows and match count.
+    fn tickets_page(rows: Vec<Vec<Option<String>>>, matching: Option<u64>) -> ListPage {
+        ListPage {
+            columns: ticket_columns(),
+            rows,
+            keys: Vec::new(),
+            edit: None,
+            row_keys: Vec::new(),
+            matching,
+        }
+    }
+
+    /// The support tickets sample list.
+    fn sample_tickets() -> ListPage {
+        tickets_page(ticket_rows(), None)
+    }
+
+    /// The four tiles of the support tickets sample list.
+    fn ticket_tiles() -> Vec<Block> {
+        vec![
+            Block::Number {
+                label: "Open tickets".to_string(),
+                value: "18".to_string(),
+                note: Some("Three need a reply".to_string()),
+                tone: None,
+                opens: None,
+            },
+            Block::Number {
+                label: "Overdue".to_string(),
+                value: "3".to_string(),
+                note: Some("Two past due today".to_string()),
+                tone: Some(Tone::Bad),
+                opens: None,
+            },
+            Block::Number {
+                label: "Solved today".to_string(),
+                value: "7".to_string(),
+                note: None,
+                tone: None,
+                opens: None,
+            },
+            Block::Progress {
+                label: "Backlog cleared this week".to_string(),
+                done: Json::from(14).as_number().cloned().unwrap(),
+                of: Json::from(20).as_number().cloned().unwrap(),
+                note: Some("Finished Dec 18".to_string()),
+            },
+        ]
+    }
+
+    /// The filter that keeps high and medium priority tickets.
+    fn ticket_priority_values() -> Filter {
+        Filter {
+            column: "Priority".to_string(),
+            keep: vec!["High".to_string(), "Medium".to_string()],
+            from: None,
+            to: None,
+        }
+    }
+
+    /// The filter that keeps tickets due in the first part of December.
+    fn ticket_due_range() -> Filter {
+        Filter {
+            column: "Due".to_string(),
+            keep: Vec::new(),
+            from: Some("2026-12-01".to_string()),
+            to: Some("2026-12-24".to_string()),
+        }
+    }
+
+    /// The three saved views of the support tickets sample list.
+    fn ticket_views() -> Vec<SavedView> {
+        vec![
+            SavedView {
+                name: "High priority".to_string(),
+                filters: vec![Filter {
+                    column: "Priority".to_string(),
+                    keep: vec!["High".to_string()],
+                    from: None,
+                    to: None,
+                }],
+                sort: None,
+            },
+            SavedView {
+                name: "Due soon".to_string(),
+                filters: vec![ticket_due_range()],
+                sort: Some(SortBy {
+                    column: "Due".to_string(),
+                    descending: false,
+                }),
+            },
+            SavedView {
+                name: "This week".to_string(),
+                filters: vec![ticket_priority_values(), ticket_due_range()],
+                sort: Some(SortBy {
+                    column: "Amount".to_string(),
+                    descending: true,
+                }),
+            },
+        ]
+    }
+
+    /// The support tickets sample workspace with its tiles, views and processes.
+    fn ticket_workspace(
+        tiles: Vec<Block>,
+        views: Vec<SavedView>,
+        scopes: Vec<ListScope>,
+    ) -> Workspace {
+        Workspace {
+            lists: vec![ListSummary {
+                id: "tickets".to_string(),
+                name: "Support tickets".to_string(),
+                count: Some(340),
+                aside: Some("$4,820 open".to_string()),
+                scopes,
+                tiles,
+                views,
+            }],
+            pages: Vec::new(),
+            day: None,
+        }
+    }
+
+    /// The support tickets sample workspace, split into three processes.
+    fn ticket_scoped_workspace() -> Workspace {
+        ticket_workspace(
+            Vec::new(),
+            ticket_views(),
+            vec![
+                ListScope {
+                    name: "Billing".to_string(),
+                    count: 120,
+                    aside: None,
+                    tiles: Vec::new(),
+                },
+                ListScope {
+                    name: "Shipping".to_string(),
+                    count: 180,
+                    aside: None,
+                    tiles: Vec::new(),
+                },
+                ListScope {
+                    name: "Returns".to_string(),
+                    count: 40,
+                    aside: None,
+                    tiles: Vec::new(),
+                },
+            ],
+        )
+    }
+
+    /// The support tickets rows, with the biggest amounts first.
+    fn ticket_rows_biggest_first() -> Vec<Vec<Option<String>>> {
+        let rows = ticket_rows();
+        [2, 1, 4, 5, 3, 0]
+            .into_iter()
+            .filter_map(|index| rows.get(index).cloned())
+            .collect()
+    }
+
+    /// Opens the support tickets list with no store, readies its rows and sets its finding.
+    fn ticket_scene(
+        workspace: Workspace,
+        page: ListPage,
+        setup: impl FnOnce(&Entity<blank::list::ListView>, &mut Window, &mut App),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("tickets".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_list("tickets", cx);
+                list.show(page, cx);
+            });
+            setup(&list, window, cx);
+        });
+        view.into()
+    }
+
+    fn tickets_tiles_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(ticket_tiles(), Vec::new(), Vec::new()),
+            sample_tickets(),
+            |_, _, _| {},
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_sort_text_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            sample_tickets(),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(
+                        Some(SortBy {
+                            column: "Ticket".to_string(),
+                            descending: false,
+                        }),
+                        "",
+                        Vec::new(),
+                        None,
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_sort_number_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            tickets_page(ticket_rows_biggest_first(), None),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(
+                        Some(SortBy {
+                            column: "Amount".to_string(),
+                            descending: true,
+                        }),
+                        "",
+                        Vec::new(),
+                        None,
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_search_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            tickets_page(ticket_rows(), Some(12)),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(None, "delivery", Vec::new(), None, false, cx);
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_filter_columns_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            sample_tickets(),
+            |list, window, cx| {
+                list.update(cx, |list, cx| {
+                    list.open_filter_chooser_for_scene(window, cx);
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_filter_values_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            sample_tickets(),
+            |list, window, cx| {
+                list.update(cx, |list, cx| {
+                    list.show_filter_values_for_scene(
+                        window,
+                        "Priority",
+                        vec![
+                            ValueCount {
+                                value: "High".to_string(),
+                                count: 12,
+                            },
+                            ValueCount {
+                                value: "Medium".to_string(),
+                                count: 8,
+                            },
+                            ValueCount {
+                                value: "Low".to_string(),
+                                count: 3,
+                            },
+                            ValueCount {
+                                value: String::new(),
+                                count: 1,
+                            },
+                        ],
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_filter_chips_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            sample_tickets(),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(
+                        None,
+                        "",
+                        vec![ticket_priority_values(), ticket_due_range()],
+                        None,
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_views_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_scoped_workspace(),
+            sample_tickets(),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(
+                        None,
+                        "",
+                        vec![Filter {
+                            column: "Priority".to_string(),
+                            keep: vec!["High".to_string()],
+                            from: None,
+                            to: None,
+                        }],
+                        Some("High priority"),
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_views_changed_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_scoped_workspace(),
+            sample_tickets(),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(
+                        None,
+                        "",
+                        vec![Filter {
+                            column: "Priority".to_string(),
+                            keep: vec!["High".to_string()],
+                            from: None,
+                            to: None,
+                        }],
+                        Some("Due soon"),
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_nothing_matches_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+            tickets_page(Vec::new(), Some(0)),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(None, "refund", Vec::new(), None, false, cx);
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn tickets_find_900_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        ticket_scene(
+            ticket_workspace(ticket_tiles(), ticket_views(), Vec::new()),
+            tickets_page(ticket_rows_biggest_first(), Some(12)),
+            |list, _, cx| {
+                list.update(cx, |list, cx| {
+                    list.set_find_for_scene(
+                        Some(SortBy {
+                            column: "Amount".to_string(),
+                            descending: true,
+                        }),
+                        "delivery",
+                        vec![ticket_priority_values(), ticket_due_range()],
+                        Some("This week"),
+                        false,
+                        cx,
+                    );
+                });
+            },
+            window,
+            cx,
+        )
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -6496,6 +6968,72 @@ mod macos {
                 name: "sheet-history-narrow",
                 size: (620.0, 900.0),
                 build: sheet_history_narrow,
+                hover: None,
+            },
+            Scene {
+                name: "list-tiles",
+                size: (1440.0, 900.0),
+                build: tickets_tiles_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-sort-text",
+                size: (1440.0, 900.0),
+                build: tickets_sort_text_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-sort-number",
+                size: (1440.0, 900.0),
+                build: tickets_sort_number_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-search",
+                size: (1440.0, 900.0),
+                build: tickets_search_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-filter-columns",
+                size: (1440.0, 900.0),
+                build: tickets_filter_columns_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-filter-values",
+                size: (1440.0, 900.0),
+                build: tickets_filter_values_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-filter-chips",
+                size: (1440.0, 900.0),
+                build: tickets_filter_chips_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-views",
+                size: (1440.0, 900.0),
+                build: tickets_views_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-views-changed",
+                size: (1440.0, 900.0),
+                build: tickets_views_changed_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-nothing-matches",
+                size: (1440.0, 900.0),
+                build: tickets_nothing_matches_scene,
+                hover: None,
+            },
+            Scene {
+                name: "list-find-900",
+                size: (900.0, 900.0),
+                build: tickets_find_900_scene,
                 hover: None,
             },
         ]

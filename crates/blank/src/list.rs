@@ -6,8 +6,8 @@ use std::{
 };
 
 use blank_core::{
-    Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListPage,
-    Origin, SavedView, SheetRef, SortBy, columns_that_fit,
+    Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
+    ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount, columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -324,8 +324,12 @@ impl ListView {
         let input = if let Some(input) = self.search_input.clone() {
             input
         } else {
+            let initial = self.current_choices().search;
             let input =
                 cx.new(|cx| TextInput::new(window, cx).with_placeholder("Search this list"));
+            if !initial.is_empty() {
+                input.update(cx, |input, cx| input.set_text(initial, cx));
+            }
             let events = cx.subscribe_in(
                 &input,
                 window,
@@ -536,28 +540,90 @@ impl ListView {
         if !choices.filters_open && choices.filters.is_empty() {
             return None;
         }
-        let bar = if let Some(bar) = self.filter_bar.clone() {
-            bar
-        } else {
-            let columns = self.filter_columns.clone();
-            let list_id = self.list_id.clone().unwrap_or_default();
-            let scope = self.scope.clone();
-            let store = self.store.clone();
-            let filters = choices.filters.clone();
-            let bar =
-                cx.new(|cx| FilterBar::new(window, &columns, list_id, scope, store, filters, cx));
-            let events = cx.subscribe_in(
-                &bar,
-                window,
-                |this: &mut ListView, _, event: &FilterBarEvent, _window, cx| {
-                    this.filter_bar_event(event, cx);
-                },
-            );
-            self.filter_bar = Some(bar.clone());
-            self.filter_events = Some(events);
-            bar
-        };
-        Some(bar.into_any_element())
+        Some(self.ensure_filter_bar(window, cx).into_any_element())
+    }
+
+    /// Makes the row of filters the first time it is shown, or gives the one there is.
+    fn ensure_filter_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FilterBar> {
+        if let Some(bar) = self.filter_bar.clone() {
+            return bar;
+        }
+        let columns = self.filter_columns.clone();
+        let list_id = self.list_id.clone().unwrap_or_default();
+        let scope = self.scope.clone();
+        let store = self.store.clone();
+        let filters = self.current_choices().filters;
+        let bar = cx.new(|cx| FilterBar::new(window, &columns, list_id, scope, store, filters, cx));
+        let events = cx.subscribe_in(
+            &bar,
+            window,
+            |this: &mut ListView, _, event: &FilterBarEvent, _window, cx| {
+                this.filter_bar_event(event, cx);
+            },
+        );
+        self.filter_bar = Some(bar.clone());
+        self.filter_events = Some(events);
+        bar
+    }
+
+    /// Puts the list into a chosen sort, search, filters and view, for pictures.
+    pub fn set_find_for_scene(
+        &mut self,
+        sort: Option<SortBy>,
+        search: &str,
+        filters: Vec<Filter>,
+        view: Option<&str>,
+        filters_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_debounce = None;
+        let search = search.to_string();
+        self.change_choices(|choices| {
+            choices.sort = sort;
+            choices.search = search.clone();
+            choices.filters = filters;
+            choices.filters_open = filters_open;
+            choices.view = view.map(str::to_string);
+        });
+        if let Some(input) = self.search_input.clone() {
+            let text = search.clone();
+            input.update(cx, |input, cx| {
+                if input.text() != text {
+                    input.set_text(text, cx);
+                }
+            });
+        }
+        self.sync_filter_bar(cx);
+        cx.notify();
+    }
+
+    /// Opens the row of filters and its list of columns, for pictures.
+    pub fn open_filter_chooser_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_choices(|choices| choices.filters_open = true);
+        let bar = self.ensure_filter_bar(window, cx);
+        bar.update(cx, |bar, cx| bar.open_add_for_scene(window, cx));
+        cx.notify();
+    }
+
+    /// Opens one column's values in the row of filters, with the given counts, for pictures.
+    pub fn show_filter_values_for_scene(
+        &mut self,
+        window: &mut Window,
+        column: &str,
+        values: Vec<ValueCount>,
+        more: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_choices(|choices| choices.filters_open = true);
+        let bar = self.ensure_filter_bar(window, cx);
+        bar.update(cx, |bar, cx| {
+            bar.show_values_for_scene(window, column, values, more, cx)
+        });
+        cx.notify();
     }
 
     /// Takes a change to the filters the row of filters made.
