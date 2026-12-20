@@ -193,6 +193,9 @@ impl BlankWindow {
             // The toast holder and Cmd+Z belong to another piece; this arm calls the
             // window's `told` once the window has it.
             ListEvent::Told { .. } => {}
+            // The window still has to show these words with Undo and send the look back
+            // through `arrange_again` when Undo is taken.
+            ListEvent::Arranged { .. } => {}
         });
         let page = cx.new(|_| PageView::new());
         let page_events = cx.subscribe(&page, |this, _, event: &PageEvent, cx| match event {

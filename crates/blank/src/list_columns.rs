@@ -819,6 +819,23 @@ impl ListView {
         cx: &mut Context<Self>,
     ) {
         let list = self.list_id.clone().unwrap_or_default();
+        self.arrange_list(list, look, Some(words), cx);
+    }
+
+    /// Sends a whole look for `list` to the workspace. `told` names the words for a toast
+    /// with Undo when it was done; a glance from a toast passes `None`.
+    fn arrange_list(
+        &mut self,
+        list: String,
+        look: ListLook,
+        told: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self
+            .page
+            .as_ref()
+            .map(|page| page.look.clone())
+            .unwrap_or_default();
         let Some(asked) = self
             .store
             .as_ref()
@@ -829,25 +846,32 @@ impl ListView {
         cx.spawn(async move |this, cx| {
             let result = asked.await;
             this.update(cx, |this, cx| {
-                this.arrange_finished(&list, words, result, cx)
+                this.arrange_finished(&list, before, told, result, cx)
             })
             .ok();
         })
         .detach();
     }
 
-    /// Takes how arranging this list's columns went.
+    /// Takes how arranging a list's columns went.
     fn arrange_finished(
         &mut self,
         list: &str,
-        words: &'static str,
+        before: ListLook,
+        told: Option<&'static str>,
         result: anyhow::Result<blank_protocol::Arranged>,
         cx: &mut Context<Self>,
     ) {
         match result {
             Ok(arranged) if arranged.done => {
                 tracing::info!(list, "a list's columns were arranged");
-                self.tell(words, ToastTone::Good, None, cx);
+                if let Some(words) = told {
+                    cx.emit(super::ListEvent::Arranged {
+                        list: list.to_string(),
+                        words: words.to_string(),
+                        before,
+                    });
+                }
             }
             Ok(arranged) => {
                 tracing::info!(list, "a list arrangement was refused");
@@ -866,5 +890,11 @@ impl ListView {
                 );
             }
         }
+    }
+
+    /// Sends one more arrange putting back a look a toast's Undo carries, which may be
+    /// for another list than the one on screen.
+    pub fn arrange_again(&mut self, list: &str, look: ListLook, cx: &mut Context<Self>) {
+        self.arrange_list(list.to_string(), look, None, cx);
     }
 }

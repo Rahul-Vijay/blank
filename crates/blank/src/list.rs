@@ -10,7 +10,7 @@ mod list_columns;
 
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
-    ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount, columns_that_fit,
+    ListLook, ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount, columns_that_fit,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -73,6 +73,13 @@ pub enum ListEvent {
         words: String,
         tone: ToastTone,
         undo: Option<i64>,
+    },
+    /// The person arranged this list's columns. The window shows `words` with Undo, and
+    /// Undo sends one more arrange with `before` for `list`.
+    Arranged {
+        list: String,
+        words: String,
+        before: ListLook,
     },
 }
 
