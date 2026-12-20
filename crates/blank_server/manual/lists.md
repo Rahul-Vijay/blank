@@ -34,6 +34,11 @@ COMMENT ON VIEW org.job_list IS
 - Anything else as its text. A true or false column shows the words true and false:
   write the word people should read, `CASE WHEN paid THEN 'Paid' ELSE 'Open' END`.
 
+A person can rename, hide and reorder a list's columns for themselves. That changes
+only what they see, never the view. A request says so when it matters: `"Assigned
+to" is shown as "Owner"`. When the person names a column you do not find, look for
+it there. Do not rename the view's column to match unless they ask for that.
+
 ## Settings
 
 All are optional, inside `{"list": {...}}`.
