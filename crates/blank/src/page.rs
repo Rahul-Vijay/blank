@@ -3,7 +3,8 @@
 use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    BarChart, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TextStyles, TileTone,
+    BarChart, Button, ChartSeries, LineChart, NumberTile, ProgressBar, ShareChart, TextStyles,
+    TileTone,
 };
 use gpui::{
     AnyElement, Context, Div, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px,
@@ -308,7 +309,14 @@ fn block_cell(
         Block::Calendar { .. } => frame(colors, crate::calendar::calendar_block(block, cx))
             .h(px(TALL_BLOCK_HEIGHT))
             .into_any_element(),
-        _ => div().flex_1().min_w_0().into_any_element(),
+        Block::Action { label, .. } => {
+            let button = Button::new(("page-action", index), label.clone()).disabled(true);
+            frame(
+                colors,
+                div().flex().flex_row().w_full().min_w_0().child(button),
+            )
+            .into_any_element()
+        }
     }
 }
 
