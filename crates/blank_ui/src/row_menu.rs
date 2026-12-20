@@ -204,8 +204,9 @@ impl RowMenu {
         self.close_to_mark(window, cx);
     }
 
-    /// Opens the list when the mark is clicked.
+    /// Opens the list when the mark is clicked and keeps the click in the mark.
     fn on_mark_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
         window.focus(&self.focus_handle, cx);
         self.open_list(cx);
     }
@@ -232,8 +233,9 @@ impl RowMenu {
         }
     }
 
-    /// Takes an item clicked in the list.
+    /// Takes an item clicked in the list and keeps the click in the list.
     fn on_item_click(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
         self.take(index, window, cx);
     }
 
@@ -342,6 +344,7 @@ impl Render for RowMenu {
 
         let mark = div()
             .id(("row-menu-mark", menu_id))
+            .occlude()
             .track_focus(&self.focus_handle)
             .key_context(context)
             .on_action(cx.listener(Self::on_activate))
