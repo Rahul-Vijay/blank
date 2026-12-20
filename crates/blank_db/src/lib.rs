@@ -212,6 +212,20 @@ impl Database {
         &self.inner.person
     }
 
+    /// Whether the person using Blank may ask the AI: whether their login is in the group
+    /// `ai`, as their own connection sees it.
+    pub fn ai_allowed(&self) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let allowed: bool =
+                sqlx::query_scalar("SELECT pg_has_role(session_user, 'ai', 'USAGE')")
+                    .fetch_one(db.org())
+                    .await
+                    .context("ask whether the person may ask the AI")?;
+            Ok(allowed)
+        })
+    }
+
     /// The time zone times and dates are shown in, as the tz database names it.
     pub fn time_zone(&self) -> &str {
         &self.inner.time_zone

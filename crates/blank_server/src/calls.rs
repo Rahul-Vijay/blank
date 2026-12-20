@@ -300,6 +300,12 @@ pub(crate) async fn answer(
         }
         name if name == call::Say::NAME => {
             reply::<call::Say, _, _>(params, |ask: Ask| async move {
+                if !shared.ai_allowed() {
+                    return Err(Failure::new(
+                        code::INVALID_PARAMS,
+                        "You can't ask the AI in this workspace.".to_string(),
+                    ));
+                }
                 turns::say(shared, &open(shared)?, ask).await
             })
             .await

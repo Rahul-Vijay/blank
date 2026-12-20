@@ -164,6 +164,9 @@ pub struct BlankWindow {
     /// How setting the AI up stands when the window has no store. The picture tool gives a
     /// window this set-up so that its pictures can show it.
     setup: AiSetup,
+    /// Whether the person may ask the AI when the window has no store. The picture tool
+    /// gives a window this so that its pictures can show the window without the AI.
+    ai_allowed_preview: bool,
     store: Option<Entity<Store>>,
     _store_subscription: Option<Subscription>,
     /// Tells how the request this window sent for the AI goes.
@@ -297,6 +300,7 @@ impl BlankWindow {
             settings: None,
             standing: None,
             setup: AiSetup::default(),
+            ai_allowed_preview: true,
             store: None,
             _store_subscription: None,
             _store_events: None,
@@ -524,6 +528,21 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Gives a window without a store whether the person may ask the AI. The picture tool
+    /// uses this.
+    pub fn set_ai_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        self.ai_allowed_preview = allowed;
+        cx.notify();
+    }
+
+    /// Whether the person using this window may ask the AI.
+    fn ai_allowed(&self, cx: &App) -> bool {
+        match &self.store {
+            Some(store) => store.read(cx).ai_allowed(),
+            None => self.ai_allowed_preview,
+        }
+    }
+
     /// Puts a window without a store on `step` of a first run, showing `screen`. The picture
     /// tool uses this.
     pub fn set_first_run(
@@ -746,6 +765,9 @@ impl BlankWindow {
 
     /// Whether the top bar should say that the AI is not connected.
     fn notice_needed(&self, cx: &App) -> bool {
+        if !self.ai_allowed(cx) {
+            return false;
+        }
         let state = if let Some(store) = &self.store {
             let store = store.read(cx);
             if matches!(store.phase(), Phase::Failed(_)) {
@@ -2499,6 +2521,7 @@ impl Render for BlankWindow {
             .map(|store| store.read(cx).phase().clone());
         let first_run_step = self.first_run_step(cx);
         let first_run_showing = first_run_step.is_some();
+        let ai_allowed = self.ai_allowed(cx);
         let mut top_bar = TopBar::new();
         if let Some(step) = first_run_step {
             let states = match step {
@@ -2807,7 +2830,7 @@ impl Render for BlankWindow {
                     }),
             )
             .when(
-                first_run_step != Some(FirstRunStep::Connect),
+                first_run_step != Some(FirstRunStep::Connect) && ai_allowed,
                 |this| this.child(self.bar.clone()),
             )
     }

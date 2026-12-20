@@ -897,6 +897,20 @@ mod macos {
         blank_window_standing(claude_not_signed_in(), window, cx).into()
     }
 
+    /// The window as a person who may not ask the AI sees it: the leads list, no AI notice
+    /// and no bar.
+    fn blank_window_no_ai(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = blank_window_standing(claude_not_signed_in(), window, cx);
+        view.update(cx, |view, cx| {
+            view.set_ai_allowed(false, cx);
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+        });
+        view.into()
+    }
+
     fn blank_window_settings_keys(window: &mut Window, cx: &mut App) -> AnyView {
         blank_window_standing_keys(claude_ready(), window, cx)
     }
@@ -7751,6 +7765,12 @@ mod macos {
                 name: "sheet-history-others",
                 size: (1440.0, 800.0),
                 build: sheet_history_others,
+                hover: None,
+            },
+            Scene {
+                name: "window-no-ai",
+                size: (1440.0, 900.0),
+                build: blank_window_no_ai,
                 hover: None,
             },
         ]

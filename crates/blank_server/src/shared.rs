@@ -45,7 +45,11 @@ pub(crate) enum Nudge {
 /// Where the workspace stands.
 enum Workspace {
     Opening,
-    Open(Database),
+    Open {
+        db: Database,
+        /// Whether the person may ask the AI, worked out once when the workspace opened.
+        ai_allowed: bool,
+    },
     /// It could not be opened. The text says why.
     Failed(String),
     Closed,
@@ -175,9 +179,19 @@ impl Shared {
     pub(crate) fn opened(&self, started: anyhow::Result<(Database, Vec<Turn>)>) {
         let workspace = match started {
             Ok((db, turns)) => {
-                tracing::info!("the workspace is open");
+                let ai_allowed = match db.block_on(db.ai_allowed()) {
+                    Ok(allowed) => allowed,
+                    Err(error) => {
+                        tracing::warn!(
+                            reason = %format!("{error:#}"),
+                            "could not ask whether the person may ask the AI"
+                        );
+                        false
+                    }
+                };
+                tracing::info!(ai_allowed, "the workspace is open");
                 *self.turns.lock().unwrap() = turns;
-                Workspace::Open(db)
+                Workspace::Open { db, ai_allowed }
             }
             Err(error) => {
                 let reason = format!("{error:#}");
@@ -189,17 +203,32 @@ impl Shared {
         self.tell_status();
     }
 
+    /// Whether the person using Blank may ask the AI. True while the workspace is not
+    /// open.
+    pub(crate) fn ai_allowed(&self) -> bool {
+        match &*self.workspace.read().unwrap() {
+            Workspace::Open { ai_allowed, .. } => *ai_allowed,
+            Workspace::Opening | Workspace::Failed(_) | Workspace::Closed => true,
+        }
+    }
+
     /// Where the server stands.
     pub(crate) fn status(&self) -> Status {
-        let workspace = match &*self.workspace.read().unwrap() {
-            Workspace::Opening => WorkspacePhase::Opening,
-            Workspace::Open(_) => WorkspacePhase::Open,
-            Workspace::Failed(reason) => WorkspacePhase::Failed {
-                reason: reason.clone(),
-            },
-            Workspace::Closed => WorkspacePhase::Failed {
-                reason: "The workspace is closed.".to_string(),
-            },
+        let (workspace, ai_allowed) = match &*self.workspace.read().unwrap() {
+            Workspace::Opening => (WorkspacePhase::Opening, true),
+            Workspace::Open { ai_allowed, .. } => (WorkspacePhase::Open, *ai_allowed),
+            Workspace::Failed(reason) => (
+                WorkspacePhase::Failed {
+                    reason: reason.clone(),
+                },
+                true,
+            ),
+            Workspace::Closed => (
+                WorkspacePhase::Failed {
+                    reason: "The workspace is closed.".to_string(),
+                },
+                true,
+            ),
         };
         let offered = offers(&self.agent);
         let (step, failed) = {
@@ -216,6 +245,7 @@ impl Shared {
                 step,
                 failed,
             },
+            ai_allowed,
         }
     }
 
@@ -609,7 +639,7 @@ impl Shared {
     /// The database, once the workspace is open.
     pub(crate) fn database(&self) -> Option<Database> {
         match &*self.workspace.read().unwrap() {
-            Workspace::Open(db) => Some(db.clone()),
+            Workspace::Open { db, .. } => Some(db.clone()),
             _ => None,
         }
     }
@@ -728,7 +758,7 @@ impl Shared {
     /// Stops the database. Blocks for about a second, and is not for the runtime's threads.
     pub(crate) fn close(&self) {
         let workspace = std::mem::replace(&mut *self.workspace.write().unwrap(), Workspace::Closed);
-        if let Workspace::Open(db) = workspace {
+        if let Workspace::Open { db, .. } = workspace {
             match db.stop() {
                 Ok(()) => tracing::info!("the workspace is closed"),
                 Err(error) => {

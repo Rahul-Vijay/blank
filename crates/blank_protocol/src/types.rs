@@ -26,6 +26,15 @@ pub struct Status {
     /// How setting the AI up stands.
     #[serde(default)]
     pub setup: AiSetup,
+    /// Whether the person using Blank may ask the AI. True while the workspace is not
+    /// open, so the first run and a workspace that failed to open look as they always have.
+    #[serde(default = "ai_allowed_by_default")]
+    pub ai_allowed: bool,
+}
+
+/// Whether a person may ask the AI when a status does not say: true, as it always was.
+fn ai_allowed_by_default() -> bool {
+    true
 }
 
 /// Where opening the workspace stands.

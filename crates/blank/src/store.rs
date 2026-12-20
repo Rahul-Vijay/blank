@@ -147,6 +147,9 @@ pub struct Store {
     ai: Option<AiStanding>,
     /// How setting the AI up stands, as the server last said.
     setup: AiSetup,
+    /// Whether the person using Blank may ask the AI, as the server last said. True until
+    /// it says otherwise.
+    ai_allowed: bool,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -250,6 +253,7 @@ impl Store {
             date: None,
             ai: None,
             setup: AiSetup::default(),
+            ai_allowed: true,
             reading: None,
             looking: None,
             setting_up: None,
@@ -328,6 +332,7 @@ impl Store {
             turns,
             ai,
             setup,
+            ai_allowed,
         } = status;
         if self.turns != turns {
             self.turns = turns;
@@ -339,6 +344,10 @@ impl Store {
         }
         if self.setup != setup {
             self.setup = setup;
+            cx.notify();
+        }
+        if self.ai_allowed != ai_allowed {
+            self.ai_allowed = ai_allowed;
             cx.notify();
         }
         match workspace {
@@ -385,6 +394,7 @@ impl Store {
         self.stopping_set_up = None;
         self.approving_all = None;
         self.setup = AiSetup::default();
+        self.ai_allowed = true;
         self.conversation = None;
         let following = std::mem::take(&mut self.following);
         for follow in following {
@@ -641,6 +651,11 @@ impl Store {
     /// says.
     pub fn setup(&self) -> &AiSetup {
         &self.setup
+    }
+
+    /// Whether the person using Blank may ask the AI, as the server last said.
+    pub fn ai_allowed(&self) -> bool {
+        self.ai_allowed
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
@@ -1139,6 +1154,7 @@ impl Store {
         self.stopping_set_up = None;
         self.approving_all = None;
         self.setup = AiSetup::default();
+        self.ai_allowed = true;
         self.following.clear();
         self.conversation = None;
         self.generation += 1;
