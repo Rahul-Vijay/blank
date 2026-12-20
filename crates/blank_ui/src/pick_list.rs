@@ -242,11 +242,12 @@ impl PickList {
             .update(cx, |search, cx| search.set_text(text, cx));
     }
 
-    /// Gives the list new choices. The keys go to the first row.
+    /// Gives the list new choices. The keys go to the first real choice while the
+    /// search line holds text, or to the chosen row while it is empty.
     pub fn set_choices(&mut self, choices: Vec<PickChoice>, cx: &mut Context<Self>) {
         self.choices = choices;
         if self.open {
-            self.reset_highlight();
+            self.highlighted = self.starting_highlight(cx);
         }
         cx.notify();
     }
@@ -273,7 +274,7 @@ impl PickList {
         if self.open && loading {
             self.highlighted = None;
         } else if self.open {
-            self.reset_highlight();
+            self.highlighted = self.starting_highlight(cx);
         }
         cx.notify();
     }
@@ -328,9 +329,16 @@ impl PickList {
         !self.loading && !self.choices.is_empty()
     }
 
-    /// Puts the keys on the first row.
-    fn reset_highlight(&mut self) {
-        self.highlighted = if self.has_rows() { Some(0) } else { None };
+    /// The row the keys start on when the choices change: the first real choice while
+    /// the search line holds text, else the chosen choice or the first row.
+    fn starting_highlight(&self, cx: &App) -> Option<usize> {
+        if !self.has_rows() {
+            return None;
+        }
+        if !self.search_text(cx).is_empty() {
+            return Some(usize::from(self.none_label.is_some()));
+        }
+        self.initial_highlight()
     }
 
     /// The row the keys start on when the list opens: the chosen choice, or the first row.
