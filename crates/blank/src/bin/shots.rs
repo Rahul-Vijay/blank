@@ -4020,6 +4020,154 @@ mod macos {
         }
     }
 
+    /// Opens the sample leads list with three toasts stacked above the bar.
+    fn toasts_over_list(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            view.list()
+                .clone()
+                .update(cx, |list, cx| list.show(sample_leads(), cx));
+            view.show_toast(
+                blank::attention::SAVED,
+                ToastTone::Good,
+                Some(blank::attention::ToastAction::Undo(7)),
+                cx,
+            );
+            view.show_toast(
+                blank::attention::waiting_words(3),
+                ToastTone::Plain,
+                Some(blank::attention::ToastAction::Show(42)),
+                cx,
+            );
+            view.show_toast(
+                "That value is not allowed here. Nothing was saved.",
+                ToastTone::Bad,
+                None,
+                cx,
+            );
+        });
+        view.into()
+    }
+
+    /// Today rows with exactly `count` rows that ask a person, for the Today badge pictures.
+    fn today_with_asking(count: usize) -> Vec<TodayItem> {
+        (1..=count as i64)
+            .map(|id| TodayItem {
+                id,
+                state: ItemState::Waiting,
+                name: format!("Row {id}"),
+                about: None,
+                meta: "Prepared just now".to_string(),
+                plan: "Do the thing.".to_string(),
+                done: None,
+                amount: None,
+                count: None,
+                approved: None,
+                refused: None,
+                proof: None,
+            })
+            .collect()
+    }
+
+    /// A window whose Today mark has a badge for 3 rows that ask.
+    fn today_badge_3(window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|cx| BlankWindow::new(sample_workspace(), today_with_asking(3), window, cx))
+            .into()
+    }
+
+    /// A window whose Today mark has a badge for 120 rows that ask, shown as 99+.
+    fn today_badge_120(window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|cx| BlankWindow::new(sample_workspace(), today_with_asking(120), window, cx))
+            .into()
+    }
+
+    /// A bar reply for a turn that prepared a row, offering Review.
+    fn reply_with_review(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_text("Which invoices are overdue?", cx);
+            bar.set_done(REPLY_LINES, window, cx);
+            bar.set_review(Some(42), cx);
+        });
+        cx.new(|_| BarReplyScene { bar }).into()
+    }
+
+    /// A bar reply for a turn that prepared nothing, without Review.
+    fn reply_without_review(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_text("Which invoices are overdue?", cx);
+            bar.set_done(REPLY_LINES, window, cx);
+        });
+        cx.new(|_| BarReplyScene { bar }).into()
+    }
+
+    /// The four working words in four bars, one under another.
+    struct WorkingWordsScene {
+        bars: Vec<Entity<Bar>>,
+    }
+
+    impl Render for WorkingWordsScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .children(self.bars.clone())
+        }
+    }
+
+    /// Four working bars, one with each of the four running words.
+    fn bar_working_words(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut bars = Vec::new();
+        for status in [
+            "Reading your workspace",
+            "Trying the change",
+            "Preparing it for Today",
+            "Thinking",
+        ] {
+            let bar = cx.new(|cx| Bar::new(window, cx));
+            bar.update(cx, |bar, cx| {
+                bar.set_text("signed over $5,000", cx);
+                bar.set_working(status, window, cx);
+            });
+            bars.push(bar);
+        }
+        cx.new(|_| WorkingWordsScene { bars }).into()
+    }
+
+    /// The first-run Build screen with `Reading your workspace` beside its working row.
+    fn first_run_build_reading(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Build,
+            FirstRunScreen::Build {
+                rows: vec![
+                    first_run_row(
+                        FirstRunRowState::Working,
+                        "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
+                        "Reading your workspace",
+                    ),
+                    first_run_row(
+                        FirstRunRowState::Later,
+                        "Take a 40% deposit on jobs over $15,000",
+                        "Next",
+                    ),
+                ],
+            },
+            window,
+            cx,
+        )
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -4692,6 +4840,48 @@ mod macos {
                 name: "controls-long-text",
                 size: (640.0, 420.0),
                 build: controls::long_text_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "toasts-over-list",
+                size: (1440.0, 900.0),
+                build: toasts_over_list,
+                hover: None,
+            },
+            Scene {
+                name: "today-badge-3",
+                size: (960.0, 220.0),
+                build: today_badge_3,
+                hover: None,
+            },
+            Scene {
+                name: "today-badge-120",
+                size: (960.0, 220.0),
+                build: today_badge_120,
+                hover: None,
+            },
+            Scene {
+                name: "bar-reply-review",
+                size: (720.0, 280.0),
+                build: reply_with_review,
+                hover: None,
+            },
+            Scene {
+                name: "bar-reply-no-review",
+                size: (720.0, 280.0),
+                build: reply_without_review,
+                hover: None,
+            },
+            Scene {
+                name: "bar-working-words",
+                size: (720.0, 240.0),
+                build: bar_working_words,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-build-reading",
+                size: (1440.0, 900.0),
+                build: first_run_build_reading,
                 hover: None,
             },
         ]
