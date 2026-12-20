@@ -30,7 +30,7 @@ use crate::{
         ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
     list::{ListEvent, ListNotice, ListView},
-    list_choices::FindBook,
+    list_choices::{FindBook, ListChoices, MatchingCell, matching_words},
     page::{PageEvent, PageView},
     settings::{
         AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -128,6 +128,8 @@ pub struct BlankWindow {
     chosen_scopes: HashMap<String, String>,
     /// What a person chose in each list: its sort, search, filters and saved view.
     chosen_finds: FindBook,
+    /// How many rows match the page the list view shows, for the header's aside.
+    list_matching: MatchingCell,
     /// Tells when a tile on the open list opens something, or when what a person chose
     /// in the list changes.
     list_notices: Option<Subscription>,
@@ -184,6 +186,7 @@ impl BlankWindow {
         });
         let list = cx.new(|_| ListView::new());
         let chosen_finds = list.read(cx).find_book();
+        let list_matching: MatchingCell = list.read(cx).matching_count();
         let list_events = cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
@@ -232,6 +235,7 @@ impl BlankWindow {
             page_load: None,
             chosen_scopes: HashMap::new(),
             chosen_finds,
+            list_matching,
             list_notices: None,
             sheets: Vec::new(),
             settings: None,
@@ -1195,6 +1199,24 @@ impl BlankWindow {
             Place::Today => self.workspace.day.clone(),
             Place::Page(_) => None,
             Place::List(id) => {
+                if self
+                    .chosen_finds
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(ListChoices::is_finding)
+                    && let Some(matching) = self.list_matching.get()
+                {
+                    let list = self.workspace.lists.iter().find(|list| list.id == id)?;
+                    let total = match self.current_scope() {
+                        Some(chosen) => list
+                            .scopes
+                            .iter()
+                            .find(|scope| scope.name == chosen)
+                            .map(|scope| scope.count),
+                        None => list.count,
+                    };
+                    return Some(matching_words(matching, total));
+                }
                 let list = self.workspace.lists.iter().find(|list| list.id == id)?;
                 match self.current_scope() {
                     Some(chosen) => list

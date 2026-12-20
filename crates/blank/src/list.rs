@@ -24,7 +24,7 @@ use gpui::{
 
 use crate::{
     actions::{ListSearchDown, ListSearchEscape, OpenRow},
-    list_choices::{FindBook, ListChoices},
+    list_choices::{FindBook, ListChoices, MatchingCell},
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
@@ -158,6 +158,8 @@ pub struct ListView {
     list_id: Option<String>,
     /// What a person chose in each list, by the list's id, shared with the window.
     choices: FindBook,
+    /// How many rows match the page shown, shared with the window for the header's aside.
+    matching: MatchingCell,
     /// The field at the right end of the header that searches the open list.
     search_input: Option<Entity<TextInput>>,
     /// The subscription to the search field's changes.
@@ -217,6 +219,7 @@ impl Default for ListView {
         Self {
             list_id: None,
             choices: FindBook::default(),
+            matching: MatchingCell::default(),
             search_input: None,
             search_events: None,
             search_debounce: None,
@@ -412,6 +415,11 @@ impl ListView {
         self.choices.clone()
     }
 
+    /// How many rows match the page shown, shared with the window.
+    pub fn matching_count(&self) -> MatchingCell {
+        self.matching.clone()
+    }
+
     /// What the person chose in the list this view shows, or the empty choice.
     pub(crate) fn current_choices(&self) -> ListChoices {
         self.list_id
@@ -463,6 +471,7 @@ impl ListView {
         self.tick_boxes.borrow_mut().clear();
         self.hovered_row = None;
         self.cursor = None;
+        self.matching.set(None);
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
         cx.notify();
@@ -503,6 +512,7 @@ impl ListView {
         self.figure_column = page.figure_column();
         // The keyboard's row stays where it is while that row still exists.
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
+        self.matching.set(page.matching);
         self.page = Some(page);
         self.problem = None;
         self.more = false;
@@ -521,6 +531,7 @@ impl ListView {
         self.selection_events = None;
         self.hovered_row = None;
         self.tiles.clear();
+        self.matching.set(None);
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
@@ -545,6 +556,7 @@ impl ListView {
         self.selection_events = None;
         self.hovered_row = None;
         self.cursor = None;
+        self.matching.set(None);
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
         cx.notify();
@@ -619,8 +631,12 @@ impl ListView {
     /// Adds the rows that follow the ones shown. Returns false, and adds nothing, when
     /// they do not belong under the same columns or nothing is shown.
     pub fn append(&mut self, more: ListPage, cx: &mut Context<Self>) -> bool {
+        let matching = more.matching;
         let added = self.page.as_mut().is_some_and(|page| page.append(more));
         if added {
+            if matching.is_some() {
+                self.matching.set(matching);
+            }
             cx.notify();
         }
         added
@@ -743,6 +759,7 @@ impl ListView {
         self.selection_bar = None;
         self.selection_events = None;
         self.hovered_row = None;
+        self.matching.set(None);
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
