@@ -12,6 +12,8 @@ use std::{
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
 use blank_core::{AiChoice, ItemState, SheetRef};
+use blank_core::{Origin, RowRef};
+use blank_protocol::{ChangeRef, HandChange, OptionsOf, RowOf};
 use blank_protocol::{
     Decision, Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call,
     code, ws_path_and_query,
@@ -456,6 +458,62 @@ async fn ask(
             refused_with(again, code::FAILED),
         );
     }
+
+    // The calls for changes a person makes by hand answer over the wire even when the
+    // workspace has no such list or table.
+    let missing_list = Origin::List {
+        list: "no_such_list".to_string(),
+    };
+    let refused_change = link
+        .call::<call::Change>(HandChange {
+            from: missing_list.clone(),
+            changes: Vec::new(),
+        })
+        .await?;
+    checks.record(
+        "a hand change from a list that does not exist is refused with its sentence",
+        !refused_change.done
+            && refused_change.refusal.as_deref() == Some("That cannot be changed by hand."),
+    );
+
+    let row = link
+        .call::<call::Row>(RowOf {
+            row: RowRef {
+                table: "no_such_table".to_string(),
+                key: serde_json::json!({"id": 1}),
+            },
+            from: missing_list.clone(),
+        })
+        .await?;
+    checks.record(
+        "a row from a list that does not exist answers no values",
+        row.values.is_none(),
+    );
+
+    let offered = link
+        .call::<call::Options>(OptionsOf {
+            from: missing_list.clone(),
+            table: "no_such_table".to_string(),
+            column: "no_such_column".to_string(),
+            search: None,
+            limit: 10,
+        })
+        .await?;
+    checks.record(
+        "options for a list that does not exist answer none",
+        offered.options.is_empty() && !offered.more,
+    );
+
+    let missing_change = link
+        .call::<call::UndoChange>(ChangeRef {
+            change: 1_000_000_000,
+        })
+        .await?;
+    checks.record(
+        "taking back an id that does not exist is refused with its sentence",
+        !missing_change.done
+            && missing_change.refusal.as_deref() == Some("There is nothing to take back."),
+    );
     Ok(())
 }
 
