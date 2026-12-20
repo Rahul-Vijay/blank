@@ -1665,9 +1665,8 @@ impl BlankWindow {
         }
     }
 
-    /// Typing goes to the bar when nothing else that takes typing has the keyboard. When
-    /// the keyboard is already in a field, what is typed goes there by itself and this
-    /// leaves the key alone.
+    /// Typing goes to the bar unless the focused element sits in a text field's key context.
+    /// When it does, the field itself takes what is typed and this leaves the key alone.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.platform
@@ -1685,10 +1684,11 @@ impl BlankWindow {
         if self.bar.read(cx).has_keyboard(window, cx) {
             return;
         }
-        if self
-            .sheet()
-            .is_some_and(|sheet| sheet.read(cx).has_text_keyboard(window, cx))
-        {
+        if window.context_stack().iter().any(|context| {
+            context.contains("TextInput")
+                || context.contains("NumberField")
+                || context.contains("LongTextInput")
+        }) {
             return;
         }
         if self
@@ -1700,6 +1700,15 @@ impl BlankWindow {
     }
 
     fn paste_in_bar(&mut self, _: &PasteInBar, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bar.read(cx).has_keyboard(window, cx)
+            || window.context_stack().iter().any(|context| {
+                context.contains("TextInput")
+                    || context.contains("NumberField")
+                    || context.contains("LongTextInput")
+            })
+        {
+            return;
+        }
         self.bar.update(cx, |bar, cx| bar.paste(window, cx));
     }
 
