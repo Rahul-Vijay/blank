@@ -81,6 +81,19 @@ struct ShownSettings {
     _events: Subscription,
 }
 
+/// What a toast this window showed said, as the live pictures read it. It has no `Debug`,
+/// so that what a workspace or a person said is never printed by accident.
+pub struct ShownTell {
+    /// The toast's words.
+    pub words: String,
+    /// Its tone.
+    pub tone: ToastTone,
+    /// The word on its action, when it has one.
+    pub action: Option<String>,
+    /// The hand change its action takes back, when it takes one back.
+    pub undo: Option<i64>,
+}
+
 /// A completed turn whose prepared rows wait for the store to finish reading.
 struct PendingCompletion {
     /// The ids of the rows on Today that asked when the request was sent.
@@ -163,6 +176,8 @@ pub struct BlankWindow {
     _toast_events: Subscription,
     /// What each shown toast's action does, by the toast's id.
     toast_actions: HashMap<u64, attention::ToastAction>,
+    /// The last toasts this window showed, newest last, for the live pictures to read.
+    shown_tells: Vec<ShownTell>,
     /// The next id to give a toast.
     next_toast: u64,
     /// The id of the last hand change told to this window.
@@ -273,6 +288,7 @@ impl BlankWindow {
             toasts,
             _toast_events: toast_events,
             toast_actions: HashMap::new(),
+            shown_tells: Vec::new(),
             next_toast: 0,
             last_hand_change: None,
         }
@@ -369,7 +385,26 @@ impl BlankWindow {
         if let Some(action) = action {
             self.toast_actions.insert(id, action);
         }
-        let mut toast = Toast::new(id, words.into()).tone(tone);
+        let words = words.into();
+        let action_word = match action {
+            Some(attention::ToastAction::Undo(_)) => Some(attention::UNDO.to_string()),
+            Some(attention::ToastAction::Show(_)) => Some(attention::SHOW.to_string()),
+            None => None,
+        };
+        let undo = match action {
+            Some(attention::ToastAction::Undo(change)) => Some(change),
+            _ => None,
+        };
+        self.shown_tells.push(ShownTell {
+            words: words.clone(),
+            tone,
+            action: action_word,
+            undo,
+        });
+        if self.shown_tells.len() > 3 {
+            self.shown_tells.remove(0);
+        }
+        let mut toast = Toast::new(id, words).tone(tone);
         match action {
             Some(attention::ToastAction::Undo(_)) => toast = toast.action(attention::UNDO),
             Some(attention::ToastAction::Show(_)) => toast = toast.action(attention::SHOW),
@@ -1828,6 +1863,11 @@ impl BlankWindow {
         }
         let action = undo.map(attention::ToastAction::Undo);
         self.show_toast(words, tone, action, cx);
+    }
+
+    /// The last toast this window showed, as the live pictures read what happened.
+    pub fn last_toast(&self) -> Option<&ShownTell> {
+        self.shown_tells.last()
     }
 
     /// Takes the last hand change this window was told about back.

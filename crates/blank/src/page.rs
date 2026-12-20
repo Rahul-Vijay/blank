@@ -303,6 +303,14 @@ impl PageView {
         cx.notify();
     }
 
+    /// The page's blocks while a page is on screen.
+    pub fn shown_page(&self) -> Option<&Page> {
+        match &self.state {
+            State::Shown(page) => Some(page),
+            State::Reading | State::Unavailable => None,
+        }
+    }
+
     /// Scrolls the page by `steps` presses of Up (negative) or Down (positive).
     pub fn scroll_step(&mut self, steps: isize, cx: &mut Context<Self>) {
         let by = steps as f32 * SCROLL_STEP;

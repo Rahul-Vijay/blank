@@ -7997,6 +7997,69 @@ mod macos {
         wait_until_within(cx, what, Duration::from_secs(30), ready)
     }
 
+    /// Waits for something that needs the window to say, as `wait_until` does with the
+    /// window in hand. Up to 120 seconds.
+    fn wait_for_window(
+        cx: &mut VisualTestAppContext,
+        window: AnyWindowHandle,
+        what: &str,
+        mut ready: impl FnMut(&mut Window, &mut App) -> bool,
+    ) -> Result<()> {
+        let started = Instant::now();
+        loop {
+            cx.run_until_parked();
+            if cx.update_window(window, |_, window, cx| ready(window, cx))? {
+                return Ok(());
+            }
+            if started.elapsed() >= Duration::from_secs(120) {
+                anyhow::bail!("{what} took more than 120 seconds");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Puts the keyboard on the window itself, the first stop in the window's tab order is
+    /// then the next one Tab reaches.
+    fn focus_window_root(
+        cx: &mut VisualTestAppContext,
+        window: AnyWindowHandle,
+        view: &Entity<BlankWindow>,
+    ) -> Result<()> {
+        cx.update_window(window, |_, window, cx| {
+            let handle = view.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
+        })?;
+        cx.run_until_parked();
+        Ok(())
+    }
+
+    /// How many Tab presses it takes to reach the field at `target` of a sheet shown in a
+    /// window whose keyboard starts on the window itself.
+    fn sheet_tab_stops_to(fields: &[SheetField], target: usize) -> usize {
+        let mut stops = 0;
+        for field in fields.iter().take(target) {
+            if field.edit.is_some() {
+                stops += 1;
+                let quiet = field.opens.is_some()
+                    || field.edit.as_ref().is_some_and(|spec| {
+                        matches!(
+                            spec.kind,
+                            FieldKind::Email | FieldKind::Phone | FieldKind::Web
+                        ) && !field.value.is_empty()
+                    });
+                if quiet {
+                    stops += 1;
+                }
+            }
+        }
+        stops + 1
+    }
+
+    /// The tabs string pressing Tab `count` times.
+    fn tabs(count: usize) -> String {
+        vec!["tab"; count].join(" ")
+    }
+
     /// Types `text` at the keyboard and presses Enter. With `replace`, selects the bar's
     /// text first so that what is typed replaces it.
     fn type_in_bar(
@@ -8024,6 +8087,22 @@ mod macos {
         told: Option<String>,
     }
 
+    /// What the hand-change and page steps did.
+    struct HandOutcome {
+        /// Step 1: the value changed by hand and the toast it showed.
+        saved: String,
+        /// Step 2: taking the value back with Cmd+Z.
+        taken_back: String,
+        /// Step 3: adding a row through the new-row form.
+        added: String,
+        /// Step 4: deleting the row from its menu.
+        deleted: String,
+        /// Step 5: moving a card on the page's board and taking it back.
+        moved: String,
+        /// Step 6: running the page's action and taking it back.
+        action: String,
+    }
+
     type LiveOutcome = (
         Saved,
         Option<String>,
@@ -8037,6 +8116,7 @@ mod macos {
         String,
         String,
         String,
+        HandOutcome,
     );
 
     fn live_session(
@@ -8110,7 +8190,7 @@ mod macos {
         for (index, list) in lists.iter().enumerate() {
             let id = list.id.clone();
             cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
             });
             wait_until(cx, "reading the list", |cx| {
                 !view.read(cx).is_reading_list()
@@ -8129,7 +8209,7 @@ mod macos {
             let id = list.id.clone();
             let scope = list.scopes[0].clone();
             cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
             });
             wait_until(cx, "reading the list", |cx| {
                 !view.read(cx).is_reading_list()
@@ -8170,7 +8250,7 @@ mod macos {
         if let Some(list) = lists.first() {
             let id = list.id.clone();
             cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
             });
             wait_until(cx, "reading the list", |cx| {
                 !view.read(cx).is_reading_list()
@@ -8213,7 +8293,7 @@ mod macos {
         {
             let id = list.id.clone();
             cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
             });
             wait_until(cx, "reading the list", |cx| {
                 !view.read(cx).is_reading_list()
@@ -8397,7 +8477,7 @@ mod macos {
         if let Some(list) = lists.first() {
             let id = list.id.clone();
             cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
             });
             wait_until(cx, "reading the list", |cx| {
                 !view.read(cx).is_reading_list()
@@ -8551,7 +8631,7 @@ mod macos {
         if let Some(list) = lists.first() {
             let id = list.id.clone();
             cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id), cx));
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
             });
             wait_for_bar(cx, "step 4 (marked row): reading the first list", |cx| {
                 !view.read(cx).is_reading_list()
@@ -8666,6 +8746,420 @@ mod macos {
         settle(cx);
         let settings_closed = "closed with Escape".to_string();
 
+        // Steps 1 to 6: hand changes and a page, with keys and typed input only.
+        // Step 1: find the editable list, open the sheet of its first row and change one
+        // text value by hand.
+        let mut editable = None;
+        for list in &lists {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading a list to find the editable one", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            list_view.update(cx, |list, cx| list.open_row(0, cx));
+            settle(cx);
+            if cx.read(|cx| view.read(cx).sheet().is_some()) {
+                wait_until(cx, "reading a row's sheet for a hand change", |cx| {
+                    let window = view.read(cx);
+                    window.sheet().is_some() && !window.is_reading_sheet()
+                })?;
+                let found = cx.read(|cx| {
+                    view.read(cx).sheet().and_then(|sheet| {
+                        let sheet = sheet.read(cx);
+                        let shown = sheet.shown()?;
+                        shown.row.as_ref()?;
+                        shown.fields.iter().position(|field| {
+                            field
+                                .edit
+                                .as_ref()
+                                .is_some_and(|spec| spec.kind == FieldKind::Text)
+                        })
+                    })
+                });
+                if let Some(field_index) = found {
+                    editable = Some((id.clone(), list.name.clone(), field_index));
+                    break;
+                }
+                cx.update(|cx| {
+                    view.update(cx, |view, cx| view.back(cx));
+                });
+                settle(cx);
+            }
+        }
+        let Some((_list_id, list_name, field_index)) = editable else {
+            anyhow::bail!("no list in the sample workspace has a row whose sheet can be edited");
+        };
+        let shown_fields = cx
+            .read(|cx| {
+                view.read(cx).sheet().and_then(|sheet| {
+                    let sheet = sheet.read(cx);
+                    sheet.shown().map(|shown| shown.fields.clone())
+                })
+            })
+            .ok_or_else(|| anyhow::anyhow!("the editable row's sheet was not shown"))?;
+        let old_value = shown_fields
+            .get(field_index)
+            .map(|field| field.value.clone())
+            .ok_or_else(|| anyhow::anyhow!("the editable field was not on the sheet"))?;
+        let new_value = format!("{old_value} (edited by hand)");
+        let stops = sheet_tab_stops_to(&shown_fields, field_index);
+        focus_window_root(cx, window.into(), &view)?;
+        cx.simulate_keystrokes(window.into(), &tabs(stops));
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        wait_for_window(
+            cx,
+            window.into(),
+            "the sheet's text field to take the keyboard",
+            |window, cx| {
+                view.read(cx)
+                    .sheet()
+                    .is_some_and(|sheet| sheet.read(cx).has_text_keyboard(window, cx))
+            },
+        )?;
+        cx.simulate_input(window.into(), &new_value);
+        cx.simulate_keystrokes(window.into(), "enter");
+        wait_until(cx, "the hand change to be saved", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Saved."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+                    && toast.undo.is_some()
+            });
+            let shown = view.read(cx).sheet().and_then(|sheet| {
+                let sheet = sheet.read(cx);
+                sheet.shown().and_then(|shown| {
+                    shown
+                        .fields
+                        .get(field_index)
+                        .map(|field| field.value.clone())
+                })
+            });
+            told && shown.as_deref() == Some(new_value.as_str())
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-hand-change-saved-light.png",
+            &mut saved,
+        )?;
+        let hand_saved = format!(
+            "changed \"{list_name}\" from \"{old_value}\" to \"{new_value}\": \"Saved.\" with Undo"
+        );
+
+        // Step 2: take the change back with Cmd+Z, then close the sheet with Escape.
+        cx.simulate_keystrokes(window.into(), "cmd-z");
+        wait_until(cx, "taking the hand change back with Cmd+Z", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Taken back."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.is_none()
+            });
+            let shown = view.read(cx).sheet().and_then(|sheet| {
+                let sheet = sheet.read(cx);
+                sheet.shown().and_then(|shown| {
+                    shown
+                        .fields
+                        .get(field_index)
+                        .map(|field| field.value.clone())
+                })
+            });
+            told && shown.as_deref() == Some(old_value.as_str())
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-hand-change-taken-back-light.png",
+            &mut saved,
+        )?;
+        let hand_taken_back =
+            format!("took it back with Cmd+Z: \"Taken back.\", \"{old_value}\" is back");
+        cx.simulate_keystrokes(window.into(), "escape");
+        wait_until(cx, "closing the sheet with Escape", |cx| {
+            view.read(cx).sheet().is_none()
+        })?;
+        settle(cx);
+
+        // Step 3: add a row through the new-row form. A reply is left on the bar while the
+        // form takes typing, so that what is typed stays in the field.
+        let list_view = cx.read(|cx| view.read(cx).list().clone());
+        let before_rows = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
+        focus_window_root(cx, window.into(), &view)?;
+        type_in_bar(cx, window.into(), "ready", true);
+        wait_for_bar(
+            cx,
+            "the bar to put a reply up before the new-row form",
+            |cx| view.read(cx).bar().read(cx).is_done(),
+        )?;
+        cx.update_window(window.into(), |_, window, cx| {
+            list_view.update(cx, |list, cx| list.open_new_row(window, cx));
+        })?;
+        cx.run_until_parked();
+        settle(cx);
+        let added_title = "A job added by hand";
+        cx.simulate_input(window.into(), added_title);
+        cx.simulate_keystrokes(window.into(), "tab");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        settle(cx);
+        // Type a letter in the link's search line, give the choices a moment to arrive,
+        // then pick the first one starting with it.
+        cx.simulate_input(window.into(), "a");
+        std::thread::sleep(Duration::from_millis(400));
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), &tabs(5));
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        wait_until(cx, "the new row to be added", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Added."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+            });
+            let rows = list_view.read(cx).row_count().unwrap_or(0);
+            told && rows == before_rows + 1
+        })?;
+        settle(cx);
+        focus_window_root(cx, window.into(), &view)?;
+        cx.simulate_keystrokes(window.into(), "escape");
+        wait_for_bar(cx, "putting the bar's reply away", |cx| {
+            !view.read(cx).bar().read(cx).is_done()
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-hand-change-added-light.png",
+            &mut saved,
+        )?;
+        let hand_added = format!(
+            "added a row through the new-row form: \"Added.\" with Undo, {} rows",
+            before_rows + 1
+        );
+
+        // Step 4: delete the added row from its menu.
+        focus_window_root(cx, window.into(), &view)?;
+        cx.simulate_keystrokes(window.into(), "end");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "tab tab");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        wait_until(cx, "the added row to be deleted from its menu", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Deleted."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+            });
+            let rows = list_view.read(cx).row_count().unwrap_or(0);
+            told && rows == before_rows
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-hand-change-deleted-light.png",
+            &mut saved,
+        )?;
+        let hand_deleted = format!(
+            "deleted the row from its menu: \"Deleted.\" with Undo, {before_rows} rows again"
+        );
+
+        // Step 5: open the page, check its blocks, move a card and take it back.
+        let page_id = cx
+            .read(|cx| {
+                store
+                    .read(cx)
+                    .page_summaries()
+                    .first()
+                    .map(|page| page.id.clone())
+            })
+            .ok_or_else(|| anyhow::anyhow!("the sample workspace has no page"))?;
+        cx.update(|cx| {
+            view.update(cx, |view, cx| view.go_to(Place::Page(page_id.clone()), cx));
+        });
+        wait_until(cx, "reading the page", |cx| {
+            view.read(cx).page().read(cx).shown_page().is_some()
+        })?;
+        settle(cx);
+        let page = cx
+            .read(|cx| view.read(cx).page().read(cx).shown_page().cloned())
+            .ok_or_else(|| anyhow::anyhow!("the page was not shown"))?;
+        let blocks: Vec<&blank_core::Block> = page.rows.iter().flatten().collect();
+        let has_number = blocks
+            .iter()
+            .any(|block| matches!(block, blank_core::Block::Number { .. }));
+        let has_chart = blocks
+            .iter()
+            .any(|block| matches!(block, blank_core::Block::Chart { .. }));
+        let has_rows = blocks
+            .iter()
+            .any(|block| matches!(block, blank_core::Block::Rows { .. }));
+        let board = blocks.iter().find_map(|block| match block {
+            blank_core::Block::Board {
+                columns,
+                move_to: Some(move_to),
+                ..
+            } => Some((columns.clone(), move_to.clone())),
+            _ => None,
+        });
+        let has_calendar = blocks
+            .iter()
+            .any(|block| matches!(block, blank_core::Block::Calendar { .. }));
+        let has_action = blocks
+            .iter()
+            .any(|block| matches!(block, blank_core::Block::Action { ask, .. } if ask.is_empty()));
+        if !(has_number && has_chart && has_rows && board.is_some() && has_calendar && has_action) {
+            anyhow::bail!(
+                "the sample page does not show a number tile, a chart, a short list, a board with move, a calendar and an action"
+            );
+        }
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-light.png",
+            &mut saved,
+        )?;
+        let (columns, _move_to) = board.expect("the board block was found");
+        let old_column = columns
+            .iter()
+            .position(|column| !column.cards.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("the page board has no card to move"))?;
+        let old_name = columns[old_column].name.clone();
+        let card = columns[old_column].cards[0].clone();
+        let card_row = card
+            .row
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("the first card on the page board has no row key"))?;
+        let target_name = columns
+            .iter()
+            .enumerate()
+            .find(|(index, column)| *index != old_column && !column.value.is_empty())
+            .map(|(_, column)| column.name.clone())
+            .ok_or_else(|| anyhow::anyhow!("the page board has no other column to move to"))?;
+        let card_in_column = |cx: &App, column: &str| -> bool {
+            let Some(page) = view.read(cx).page().read(cx).shown_page() else {
+                return false;
+            };
+            page.rows.iter().flatten().any(|block| {
+                matches!(
+                    block,
+                    blank_core::Block::Board { columns, .. }
+                        if columns.iter().any(|candidate| {
+                            candidate.name == column
+                                && candidate
+                                    .cards
+                                    .iter()
+                                    .any(|shown| shown.row.as_ref() == Some(&card_row))
+                        })
+                )
+            })
+        };
+        focus_window_root(cx, window.into(), &view)?;
+        cx.simulate_keystrokes(window.into(), "tab tab");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "down space");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        let moved_words = format!("Moved to {target_name}.");
+        wait_until(cx, "the card move to be done", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == moved_words
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+            });
+            told && card_in_column(cx, &target_name) && !card_in_column(cx, &old_name)
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-moved-light.png",
+            &mut saved,
+        )?;
+        cx.simulate_keystrokes(window.into(), "cmd-z");
+        wait_until(cx, "taking the card move back with Cmd+Z", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Taken back."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.is_none()
+            });
+            told && card_in_column(cx, &old_name) && !card_in_column(cx, &target_name)
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-taken-back-light.png",
+            &mut saved,
+        )?;
+        let hand_moved = format!(
+            "moved \"{}\" to {target_name} and took it back with Cmd+Z",
+            card.name
+        );
+
+        // Step 6: run the page's action and take it back.
+        focus_window_root(cx, window.into(), &view)?;
+        cx.simulate_keystrokes(window.into(), "tab");
+        settle(cx);
+        cx.simulate_keystrokes(window.into(), "enter");
+        wait_until(cx, "the page action to be done", |cx| {
+            view.read(cx).last_toast().is_some_and(|toast| {
+                toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+                    && toast.undo.is_some()
+                    && !toast.words.trim().is_empty()
+                    && toast.words != "Done."
+                    && toast.words.ends_with('.')
+            })
+        })?;
+        settle(cx);
+        let said = cx
+            .read(|cx| view.read(cx).last_toast().map(|toast| toast.words.clone()))
+            .ok_or_else(|| anyhow::anyhow!("the page action did not show a toast"))?;
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-action-light.png",
+            &mut saved,
+        )?;
+        cx.simulate_keystrokes(window.into(), "cmd-z");
+        wait_until(cx, "taking the page action back with Cmd+Z", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Taken back."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.is_none()
+            });
+            let restored = view.read(cx).page().read(cx).shown_page() == Some(&page);
+            told && restored
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-action-taken-back-light.png",
+            &mut saved,
+        )?;
+        let hand_action = format!("ran the page action: \"{said}\", took it back with Cmd+Z");
+
         Ok((
             saved,
             decided,
@@ -8683,6 +9177,14 @@ mod macos {
             looked,
             settings_line,
             settings_closed,
+            HandOutcome {
+                saved: hand_saved,
+                taken_back: hand_taken_back,
+                added: hand_added,
+                deleted: hand_deleted,
+                moved: hand_moved,
+                action: hand_action,
+            },
         ))
     }
 
@@ -9250,6 +9752,7 @@ mod macos {
             looked_again,
             settings,
             settings_closed,
+            hand,
         ) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
@@ -9355,6 +9858,12 @@ mod macos {
         println!("first run: held: {held}");
         println!("first run: approved: lists: {lists}");
         println!("first run: held ask answered");
+        println!("hand change: {}", hand.saved);
+        println!("hand change: {}", hand.taken_back);
+        println!("hand change: {}", hand.added);
+        println!("hand change: {}", hand.deleted);
+        println!("page: {}", hand.moved);
+        println!("page: {}", hand.action);
 
         Ok(())
     }
