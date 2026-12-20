@@ -2,6 +2,7 @@ use std::{
     cell::{Cell as StateCell, RefCell},
     collections::HashMap,
     rc::Rc,
+    time::Duration,
 };
 
 use blank_core::{
@@ -11,18 +12,18 @@ use blank_core::{
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, TickBox,
-    TickBoxEvent, ToastTone,
+    EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent,
+    TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
-    ScrollStrategy, Subscription, UniformListScrollHandle, Window, canvas, div, prelude::*, px,
-    relative, svg, uniform_list,
+    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, canvas, div, prelude::*,
+    px, relative, svg, uniform_list,
 };
 
 use crate::{
-    actions::OpenRow,
+    actions::{ListSearchDown, ListSearchEscape, OpenRow},
     list_choices::{FindBook, ListChoices},
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
@@ -31,6 +32,9 @@ use crate::{
 };
 
 const ROW_HEIGHT: f32 = 40.0;
+
+/// How long after the last change to a list's search text its rows are read again.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// The small mark after a sorted column's name that says the rows go up from the lowest.
 const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 10V2.2M2.4 5.8L6 2.2l3.6 3.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -154,6 +158,14 @@ pub struct ListView {
     list_id: Option<String>,
     /// What a person chose in each list, by the list's id, shared with the window.
     choices: FindBook,
+    /// The field at the right end of the header that searches the open list.
+    search_input: Option<Entity<TextInput>>,
+    /// The subscription to the search field's changes.
+    search_events: Option<Subscription>,
+    /// The read asked for after a pause in typing in the search field.
+    search_debounce: Option<Task<()>>,
+    /// The window's own focus handle, to give the keyboard back to.
+    window_focus: Option<FocusHandle>,
     /// The workspace's store, when the window has one.
     store: Option<Entity<Store>>,
     /// The form for a new row, when it is open under the rows.
@@ -205,6 +217,10 @@ impl Default for ListView {
         Self {
             list_id: None,
             choices: FindBook::default(),
+            search_input: None,
+            search_events: None,
+            search_debounce: None,
+            window_focus: None,
             store: None,
             form: None,
             form_events: None,
@@ -242,13 +258,139 @@ impl ListView {
     pub fn set_list(&mut self, list: impl Into<String>, cx: &mut Context<Self>) {
         let list = list.into();
         if self.list_id.as_deref() != Some(list.as_str()) {
-            self.list_id = Some(list);
+            self.list_id = Some(list.clone());
             self.selected.clear();
             self.tick_boxes.borrow_mut().clear();
             self.selection_bar = None;
             self.selection_events = None;
+            self.search_debounce = None;
+            let text = self
+                .choices
+                .borrow()
+                .get(&list)
+                .map(|choices| choices.search.clone())
+                .unwrap_or_default();
+            if let Some(input) = self.search_input.clone() {
+                input.update(cx, |input, cx| {
+                    if input.text() != text {
+                        input.set_text(text, cx);
+                    }
+                });
+            }
             cx.notify();
         }
+    }
+
+    /// Tells the view the window's own focus handle, to give the keyboard back to.
+    pub fn set_window_focus(&mut self, handle: FocusHandle) {
+        self.window_focus = Some(handle);
+    }
+
+    /// The search field at the right end of a list's header line.
+    pub fn search_element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let input = if let Some(input) = self.search_input.clone() {
+            input
+        } else {
+            let input =
+                cx.new(|cx| TextInput::new(window, cx).with_placeholder("Search this list"));
+            let events = cx.subscribe_in(
+                &input,
+                window,
+                |this: &mut ListView, input, event: &TextInputEvent, _window, cx| {
+                    if let TextInputEvent::Changed = event {
+                        this.search_changed(input.clone(), cx);
+                    }
+                },
+            );
+            self.search_input = Some(input.clone());
+            self.search_events = Some(events);
+            input
+        };
+        let colors = cx.theme().colors;
+        div()
+            .w(px(220.0))
+            .flex_none()
+            .key_context("ListSearch")
+            .on_action(cx.listener(Self::on_search_down))
+            .on_action(cx.listener(Self::on_search_escape))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .h(px(32.0))
+                    .w_full()
+                    .px(px(12.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(colors.hairline)
+                    .bg(colors.raised)
+                    .overflow_hidden()
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child(input),
+            )
+            .into_any_element()
+    }
+
+    /// Takes a change to the search field's text and reads the list again after a pause.
+    fn search_changed(&mut self, input: Entity<TextInput>, cx: &mut Context<Self>) {
+        let text = input.read(cx).text().to_string();
+        if self.list_id.is_none() || self.current_choices().search == text {
+            return;
+        }
+        self.change_choices(|choices| choices.search = text);
+        self.schedule_search(cx);
+        cx.notify();
+    }
+
+    /// Asks for the list to be read again 250 ms after the search text last changed.
+    fn schedule_search(&mut self, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+            this.update(cx, |_this, cx| {
+                cx.emit(ListNotice::FindChanged);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.search_debounce = Some(task);
+    }
+
+    /// Down in the search field puts the keyboard on the first row, as Down on the window does.
+    fn on_search_down(&mut self, _: &ListSearchDown, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.window_focus.clone() {
+            window.focus(&handle, cx);
+        }
+        self.move_cursor(1, cx);
+        cx.stop_propagation();
+    }
+
+    /// Esc in the search field clears its text and search, or with none gives the keyboard
+    /// back to the window.
+    fn on_search_escape(
+        &mut self,
+        _: &ListSearchEscape,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self
+            .search_input
+            .as_ref()
+            .map(|input| input.read(cx).text().to_string())
+            .unwrap_or_default();
+        if !text.is_empty() {
+            self.search_debounce = None;
+            self.change_choices(|choices| choices.search.clear());
+            if let Some(input) = self.search_input.clone() {
+                input.update(cx, |input, cx| input.clear(cx));
+            }
+            cx.emit(ListNotice::FindChanged);
+            cx.notify();
+        } else if let Some(handle) = self.window_focus.clone() {
+            window.focus(&handle, cx);
+        }
+        cx.stop_propagation();
     }
 
     /// The id of the list this view shows, when it has been told.
@@ -362,6 +504,7 @@ impl ListView {
     /// Shows nothing, while another list is being read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.close_form();
+        self.search_debounce = None;
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();

@@ -25,7 +25,9 @@ actions!(
         UndoHandChange,
         FormNext,
         FormPrev,
-        FormActivate
+        FormActivate,
+        ListSearchDown,
+        ListSearchEscape
     ]
 );
 
@@ -57,6 +59,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FormPrev, Some("ListForm")),
         KeyBinding::new("enter", FormActivate, Some("ListFormButton")),
         KeyBinding::new("space", FormActivate, Some("ListFormButton")),
+        KeyBinding::new("down", ListSearchDown, Some("ListSearch")),
+        KeyBinding::new("escape", ListSearchEscape, Some("ListSearch")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -85,5 +89,7 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FormPrev, Some("ListForm")),
         KeyBinding::new("enter", FormActivate, Some("ListFormButton")),
         KeyBinding::new("space", FormActivate, Some("ListFormButton")),
+        KeyBinding::new("down", ListSearchDown, Some("ListSearch")),
+        KeyBinding::new("escape", ListSearchEscape, Some("ListSearch")),
     ]);
 }

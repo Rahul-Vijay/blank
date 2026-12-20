@@ -1246,6 +1246,11 @@ impl BlankWindow {
         let Place::List(id) = self.current_place() else {
             return;
         };
+        let window_focus = self.focus_handle.clone();
+        self.list.update(cx, |list, cx| {
+            list.set_list(id.clone(), cx);
+            list.set_window_focus(window_focus);
+        });
         let scope = self.current_scope();
         let tiles = self
             .workspace
@@ -2181,6 +2186,12 @@ impl Render for BlankWindow {
                         })),
                 );
             }
+        }
+        if active_list.is_some() {
+            let search = self
+                .list
+                .update(cx, |list, cx| list.search_element(_window, cx));
+            header = header.field(search);
         }
         if let Some(aside) = self.aside() {
             header = header.aside(aside);
