@@ -1,6 +1,6 @@
 //! What tells the person what happened and what needs them, outside the view itself.
 
-use blank_core::TodayItem;
+use blank_core::{ListLook, TodayItem};
 
 /// The words of a toast that says a change made by hand was saved.
 pub const SAVED: &str = "Saved.";
@@ -42,13 +42,16 @@ pub fn completed_body(prepared: usize) -> String {
     }
 }
 
-/// What a toast's action does when it is clicked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a toast's action does when it is clicked. It has no `Debug`, so that a person's
+/// labels in a look are never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
 pub enum ToastAction {
     /// Take back the hand change with this id.
     Undo(i64),
     /// Go to Today and mark the row with this id.
     Show(i64),
+    /// Put back this list's columns as they were before an arrangement.
+    PutBack { list: String, look: ListLook },
 }
 
 /// The ids of the rows on Today that ask a person to decide, in order.

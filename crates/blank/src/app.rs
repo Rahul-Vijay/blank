@@ -214,9 +214,19 @@ impl BlankWindow {
             ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             ListEvent::NearEnd => this.load_more(cx),
             ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
-            // The window still has to show these words with Undo and send the look back
-            // through `arrange_again` when Undo is taken.
-            ListEvent::Arranged { .. } => {}
+            ListEvent::Arranged {
+                list,
+                words,
+                before,
+            } => this.show_toast(
+                words.clone(),
+                ToastTone::Good,
+                Some(attention::ToastAction::PutBack {
+                    list: list.clone(),
+                    look: before.clone(),
+                }),
+                cx,
+            ),
             // The window still has to send these words through the bar's own request path
             // and call `add_column_taken` or `add_column_failed` on the list with the
             // answer.
@@ -391,17 +401,15 @@ impl BlankWindow {
     ) {
         let id = self.next_toast;
         self.next_toast = self.next_toast.wrapping_add(1);
-        if let Some(action) = action {
-            self.toast_actions.insert(id, action);
-        }
         let words = words.into();
-        let action_word = match action {
-            Some(attention::ToastAction::Undo(_)) => Some(attention::UNDO.to_string()),
+        let action_word = match &action {
+            Some(attention::ToastAction::Undo(_))
+            | Some(attention::ToastAction::PutBack { .. }) => Some(attention::UNDO.to_string()),
             Some(attention::ToastAction::Show(_)) => Some(attention::SHOW.to_string()),
             None => None,
         };
-        let undo = match action {
-            Some(attention::ToastAction::Undo(change)) => Some(change),
+        let undo = match &action {
+            Some(attention::ToastAction::Undo(change)) => Some(*change),
             _ => None,
         };
         self.shown_tells.push(ShownTell {
@@ -414,10 +422,14 @@ impl BlankWindow {
             self.shown_tells.remove(0);
         }
         let mut toast = Toast::new(id, words).tone(tone);
-        match action {
-            Some(attention::ToastAction::Undo(_)) => toast = toast.action(attention::UNDO),
+        match &action {
+            Some(attention::ToastAction::Undo(_))
+            | Some(attention::ToastAction::PutBack { .. }) => toast = toast.action(attention::UNDO),
             Some(attention::ToastAction::Show(_)) => toast = toast.action(attention::SHOW),
             None => {}
+        }
+        if let Some(action) = action {
+            self.toast_actions.insert(id, action);
         }
         self.toasts.update(cx, |holder, cx| holder.push(toast, cx));
     }
@@ -432,9 +444,19 @@ impl BlankWindow {
                 match action {
                     attention::ToastAction::Undo(change) => self.undo_change(change, cx),
                     attention::ToastAction::Show(row) => self.reveal_today_row(row, cx),
+                    attention::ToastAction::PutBack { list, look } => {
+                        self.put_back_look(&list, look, cx)
+                    }
                 }
             }
         }
+    }
+
+    /// Puts one list's columns back as they were before an arrangement, through the list
+    /// view so it reads the list again as any arrangement does.
+    fn put_back_look(&mut self, list: &str, look: blank_core::ListLook, cx: &mut Context<Self>) {
+        self.list
+            .update(cx, |list_view, cx| list_view.arrange_again(list, look, cx));
     }
 
     /// Takes back the hand change with `change` and says in a toast how that went.
