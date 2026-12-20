@@ -3,9 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Block;
 use crate::QuotePiece;
 use crate::today::{quote_pieces, text};
+use crate::{ActionButton, Block};
 
 /// Names one sheet: a kind of thing and which one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +42,9 @@ pub struct Sheet {
     /// Figures, a chart or a short list about this one thing.
     #[serde(default)]
     pub blocks: Vec<Block>,
+    /// Buttons for the steps a person takes with this thing.
+    #[serde(default)]
+    pub actions: Vec<ActionButton>,
     /// The words captured about it, newest first. Whatever reads the workspace adds them.
     pub memory: Vec<Memory>,
 }
@@ -173,12 +176,21 @@ impl Sheet {
             }
             _ => Vec::new(),
         };
+        let actions = match built.get("actions") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(ActionButton::from_value)
+                .take(6)
+                .collect(),
+            _ => Vec::new(),
+        };
         Some(Sheet {
             title,
             sub,
             fields,
             groups,
             blocks,
+            actions,
             memory: Vec::new(),
         })
     }
@@ -284,6 +296,7 @@ mod tests {
                     },
                 ],
                 blocks: Vec::new(),
+                actions: Vec::new(),
                 memory: Vec::new(),
             })
         );

@@ -124,6 +124,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
                 ],
             }],
             blocks: Vec::new(),
+            actions: Vec::new(),
             memory: Vec::new(),
         };
         Ok::<_, anyhow::Error>(db.sheet("customer", "1").await? == Some(expected))
@@ -176,6 +177,7 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
             }],
             groups: Vec::new(),
             blocks: Vec::new(),
+            actions: Vec::new(),
             memory: Vec::new(),
         };
         Ok::<_, anyhow::Error>(db.sheet("job", "2").await? == Some(expected))
