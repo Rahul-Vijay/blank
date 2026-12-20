@@ -181,10 +181,16 @@ pub(crate) async fn answer(
 /// The answer to a settings call from the AI's stored choice and what its adapter offers.
 fn settings_of(shared: &Shared, choice: blank_core::AiChoice) -> blank_core::Settings {
     let offered = blank_agent::choices(shared.agent());
+    let model = choice
+        .model
+        .filter(|model| offered.models.iter().any(|known| &known.id == model));
+    let effort = choice
+        .effort
+        .filter(|effort| offered.efforts.iter().any(|known| &known.id == effort));
     blank_core::Settings {
         ai: blank_core::AiSettings {
-            model: choice.model,
-            effort: choice.effort,
+            model,
+            effort,
             models: offered.models,
             efforts: offered.efforts,
         },
