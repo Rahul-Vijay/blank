@@ -1,11 +1,11 @@
 //! A calendar block drawn as a month, with each day's items and an opened day beneath it.
 
-use blank_core::{Block, CalendarItem};
+use blank_core::{Block, CalendarItem, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px, svg,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle, Window,
+    div, prelude::*, px, svg,
 };
 
 /// The weekdays in words, Monday first.
@@ -162,6 +162,23 @@ fn entries_from(items: &[CalendarItem]) -> Vec<Entry> {
         .collect()
 }
 
+/// What a calendar tells its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CalendarEvent {
+    /// Something that opens another sheet was clicked.
+    Opened(SheetRef),
+}
+
+/// The sheet an item opens, when it names both a kind and a key.
+fn item_sheet(item: &CalendarItem) -> Option<SheetRef> {
+    let kind = item.sheet.as_deref().filter(|kind| !kind.is_empty())?;
+    let key = item.key.as_deref().filter(|key| !key.is_empty())?;
+    Some(SheetRef {
+        kind: kind.to_string(),
+        key: key.to_string(),
+    })
+}
+
 /// The day written as Today's title writes it, such as `Wednesday, December 23`.
 fn day_heading(day: Day) -> String {
     format!(
@@ -271,6 +288,8 @@ impl Focusable for CalendarView {
         self.focus_handle.clone()
     }
 }
+
+impl EventEmitter<CalendarEvent> for CalendarView {}
 
 impl Render for CalendarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -458,21 +477,28 @@ impl Render for CalendarView {
                             .min_h_0()
                             .flex_shrink(1.0);
                         for (slot, entry) in day_entries.iter().take(3).enumerate() {
-                            list = list.child(
-                                div()
-                                    .id(("calendar-item", index * 3 + slot))
-                                    .flex_shrink(1.0)
-                                    .min_h_0()
-                                    .h(px(20.0))
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .text_meta()
-                                    .text_color(colors.ink)
-                                    .child(
-                                        div().min_w_0().truncate().child(entry.item.name.clone()),
-                                    ),
-                            );
+                            let mut line = div()
+                                .id(("calendar-item", index * 3 + slot))
+                                .flex_shrink(1.0)
+                                .min_h_0()
+                                .h(px(20.0))
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .text_meta()
+                                .text_color(colors.ink)
+                                .child(div().min_w_0().truncate().child(entry.item.name.clone()));
+                            if let Some(sheet) = item_sheet(&entry.item) {
+                                line = line
+                                    .cursor_pointer()
+                                    .rounded(px(4.0))
+                                    .hover(move |style| style.bg(colors.raised))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(CalendarEvent::Opened(sheet.clone()));
+                                    }));
+                            }
+                            list = list.child(line);
                         }
                         if day_entries.len() > 3 {
                             list = list.child(
@@ -549,41 +575,49 @@ impl Render for CalendarView {
                 );
             } else {
                 for (row_index, entry) in rows.iter().enumerate() {
-                    section = section.child(
-                        div()
-                            .id(("calendar-opened-row", row_index))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.0))
-                            .h(px(40.0))
-                            .when(row_index == 0, |this| this.mt(px(8.0)))
-                            .border_t_1()
-                            .border_color(colors.hairline)
-                            .text_body()
-                            .text_color(colors.ink_2)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .flex_grow(1.2)
-                                    .flex_shrink(1.0)
-                                    .flex_basis(gpui::relative(0.0))
-                                    .min_w(px(120.0))
-                                    .text_strong()
-                                    .text_color(colors.ink)
-                                    .child(entry.item.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .flex_grow(2.4)
-                                    .flex_shrink(1.0)
-                                    .flex_basis(gpui::relative(0.0))
-                                    .child(entry.item.detail.clone()),
-                            ),
-                    );
+                    let mut row = div()
+                        .id(("calendar-opened-row", row_index))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.0))
+                        .h(px(40.0))
+                        .when(row_index == 0, |this| this.mt(px(8.0)))
+                        .border_t_1()
+                        .border_color(colors.hairline)
+                        .text_body()
+                        .text_color(colors.ink_2)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .flex_grow(1.2)
+                                .flex_shrink(1.0)
+                                .flex_basis(gpui::relative(0.0))
+                                .min_w(px(120.0))
+                                .text_strong()
+                                .text_color(colors.ink)
+                                .child(entry.item.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .flex_grow(2.4)
+                                .flex_shrink(1.0)
+                                .flex_basis(gpui::relative(0.0))
+                                .child(entry.item.detail.clone()),
+                        );
+                    if let Some(sheet) = item_sheet(&entry.item) {
+                        row = row
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(colors.raised))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(CalendarEvent::Opened(sheet.clone()));
+                            }));
+                    }
+                    section = section.child(row);
                 }
             }
             content = content.child(section);
