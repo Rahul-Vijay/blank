@@ -4684,6 +4684,137 @@ mod macos {
         )
     }
 
+    /// The sample workspace with an Overview page after Today and before its lists.
+    fn overview_workspace() -> Workspace {
+        let mut workspace = sample_workspace();
+        workspace.pages = vec![blank_core::PageSummary {
+            id: "overview".to_string(),
+            name: "Overview".to_string(),
+        }];
+        workspace
+    }
+
+    /// A window without a store on the sample workspace's Overview page.
+    fn overview_window(window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
+        let view = cx.new(|cx| BlankWindow::new(overview_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::Page("overview".to_string()), cx);
+        });
+        view
+    }
+
+    /// The Overview page shown in the page pictures.
+    fn sample_overview_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [
+            [
+              {"kind":"number","label":"Open jobs","value":"12"},
+              {"kind":"number","label":"Unpaid","value":"$8,450","note":"3 invoices overdue","tone":"bad"},
+              {"kind":"number","label":"Won this month","value":"$48,200","note":"$6,100 more than November","tone":"good"},
+              {"kind":"number","label":"Leads waiting","value":"5","opens":{"list":"leads"}}
+            ],
+            [
+              {"kind":"chart","shape":"bar","title":"Jobs by month","labels":["Sep","Oct","Nov","Dec"],
+               "series":[{"name":"Started","values":[6,9,7,11]},{"name":"Finished","values":[5,8,8,6]}]},
+              {"kind":"chart","shape":"share","title":"Jobs by stage","labels":["Quoted","Scheduled","In progress","Done"],
+               "series":[{"name":"Jobs","values":[7,4,5,18]}]}
+            ],
+            [
+              {"kind":"chart","shape":"line","title":"Money in and out","labels":["Jul","Aug","Sep","Oct","Nov","Dec"],
+               "series":[{"name":"In","values":[18200,21400,17600,24800,26100,48200]},
+                         {"name":"Out","values":[15900,16200,18400,19100,20600,22300]}],
+               "format":"FM$999,990"},
+              {"kind":"rows","title":"Due this week","rows":[
+                 {"name":"Crestline Roof","detail":"North slope quote","amount":"Dec 22","sheet":"job","key":"17"},
+                 {"name":"Harbor Plumbing","detail":"Yearly inspection","amount":"Dec 23","sheet":"job","key":"18"},
+                 {"name":"Northstar Co.","detail":"Invoice 1041","amount":"$725","sheet":"invoice","key":"1041"},
+                 {"name":"Bayside Freight","detail":"Gutter repair","amount":"Dec 24","sheet":"job","key":"19"}
+              ]}
+            ],
+            [
+              {"kind":"text","heading":"This week","body":"Two crews are out until Wednesday. Quotes sent after Thursday start in January."}
+            ]
+          ]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample overview page reads")
+    }
+
+    fn page_overview(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_overview_page(), cx));
+        });
+        view.into()
+    }
+
+    /// The page shown in the page-progress picture.
+    fn sample_progress_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [[
+            {"kind":"progress","label":"North slope replacement","done":3,"of":8},
+            {"kind":"progress","label":"Yearly inspections","done":14,"of":14,"note":"Finished Dec 18"},
+            {"kind":"rows","title":"Waiting on customers","rows":[]}
+          ]]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample progress page reads")
+    }
+
+    fn page_progress(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_progress_page(), cx));
+        });
+        view.into()
+    }
+
+    /// The page shown in the page-stand-ins picture.
+    fn sample_stand_ins_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [[
+            {"kind":"board","title":"Jobs by stage","columns":[]},
+            {"kind":"calendar","title":"Visits","items":[]},
+            {"kind":"action","label":"Add a lead","act":"add_lead"}
+          ]]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample stand-ins page reads")
+    }
+
+    fn page_stand_ins(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_stand_ins_page(), cx));
+        });
+        view.into()
+    }
+
+    fn page_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(blank_core::Page::default(), cx));
+        });
+        view.into()
+    }
+
+    fn page_not_shown(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |page, cx| page.fail(cx));
+        });
+        view.into()
+    }
+
+    fn page_opening(window: &mut Window, cx: &mut App) -> AnyView {
+        overview_window(window, cx).into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -5458,6 +5589,48 @@ mod macos {
                 name: "calendar-narrow",
                 size: (640.0, 760.0),
                 build: calendar_narrow,
+                hover: None,
+            },
+            Scene {
+                name: "page-overview",
+                size: (1440.0, 900.0),
+                build: page_overview,
+                hover: Some((900.0, 596.0)),
+            },
+            Scene {
+                name: "page-overview-narrow",
+                size: (640.0, 900.0),
+                build: page_overview,
+                hover: None,
+            },
+            Scene {
+                name: "page-progress",
+                size: (1440.0, 420.0),
+                build: page_progress,
+                hover: None,
+            },
+            Scene {
+                name: "page-stand-ins",
+                size: (1440.0, 480.0),
+                build: page_stand_ins,
+                hover: None,
+            },
+            Scene {
+                name: "page-empty",
+                size: (1440.0, 900.0),
+                build: page_empty,
+                hover: None,
+            },
+            Scene {
+                name: "page-not-shown",
+                size: (1440.0, 900.0),
+                build: page_not_shown,
+                hover: None,
+            },
+            Scene {
+                name: "page-opening",
+                size: (1440.0, 900.0),
+                build: page_opening,
                 hover: None,
             },
         ]
