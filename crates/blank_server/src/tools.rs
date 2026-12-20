@@ -89,8 +89,8 @@ const TOOLS: &[Tool] = &[
         description: "The manual for working in this workspace. Call it first, without \
                       arguments: it says what a workspace is, what a person sees, and how \
                       to work here. With about it gives one topic in full: lists, sheets, \
-                      facts, changes, rows or cards. Read a topic before you write what it \
-                      covers.",
+                      facts, changes, rows, cards or editing. Read a topic before you \
+                      write what it covers.",
         takes: guide_takes,
     },
     Tool {
@@ -323,8 +323,8 @@ fn guide_takes() -> Value {
         "properties": {
             "about": {
                 "type": "string",
-                "description": "One topic: lists, sheets, facts, changes, rows or cards. \
-                                Leave it out for where the manual begins.",
+                "description": "One topic: lists, sheets, facts, changes, rows, cards or \
+                                editing. Leave it out for where the manual begins.",
             },
         },
         "additionalProperties": false,

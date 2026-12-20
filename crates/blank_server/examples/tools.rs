@@ -279,7 +279,7 @@ async fn use_guide(
         "a topic the manual does not have is refused",
         absent
             == "The tool said no: The guide has no topic named prices. Its topics are lists, \
-                sheets, facts, changes, rows, cards.",
+                sheets, facts, changes, rows, cards, editing.",
     );
     Ok(())
 }
