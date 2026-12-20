@@ -4,6 +4,7 @@ pub mod actions;
 pub mod app;
 pub mod attention;
 pub mod bar;
+pub mod board_view;
 pub mod first_run;
 pub mod list;
 pub mod quote;
