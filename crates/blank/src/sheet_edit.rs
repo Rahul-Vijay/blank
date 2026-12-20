@@ -52,13 +52,10 @@ pub fn shown_number(kind: FieldKind, number: &str, old_shown: &str) -> String {
     }
 }
 
-/// The parts of a stored moment: its day, its time, and the text that holds its seconds
-/// and offset, so a change goes back in the shape the row gave it.
+/// The wall day and time of a stored moment, as the row gave them.
 pub struct MomentParts {
     pub day: Option<String>,
     pub time: String,
-    pub separator: String,
-    pub tail: String,
 }
 
 /// Reads a moment as the `row` call gives it, such as `2026-12-24T09:30:00+05:30`.
@@ -66,8 +63,6 @@ pub fn read_moment(value: &Json) -> MomentParts {
     let default = MomentParts {
         day: None,
         time: String::new(),
-        separator: "T".to_string(),
-        tail: ":00+00:00".to_string(),
     };
     let Json::String(text) = value else {
         return default;
@@ -84,10 +79,6 @@ pub fn read_moment(value: &Json) -> MomentParts {
     } else {
         None
     };
-    let separator = match bytes.get(10) {
-        Some(b' ') => " ".to_string(),
-        _ => "T".to_string(),
-    };
     let time = if bytes.len() >= 16
         && matches!(bytes[10], b'T' | b' ')
         && bytes[13] == b':'
@@ -97,17 +88,7 @@ pub fn read_moment(value: &Json) -> MomentParts {
     } else {
         String::new()
     };
-    let tail = if text.len() > 16 {
-        text[16..].to_string()
-    } else {
-        default.tail
-    };
-    MomentParts {
-        day,
-        time,
-        separator,
-        tail,
-    }
+    MomentParts { day, time }
 }
 
 /// Reads a time a person typed, such as `14:30`, and writes it as `HH:MM`.

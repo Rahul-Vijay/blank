@@ -252,9 +252,6 @@ struct Editing {
     stored: Json,
     phase: Phase,
     control: Control,
-    /// The separator and the tail a stored moment had, so a change goes back in its shape.
-    moment_separator: String,
-    moment_tail: String,
     /// The link keys and labels the options call has given, by the key's text.
     link_keys: HashMap<String, Json>,
     link_labels: HashMap<String, String>,
@@ -725,7 +722,6 @@ impl SheetView {
                 _ => values.text = typed,
             }
         }
-        let parts = read_moment(&stored);
         let mut link_keys = HashMap::new();
         let mut link_labels = HashMap::new();
         if spec.kind == FieldKind::Link
@@ -760,8 +756,6 @@ impl SheetView {
             stored,
             phase,
             control: built.control,
-            moment_separator: parts.separator,
-            moment_tail: parts.tail,
             link_keys,
             link_labels,
             link_open: false,
@@ -1305,8 +1299,6 @@ impl SheetView {
             stored: Json::Null,
             phase: Phase::Reading,
             control: built.control,
-            moment_separator: "T".to_string(),
-            moment_tail: ":00+00:00".to_string(),
             link_keys: HashMap::new(),
             link_labels: HashMap::new(),
             link_open: false,
@@ -1386,11 +1378,6 @@ impl SheetView {
             .cloned()
             .unwrap_or(Json::Null);
         editing.stored = stored.clone();
-        if editing.spec.kind == FieldKind::Moment {
-            let parts = read_moment(&stored);
-            editing.moment_separator = parts.separator;
-            editing.moment_tail = parts.tail;
-        }
         let mut values = ControlValues::from_stored(editing.spec.kind, &stored);
         if editing.spec.kind == FieldKind::Link
             && let Some(key) = values.choice.clone()
@@ -1532,8 +1519,7 @@ impl SheetView {
         let column = editing.spec.column.clone();
         let index = editing.index;
         let old_shown = editing.shown.clone();
-        let moment_separator = editing.moment_separator.clone();
-        let moment_tail = editing.moment_tail.clone();
+        let mut unchanged_moment = false;
         let (new_json, new_shown) = match kind {
             FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
                 let number = values
@@ -1599,7 +1585,15 @@ impl SheetView {
                                 }
                             }
                         };
-                        let moment = format!("{day}{moment_separator}{time}{moment_tail}");
+                        let parts = read_moment(&stored);
+                        let stored_time = if parts.time.is_empty() {
+                            "00:00".to_string()
+                        } else {
+                            parts.time
+                        };
+                        unchanged_moment =
+                            parts.day.as_deref() == Some(day.as_str()) && stored_time == time;
+                        let moment = format!("{day}T{time}:00");
                         (Json::String(moment.clone()), moment)
                     }
                 }
@@ -1647,7 +1641,7 @@ impl SheetView {
                 (new_json, values.text.clone())
             }
         };
-        if value_equal(&stored, &new_json) {
+        if unchanged_moment || value_equal(&stored, &new_json) {
             let focus_back = matches!(cause, CommitCause::Enter);
             self.finish_editing(focus_back, window, cx);
             self.start_pending(window, cx);
