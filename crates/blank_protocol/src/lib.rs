@@ -16,7 +16,7 @@ mod pages;
 mod types;
 
 pub use call::Method;
-pub use find::Act;
+pub use find::{Act, Values, ValuesOf};
 pub use frame::{Failure, Frame, Message, code};
 pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};
 pub use start::{Boot, Ready, SERVER_FLAG};

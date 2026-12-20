@@ -15,7 +15,7 @@ use blank_protocol::{
 };
 
 use crate::{shared::Shared, turns};
-use blank_protocol::Act;
+use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
 
 /// The name the audit log gives to the person using the app.
@@ -248,6 +248,19 @@ pub(crate) async fn answer(
                     refusal: result.refusal,
                     change: result.change,
                     said: result.said,
+                })
+            })
+            .await
+        }
+        name if name == call::Values::NAME => {
+            reply::<call::Values, _, _>(params, |asked: ValuesOf| async move {
+                let found = open(shared)?
+                    .column_values(asked.list, asked.column, asked.scope, asked.limit)
+                    .await
+                    .map_err(find_failed)?;
+                Ok(Values {
+                    values: found.values,
+                    more: found.more,
                 })
             })
             .await

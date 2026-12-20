@@ -150,6 +150,15 @@ impl Method for Act {
     type Answer = crate::Changed;
 }
 
+/// Asks for the different values of one shown column of a list, with their counts.
+pub struct Values;
+
+impl Method for Values {
+    const NAME: &'static str = "values";
+    type Params = crate::ValuesOf;
+    type Answer = crate::Values;
+}
+
 /// Asks the AI for something. The answer says which turn the request became.
 pub struct Say;
 

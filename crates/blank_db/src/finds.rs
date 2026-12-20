@@ -141,6 +141,47 @@ impl Database {
             .context("read the list")
         })
     }
+
+    /// Reads the different values of one shown column of a list, or its scope column, with
+    /// their counts. At most `limit` values and never more than 100.
+    pub fn column_values(
+        &self,
+        list: String,
+        column: String,
+        scope: Option<String>,
+        limit: u32,
+    ) -> impl Future<Output = anyhow::Result<ColumnValues>> + Send + 'static {
+        let effective = limit.min(100);
+        let fetch = i32::try_from(effective).unwrap_or(100).saturating_add(1);
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| {
+                let rows: Vec<(String, i64)> = sqlx::query_as(
+                    "SELECT value, row_count FROM blank.list_column_values($1, $2, $3, $4)",
+                )
+                .bind(&list)
+                .bind(&column)
+                .bind(scope.as_deref())
+                .bind(fetch)
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(map_find_error)?;
+                let take = usize::try_from(effective).unwrap_or(0);
+                let more = rows.len() > take;
+                let values = rows
+                    .into_iter()
+                    .take(take)
+                    .map(|(value, count)| ValueCount {
+                        value,
+                        count: u64::try_from(count).unwrap_or(0),
+                    })
+                    .collect();
+                Ok(ColumnValues { values, more })
+            })
+            .await
+            .context("read the column's values")
+        })
+    }
 }
 
 /// Turns filters into the JSON the database reads, with every value bound.

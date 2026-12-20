@@ -1,6 +1,6 @@
 //! What the calls for an action and for a column's values are asked with and answer.
 
-use blank_core::Origin;
+use blank_core::{Origin, ValueCount};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,4 +15,29 @@ pub struct Act {
     /// The answers to what the action asks for first, by name.
     #[serde(default)]
     pub input: Value,
+}
+
+/// Asks for the different values of one shown column of a list, or its scope column, with
+/// their counts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValuesOf {
+    /// The list's id.
+    pub list: String,
+    /// A shown column's own name, or the list's scope column.
+    pub column: String,
+    /// The process whose rows to count, when only one.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// How many values to read at most. Never more than 100 are given.
+    pub limit: u32,
+}
+
+/// A column's values with their counts, and whether there were more than were asked for.
+/// It has no `Debug`, so that a column's values are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Values {
+    #[serde(default)]
+    pub values: Vec<ValueCount>,
+    #[serde(default)]
+    pub more: bool,
 }
