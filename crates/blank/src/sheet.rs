@@ -4,9 +4,9 @@ use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, p
 use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    BackLink, DatePicker, DatePickerEvent, FieldSize, Mark, MarkKind, NumberField,
-    NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput, TextInputEvent, TextStyles,
-    TickBox, TickBoxEvent, ToastTone,
+    BackLink, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, Mark,
+    MarkKind, NumberField, NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput,
+    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
@@ -70,6 +70,7 @@ enum Phase {
 /// The control a field is edited with.
 enum Control {
     Text(Entity<TextInput>),
+    LongText(Entity<LongTextInput>),
     Number(Entity<NumberField>),
     Date(Entity<DatePicker>),
     Moment {
@@ -85,6 +86,7 @@ impl Control {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
             Control::Text(input) => input.focus_handle(cx),
+            Control::LongText(input) => input.focus_handle(cx),
             Control::Number(input) => input.focus_handle(cx),
             Control::Date(picker) => picker.focus_handle(cx),
             Control::Moment { date, .. } => date.focus_handle(cx),
@@ -96,6 +98,7 @@ impl Control {
     fn owns_handle(&self, handle: &FocusHandle, cx: &App) -> bool {
         match self {
             Control::Text(input) => input.focus_handle(cx) == *handle,
+            Control::LongText(input) => input.focus_handle(cx) == *handle,
             Control::Number(input) => input.focus_handle(cx) == *handle,
             Control::Date(picker) => picker.focus_handle(cx) == *handle,
             Control::Moment { date, time } => {
@@ -184,6 +187,10 @@ impl ControlValues {
     fn from_control(control: &Control, cx: &App) -> Self {
         match control {
             Control::Text(input) => Self {
+                text: input.read(cx).text().to_string(),
+                ..Self::default()
+            },
+            Control::LongText(input) => Self {
                 text: input.read(cx).text().to_string(),
                 ..Self::default()
             },
@@ -617,6 +624,7 @@ impl SheetView {
         window.focus(&handle, cx);
         match &editing.control {
             Control::Text(input) => input.update(cx, |input, cx| input.select_all(cx)),
+            Control::LongText(input) => input.update(cx, |input, cx| input.select_all(cx)),
             Control::Number(input) => input.update(cx, |input, cx| input.select_all(cx)),
             Control::Date(_) | Control::Moment { .. } | Control::Choice(_) | Control::Link(_) => {}
         }
@@ -889,6 +897,43 @@ impl SheetView {
                     blurs,
                 }
             }
+            FieldKind::LongText => {
+                let text = values.text;
+                let input = cx.new(|cx| {
+                    LongTextInput::new(window, cx)
+                        .with_max_lines(6)
+                        .with_text(text)
+                        .disabled(!enabled)
+                });
+                let mut subs = Vec::new();
+                let mut blurs = Vec::new();
+                if enabled {
+                    subs.push(cx.subscribe_in(
+                        &input,
+                        window,
+                        move |this: &mut SheetView, _, event: &LongTextInputEvent, window, cx| {
+                            match event {
+                                LongTextInputEvent::Changed => this.edit_value_changed(id, cx),
+                                LongTextInputEvent::Submitted(_) => {
+                                    this.commit_editing(id, CommitCause::Enter, window, cx)
+                                }
+                                LongTextInputEvent::Cancelled => {
+                                    this.cancel_editing_by_id(id, window, cx)
+                                }
+                            }
+                        },
+                    ));
+                    let handle = input.focus_handle(cx);
+                    blurs.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        this.control_blurred(id, window, cx)
+                    }));
+                }
+                BuiltControl {
+                    control: Control::LongText(input),
+                    subs,
+                    blurs,
+                }
+            }
             _ => {
                 let text = values.text;
                 let input = cx.new(|cx| {
@@ -967,6 +1012,7 @@ impl SheetView {
         if !matches!(
             spec.kind,
             FieldKind::Text
+                | FieldKind::LongText
                 | FieldKind::Email
                 | FieldKind::Phone
                 | FieldKind::Web
@@ -1640,6 +1686,13 @@ impl SheetView {
                         .into_any_element()
                 }
             },
+            Control::LongText(input) => div()
+                .flex()
+                .items_center()
+                .key_context("SheetEdit")
+                .w_full()
+                .child(div().w_full().child(input.clone()))
+                .into_any_element(),
             Control::Number(input) => div()
                 .flex()
                 .items_center()
