@@ -18,6 +18,8 @@ use blank_protocol::{
 };
 use tokio::runtime::Runtime;
 
+use blank_protocol::PageRef;
+
 /// How long the workspace may take to open. The first run on a computer downloads Postgres.
 const OPEN_WAIT: Duration = Duration::from_secs(180);
 
@@ -285,6 +287,18 @@ async fn ask(
     checks.record(
         "a sheet that is not there reads as none",
         nothing.sheet.is_none(),
+    );
+
+    let pages = link.call::<call::Pages>(Nothing {}).await?;
+    checks.record("an empty workspace has no pages", pages.pages.is_empty());
+    let page = link
+        .call::<call::Page>(PageRef {
+            page: "nothing".to_string(),
+        })
+        .await?;
+    checks.record(
+        "a page that is not there reads as none",
+        page.page.is_none(),
     );
 
     if let Some(about) = today.items.iter().find_map(|item| item.about.clone()) {
