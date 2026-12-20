@@ -9,6 +9,7 @@ pub mod board_view;
 pub mod calendar;
 pub mod calendar_view;
 pub mod first_run;
+mod history;
 pub mod list;
 pub mod list_form;
 pub mod list_select;

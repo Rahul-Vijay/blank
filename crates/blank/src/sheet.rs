@@ -2880,6 +2880,8 @@ impl Render for SheetView {
                     }
                 }
 
+                body = crate::history::section(body, sheet, window, cx);
+
                 root.child(head).child(body)
             }
         }

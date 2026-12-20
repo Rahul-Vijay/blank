@@ -1452,6 +1452,8 @@ impl BlankWindow {
             return;
         };
         let view = open.view.entity_id();
+        let at = open.at.clone();
+        let store = store.clone();
         open.load = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this: &mut BlankWindow, cx| {
@@ -1465,9 +1467,19 @@ impl BlankWindow {
                 };
                 open.load = None;
                 open.view.update(cx, |sheet, cx| match result {
-                    Ok(Some(found)) => sheet.show(found, cx),
-                    Ok(None) => sheet.miss(cx),
-                    Err(error) => sheet.fail(format!("{error:#}"), cx),
+                    Ok(Some(found)) => {
+                        let row = found.row.clone();
+                        sheet.show(found, cx);
+                        crate::history::load(cx, &at, row.as_ref(), store.clone());
+                    }
+                    Ok(None) => {
+                        sheet.miss(cx);
+                        crate::history::clear(cx);
+                    }
+                    Err(error) => {
+                        sheet.fail(format!("{error:#}"), cx);
+                        crate::history::clear(cx);
+                    }
                 });
             })
             .ok();
