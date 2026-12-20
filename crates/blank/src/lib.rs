@@ -20,6 +20,7 @@ pub mod page;
 pub mod quote;
 pub mod settings;
 pub mod sheet;
+pub mod sheet_actions;
 pub mod sheet_edit;
 pub mod store;
 pub mod today;

@@ -337,6 +337,8 @@ pub struct SheetView {
     flags: HashMap<usize, FlagState>,
     /// Sentences shown under fields at rest after an edit could not start.
     field_errors: HashMap<usize, String>,
+    /// The actions the sheet offers and what is open for them.
+    actions: crate::sheet_actions::SheetActions,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -357,6 +359,7 @@ impl SheetView {
             overrides: HashMap::new(),
             flags: HashMap::new(),
             field_errors: HashMap::new(),
+            actions: crate::sheet_actions::SheetActions::new(),
         }
     }
 
@@ -459,6 +462,8 @@ impl SheetView {
             }
         }
         let row = sheet.row.clone();
+        let offered = sheet.actions.clone();
+        self.actions.sync(&offered, cx);
         self.state = State::Shown(Box::new(sheet));
         if !flag_reads.is_empty()
             && let (Some(store), Some(at), Some(row)) =
@@ -2483,6 +2488,9 @@ impl Render for SheetView {
                             .text_color(colors.ink_2)
                             .child(sheet.sub.clone()),
                     );
+                }
+                if !sheet.actions.is_empty() {
+                    head = head.child(self.actions.render_row(window, cx));
                 }
 
                 let mut body = div()
