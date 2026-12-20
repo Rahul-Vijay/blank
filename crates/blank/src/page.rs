@@ -21,6 +21,15 @@ const SIDE: f32 = 24.0;
 const BOTTOM: f32 = 24.0;
 /// The height of a chart, a board or a calendar block, frame included.
 const TALL_BLOCK_HEIGHT: f32 = 280.0;
+/// The narrowest a block of a page may be.
+const MIN_BLOCK_WIDTH: f32 = 240.0;
+
+/// How many blocks of a row fit side by side in `available` pixels without any being
+/// narrower than [`MIN_BLOCK_WIDTH`].
+fn blocks_per_line(available: f32, count: usize) -> usize {
+    let fit = ((available + GAP) / (MIN_BLOCK_WIDTH + GAP)).floor() as usize;
+    fit.clamp(1, count.max(1))
+}
 
 /// What the open page holds right now.
 enum State {
@@ -321,7 +330,7 @@ fn block_cell(
 }
 
 impl Render for PageView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div()
             .id("page-view")
             .flex()
@@ -337,15 +346,21 @@ impl Render for PageView {
                 if page.rows.is_empty() {
                     return root;
                 }
+                let available = (f32::from(window.viewport_size().width) - 2.0 * SIDE).max(0.0);
                 let mut rows = Vec::new();
                 let mut index = 0usize;
                 for row in &page.rows {
-                    let mut line = div().flex().flex_row().items_stretch().gap(px(GAP));
-                    for block in row {
-                        line = line.child(block_cell(block, index, colors, cx));
-                        index += 1;
+                    let per_line = blocks_per_line(available, row.len());
+                    let mut lines = Vec::new();
+                    for chunk in row.chunks(per_line) {
+                        let mut line = div().flex().flex_row().items_stretch().gap(px(GAP));
+                        for block in chunk {
+                            line = line.child(block_cell(block, index, colors, cx));
+                            index += 1;
+                        }
+                        lines.push(line);
                     }
-                    rows.push(line);
+                    rows.push(div().flex().flex_col().gap(px(GAP)).children(lines));
                 }
                 root.child(
                     div()
@@ -360,5 +375,20 @@ impl Render for PageView {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocks_per_line;
+
+    /// A row wraps onto more lines when a block would be narrower than 240.
+    #[test]
+    fn a_row_wraps_when_its_blocks_would_be_narrow() {
+        assert_eq!(blocks_per_line(1440.0 - 48.0, 4), 4);
+        assert_eq!(blocks_per_line(640.0 - 48.0, 4), 2);
+        assert_eq!(blocks_per_line(640.0 - 48.0, 3), 2);
+        assert_eq!(blocks_per_line(512.0, 2), 2);
+        assert_eq!(blocks_per_line(495.0, 2), 1);
     }
 }
