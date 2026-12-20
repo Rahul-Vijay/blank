@@ -1,6 +1,7 @@
 //! What the AI is told before the person's words: the day, the time and the time zone the
-//! workspace's database is on now, and what the person was looking at when they typed. It
-//! holds what the workspace holds, and is never logged and never part of an error.
+//! workspace's database is on now, what waits on Today at that moment, and what the person
+//! was looking at when they typed. It holds what the workspace holds, and is never logged
+//! and never part of an error.
 
 use anyhow::Context;
 use blank_core::{ItemState, SheetRef, TodayItem};
@@ -15,6 +16,12 @@ const MOST_CELL: usize = 200;
 
 /// The most characters what a marked row on Today says is given in the view.
 const MOST_SAYS: usize = 400;
+
+/// The most rows the line about Today names.
+const MOST_NAMED: usize = 10;
+
+/// The most characters one row's name is given on the line about Today.
+const MOST_NAME: usize = 60;
 
 /// The most characters the whole view is given.
 const MOST_VIEW: usize = 6000;
@@ -110,21 +117,60 @@ fn when_line(now: &Now) -> String {
     )
 }
 
+/// What waits on Today at this moment, on one line for the AI: the rows a person could
+/// approve now, by the numbers the `today` tool uses and in its order, at most
+/// [`MOST_NAMED`] of them named, or that nothing waits.
+fn waiting_line(items: &[TodayItem]) -> String {
+    let waiting: Vec<&TodayItem> = items.iter().filter(|item| item.asks()).collect();
+    if waiting.is_empty() {
+        return "Nothing waits on Today.".to_string();
+    }
+    let named = waiting
+        .iter()
+        .take(MOST_NAMED)
+        .map(|item| format!("#{} {}", item.id, name_word(&item.name)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let left = waiting.len().saturating_sub(MOST_NAMED);
+    if left > 0 {
+        format!("Waiting on Today: {named} and {left} more.")
+    } else {
+        format!("Waiting on Today: {named}.")
+    }
+}
+
+/// One row's name on one line, cut after [`MOST_NAME`] characters and ending in `…` when
+/// any were cut.
+fn name_word(name: &str) -> String {
+    let flat = flat(name);
+    let mut chars = flat.chars();
+    let kept: String = chars.by_ref().take(MOST_NAME).collect();
+    if chars.next().is_some() {
+        format!("{kept}…")
+    } else {
+        kept
+    }
+}
+
 /// What an AI is told before the person's words for the turn with this id: the day, the
-/// time and the time zone the workspace's database is on now, then what the person was
-/// looking at when they typed `context`. The first line always says the day and the time;
-/// the lines after it are absent when the person was looking at nothing in particular.
+/// time and the time zone the workspace's database is on now, then what waits on Today at
+/// that moment, then what the person was looking at when they typed `context`. The first
+/// two lines are always there; the lines after them are absent when the person was looking
+/// at nothing in particular.
 pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Result<String> {
     let now = db
         .now()
         .await
         .context("read the workspace database's now")?;
+    let today = db.today().await.context("read what waits on Today")?;
     let first = when_line(&now);
+    let second = waiting_line(&today);
+    let lines = format!("{first}\n{second}");
     let Ok(items) = serde_json::from_str::<Vec<ContextItem>>(context) else {
-        return Ok(first);
+        return Ok(lines);
     };
     if items.is_empty() {
-        return Ok(first);
+        return Ok(lines);
     }
 
     let mut incomplete = false;
@@ -142,21 +188,6 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
     } else {
         None
     };
-    let needs_today = items
-        .iter()
-        .any(|item| matches!(item, ContextItem::TodayRow { .. }));
-    let today = if needs_today {
-        match db.today().await {
-            Ok(rows) => Some(rows),
-            Err(_) => {
-                incomplete = true;
-                None
-            }
-        }
-    } else {
-        None
-    };
-
     let mut found = Vec::with_capacity(items.len());
     for item in items {
         found.push(match item {
@@ -199,9 +230,7 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                 }
             },
             ContextItem::TodayRow { proposal } => {
-                let row = today
-                    .as_ref()
-                    .and_then(|rows| rows.iter().find(|row| row.id == proposal));
+                let row = today.iter().find(|row| row.id == proposal);
                 Found::TodayRow {
                     row: row.map(Marked::from),
                 }
@@ -230,9 +259,9 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
     }
     let looking = render(&found);
     if looking.is_empty() {
-        Ok(first)
+        Ok(lines)
     } else {
-        Ok(format!("{first}\n{looking}"))
+        Ok(format!("{lines}\n{looking}"))
     }
 }
 
@@ -490,6 +519,54 @@ mod tests {
         assert_eq!(
             when_line(&early),
             "It is Monday, 1 January 2026, 09:05 in UTC."
+        );
+    }
+
+    /// A row on Today with this number, name and state, and a plan that is not in the line.
+    fn waiting_row(id: i64, name: &str, state: ItemState) -> TodayItem {
+        let mut item = today_row(state, "Plan words.", None, None);
+        item.id = id;
+        item.name = name.to_string();
+        item
+    }
+
+    #[test]
+    fn the_today_line_names_the_rows_a_person_could_approve() {
+        assert_eq!(waiting_line(&[]), "Nothing waits on Today.");
+
+        let rows = vec![
+            waiting_row(15, "New rule", ItemState::Waiting),
+            waiting_row(14, "Mrs Patel: lemon drizzle cake", ItemState::NeedsLook),
+            waiting_row(13, "Held back", ItemState::Held),
+            waiting_row(12, "Approved row", ItemState::Approved),
+            waiting_row(11, "Failed row", ItemState::Failed),
+        ];
+        assert_eq!(
+            waiting_line(&rows),
+            "Waiting on Today: #15 New rule; #14 Mrs Patel: lemon drizzle cake."
+        );
+
+        // Only the first ten are named, and the rest are counted.
+        let many: Vec<TodayItem> = (1..=16)
+            .rev()
+            .map(|id| waiting_row(id, &format!("Row {id}"), ItemState::Waiting))
+            .collect();
+        assert_eq!(
+            waiting_line(&many),
+            "Waiting on Today: #16 Row 16; #15 Row 15; #14 Row 14; #13 Row 13; #12 Row 12; \
+             #11 Row 11; #10 Row 10; #9 Row 9; #8 Row 8; #7 Row 7 and 6 more."
+        );
+
+        // A name is cut after 60 characters and ends in `…`, and never breaks the line.
+        let long = "a".repeat(MOST_NAME + 1);
+        assert_eq!(
+            waiting_line(&[waiting_row(1, &long, ItemState::Waiting)]),
+            format!("Waiting on Today: #1 {}….", "a".repeat(MOST_NAME))
+        );
+        let broken = waiting_row(2, "Two\nlines\r\nhere", ItemState::Waiting);
+        assert_eq!(
+            waiting_line(&[broken]),
+            "Waiting on Today: #2 Two lines here."
         );
     }
 

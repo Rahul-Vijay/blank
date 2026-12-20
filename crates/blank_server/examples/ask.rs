@@ -670,8 +670,8 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// What a `stand-in: told` turn says back: its folder, how many characters its briefing
-/// has, and the lines of the view after its first line, which says the day, the time and
-/// the time zone of every request.
+/// has, and the lines of the view after its first two, which say the day, the time and
+/// the time zone of every request and what waits on Today.
 fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
     let rest = words.strip_prefix("folder: ")?;
     let (folder, rest) = rest.split_once('\n')?;
@@ -679,7 +679,10 @@ fn told_parts(words: &str) -> Option<(&str, usize, &str)> {
     let (count, view) = rest.split_once('\n')?;
     let view = view.strip_prefix("view:")?;
     let view = view.strip_prefix('\n').unwrap_or(view);
-    let looking = view.split_once('\n').map_or("", |(_, looking)| looking);
+    let looking = view
+        .split_once('\n')
+        .and_then(|(_, rest)| rest.split_once('\n'))
+        .map_or("", |(_, looking)| looking);
     Some((folder, count.parse().ok()?, looking))
 }
 

@@ -277,7 +277,7 @@ async fn run(
         Ok(view) => view,
         Err(error) => {
             let reason = format!("{error:#}");
-            tracing::error!(turn = turn.id, %reason, "the workspace's time could not be read");
+            tracing::error!(turn = turn.id, %reason, "the workspace could not be read for the request");
             end(shared, db, turn, failed(TurnFailure::Agent, Some(reason))).await;
             return;
         }
