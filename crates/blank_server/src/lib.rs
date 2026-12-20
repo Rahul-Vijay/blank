@@ -8,6 +8,7 @@ mod manual;
 mod mcp;
 mod shared;
 mod tools;
+mod tried;
 mod turns;
 mod view;
 mod ws;

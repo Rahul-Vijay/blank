@@ -15,6 +15,8 @@ use blank_protocol::{Notice, Status, WorkspacePhase};
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::tried::TriedChanges;
+
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
 const NOTICE_ROOM: usize = 64;
@@ -113,6 +115,8 @@ pub(crate) struct Shared {
     nudges: mpsc::UnboundedSender<Nudge>,
     /// The passes to Blank's tools: one for each session with an AI.
     tool_passes: Mutex<Vec<ToolPass>>,
+    /// The changes that passed their trial, kept for a short time.
+    tried: TriedChanges,
 }
 
 impl Shared {
@@ -138,7 +142,13 @@ impl Shared {
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
+            tried: TriedChanges::new(),
         }
+    }
+
+    /// The changes that passed their trial, kept for a short time.
+    pub(crate) fn tried(&self) -> &TriedChanges {
+        &self.tried
     }
 
     /// Whether `shown` is the secret the app was given.

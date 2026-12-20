@@ -8,7 +8,7 @@ use blank_db::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::manual;
+use crate::{manual, tried::Tried, tried::TriedChanges};
 
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
 const MOST_SAID: usize = 80_000;
@@ -194,16 +194,22 @@ pub(crate) fn has(name: &str) -> bool {
 }
 
 /// Runs the tool named `name` with what it was called with. `actor` is the name the audit
-/// log gives to whoever uses the tool.
-pub(crate) async fn call(db: &Database, actor: &str, name: &str, given: Value) -> Said {
+/// log gives to whoever uses the tool. `tried` is the server's store of tried changes.
+pub(crate) async fn call(
+    db: &Database,
+    actor: &str,
+    name: &str,
+    given: Value,
+    tried: &TriedChanges,
+) -> Said {
     match name {
         "guide" => guide(given),
         "workspace" => workspace(db, given).await,
         "read" => read(db, given).await,
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
-        "try_change" => try_change(db, given).await,
-        "propose_change" => propose_change(db, actor, given).await,
+        "try_change" => try_change(db, given, tried).await,
+        "propose_change" => propose_change(db, actor, given, tried).await,
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
@@ -581,8 +587,9 @@ fn optional_rows(rows: Option<Vec<Value>>) -> Result<Option<String>, Said> {
 }
 
 /// Tries a change to the structure and its undo, with any row changes that go with it,
-/// and says what the change would do.
-async fn try_change(db: &Database, given: Value) -> Said {
+/// and says what the change would do. A change that passes is kept for a short time under
+/// a number, so that it can be proposed without its scripts sent again.
+async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
     let asked: ChangeAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -594,17 +601,29 @@ async fn try_change(db: &Database, given: Value) -> Said {
         Ok(rows) => rows,
         Err(said) => return said,
     };
-    let trial = match rows {
-        Some(rows) => db.dry_run_with_rows(asked.up, asked.down, rows).await,
-        None => db.dry_run(asked.up, asked.down).await,
+    let trial = match &rows {
+        Some(rows) => {
+            db.dry_run_with_rows(asked.up.clone(), asked.down.clone(), rows.clone())
+                .await
+        }
+        None => db.dry_run(asked.up.clone(), asked.down.clone()).await,
     };
     match trial {
         Ok(trial) => match trial.problem() {
             Some(problem) => Said::no(refused_change(&problem, &trial)),
-            None => Said::yes(format!(
-                "The change works, and its undo puts everything back.\n{}",
-                would(&trial)
-            )),
+            None => {
+                let number = tried.keep(Tried {
+                    up: asked.up,
+                    down: asked.down,
+                    rows,
+                });
+                Said::yes(format!(
+                    "The change works, and its undo puts everything back.\n{}\nTried as \
+                     {number}. To put it on Today call propose_change with tried set to \
+                     {number}, a title and a card. Do not send the scripts again.",
+                    would(&trial)
+                ))
+            }
         },
         Err(error) => broke(error),
     }
@@ -650,8 +669,12 @@ fn refused_change(problem: &str, trial: &DryRun) -> String {
 #[serde(deny_unknown_fields)]
 struct ProposeChangeAsked {
     title: String,
-    up: String,
-    down: String,
+    #[serde(default)]
+    tried: Option<i64>,
+    #[serde(default)]
+    up: Option<String>,
+    #[serde(default)]
+    down: Option<String>,
     card: Value,
     #[serde(default)]
     rows: Option<Vec<Value>>,
@@ -665,6 +688,12 @@ fn propose_change_takes() -> Value {
                 "type": "string",
                 "description": "One plain sentence for the record: Add a list of suppliers.",
             },
+            "tried": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number try_change answered with for a change that \
+                                passed. Leave out up, down and rows when you give it.",
+            },
             "up": {
                 "type": "string",
                 "description": "The SQL script that makes the change.",
@@ -677,7 +706,7 @@ fn propose_change_takes() -> Value {
             "rows": rows_takes(),
             "card": card_takes(),
         },
-        "required": ["title", "up", "down", "card"],
+        "required": ["title", "card"],
         "additionalProperties": false,
     })
 }
@@ -703,8 +732,8 @@ fn card_takes() -> Value {
 }
 
 /// Puts a change to the structure on Today, after trying it and any row changes that go
-/// with it.
-async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
+/// with it. The change is either the one tried under a number or the scripts given.
+async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedChanges) -> Said {
     let asked: ProposeChangeAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -713,26 +742,51 @@ async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
     if let Err(said) = written("The title", title, MOST_TITLE) {
         return said;
     }
-    if let Err(said) = scripts(&asked.up, &asked.down) {
-        return said;
+    let number = asked.tried;
+    let scripts_given = asked.up.is_some() || asked.down.is_some() || asked.rows.is_some();
+    if number.is_some() && scripts_given {
+        return Said::no("Give tried or the scripts, not both.");
     }
+    let (up, down, kept_rows) = match number {
+        Some(number) => {
+            let Some(found) = tried.get(number) else {
+                return Said::no(format!(
+                    "Nothing was prepared. Blank no longer has the change tried as {number}. \
+                     Send up, down and rows again in propose_change."
+                ));
+            };
+            (found.up.clone(), found.down.clone(), found.rows.clone())
+        }
+        None => {
+            let (Some(up), Some(down)) = (asked.up, asked.down) else {
+                return Said::no(
+                    "Give tried, the number try_change answered with, or the up and down \
+                     scripts.",
+                );
+            };
+            if let Err(said) = scripts(&up, &down) {
+                return said;
+            }
+            (up, down, None)
+        }
+    };
     let card = match card_text(&asked.card) {
         Ok(card) => card,
         Err(said) => return said,
     };
-    let rows = match optional_rows(asked.rows) {
-        Ok(rows) => rows,
-        Err(said) => return said,
+    let rows = match number {
+        Some(_) => kept_rows,
+        None => match optional_rows(asked.rows) {
+            Ok(rows) => rows,
+            Err(said) => return said,
+        },
     };
     let proposed = match rows.as_deref() {
         Some(rows) => {
-            db.propose_migration_with_rows(actor, title, asked.up, asked.down, rows)
+            db.propose_migration_with_rows(actor, title, up, down, rows)
                 .await
         }
-        None => {
-            db.propose_migration(actor, title, asked.up, asked.down)
-                .await
-        }
+        None => db.propose_migration(actor, title, up, down).await,
     };
     let change = match proposed {
         Ok(MigrationProposal::Recorded(change)) => change,
@@ -752,9 +806,14 @@ async fn propose_change(db: &Database, actor: &str, given: Value) -> Said {
         None => db.add_rule(actor, change.id, card).await,
     };
     match added {
-        Ok(_) => Said::changed(
-            "The change now waits on Today for a person's yes. Nothing changes until then.",
-        ),
+        Ok(_) => {
+            if let Some(number) = number {
+                tried.forget(number);
+            }
+            Said::changed(
+                "The change now waits on Today for a person's yes. Nothing changes until then.",
+            )
+        }
         Err(error) => {
             // Without a row on Today nobody could ever decide on the change.
             if let Err(error) = db.reject_migration(change.id, actor).await {
