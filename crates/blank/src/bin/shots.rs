@@ -1575,7 +1575,7 @@ mod macos {
 
     /// A Settings view holding `values`, with `Today` as the place its back link returns to.
     fn settings_view(cx: &mut App, values: SettingsValues) -> Entity<SettingsView> {
-        let settings = cx.new(|_| SettingsView::new("Today"));
+        let settings = cx.new(|cx| SettingsView::new("Today", cx));
         settings.update(cx, |settings, cx| settings.show(values, cx));
         settings
     }

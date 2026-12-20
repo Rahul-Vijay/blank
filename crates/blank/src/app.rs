@@ -637,7 +637,7 @@ impl BlankWindow {
         }
         let back = self.back_title(cx);
         let values = self.settings_values(cx);
-        let view = cx.new(|_| SettingsView::new(back));
+        let view = cx.new(|cx| SettingsView::new(back, cx));
         view.update(cx, |view, cx| view.show(values, cx));
         let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
             this.settings_event(event, cx);

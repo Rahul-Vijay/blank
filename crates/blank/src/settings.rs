@@ -202,7 +202,9 @@ pub struct SettingsView {
     effort_handles: Vec<FocusHandle>,
     /// Tab stops of the window's light and dark choices.
     look_handles: Vec<FocusHandle>,
-    /// Whether the keyboard was put on the first choice yet.
+    /// The view itself, which holds the keyboard when Settings opens.
+    focus_handle: FocusHandle,
+    /// Whether the view has taken the keyboard for itself when it opened.
     focus_placed: bool,
 }
 
@@ -211,7 +213,7 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl SettingsView {
     /// A Settings view whose back link names `back`. Until it is given values it shows that
     /// Blank is not connected.
-    pub fn new(back: impl Into<SharedString>) -> Self {
+    pub fn new(back: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             back: back.into(),
             values: SettingsValues {
@@ -233,6 +235,7 @@ impl SettingsView {
             model_handles: Vec::new(),
             effort_handles: Vec::new(),
             look_handles: Vec::new(),
+            focus_handle: cx.focus_handle(),
             focus_placed: false,
         }
     }
@@ -1115,6 +1118,30 @@ impl SettingsView {
         }
         row
     }
+
+    /// Handles keys while the Settings view itself holds the keyboard. Tab moves to the first
+    /// choice on the screen, and Space and Enter change nothing.
+    fn key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if key == "tab" {
+            cx.stop_propagation();
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+        } else if key == "enter"
+            || key == "space"
+            || event.keystroke.key_char.as_deref() == Some(" ")
+        {
+            cx.stop_propagation();
+        }
+    }
 }
 
 impl Render for SettingsView {
@@ -1122,16 +1149,8 @@ impl Render for SettingsView {
         let colors = cx.theme().colors;
         self.ensure_handles(cx);
         if !self.focus_placed {
-            let first = self
-                .model_handles
-                .first()
-                .or_else(|| self.effort_handles.first())
-                .or_else(|| self.look_handles.first())
-                .cloned();
-            if let Some(first) = first {
-                self.focus_placed = true;
-                window.focus(&first, cx);
-            }
+            self.focus_placed = true;
+            window.focus(&self.focus_handle, cx);
         }
 
         let back = div().flex().flex_none().pt(px(16.0)).px(px(24.0)).child(
@@ -1204,6 +1223,8 @@ impl Render for SettingsView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::key_down))
             .child(back)
             .child(head)
             .child(body)
