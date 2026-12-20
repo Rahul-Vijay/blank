@@ -15,6 +15,8 @@ pub mod badge;
 
 pub mod empty_state;
 
+pub mod tooltip;
+
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
@@ -30,9 +32,11 @@ pub use badge::{Badge, BadgeTone};
 
 pub use empty_state::EmptyState;
 
+pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
+
 /// Common UI imports for view crates.
 pub mod prelude {
-    pub use crate::{Badge, BadgeTone, EmptyState};
+    pub use crate::{Badge, BadgeTone, EmptyState, Tooltip, TooltipExt};
     pub use crate::{
         Button, ButtonVariant, HeaderScope, KeyHint, Mark, MarkKind, StepState, TextInput,
         TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT,
