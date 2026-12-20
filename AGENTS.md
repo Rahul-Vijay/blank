@@ -30,6 +30,7 @@ Builds are large. Keep them from multiplying:
   - `cargo run`, only when you need to see the app
   - `cargo run -q -p blank_db --example <name>` runs a database check on a throwaway data folder (`boot`, `dry_run`, `migrations`, `proposals`, `lists`, `facts`, `sheets`, `turns`, `map`).
   - `cargo run -q -p blank_db --example demo -- <new folder>` builds a sample workspace in a folder that does not exist yet, and keeps it.
+  - `cargo run -q -p blank_db --example edits` runs a database check on a throwaway data folder for changes a person makes by hand.
   - `cargo run -q -p blank_server --example serve` starts the Blank server on a throwaway data folder and checks what it answers.
   - `cargo run -q -p blank_server --example serve -- <folder>` does the same on a sample workspace folder, and keeps the folder. It approves the first waiting row and undoes it again.
   - `cargo run -q -p blank_db --example pages` runs a database check of pages, blocks, list tiles and the blocks and actions a sheet shows on a throwaway data folder.

@@ -1,0 +1,905 @@
+use blank_core::{FieldKind, FieldSpec, Json, Origin, RowRef, SheetRef, parse_json};
+use blank_db::{Database, DbConfig};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Default)]
+struct Checks {
+    failed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: &str, ok: bool) {
+        if ok {
+            println!("PASS {name}");
+        } else {
+            println!("FAIL {name}");
+            self.failed = true;
+        }
+    }
+
+    fn result(&mut self, name: &str, result: anyhow::Result<bool>) {
+        match result {
+            Ok(ok) => self.record(name, ok),
+            Err(error) => {
+                println!("  error: {error:#}");
+                self.record(name, false);
+            }
+        }
+    }
+}
+
+fn main() {
+    let normal = match DbConfig::for_app("dev.blank.app") {
+        Ok(config) => config,
+        Err(error) => {
+            println!("FAIL read the app data directory: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    let state_dir = throwaway_state_dir();
+    let mut checks = Checks::default();
+
+    if let Err(error) = run(normal.install_dir, state_dir.clone(), &mut checks) {
+        println!("FAIL edits: {error:#}");
+        checks.failed = true;
+    }
+
+    if state_dir.exists() {
+        match std::fs::remove_dir_all(&state_dir) {
+            Ok(()) => checks.record("remove throwaway state directory", true),
+            Err(error) => {
+                println!("  error: {error:#}");
+                checks.record("remove throwaway state directory", false);
+            }
+        }
+    }
+
+    if checks.failed {
+        std::process::exit(1);
+    }
+}
+
+fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+    })?;
+
+    db.block_on(async { sqlx::raw_sql(SETUP).execute(db.org()).await })?;
+
+    let before_first: String = db.block_on(async {
+        sqlx::query_scalar("SELECT to_jsonb(t)::text FROM org.tasks t WHERE t.id = 1")
+            .fetch_one(db.org())
+            .await
+    })?;
+    let before_third: String = db.block_on(async {
+        sqlx::query_scalar("SELECT to_jsonb(t)::text FROM org.tasks t WHERE t.id = 3")
+            .fetch_one(db.org())
+            .await
+    })?;
+
+    let list_specs = db.block_on(async {
+        let page = db.list_page("hand_tasks", None, 50, 0).await?;
+        let edit = page.edit.clone();
+        Ok::<_, anyhow::Error>((page, edit))
+    })?;
+    let (page, edit) = list_specs;
+    let edit = edit.ok_or_else(|| anyhow::anyhow!("the list declares no edit"))?;
+    let spec = |name: &str| {
+        let index = page.columns.iter().position(|column| column.name == name)?;
+        edit.fields.get(index).cloned().flatten()
+    };
+    let columns: Vec<&str> = page
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    let expected_columns = vec![
+        "Title", "Notes", "Email", "Phone", "Website", "Estimate", "Progress", "Count", "Due",
+        "Remind", "Done", "Priority", "Grade", "Project", "Owner", "Score", "Slug",
+    ];
+    let specs_ok = edit.table == "tasks"
+        && edit.can_add
+        && edit.can_delete
+        && columns == expected_columns
+        && edit.fields.len() == expected_columns.len()
+        && spec("Title") == Some(expected("title", FieldKind::Text, true, &[]))
+        && spec("Notes") == Some(expected("notes", FieldKind::LongText, false, &[]))
+        && spec("Email") == Some(expected("email", FieldKind::Email, false, &[]))
+        && spec("Phone") == Some(expected("phone", FieldKind::Phone, false, &[]))
+        && spec("Website") == Some(expected("website", FieldKind::Web, false, &[]))
+        && spec("Estimate") == Some(expected("estimate", FieldKind::Money, false, &[]))
+        && spec("Progress") == Some(expected("progress", FieldKind::Percent, false, &[]))
+        && spec("Count") == Some(expected("count", FieldKind::Number, false, &[]))
+        && spec("Due") == Some(expected("due_on", FieldKind::Date, false, &[]))
+        && spec("Remind") == Some(expected("remind_at", FieldKind::Moment, false, &[]))
+        && spec("Done") == Some(expected("done", FieldKind::Flag, false, &[]))
+        && spec("Priority")
+            == Some(expected(
+                "priority",
+                FieldKind::Choice,
+                false,
+                &["Low", "Medium", "High"],
+            ))
+        && spec("Grade")
+            == Some(expected(
+                "grade",
+                FieldKind::Choice,
+                false,
+                &["Large", "Small"],
+            ))
+        && spec("Project") == Some(expected("project_id", FieldKind::Link, false, &[]))
+        && spec("Owner") == Some(expected("owner_id", FieldKind::Link, false, &[]))
+        && spec("Score") == Some(expected("score", FieldKind::Number, false, &[]))
+        && spec("Slug") == Some(expected("slug", FieldKind::Text, false, &[]));
+    checks.record(
+        "a list gives each declared column its field, with every kind and its hints",
+        specs_ok,
+    );
+
+    checks.result(
+        "a list that declares nothing gives no edit and no row keys",
+        db.block_on(async {
+            let plain = db.list_page("plain_tasks", None, 50, 0).await?;
+            let names: Vec<&str> = plain
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect();
+            Ok::<_, anyhow::Error>(
+                plain.edit.is_none()
+                    && plain.row_keys.is_empty()
+                    && plain.rows.len() == 3
+                    && names == vec!["N", "Title"],
+            )
+        }),
+    );
+
+    checks.result(
+        "a wrong declaration declares nothing and the list still opens",
+        db.block_on(async {
+            let bad = db.list_page("bad_tasks", None, 50, 0).await?;
+            let names: Vec<&str> = bad
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect();
+            Ok::<_, anyhow::Error>(
+                bad.edit.is_none()
+                    && bad.row_keys.is_empty()
+                    && bad.rows.len() == 3
+                    && names == vec!["id", "Title"],
+            )
+        }),
+    );
+
+    checks.result(
+        "row keys hold each row's key and a column only named as the key is hidden",
+        db.block_on(async {
+            let page = db.list_page("hand_tasks", None, 50, 0).await?;
+            let keys = vec![
+                json(r#"{"id": 1}"#),
+                json(r#"{"id": 2}"#),
+                json(r#"{"id": 3}"#),
+            ];
+            Ok::<_, anyhow::Error>(
+                !page
+                    .columns
+                    .iter()
+                    .any(|column| column.name == "task_id" || column.name == "id")
+                    && page.row_keys == keys
+                    && page.row_keys.len() == page.rows.len(),
+            )
+        }),
+    );
+
+    checks.result(
+        "a sheet gives its row and each declared field its field",
+        db.block_on(async {
+            let Some(sheet) = db.sheet("task", "1").await? else {
+                return Ok(false);
+            };
+            let labels: Vec<&str> = sheet
+                .fields
+                .iter()
+                .map(|field| field.label.as_str())
+                .collect();
+            let field = |label: &str| sheet.fields.iter().find(|field| field.label == label);
+            Ok::<_, anyhow::Error>(
+                sheet.row
+                    == Some(RowRef {
+                        table: "tasks".to_string(),
+                        key: json(r#"{"id": 1}"#),
+                    })
+                    && labels == vec!["Title", "Priority", "Due", "Project", "Notes"]
+                    && field("Title").and_then(|field| field.edit.clone())
+                        == Some(expected("title", FieldKind::Text, true, &[]))
+                    && field("Priority").and_then(|field| field.edit.clone())
+                        == Some(expected(
+                            "priority",
+                            FieldKind::Choice,
+                            false,
+                            &["Low", "Medium", "High"],
+                        ))
+                    && field("Due").and_then(|field| field.edit.clone())
+                        == Some(expected("due_on", FieldKind::Date, false, &[]))
+                    && field("Project").and_then(|field| field.edit.clone())
+                        == Some(expected("project_id", FieldKind::Link, false, &[]))
+                    && field("Notes").is_some_and(|field| {
+                        field.value.is_empty()
+                            && field.edit
+                                == Some(expected("notes", FieldKind::LongText, false, &[]))
+                    }),
+            )
+        }),
+    );
+
+    let list_origin = Origin::List {
+        list: "hand_tasks".to_string(),
+    };
+    let sheet_origin = Origin::Sheet {
+        at: SheetRef {
+            kind: "task".to_string(),
+            key: "1".to_string(),
+        },
+    };
+
+    checks.result(
+        "row gives the declared columns' stored values and none for a missing row",
+        db.block_on(async {
+            let row = RowRef {
+                table: "tasks".to_string(),
+                key: json(r#"{"id": 1}"#),
+            };
+            let Some(values) = db.row(list_origin.clone(), row.clone()).await? else {
+                return Ok(false);
+            };
+            let Some(object) = values.as_object() else {
+                return Ok(false);
+            };
+            let missing = RowRef {
+                table: "tasks".to_string(),
+                key: json(r#"{"id": 999}"#),
+            };
+            let absent = db.row(list_origin.clone(), missing).await?;
+            let from_sheet = db.row(sheet_origin.clone(), row).await?;
+            Ok::<_, anyhow::Error>(
+                object.get("title").and_then(Json::as_str) == Some("First task")
+                    && object.get("due_on").and_then(Json::as_str) == Some("2026-12-24")
+                    && object.get("estimate").and_then(Json::as_f64) == Some(6500.0)
+                    && object.get("progress").and_then(Json::as_f64) == Some(15.0)
+                    && object.get("priority").and_then(Json::as_str) == Some("High")
+                    && object.get("project_id").and_then(Json::as_i64) == Some(1)
+                    && object.get("done").and_then(Json::as_bool) == Some(true)
+                    && !object.contains_key("id")
+                    && !object.contains_key("task_id")
+                    && !object.contains_key("internal_note")
+                    && absent.is_none()
+                    && from_sheet
+                        .as_ref()
+                        .and_then(|values| values.get("title"))
+                        .and_then(Json::as_str)
+                        == Some("First task"),
+            )
+        }),
+    );
+
+    checks.result(
+        "options answer by label, filter without regard to capitals and say when there are more",
+        db.block_on(async {
+            let first = db
+                .options(
+                    list_origin.clone(),
+                    "tasks".to_string(),
+                    "project_id".to_string(),
+                    None,
+                    2,
+                )
+                .await?;
+            let labels: Vec<&str> = first
+                .options
+                .iter()
+                .map(|choice| choice.label.as_str())
+                .collect();
+            let searched = db
+                .options(
+                    list_origin.clone(),
+                    "tasks".to_string(),
+                    "project_id".to_string(),
+                    Some("BETA".to_string()),
+                    10,
+                )
+                .await?;
+            let own = db
+                .options(
+                    list_origin.clone(),
+                    "tasks".to_string(),
+                    "owner_id".to_string(),
+                    None,
+                    10,
+                )
+                .await?;
+            let own_labels: Vec<&str> = own
+                .options
+                .iter()
+                .map(|choice| choice.label.as_str())
+                .collect();
+            Ok::<_, anyhow::Error>(
+                labels == vec!["Alpha project", "Beta project"]
+                    && first.more
+                    && first.options.len() == 2
+                    && searched.options.len() == 1
+                    && searched.options[0].label == "Beta project"
+                    && searched.options[0].key == json("2")
+                    && !searched.more
+                    && own_labels == vec!["PRJ-A", "PRJ-B", "PRJ-C", "PRJ-D"]
+                    && !own.more,
+            )
+        }),
+    );
+
+    let mut edit_id = 0i64;
+    let mut add_id = 0i64;
+    let mut delete_id = 0i64;
+
+    checks.result(
+        "an edit, an add and a delete from a list are done and audited to owner",
+        db.block_on(async {
+            let edit = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},
+                            "set":{"title":"Edited task","progress":25,"priority":"Medium","project_id":2,"due_on":"2026-12-25"}}]"#,
+                    ),
+                )
+                .await?;
+            edit_id = edit.change.unwrap_or(0);
+            let add = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks",
+                            "row":{"title":"Added task","priority":"Low","due_on":"2027-01-02"}}]"#,
+                    ),
+                )
+                .await?;
+            add_id = add.change.unwrap_or(0);
+            let delete = db
+                .change(
+                    list_origin.clone(),
+                    changes(r#"[{"op":"delete","table":"tasks","key":{"id":3}}]"#),
+                )
+                .await?;
+            delete_id = delete.change.unwrap_or(0);
+            let title: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let added: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org.tasks WHERE title = 'Added task')",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                    .fetch_one(db.org())
+                    .await?;
+            let audit = db.audit_log().await?;
+            let audited = [edit_id, add_id, delete_id].iter().all(|id| {
+                audit.iter().any(|entry| {
+                    entry.actor == "owner" && entry.subject == format!("change:{id}")
+                })
+            });
+            Ok::<_, anyhow::Error>(
+                edit.done
+                    && add.done
+                    && delete.done
+                    && edit_id != 0
+                    && add_id != 0
+                    && delete_id != 0
+                    && title == "Edited task"
+                    && added
+                    && count == 3
+                    && audited,
+            )
+        }),
+    );
+
+    checks.result(
+        "undo puts the edit, the add and the delete back exactly",
+        db.block_on(async {
+            let undo_edit = db.undo_change(edit_id).await?;
+            let undo_add = db.undo_change(add_id).await?;
+            let undo_delete = db.undo_change(delete_id).await?;
+            let after_first: String =
+                sqlx::query_scalar("SELECT to_jsonb(t)::text FROM org.tasks t WHERE t.id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let after_third: String =
+                sqlx::query_scalar("SELECT to_jsonb(t)::text FROM org.tasks t WHERE t.id = 3")
+                    .fetch_one(db.org())
+                    .await?;
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                undo_edit.done
+                    && undo_add.done
+                    && undo_delete.done
+                    && after_first == before_first
+                    && after_third == before_third
+                    && count == 3,
+            )
+        }),
+    );
+
+    checks.result(
+        "a second undo of the same change is refused with its sentence",
+        db.block_on(async {
+            let again = db.undo_change(edit_id).await?;
+            Ok::<_, anyhow::Error>(
+                !again.done && again.refusal.as_deref() == Some("There is nothing to take back."),
+            )
+        }),
+    );
+
+    checks.result(
+        "an edit from a sheet is done and a change to another row is refused",
+        db.block_on(async {
+            let edited = db
+                .change(
+                    sheet_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"title":"Sheet title"}}]"#,
+                    ),
+                )
+                .await?;
+            let other = db
+                .change(
+                    sheet_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"title":"Wrong row"}}]"#,
+                    ),
+                )
+                .await?;
+            let title_one: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let title_two: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 2")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                edited.done
+                    && title_one == "Sheet title"
+                    && !other.done
+                    && other.refusal.as_deref() == Some("That cannot be changed by hand.")
+                    && title_two == "Second task",
+            )
+        }),
+    );
+
+    let mut first_newer = 0i64;
+    checks.result(
+        "an undo after a newer change is refused and the newer value stays",
+        db.block_on(async {
+            let first = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"title":"Newer one"}}]"#,
+                    ),
+                )
+                .await?;
+            first_newer = first.change.unwrap_or(0);
+            let second = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"title":"Newer two"}}]"#,
+                    ),
+                )
+                .await?;
+            let back = db.undo_change(first_newer).await?;
+            let title: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 2")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                first.done
+                    && second.done
+                    && !back.done
+                    && back.refusal.as_deref()
+                        == Some("This was changed again since, so it cannot be taken back.")
+                    && title == "Newer two",
+            )
+        }),
+    );
+
+    checks.result(
+        "undeclared columns and tables, and a disabled add or delete, are refused",
+        db.block_on(async {
+            let no_change = Origin::List {
+                list: "no_add_delete".to_string(),
+            };
+            let column = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"internal_note":"changed"}}]"#,
+                    ),
+                )
+                .await?;
+            let table = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"projects","key":{"id":1},"set":{"name":"Hacked"}}]"#,
+                    ),
+                )
+                .await?;
+            let add = db
+                .change(
+                    no_change.clone(),
+                    changes(
+                        r#"[{"op":"insert","table":"tasks","row":{"title":"Not allowed"}}]"#,
+                    ),
+                )
+                .await?;
+            let delete = db
+                .change(
+                    no_change,
+                    changes(r#"[{"op":"delete","table":"tasks","key":{"id":2}}]"#),
+                )
+                .await?;
+            let hidden: String = sqlx::query_scalar(
+                "SELECT internal_note FROM org.tasks WHERE id = 2",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let project: String =
+                sqlx::query_scalar("SELECT name FROM org.projects WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                    .fetch_one(db.org())
+                    .await?;
+            let sentence = Some("That cannot be changed by hand.");
+            Ok::<_, anyhow::Error>(
+                !column.done
+                    && !table.done
+                    && !add.done
+                    && !delete.done
+                    && column.refusal.as_deref() == sentence
+                    && table.refusal.as_deref() == sentence
+                    && add.refusal.as_deref() == sentence
+                    && delete.refusal.as_deref() == sentence
+                    && hidden == "hidden two"
+                    && project == "Alpha project"
+                    && count == 3,
+            )
+        }),
+    );
+
+    checks.result(
+        "a check, a missing value, a duplicate and a missing link each give their sentence",
+        db.block_on(async {
+            let project_origin = Origin::List {
+                list: "hand_projects".to_string(),
+            };
+            let check = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"score":-1}}]"#,
+                    ),
+                )
+                .await?;
+            let missing = db
+                .change(
+                    list_origin.clone(),
+                    changes(r#"[{"op":"insert","table":"tasks","row":{"priority":"Low"}}]"#),
+                )
+                .await?;
+            let duplicate = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":2},"set":{"slug":"first"}}]"#,
+                    ),
+                )
+                .await?;
+            let link = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"project_id":9999}}]"#,
+                    ),
+                )
+                .await?;
+            let referenced = db
+                .change(
+                    project_origin,
+                    changes(r#"[{"op":"delete","table":"projects","key":{"id":1}}]"#),
+                )
+                .await?;
+            let score: i32 = sqlx::query_scalar("SELECT score FROM org.tasks WHERE id = 1")
+                .fetch_one(db.org())
+                .await?;
+            let slug: String = sqlx::query_scalar("SELECT slug FROM org.tasks WHERE id = 2")
+                .fetch_one(db.org())
+                .await?;
+            let project_id: i64 =
+                sqlx::query_scalar("SELECT project_id FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let project: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org.projects WHERE id = 1)",
+            )
+            .fetch_one(db.org())
+            .await?;
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM org.tasks")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                !check.done
+                    && check.refusal.as_deref()
+                        == Some("That value is not allowed here. Nothing was saved.")
+                    && !missing.done
+                    && missing.refusal.as_deref()
+                        == Some("A value that is needed was left empty. Nothing was saved.")
+                    && !duplicate.done
+                    && duplicate.refusal.as_deref()
+                        == Some("Another row already has that value. Nothing was saved.")
+                    && !link.done
+                    && link.refusal.as_deref()
+                        == Some("The thing it points to is no longer there. Nothing was saved.")
+                    && !referenced.done
+                    && referenced.refusal.as_deref()
+                        == Some("Other things still point to this, so it cannot be deleted.")
+                    && score == 5
+                    && slug == "second"
+                    && project_id == 1
+                    && project
+                    && count == 3,
+            )
+        }),
+    );
+
+    checks.result(
+        "a message raised by a trigger of the workspace reaches the person as it is",
+        db.block_on(async {
+            let blocked = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"title":"Forbidden title"}}]"#,
+                    ),
+                )
+                .await?;
+            let title: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                !blocked.done
+                    && blocked.refusal.as_deref() == Some("This task is locked.")
+                    && title == "Sheet title",
+            )
+        }),
+    );
+
+    checks.result(
+        "two changes in one call are applied both or neither",
+        db.block_on(async {
+            let half = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"title":"Half done"}},
+                            {"op":"update","table":"tasks","key":{"id":1},"set":{"score":-5}}]"#,
+                    ),
+                )
+                .await?;
+            let after_half: String =
+                sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            let both = db
+                .change(
+                    list_origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"tasks","key":{"id":1},"set":{"title":"Together one"}},
+                            {"op":"update","table":"tasks","key":{"id":2},"set":{"title":"Together two"}}]"#,
+                    ),
+                )
+                .await?;
+            let one: String = sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 1")
+                .fetch_one(db.org())
+                .await?;
+            let two: String = sqlx::query_scalar("SELECT title FROM org.tasks WHERE id = 2")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !half.done
+                    && after_half == "Sheet title"
+                    && both.done
+                    && one == "Together one"
+                    && two == "Together two",
+            )
+        }),
+    );
+
+    match db.stop() {
+        Ok(()) => checks.record("database stops", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops", false);
+        }
+    }
+    drop(db);
+    Ok(())
+}
+
+const SETUP: &str = r#"
+CREATE TYPE org.priority AS ENUM ('Low', 'Medium', 'High');
+CREATE TABLE org.projects (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    code text NOT NULL UNIQUE,
+    name text NOT NULL
+);
+CREATE TABLE org.tasks (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title text NOT NULL,
+    notes text,
+    email text,
+    phone text,
+    website text,
+    estimate numeric(12,2),
+    progress numeric(5,2),
+    count integer,
+    due_on date,
+    remind_at timestamptz,
+    done boolean NOT NULL DEFAULT false,
+    priority org.priority NOT NULL DEFAULT 'Low',
+    grade text CHECK (grade IN ('Small', 'Large')),
+    project_id bigint REFERENCES org.projects (id),
+    owner_id bigint REFERENCES org.projects (id),
+    score integer CHECK (score >= 0),
+    slug text UNIQUE,
+    internal_note text
+);
+INSERT INTO org.projects (code, name) VALUES
+    ('PRJ-A', 'Alpha project'), ('PRJ-B', 'Beta project'),
+    ('PRJ-C', 'Gamma works'), ('PRJ-D', 'Delta site');
+INSERT INTO org.tasks (title, notes, email, phone, website, estimate, progress,
+                       count, due_on, remind_at, done, priority, grade,
+                       project_id, owner_id, score, slug, internal_note) VALUES
+    ('First task', NULL, 'a@example.com', '555-0100', 'https://example.com',
+     6500, 15, 3, '2026-12-24', '2026-12-24 09:30:00+00', true, 'High', 'Large',
+     1, 1, 5, 'first', 'hidden one'),
+    ('Second task', NULL, NULL, NULL, NULL,
+     1200.5, 20, 0, NULL, NULL, false, 'Low', 'Small',
+     2, 2, 1, 'second', 'hidden two'),
+    ('Third task', NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NULL, NULL, false, 'Medium', NULL,
+     NULL, NULL, NULL, 'third', 'hidden three');
+CREATE FUNCTION org.guard_task() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+    IF NEW.title = 'Forbidden title' THEN
+        RAISE EXCEPTION 'This task is locked.';
+    END IF;
+    RETURN NEW;
+END $f$;
+CREATE TRIGGER tasks_guard BEFORE UPDATE ON org.tasks
+    FOR EACH ROW EXECUTE FUNCTION org.guard_task();
+CREATE VIEW org.hand_tasks AS
+    SELECT t.id AS task_id, t.title AS "Title", t.notes AS "Notes",
+           t.email AS "Email", t.phone AS "Phone", t.website AS "Website",
+           t.estimate AS "Estimate", t.progress AS "Progress", t.count AS "Count",
+           t.due_on AS "Due", t.remind_at AS "Remind", t.done AS "Done",
+           t.priority AS "Priority", t.grade AS "Grade",
+           t.project_id AS "Project", t.owner_id AS "Owner",
+           t.score AS "Score", t.slug AS "Slug"
+      FROM org.tasks t ORDER BY t.id;
+COMMENT ON VIEW org.hand_tasks IS '{"list": {"name": "Hand tasks", "order": 1,
+    "rows": {"table": "tasks", "key": {"id": "task_id"}},
+    "edit": {
+        "Title": "title",
+        "Notes": {"column": "notes", "as": "long_text"},
+        "Email": {"column": "email", "as": "email"},
+        "Phone": {"column": "phone", "as": "phone"},
+        "Website": {"column": "website", "as": "web"},
+        "Estimate": {"column": "estimate", "as": "money"},
+        "Progress": {"column": "progress", "as": "percent"},
+        "Count": "count",
+        "Due": "due_on",
+        "Remind": "remind_at",
+        "Done": "done",
+        "Priority": "priority",
+        "Grade": {"column": "grade", "choices": ["Large", "Small"]},
+        "Project": {"column": "project_id", "label": "name"},
+        "Owner": {"column": "owner_id"},
+        "Score": "score",
+        "Slug": "slug"
+    }, "add": true, "delete": true}}';
+CREATE VIEW org.plain_tasks AS
+    SELECT t.id AS "N", t.title AS "Title" FROM org.tasks t ORDER BY t.id;
+COMMENT ON VIEW org.plain_tasks IS '{"list": {"name": "Plain", "order": 2}}';
+CREATE VIEW org.bad_tasks AS
+    SELECT t.id AS "id", t.title AS "Title" FROM org.tasks t ORDER BY t.id;
+COMMENT ON VIEW org.bad_tasks IS '{"list": {"name": "Bad", "order": 3,
+    "rows": {"table": "no_such_table", "key": {"id": "id"}},
+    "edit": {"Title": "title"}}}';
+CREATE VIEW org.no_add_delete AS
+    SELECT t.id AS task_id, t.title AS "Title" FROM org.tasks t ORDER BY t.id;
+COMMENT ON VIEW org.no_add_delete IS '{"list": {"name": "No add or delete", "order": 4,
+    "rows": {"table": "tasks", "key": {"id": "task_id"}},
+    "edit": {"Title": "title"}, "add": false, "delete": false}}';
+CREATE VIEW org.hand_projects AS
+    SELECT p.id AS project_id, p.code AS "Code", p.name AS "Name"
+      FROM org.projects p ORDER BY p.id;
+COMMENT ON VIEW org.hand_projects IS '{"list": {"name": "Hand projects", "order": 5,
+    "rows": {"table": "projects", "key": {"id": "project_id"}},
+    "edit": {"Code": "code", "Name": "name"}}}';
+CREATE FUNCTION org.sheet_task(key text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $f$
+DECLARE
+    t org.tasks;
+BEGIN
+    SELECT * INTO t FROM org.tasks WHERE id::text = key;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    RETURN jsonb_build_object(
+        'title', t.title,
+        'sub', 'Task',
+        'row', jsonb_build_object('table', 'tasks', 'key', jsonb_build_object('id', t.id)),
+        'fields', jsonb_build_array(
+            jsonb_build_object('label', 'Title', 'value', t.title, 'edit', 'title'),
+            jsonb_build_object('label', 'Priority', 'value', t.priority::text, 'edit', 'priority'),
+            jsonb_build_object('label', 'Due',
+                'value', coalesce(to_char(t.due_on, 'YYYY-MM-DD'), ''),
+                'edit', 'due_on'),
+            jsonb_build_object('label', 'Project',
+                'value', coalesce((SELECT p.name FROM org.projects p WHERE p.id = t.project_id), ''),
+                'sheet', 'project', 'key', coalesce(t.project_id::text, ''),
+                'edit', jsonb_build_object('column', 'project_id', 'label', 'name')),
+            jsonb_build_object('label', 'Notes', 'value', coalesce(t.notes, ''),
+                'edit', jsonb_build_object('column', 'notes', 'as', 'long_text')),
+            jsonb_build_object('label', 'Empty without edit', 'value', ''),
+            jsonb_build_object('label', 'No value at all')));
+END $f$;
+"#;
+
+fn expected(column: &str, kind: FieldKind, required: bool, choices: &[&str]) -> FieldSpec {
+    FieldSpec {
+        column: column.to_string(),
+        kind,
+        required,
+        choices: choices.iter().map(|choice| choice.to_string()).collect(),
+    }
+}
+
+fn json(text: &str) -> Json {
+    parse_json(text).expect("the test's own JSON reads")
+}
+
+fn changes(text: &str) -> Vec<Json> {
+    match json(text) {
+        Json::Array(items) => items,
+        _ => panic!("the test's changes must be a list"),
+    }
+}
+
+fn throwaway_state_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("blank_db_edits_{}_{}", std::process::id(), nanos))
+}
