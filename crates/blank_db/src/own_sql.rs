@@ -229,6 +229,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0053_list_find_look.sql",
         include_str!("../sql/0053_list_find_look.sql"),
     ),
+    (
+        58,
+        "0058_open_functions.sql",
+        include_str!("../sql/0058_open_functions.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
