@@ -422,10 +422,20 @@ impl NumberField {
 
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.keep_caret_on(cx);
+        let offset = self.clamp_offset(offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify()
+    }
+
+    /// Keeps an offset inside the text and on a character boundary.
+    fn clamp_offset(&self, offset: usize) -> usize {
+        let mut offset = offset.min(self.content.len());
+        while offset > 0 && !self.content.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        offset
     }
 
     fn cursor_offset(&self) -> usize {
@@ -445,11 +455,16 @@ impl NumberField {
         else {
             return 0;
         };
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset)
+        if line.text != self.display_text() {
+            return 0;
+        }
+        let index = line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset);
+        self.clamp_offset(index)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.keep_caret_on(cx);
+        let offset = self.clamp_offset(offset);
         if self.selection_reversed {
             self.selected_range.start = offset
         } else {
