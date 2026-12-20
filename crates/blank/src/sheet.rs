@@ -668,7 +668,7 @@ impl SheetView {
                     );
                 }
                 cx.emit(SheetEvent::Told {
-                    words: "Saved".to_string(),
+                    words: "Saved.".to_string(),
                     tone: ToastTone::Good,
                     undo: change,
                 });
@@ -1916,7 +1916,7 @@ impl SheetView {
                     );
                 }
                 cx.emit(SheetEvent::Told {
-                    words: "Saved".to_string(),
+                    words: "Saved.".to_string(),
                     tone: ToastTone::Good,
                     undo: change,
                 });

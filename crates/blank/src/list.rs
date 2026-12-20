@@ -135,11 +135,10 @@ impl ChangeOutcome {
     /// The words told when the change was done.
     fn done_words(self) -> String {
         match self {
-            Self::DeleteRow => "Deleted".to_string(),
-            Self::DeleteSelection { count: 1 } => "Deleted 1 row".to_string(),
-            Self::DeleteSelection { count } => format!("Deleted {count} rows"),
-            Self::SetSelection { count: 1 } => "Changed 1 row".to_string(),
-            Self::SetSelection { count } => format!("Changed {count} rows"),
+            Self::DeleteRow => "Deleted.".to_string(),
+            Self::DeleteSelection { count: 1 } => "Deleted 1 row.".to_string(),
+            Self::DeleteSelection { count } => format!("Deleted {count} rows."),
+            Self::SetSelection { .. } => "Saved.".to_string(),
         }
     }
 
@@ -831,7 +830,7 @@ impl ListView {
             FormEvent::Added { change } => {
                 let change = *change;
                 this.close_form();
-                this.tell("Added", ToastTone::Good, change, cx);
+                this.tell("Added.", ToastTone::Good, change, cx);
                 cx.notify();
             }
             FormEvent::Closed => {
