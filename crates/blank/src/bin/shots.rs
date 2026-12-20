@@ -4963,6 +4963,7 @@ mod macos {
         let sheet = cx.new(|_| SheetView::new("Today"));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_order_sheet(), cx);
+            sheet.preview_flag_stored(13, false, cx);
             setup(sheet, window, cx);
         });
         cx.new(|_| SheetScene { sheet }).into()

@@ -279,12 +279,9 @@ struct FlagState {
     _events: Subscription,
     busy: bool,
     message: Option<String>,
-}
-
-/// Whether a shown flag value says yes.
-fn flag_is_ticked(shown: &str) -> bool {
-    let shown = shown.trim();
-    shown.eq_ignore_ascii_case("yes") || shown.eq_ignore_ascii_case("true")
+    /// The stored value the tick shows, or `None` until the row has been read.
+    stored: Option<bool>,
+    read_seq: u64,
 }
 
 /// What one save asks the workspace to change.
@@ -410,21 +407,38 @@ impl SheetView {
             })
             .collect();
         self.flags.retain(|index, _| flag_indices.contains(index));
+        let mut flag_reads = Vec::new();
         for &index in &flag_indices {
-            let ticked = sheet
+            let column = sheet
                 .fields
                 .get(index)
-                .is_some_and(|field| flag_is_ticked(&field.value));
-            if let Some(flag) = self.flags.get(&index) {
-                if !flag.busy {
-                    flag.tick.update(cx, |tick, cx| {
-                        if tick.is_ticked() != ticked {
-                            tick.set_ticked(ticked, cx);
+                .and_then(|field| field.edit.as_ref())
+                .map(|spec| spec.column.clone())
+                .unwrap_or_default();
+            if let Some(flag) = self.flags.get_mut(&index) {
+                flag.read_seq = flag.read_seq.wrapping_add(1);
+                let seq = flag.read_seq;
+                match flag.stored {
+                    Some(stored) => {
+                        if !flag.busy {
+                            flag.tick.update(cx, |tick, cx| {
+                                tick.set_ticked(stored, cx);
+                                tick.set_disabled(false, cx);
+                            });
                         }
-                    });
+                    }
+                    None => {
+                        flag.tick.update(cx, |tick, cx| {
+                            tick.set_ticked(false, cx);
+                            tick.set_disabled(true, cx);
+                        });
+                    }
+                }
+                if !flag.busy {
+                    flag_reads.push((index, seq, column));
                 }
             } else {
-                let tick = cx.new(|cx| TickBox::new(cx).with_ticked(ticked));
+                let tick = cx.new(|cx| TickBox::new(cx).with_ticked(false).with_disabled(true));
                 let events = cx.subscribe(&tick, move |this, _, _: &TickBoxEvent, cx| {
                     this.flag_flipped(index, cx);
                 });
@@ -435,23 +449,97 @@ impl SheetView {
                         _events: events,
                         busy: false,
                         message: None,
+                        stored: None,
+                        read_seq: 1,
                     },
                 );
+                flag_reads.push((index, 1, column));
             }
         }
+        let row = sheet.row.clone();
         self.state = State::Shown(Box::new(sheet));
+        if !flag_reads.is_empty()
+            && let (Some(store), Some(at), Some(row)) =
+                (self.store.clone(), self.origin.clone(), row)
+            && let Some(task) = store.read(cx).row(row, Origin::Sheet { at }, cx)
+        {
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                if result.is_err() {
+                    tracing::warn!("a flag's stored value did not answer");
+                }
+                this.update(cx, |this, cx| this.flag_values_done(flag_reads, result, cx))
+                    .ok();
+            })
+            .detach();
+        }
         cx.notify();
     }
 
-    /// Takes a click or Space on a flag and saves its new state at once.
-    fn flag_flipped(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(ticked) = self
-            .flags
-            .get(&index)
-            .map(|flag| flag.tick.read(cx).is_ticked())
+    /// Takes the stored values of the flags from the row read.
+    fn flag_values_done(
+        &mut self,
+        reads: Vec<(usize, u64, String)>,
+        result: anyhow::Result<RowValues>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(RowValues {
+            values: Some(Json::Object(values)),
+        }) = result
         else {
             return;
         };
+        let mut changed = false;
+        for (index, seq, column) in reads {
+            let Some(flag) = self.flags.get_mut(&index) else {
+                continue;
+            };
+            if flag.read_seq != seq || flag.busy {
+                continue;
+            }
+            let stored = match values.get(&column) {
+                Some(Json::Bool(value)) => Some(*value),
+                Some(Json::Null) => Some(false),
+                _ => None,
+            };
+            if let Some(stored) = stored {
+                flag.stored = Some(stored);
+                flag.tick.update(cx, |tick, cx| {
+                    tick.set_ticked(stored, cx);
+                    tick.set_disabled(false, cx);
+                });
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Lets a picture's flag show its stored value without a server.
+    pub fn preview_flag_stored(&mut self, index: usize, stored: bool, cx: &mut Context<Self>) {
+        if let Some(flag) = self.flags.get_mut(&index) {
+            flag.stored = Some(stored);
+            flag.read_seq = flag.read_seq.wrapping_add(1);
+            flag.tick.update(cx, |tick, cx| {
+                tick.set_ticked(stored, cx);
+                tick.set_disabled(false, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    /// Takes a click or Space on a flag and saves the opposite of its stored value.
+    fn flag_flipped(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(stored) = self
+            .flags
+            .get(&index)
+            .filter(|flag| !flag.busy)
+            .and_then(|flag| flag.stored)
+        else {
+            return;
+        };
+        let attempted = !stored;
         let Some(sheet) = self.shown() else {
             return;
         };
@@ -483,11 +571,15 @@ impl SheetView {
         if let Some(flag) = self.flags.get_mut(&index) {
             flag.busy = true;
             flag.message = None;
-            flag.tick.update(cx, |tick, cx| tick.set_disabled(true, cx));
+            flag.read_seq = flag.read_seq.wrapping_add(1);
+            flag.tick.update(cx, |tick, cx| {
+                tick.set_ticked(attempted, cx);
+                tick.set_disabled(true, cx);
+            });
         }
         cx.notify();
         let mut set = JsonMap::new();
-        set.insert(spec.column.clone(), Json::Bool(ticked));
+        set.insert(spec.column.clone(), Json::Bool(attempted));
         let mut change = JsonMap::new();
         change.insert("op".to_string(), Json::String("update".to_string()));
         change.insert("table".to_string(), Json::String(row.table.clone()));
@@ -495,8 +587,8 @@ impl SheetView {
         change.insert("set".to_string(), Json::Object(set));
         let change = Json::Object(change);
         let origin = Origin::Sheet { at };
-        let old_shown = if ticked { "No" } else { "Yes" }.to_string();
-        let new_shown = if ticked { "Yes" } else { "No" }.to_string();
+        let old_shown = if stored { "Yes" } else { "No" }.to_string();
+        let new_shown = if attempted { "Yes" } else { "No" }.to_string();
         tracing::info!(table = %row.table, "changing a flag on a sheet by hand");
         let Some(task) = store.read(cx).change(origin, vec![change], cx) else {
             self.flag_failed(
@@ -512,7 +604,7 @@ impl SheetView {
                 tracing::warn!("a flag change from a sheet did not answer");
             }
             this.update(cx, |this, cx| {
-                this.flag_done(index, old_shown, new_shown, result, cx)
+                this.flag_done(index, attempted, old_shown, new_shown, result, cx)
             })
             .ok();
         })
@@ -523,6 +615,7 @@ impl SheetView {
     fn flag_done(
         &mut self,
         index: usize,
+        value: bool,
         old_shown: String,
         new_shown: String,
         result: anyhow::Result<Changed>,
@@ -537,8 +630,12 @@ impl SheetView {
             }) => {
                 if let Some(flag) = self.flags.get_mut(&index) {
                     flag.busy = false;
-                    flag.tick
-                        .update(cx, |tick, cx| tick.set_disabled(false, cx));
+                    flag.stored = Some(value);
+                    flag.read_seq = flag.read_seq.wrapping_add(1);
+                    flag.tick.update(cx, |tick, cx| {
+                        tick.set_ticked(value, cx);
+                        tick.set_disabled(false, cx);
+                    });
                 }
                 if new_shown != old_shown {
                     self.overrides.insert(
@@ -575,13 +672,21 @@ impl SheetView {
         }
     }
 
-    /// Leaves a flag as the person set it and says why it could not be saved.
+    /// Puts a refused flag back to its stored value and says why it could not be saved.
     fn flag_failed(&mut self, index: usize, message: String, cx: &mut Context<Self>) {
         if let Some(flag) = self.flags.get_mut(&index) {
             flag.busy = false;
             flag.message = Some(message);
-            flag.tick
-                .update(cx, |tick, cx| tick.set_disabled(false, cx));
+            match flag.stored {
+                Some(stored) => flag.tick.update(cx, |tick, cx| {
+                    tick.set_ticked(stored, cx);
+                    tick.set_disabled(false, cx);
+                }),
+                None => flag.tick.update(cx, |tick, cx| {
+                    tick.set_ticked(false, cx);
+                    tick.set_disabled(true, cx);
+                }),
+            }
         }
         cx.notify();
     }
