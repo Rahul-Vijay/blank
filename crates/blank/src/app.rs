@@ -196,6 +196,10 @@ impl BlankWindow {
             // The window still has to show these words with Undo and send the look back
             // through `arrange_again` when Undo is taken.
             ListEvent::Arranged { .. } => {}
+            // The window still has to send these words through the bar's own request path
+            // and call `add_column_taken` or `add_column_failed` on the list with the
+            // answer.
+            ListEvent::Asked { .. } => {}
         });
         let page = cx.new(|_| PageView::new());
         let page_events = cx.subscribe(&page, |this, _, event: &PageEvent, cx| match event {

@@ -7,15 +7,16 @@ use std::rc::Rc;
 use blank_core::{ColumnKind, ListColumn, ListLook};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent, TextStyles, ToastTone,
+    Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
+    TextInputEvent, TextStyles, ToastTone,
 };
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, Pixels, Render, Subscription, Window, anchored, canvas, deferred, div,
-    point, prelude::*, px,
+    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Subscription, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
-use crate::actions::{Dismiss, MoveDown, MoveUp, OpenRow};
+use crate::actions::{Dismiss, FormActivate, FormNext, FormPrev, MoveDown, MoveUp, OpenRow};
 
 use super::ListView;
 
@@ -43,6 +44,12 @@ struct PopupEntry {
     _events: Subscription,
 }
 
+/// The open add-column form and the subscription to what it asks.
+struct AddColumnFormEntry {
+    form: Entity<AddColumnForm>,
+    _events: Subscription,
+}
+
 /// What a list view keeps for arranging its columns.
 #[derive(Default)]
 pub(super) struct ColumnState {
@@ -58,6 +65,11 @@ pub(super) struct ColumnState {
     action_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The tab stop of the Columns action.
     action_focus: Rc<RefCell<Option<FocusHandle>>>,
+    /// The open form for adding a column, when one is shown.
+    add_form: Option<AddColumnFormEntry>,
+    /// The workspace's lists, for a window without a store to fill the form's list
+    /// pick-list.
+    available_lists: Vec<(String, String)>,
 }
 
 /// What the Columns list tells its list.
@@ -333,6 +345,646 @@ impl Render for ColumnsList {
     }
 }
 
+/// The kinds of column the add-column form offers, in a person's words and in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewColumnKind {
+    Text,
+    LongText,
+    Number,
+    Money,
+    Percent,
+    Date,
+    Moment,
+    Flag,
+    Choice,
+    Link,
+    Email,
+    Phone,
+    Web,
+}
+
+impl NewColumnKind {
+    /// The thirteen kinds, in the order the form offers them.
+    const ALL: [NewColumnKind; 13] = [
+        NewColumnKind::Text,
+        NewColumnKind::LongText,
+        NewColumnKind::Number,
+        NewColumnKind::Money,
+        NewColumnKind::Percent,
+        NewColumnKind::Date,
+        NewColumnKind::Moment,
+        NewColumnKind::Flag,
+        NewColumnKind::Choice,
+        NewColumnKind::Link,
+        NewColumnKind::Email,
+        NewColumnKind::Phone,
+        NewColumnKind::Web,
+    ];
+
+    /// The kind's key in the pick-list.
+    fn key(self) -> &'static str {
+        match self {
+            NewColumnKind::Text => "text",
+            NewColumnKind::LongText => "long_text",
+            NewColumnKind::Number => "number",
+            NewColumnKind::Money => "money",
+            NewColumnKind::Percent => "percent",
+            NewColumnKind::Date => "date",
+            NewColumnKind::Moment => "moment",
+            NewColumnKind::Flag => "flag",
+            NewColumnKind::Choice => "choice",
+            NewColumnKind::Link => "link",
+            NewColumnKind::Email => "email",
+            NewColumnKind::Phone => "phone",
+            NewColumnKind::Web => "web",
+        }
+    }
+
+    /// The kind's words as a person reads them.
+    fn words(self) -> &'static str {
+        match self {
+            NewColumnKind::Text => "Text",
+            NewColumnKind::LongText => "Long text",
+            NewColumnKind::Number => "Number",
+            NewColumnKind::Money => "Money",
+            NewColumnKind::Percent => "Percent",
+            NewColumnKind::Date => "Date",
+            NewColumnKind::Moment => "Date and time",
+            NewColumnKind::Flag => "Yes or no",
+            NewColumnKind::Choice => "Choice",
+            NewColumnKind::Link => "Link to another list",
+            NewColumnKind::Email => "Email",
+            NewColumnKind::Phone => "Phone",
+            NewColumnKind::Web => "Web address",
+        }
+    }
+
+    /// The kind a pick-list key names, or `Text` for anything else.
+    fn from_key(key: &str) -> NewColumnKind {
+        NewColumnKind::ALL
+            .into_iter()
+            .find(|kind| kind.key() == key)
+            .unwrap_or(NewColumnKind::Text)
+    }
+}
+
+/// What the add-column form tells its list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AddColumnFormEvent {
+    /// The form was filled in and asks the AI for the column in these words.
+    Asked { words: String },
+    /// The form was closed without asking.
+    Closed,
+}
+
+impl EventEmitter<AddColumnFormEvent> for AddColumnForm {}
+
+/// A place the keyboard can stand in the add-column form.
+struct FormFocus {
+    /// The handle to look at to see whether the keyboard is in this place.
+    anchor: FocusHandle,
+    /// The handle to give the keyboard to.
+    target: FocusHandle,
+}
+
+/// The short form for asking the AI for a new column, shown in place between the header
+/// row and the first row.
+struct AddColumnForm {
+    /// The name people see for the list the column is for.
+    list_name: String,
+    /// The other lists a link column may point at, by id and name.
+    lists: Vec<(String, String)>,
+    /// The kind of column asked for.
+    kind: NewColumnKind,
+    /// The column's name.
+    name: Entity<TextInput>,
+    /// The tab stop of the name field.
+    name_tab: FocusHandle,
+    /// The kind pick-list.
+    kind_pick: Entity<PickList>,
+    /// The choices, when the kind is `Choice`.
+    choices: Entity<TextInput>,
+    /// The tab stop of the choices field.
+    choices_tab: FocusHandle,
+    /// The list a link column points at, when the kind is `Link`.
+    list_pick: Entity<PickList>,
+    /// The tab stop of the filled button.
+    add_focus: FocusHandle,
+    /// The tab stop of the text button.
+    cancel_focus: FocusHandle,
+    /// Why the column was not asked for, when the workspace could not take the request.
+    refusal: Option<String>,
+    /// Whether a name is needed.
+    name_missing: bool,
+    /// Whether two choices are needed.
+    choices_missing: bool,
+    /// Whether a list is needed to link to.
+    list_missing: bool,
+    /// Subscriptions to the form's fields.
+    _subscriptions: Vec<Subscription>,
+    /// Wrapper focus subscriptions for the text fields.
+    _focus_links: Vec<Subscription>,
+}
+
+impl AddColumnForm {
+    /// Builds the form for a column of the list `list_id`, whose name is `list_name`, with
+    /// the workspace's lists to link to.
+    fn new(
+        window: &mut Window,
+        list_id: String,
+        list_name: String,
+        lists: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = cx.new(|cx| TextInput::new(window, cx));
+        let name_tab = cx.focus_handle().tab_stop(true);
+        let focus_name = name.clone();
+        let name_focus = cx.on_focus(&name_tab, window, move |_this, window, cx| {
+            focus_name.focus_handle(cx).focus(window, cx);
+        });
+
+        let kind_choices: Vec<PickChoice> = NewColumnKind::ALL
+            .iter()
+            .map(|kind| PickChoice::new(kind.key(), kind.words()))
+            .collect();
+        let kind_pick = cx.new(|cx| {
+            PickList::new(window, cx)
+                .compact()
+                .with_choices(kind_choices)
+                .with_chosen(NewColumnKind::Text.key())
+                .with_no_none()
+        });
+
+        let choices =
+            cx.new(|cx| TextInput::new(window, cx).with_placeholder("Separate them with commas"));
+        let choices_tab = cx.focus_handle().tab_stop(true);
+        let focus_choices = choices.clone();
+        let choices_focus = cx.on_focus(&choices_tab, window, move |_this, window, cx| {
+            focus_choices.focus_handle(cx).focus(window, cx);
+        });
+
+        let link_choices: Vec<PickChoice> = lists
+            .iter()
+            .filter(|(id, _)| *id != list_id)
+            .map(|(id, name)| PickChoice::new(id.clone(), name.clone()))
+            .collect();
+        let list_pick = cx.new(|cx| {
+            PickList::new(window, cx)
+                .compact()
+                .with_choices(link_choices)
+                .with_placeholder("Choose a list")
+                .with_no_none()
+        });
+
+        let changed_name = name.clone();
+        let name_events = cx.subscribe_in(
+            &name,
+            window,
+            move |this: &mut AddColumnForm, _, event: &TextInputEvent, window, cx| match event {
+                TextInputEvent::Changed => {
+                    let text = changed_name.read(cx).text().to_string();
+                    if text.chars().count() > 60 {
+                        let cut: String = text.chars().take(60).collect();
+                        changed_name.update(cx, |input, cx| input.set_text(cut, cx));
+                    }
+                    this.name_missing = false;
+                    this.refusal = None;
+                    cx.notify();
+                }
+                TextInputEvent::Submitted(_) => this.submit(window, cx),
+            },
+        );
+        let choices_events = cx.subscribe_in(
+            &choices,
+            window,
+            move |this: &mut AddColumnForm, _, event: &TextInputEvent, window, cx| match event {
+                TextInputEvent::Changed => {
+                    this.choices_missing = false;
+                    this.refusal = None;
+                    cx.notify();
+                }
+                TextInputEvent::Submitted(_) => this.submit(window, cx),
+            },
+        );
+        let kind_events = cx.subscribe_in(
+            &kind_pick,
+            window,
+            move |this: &mut AddColumnForm, _, event: &PickListEvent, _window, cx| {
+                if let PickListEvent::Picked(Some(key)) = event {
+                    this.kind = NewColumnKind::from_key(key);
+                    this.choices_missing = false;
+                    this.list_missing = false;
+                    this.refusal = None;
+                    cx.notify();
+                }
+            },
+        );
+        let list_events = cx.subscribe_in(
+            &list_pick,
+            window,
+            move |this: &mut AddColumnForm, _, event: &PickListEvent, _window, cx| {
+                if let PickListEvent::Picked(_) = event {
+                    this.list_missing = false;
+                    this.refusal = None;
+                    cx.notify();
+                }
+            },
+        );
+        Self {
+            list_name,
+            lists,
+            kind: NewColumnKind::Text,
+            name,
+            name_tab,
+            kind_pick,
+            choices,
+            choices_tab,
+            list_pick,
+            add_focus: cx.focus_handle().tab_stop(true),
+            cancel_focus: cx.focus_handle().tab_stop(true),
+            refusal: None,
+            name_missing: false,
+            choices_missing: false,
+            list_missing: false,
+            _subscriptions: vec![name_events, choices_events, kind_events, list_events],
+            _focus_links: vec![name_focus, choices_focus],
+        }
+    }
+
+    /// The handle to give the keys when the form opens.
+    fn first_focus(&self, cx: &App) -> FocusHandle {
+        self.name.focus_handle(cx)
+    }
+
+    /// Closes the form without asking for anything.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AddColumnFormEvent::Closed);
+    }
+
+    /// Checks the form and asks the AI for the column, or says under a field what is
+    /// missing.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).text().trim().to_string();
+        let choices: Vec<String> = self
+            .choices
+            .read(cx)
+            .text()
+            .split(',')
+            .map(|choice| choice.trim().to_string())
+            .filter(|choice| !choice.is_empty())
+            .collect();
+        self.name_missing = name.is_empty();
+        self.choices_missing = self.kind == NewColumnKind::Choice && choices.len() < 2;
+        let picked_list = self.list_pick.read(cx).chosen().map(str::to_string);
+        self.list_missing =
+            self.kind == NewColumnKind::Link && picked_list.as_deref().is_none_or(str::is_empty);
+        if self.name_missing || self.choices_missing || self.list_missing {
+            self.refusal = None;
+            let handle = if self.name_missing {
+                self.name.focus_handle(cx)
+            } else if self.choices_missing {
+                self.choices.focus_handle(cx)
+            } else {
+                self.list_pick.focus_handle(cx)
+            };
+            window.focus(&handle, cx);
+            cx.notify();
+            return;
+        }
+        let mut words = format!(
+            "Add a column named \"{}\" to the list {}.",
+            name, self.list_name
+        );
+        words.push_str(&format!(" Kind: {}.", self.kind.words()));
+        if self.kind == NewColumnKind::Choice {
+            words.push_str(&format!(" The choices are: {}.", choices.join(", ")));
+        }
+        if self.kind == NewColumnKind::Link {
+            let target = picked_list
+                .as_deref()
+                .and_then(|id| {
+                    self.lists
+                        .iter()
+                        .find(|(list_id, _)| list_id == id)
+                        .map(|(_, name)| name.clone())
+                })
+                .unwrap_or_default();
+            words.push_str(&format!(" It links to the list {target}."));
+        }
+        words.push_str(" Show it in the list and on the sheet, and make it editable by hand.");
+        cx.emit(AddColumnFormEvent::Asked { words });
+    }
+
+    /// Shows a sentence from the workspace in red in the form.
+    fn show_refusal(&mut self, sentence: impl Into<String>, cx: &mut Context<Self>) {
+        self.refusal = Some(sentence.into());
+        cx.notify();
+    }
+
+    /// The places the keyboard moves through with Tab, in order.
+    fn tab_order(&self, cx: &App) -> Vec<FormFocus> {
+        let mut targets = vec![
+            FormFocus {
+                anchor: self.name_tab.clone(),
+                target: self.name.focus_handle(cx),
+            },
+            FormFocus {
+                anchor: self.kind_pick.focus_handle(cx),
+                target: self.kind_pick.focus_handle(cx),
+            },
+        ];
+        if self.kind == NewColumnKind::Choice {
+            targets.push(FormFocus {
+                anchor: self.choices_tab.clone(),
+                target: self.choices.focus_handle(cx),
+            });
+        }
+        if self.kind == NewColumnKind::Link {
+            targets.push(FormFocus {
+                anchor: self.list_pick.focus_handle(cx),
+                target: self.list_pick.focus_handle(cx),
+            });
+        }
+        targets.push(FormFocus {
+            anchor: self.add_focus.clone(),
+            target: self.add_focus.clone(),
+        });
+        targets.push(FormFocus {
+            anchor: self.cancel_focus.clone(),
+            target: self.cancel_focus.clone(),
+        });
+        targets
+    }
+
+    /// Moves the keyboard to the next or the previous tab stop, wrapping round.
+    fn move_focus(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.tab_order(cx);
+        if targets.is_empty() {
+            return;
+        }
+        let current = targets.iter().position(|place| {
+            place.anchor.contains_focused(window, cx) || place.target.contains_focused(window, cx)
+        });
+        let next = match (current, backwards) {
+            (Some(index), false) => (index + 1) % targets.len(),
+            (Some(index), true) => (index + targets.len() - 1) % targets.len(),
+            (None, false) => 0,
+            (None, true) => targets.len() - 1,
+        };
+        let next = targets[next].target.clone();
+        window.focus(&next, cx);
+    }
+
+    /// Tab moves to the next field or button.
+    fn on_next_focus(&mut self, _: &FormNext, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(false, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// Shift+Tab moves to the field or button before.
+    fn on_prev_focus(&mut self, _: &FormPrev, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(true, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// Enter or Space on a button takes it.
+    fn on_activate(&mut self, _: &FormActivate, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add_focus.contains_focused(window, cx) {
+            self.submit(window, cx);
+        } else if self.cancel_focus.contains_focused(window, cx) {
+            self.cancel(cx);
+        }
+    }
+
+    /// Enter in an empty one-line field does what Add does.
+    fn on_text_enter(
+        &mut self,
+        _: &blank_ui::text_input::Enter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let empty_name =
+            self.name.focus_handle(cx).is_focused(window) && self.name.read(cx).is_empty();
+        let empty_choices = self.kind == NewColumnKind::Choice
+            && self.choices.focus_handle(cx).is_focused(window)
+            && self.choices.read(cx).is_empty();
+        if empty_name || empty_choices {
+            self.submit(window, cx);
+        }
+    }
+
+    /// Esc closes the form and asks for nothing.
+    fn on_dismiss(&mut self, _: &Dismiss, _window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        cx.stop_propagation();
+    }
+
+    /// Esc in a closed pick-list is passed up to the form, which closes.
+    fn on_closed_pick_escape(
+        &mut self,
+        _: &blank_ui::pick_list::PickListEscape,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel(cx);
+        cx.stop_propagation();
+    }
+}
+
+/// The box a one-line field of the add-column form sits in, 32 high.
+fn text_box(cx: &App, focused: bool) -> Div {
+    let colors = cx.theme().colors;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(32.0))
+        .px(px(12.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(if focused {
+            colors.ink_3
+        } else {
+            colors.hairline
+        })
+        .bg(colors.raised)
+        .overflow_hidden()
+        .text_body()
+        .text_color(colors.ink)
+}
+
+impl AddColumnForm {
+    /// Draws one field's label, control and what is missing under it.
+    fn render_field(&self, label: &str, error: Option<&str>, control: AnyElement, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(104.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_body()
+                                    .text_color(colors.ink_3)
+                                    .child(label.to_string()),
+                            ),
+                    )
+                    .child(div().flex_1().min_w_0().child(control)),
+            );
+        if let Some(error) = error {
+            column = column.child(
+                div()
+                    .pl(px(116.0))
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child(error.to_string()),
+            );
+        }
+        column
+    }
+}
+
+impl Render for AddColumnForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let name_focused = self.name.focus_handle(cx).is_focused(window);
+        let name_control = div()
+            .w_full()
+            .track_focus(&self.name_tab)
+            .child(text_box(cx, name_focused).child(self.name.clone()))
+            .into_any_element();
+        let kind_control = div()
+            .w_full()
+            .child(self.kind_pick.clone())
+            .into_any_element();
+        let choices_focused = self.choices.focus_handle(cx).is_focused(window);
+        let choices_control = div()
+            .w_full()
+            .track_focus(&self.choices_tab)
+            .child(text_box(cx, choices_focused).child(self.choices.clone()))
+            .into_any_element();
+        let list_control = div()
+            .w_full()
+            .child(self.list_pick.clone())
+            .into_any_element();
+
+        let mut fields = div().flex().flex_col();
+        let name = self.render_field(
+            "Name",
+            self.name_missing.then_some("Give the column a name."),
+            name_control,
+            cx,
+        );
+        let kind = self.render_field("Kind", None, kind_control, cx);
+        fields = fields.child(div().flex().gap(px(48.0)).child(name).child(kind));
+        if self.kind == NewColumnKind::Choice {
+            let choices = self.render_field(
+                "Choices",
+                self.choices_missing
+                    .then_some("Give at least two choices, separated by commas."),
+                choices_control,
+                cx,
+            );
+            fields = fields.child(
+                div()
+                    .flex()
+                    .gap(px(48.0))
+                    .child(choices)
+                    .child(div().flex_1().min_w_0()),
+            );
+        } else if self.kind == NewColumnKind::Link {
+            let list = self.render_field(
+                "List",
+                self.list_missing.then_some("Pick the list it links to."),
+                list_control,
+                cx,
+            );
+            fields = fields.child(
+                div()
+                    .flex()
+                    .gap(px(48.0))
+                    .child(list)
+                    .child(div().flex_1().min_w_0()),
+            );
+        }
+
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .id("list-add-column-add-focus")
+                    .track_focus(&self.add_focus)
+                    .key_context("ListFormButton")
+                    .child(
+                        Button::new("list-add-column-add", "Add")
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("list-add-column-cancel-focus")
+                    .track_focus(&self.cancel_focus)
+                    .key_context("ListFormButton")
+                    .child(
+                        Button::new("list-add-column-cancel", "Cancel")
+                            .text()
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    ),
+            );
+        let mut footer = div().mt(px(12.0)).flex().flex_col();
+        if let Some(refusal) = &self.refusal {
+            footer = footer.child(
+                div()
+                    .mb(px(8.0))
+                    .text_meta()
+                    .text_color(colors.red)
+                    .child(refusal.clone()),
+            );
+        }
+        footer = footer.child(buttons);
+
+        div()
+            .id("list-add-column-form")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .pt(px(12.0))
+            .pb(px(12.0))
+            .px(px(24.0))
+            .border_t_1()
+            .border_color(colors.hairline)
+            .bg(colors.raised)
+            .text_body()
+            .text_color(colors.ink)
+            .key_context("ListForm")
+            .on_action(cx.listener(Self::on_next_focus))
+            .on_action(cx.listener(Self::on_prev_focus))
+            .on_action(cx.listener(Self::on_activate))
+            .on_action(cx.listener(Self::on_text_enter))
+            .on_action(cx.listener(Self::on_dismiss))
+            .on_action(cx.listener(Self::on_closed_pick_escape))
+            .child(fields)
+            .child(footer)
+    }
+}
+
 /// The view's columns in the person's order, with every hidden column the look places
 /// kept where it stands.
 fn current_order(look: &ListLook, visible: &[String]) -> Vec<String> {
@@ -396,6 +1048,7 @@ impl ColumnState {
         self.menus.borrow_mut().clear();
         self.rename = None;
         self.popup = None;
+        self.add_form = None;
     }
 
     /// Drops everything the header row was showing, when the list is cleared.
@@ -666,13 +1319,154 @@ impl ListView {
         cx.notify();
     }
 
-    /// Esc gives up a rename and puts back the name that was there.
+    /// Esc gives up a rename, closes the Columns list or closes the add-column form.
     pub(super) fn dismiss_columns(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.column_state.popup.take().is_some() {
+            cx.notify();
+            return true;
+        }
         if self.column_state.rename.take().is_some() {
             cx.notify();
             return true;
         }
+        if self.column_state.add_form.take().is_some() {
+            cx.notify();
+            return true;
+        }
         false
+    }
+
+    /// Puts the open add-column form between the header row and the first row.
+    pub(super) fn with_add_column_form(&self, header: Div) -> Div {
+        if let Some(entry) = &self.column_state.add_form {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(header)
+                .child(entry.form.clone())
+        } else {
+            header
+        }
+    }
+
+    /// Opens the short form for asking the AI for a new column, between the header row and
+    /// the first row.
+    fn open_add_column_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.column_state.add_form.is_some() {
+            return;
+        }
+        let list_id = self.list_id.clone().unwrap_or_default();
+        let (list_name, lists) = match self.store.as_ref() {
+            Some(store) => {
+                let store = store.read(cx);
+                let lists: Vec<(String, String)> = store
+                    .lists()
+                    .iter()
+                    .map(|list| (list.id.clone(), list.name.clone()))
+                    .collect();
+                let name = lists
+                    .iter()
+                    .find(|(id, _)| *id == list_id)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_else(|| list_id.clone());
+                (name, lists)
+            }
+            None => (list_id.clone(), self.column_state.available_lists.clone()),
+        };
+        let form = cx.new(|cx| AddColumnForm::new(window, list_id, list_name, lists, cx));
+        let handle = form.read(cx).first_focus(cx);
+        let events = cx.subscribe_in(
+            &form,
+            window,
+            |this: &mut ListView, _, event: &AddColumnFormEvent, _window, cx| match event {
+                AddColumnFormEvent::Asked { words } => {
+                    cx.emit(super::ListEvent::Asked {
+                        words: words.clone(),
+                    });
+                }
+                AddColumnFormEvent::Closed => {
+                    this.close_add_column_form(cx);
+                }
+            },
+        );
+        self.column_state.add_form = Some(AddColumnFormEntry {
+            form,
+            _events: events,
+        });
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Drops the open add-column form.
+    fn close_add_column_form(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.column_state.add_form.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The window took the add-column request: the form closes and a toast says so.
+    pub fn add_column_taken(&mut self, cx: &mut Context<Self>) {
+        if self.close_add_column_form(cx) {
+            self.tell("Asked your AI to add it.", ToastTone::Good, None, cx);
+        }
+    }
+
+    /// The window could not take the add-column request: the sentence shows in red in the
+    /// form, which stays open.
+    pub fn add_column_failed(&mut self, sentence: impl Into<String>, cx: &mut Context<Self>) {
+        if let Some(entry) = &self.column_state.add_form {
+            entry
+                .form
+                .update(cx, |form, cx| form.show_refusal(sentence.into(), cx));
+        }
+    }
+
+    /// Gives a window without a store the workspace's lists for the add-column form.
+    pub fn set_column_lists(&mut self, lists: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.column_state.available_lists = lists;
+        cx.notify();
+    }
+
+    /// Sets the add-column form's name and choices, for pictures.
+    pub fn fill_add_column_for_scene(&mut self, name: &str, choices: &str, cx: &mut Context<Self>) {
+        if let Some(entry) = &self.column_state.add_form {
+            entry.form.update(cx, |form, cx| {
+                form.name.update(cx, |input, cx| input.set_text(name, cx));
+                form.name_missing = false;
+                form.choices
+                    .update(cx, |input, cx| input.set_text(choices, cx));
+                form.choices_missing = false;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Chooses a kind in the add-column form, for pictures.
+    pub fn choose_add_column_kind_for_scene(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if let Some(entry) = &self.column_state.add_form {
+            let kind = NewColumnKind::from_key(kind);
+            entry.form.update(cx, |form, cx| {
+                form.kind = kind;
+                form.kind_pick.update(cx, |pick, cx| {
+                    pick.set_chosen(Some(SharedString::from(kind.key())), cx)
+                });
+                cx.notify();
+            });
+        }
+    }
+
+    /// Shows the missing-name note under the add-column form's name, for pictures.
+    pub fn show_add_column_name_missing_for_scene(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = &self.column_state.add_form {
+            entry.form.update(cx, |form, cx| {
+                form.name_missing = true;
+                cx.notify();
+            });
+        }
     }
 
     /// Draws the quiet Columns action at the right end of the header row, and its short
@@ -778,6 +1572,7 @@ impl ListView {
                 }
                 ColumnsListEvent::AddColumn => {
                     this.close_columns_list(window, cx);
+                    this.open_add_column_form(window, cx);
                 }
                 ColumnsListEvent::Closed => this.close_columns_list(window, cx),
             },
