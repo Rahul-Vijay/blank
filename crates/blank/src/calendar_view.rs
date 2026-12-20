@@ -161,13 +161,19 @@ fn add_days(day: Day, delta: i64) -> Day {
 /// The day `delta` months away, keeping its number or taking the month's last day when the
 /// month has fewer.
 fn shift_month(day: Day, delta: i32) -> Day {
+    shift_month_to(day, delta, day.day)
+}
+
+/// The day `delta` months away with `day_number` when the month has it, else the month's
+/// last day.
+fn shift_month_to(day: Day, delta: i32, day_number: u8) -> Day {
     let total = i64::from(day.year) * 12 + i64::from(day.month) - 1 + i64::from(delta);
     let year = total.div_euclid(12) as i32;
     let month = (total.rem_euclid(12) + 1) as u8;
     Day {
         year,
         month,
-        day: day.day.min(month_len(year, month)),
+        day: day_number.min(month_len(year, month)),
     }
 }
 
@@ -299,6 +305,9 @@ pub struct CalendarView {
     scroll: ScrollHandle,
     /// The height the calendar was laid out at last time, shared with its prepaint listener.
     layout_height: Rc<Cell<Option<f32>>>,
+    /// The day number chosen before turning months with Page Up or Page Down, kept while
+    /// those keys only turn months.
+    remembered_day: Option<u8>,
     /// Whether the keyboard was on the calendar or one of its opened day's rows.
     keyboard_inside: bool,
     /// Restores the keyboard when a focused row of the opened day is no longer drawn.
@@ -331,6 +340,7 @@ impl CalendarView {
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             layout_height: Rc::new(Cell::new(None)),
+            remembered_day: None,
             keyboard_inside: false,
             focus_lost_subscription: None,
         }
@@ -349,6 +359,7 @@ impl CalendarView {
     /// Turns to the month `delta` months away, keeping the keys on the same day number or
     /// on the month's last day when it has fewer. Turning closes an opened day.
     fn turn_month(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.remembered_day = None;
         let moved = shift_month(self.selected, delta);
         if (moved.year, moved.month) != (self.selected.year, self.selected.month) {
             self.selected = moved;
@@ -364,6 +375,7 @@ impl CalendarView {
         let Some(today) = self.today else {
             return;
         };
+        self.remembered_day = None;
         let turned = (today.year, today.month) != (self.selected.year, self.selected.month);
         if today != self.selected || turned {
             self.selected = today;
@@ -379,6 +391,7 @@ impl CalendarView {
     fn open_day(&mut self, day: Day, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = day;
         self.opened = Some(day);
+        self.remembered_day = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -410,9 +423,27 @@ impl CalendarView {
     }
 
     /// Moves the keys by `step`, turning to another month when they cross the month's edge.
-    /// Turning closes an opened day and puts the keyboard back on the calendar.
+    /// Turning closes an opened day and puts the keyboard back on the calendar. Page Up
+    /// and Page Down remember the day number across turns; every other move forgets it.
     fn move_keys(&mut self, step: KeysMove, window: &mut Window, cx: &mut Context<Self>) {
-        let (moved, turned) = move_day(self.selected, step);
+        let (moved, turned) = match step {
+            KeysMove::PageUp | KeysMove::PageDown => {
+                let day_number = self.remembered_day.unwrap_or(self.selected.day);
+                let delta = if matches!(step, KeysMove::PageUp) {
+                    -1
+                } else {
+                    1
+                };
+                let moved = shift_month_to(self.selected, delta, day_number);
+                let before = (self.selected.year, self.selected.month);
+                self.remembered_day = Some(day_number);
+                (moved, (moved.year, moved.month) != before)
+            }
+            _ => {
+                self.remembered_day = None;
+                move_day(self.selected, step)
+            }
+        };
         self.selected = moved;
         if turned {
             self.opened = None;
