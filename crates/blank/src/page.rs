@@ -1,6 +1,6 @@
 //! One page of blocks: its figures, charts, short lists and boards.
 
-use blank_core::{Block, ChartSeries as CoreChartSeries, ChartShape, Open, Page, Tone};
+use blank_core::{Block, BoardCard, ChartSeries as CoreChartSeries, ChartShape, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     BarChart, Button, ChartSeries, EmptyState, LineChart, NumberTile, ProgressBar, ShareChart,
@@ -54,10 +54,23 @@ enum State {
 }
 
 /// What a page tells the window.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PageEvent {
     /// Something on the page was clicked: a list, a sheet or a process to open.
     Opened(Open),
+    /// A card on a board was asked to move to another column.
+    Moved {
+        /// The card that was asked to move. Its `row` is the key of its table row.
+        card: Box<BoardCard>,
+        /// The table behind the cards.
+        table: String,
+        /// The column of the table that holds the value.
+        column: String,
+        /// The value of the column the card goes to.
+        value: String,
+        /// The name of the column the card goes to, as the board shows it.
+        column_name: String,
+    },
 }
 
 /// One page of a workspace, drawn under its title.
@@ -145,8 +158,46 @@ impl PageView {
                     key: at.key.clone(),
                 }));
             }
-            BoardEvent::Moved { .. } => {}
+            BoardEvent::Moved {
+                card,
+                table,
+                column,
+                value,
+            } => {
+                let column_name = self
+                    .board_column_name(table, column, value)
+                    .unwrap_or_else(|| value.clone());
+                cx.emit(PageEvent::Moved {
+                    card: card.clone(),
+                    table: table.clone(),
+                    column: column.clone(),
+                    value: value.clone(),
+                    column_name,
+                });
+            }
         }
+    }
+
+    /// The name the board shows for the column with `value`, on the board whose move
+    /// writes `table` and `column`.
+    fn board_column_name(&self, table: &str, column: &str, value: &str) -> Option<String> {
+        let State::Shown(page) = &self.state else {
+            return None;
+        };
+        for block in page.rows.iter().flatten() {
+            if let Block::Board {
+                columns,
+                move_to: Some(mv),
+                ..
+            } = block
+                && mv.table == table
+                && mv.column == column
+                && let Some(found) = columns.iter().find(|entry| entry.value == value)
+            {
+                return Some(found.name.clone());
+            }
+        }
+        None
     }
 
     /// Gives each calendar block the view that shows it, keeping the views already made

@@ -1,11 +1,12 @@
 use std::collections::{HashMap, VecDeque};
 
 use blank_core::{
-    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, FailedSetup, FieldKind, ItemState, Open, Place,
-    SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn,
-    TurnFailure, TurnState, Workspace, WorkspaceSession,
+    APP_ID, APP_NAME, AiSetup, AiStanding, AiState, BoardCard, FailedSetup, FieldKind, ItemState,
+    Json, JsonMap, Open, Origin, Place, SetupFailure as CoreSetupFailure,
+    SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
+    WorkspaceSession,
 };
-use blank_protocol::ContextItem;
+use blank_protocol::{Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
@@ -202,6 +203,20 @@ impl BlankWindow {
         let page = cx.new(|_| PageView::new());
         let page_events = cx.subscribe(&page, |this, _, event: &PageEvent, cx| match event {
             PageEvent::Opened(open) => this.open_page_target(open.clone(), cx),
+            PageEvent::Moved {
+                card,
+                table,
+                column,
+                value,
+                column_name,
+            } => this.move_card(
+                card,
+                table.clone(),
+                column.clone(),
+                value.clone(),
+                column_name.clone(),
+                cx,
+            ),
         });
         let first_run = cx.new(|_| FirstRunView::new());
         let first_run_events = cx.subscribe_in(
@@ -1387,6 +1402,104 @@ impl BlankWindow {
             })
             .ok();
         }));
+    }
+
+    /// Moves a card on a page's board as one hand change that sets the board's column.
+    fn move_card(
+        &mut self,
+        card: &BoardCard,
+        table: String,
+        column: String,
+        value: String,
+        column_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Place::Page(page) = self.current_place() else {
+            return;
+        };
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(Json::Object(key)) = card.row.clone() else {
+            return;
+        };
+        let mut set = JsonMap::new();
+        set.insert(column.clone(), Json::String(value.clone()));
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("update".to_string()));
+        change.insert("table".to_string(), Json::String(table.clone()));
+        change.insert("key".to_string(), Json::Object(key));
+        change.insert("set".to_string(), Json::Object(set));
+        let changes = vec![Json::Object(change)];
+        let origin = Origin::Page { page: page.clone() };
+        let asked = store.read(cx).change(origin, changes, cx);
+        match asked {
+            Some(asked) => {
+                cx.spawn(async move |this, cx| {
+                    let result = asked.await;
+                    this.update(cx, |this, cx| match result {
+                        Ok(Changed {
+                            done: true, change, ..
+                        }) => {
+                            tracing::info!(
+                                page = %page,
+                                table = %table,
+                                column = %column,
+                                "a card was moved on a page"
+                            );
+                            let words = format!("Moved to {column_name}.");
+                            this.told(words, ToastTone::Good, change, cx);
+                        }
+                        Ok(Changed {
+                            done: false,
+                            refusal,
+                            ..
+                        }) => {
+                            tracing::info!(
+                                page = %page,
+                                table = %table,
+                                column = %column,
+                                "a card move on a page was refused"
+                            );
+                            let words = refusal
+                                .filter(|words| !words.trim().is_empty())
+                                .unwrap_or_else(|| "That cannot be changed by hand.".to_string());
+                            this.show_toast(words, ToastTone::Bad, None, cx);
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                page = %page,
+                                table = %table,
+                                column = %column,
+                                "a card move on a page did not go through"
+                            );
+                            this.show_toast(
+                                "Blank could not save this. Nothing was changed.",
+                                ToastTone::Bad,
+                                None,
+                                cx,
+                            );
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            None => {
+                tracing::warn!(
+                    page = %page,
+                    table = %table,
+                    column = %column,
+                    "a card move on a page could not be sent"
+                );
+                self.show_toast(
+                    "Blank could not save this. Nothing was changed.",
+                    ToastTone::Bad,
+                    None,
+                    cx,
+                );
+            }
+        }
     }
 
     /// Opens what a block on a page points to: a list, perhaps one of its processes, or a
