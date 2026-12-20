@@ -69,6 +69,46 @@ struct Rule {
     down: String,
 }
 
+/// Why applying or taking back a row stopped, with the words kept for Today beside the
+/// exact technical reason.
+struct StepFailure {
+    /// The exact reason callers and the audit log are given.
+    technical: String,
+    /// The reason the proposal row keeps for Today.
+    for_person: String,
+    /// How the failure is told apart for a log line.
+    kind: dry_run::RefusalKind,
+}
+
+impl StepFailure {
+    /// Builds the failure from a database refusal of the row changes.
+    fn from_database(database: &(dyn sqlx::error::DatabaseError + 'static)) -> Self {
+        let refusal = dry_run::refusal(database);
+        Self {
+            technical: refusal.technical,
+            for_person: refusal.for_person,
+            kind: refusal.kind,
+        }
+    }
+
+    /// Builds the failure from a reason that is already Blank's own words.
+    fn plain(reason: String) -> Self {
+        Self {
+            for_person: reason.clone(),
+            technical: reason,
+            kind: dry_run::RefusalKind::Other,
+        }
+    }
+}
+
+/// What trying to apply or take back a proposal's changes did.
+enum StepOutcome {
+    /// The change ran and was recorded.
+    Done,
+    /// The database refused, and nothing was kept.
+    Failed(StepFailure),
+}
+
 type ProposalDbRow = (i64, String, String, String, Option<String>, Option<i64>);
 
 /// A proposal to store.
@@ -97,7 +137,7 @@ async fn approve_in_tx(
     token: &str,
     changes: &str,
     rule: Option<&Rule>,
-) -> anyhow::Result<Outcome> {
+) -> anyhow::Result<StepOutcome> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
         .await
@@ -107,7 +147,9 @@ async fn approve_in_tx(
             .await?
         {
             Outcome::Done => {}
-            Outcome::Failed(reason) => return Ok(Outcome::Failed(reason)),
+            Outcome::Failed(reason) => {
+                return Ok(StepOutcome::Failed(StepFailure::plain(reason)));
+            }
         }
     }
     let undo_list: String = match sqlx::query_scalar("SELECT blank.apply_changes($1::jsonb)::text")
@@ -117,7 +159,9 @@ async fn approve_in_tx(
     {
         Ok(undo_list) => undo_list,
         Err(sqlx::Error::Database(database)) => {
-            return Ok(Outcome::Failed(dry_run::refusal_message(database.as_ref())));
+            return Ok(StepOutcome::Failed(StepFailure::from_database(
+                database.as_ref(),
+            )));
         }
         Err(error) => return Err(error).context("apply the proposal's changes"),
     };
@@ -128,7 +172,7 @@ async fn approve_in_tx(
         .execute(&mut *conn)
         .await
         .context("record the approved proposal")?;
-    Ok(Outcome::Done)
+    Ok(StepOutcome::Done)
 }
 
 async fn record_approve_failure(
@@ -136,7 +180,10 @@ async fn record_approve_failure(
     id: i64,
     actor: &str,
     reason: &str,
+    shown: &str,
+    kind: dry_run::RefusalKind,
 ) -> anyhow::Result<()> {
+    tracing::warn!(kind = kind.as_str(), id, "a proposal could not be approved");
     let mut tx = db
         .core()
         .begin()
@@ -146,7 +193,7 @@ async fn record_approve_failure(
         "UPDATE blank_core.proposals SET status = 'failed', error = $2, decided_at = now(), token = NULL, token_actor = NULL WHERE id = $1 AND status = 'waiting'",
     )
     .bind(id)
-    .bind(reason)
+    .bind(shown)
     .execute(&mut *tx)
     .await
     .context("record the failed proposal")?;
@@ -170,7 +217,7 @@ async fn undo_in_tx(
     token: &str,
     undo: &str,
     rule: Option<&Rule>,
-) -> anyhow::Result<Outcome> {
+) -> anyhow::Result<StepOutcome> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
         .await
@@ -182,7 +229,9 @@ async fn undo_in_tx(
     {
         Ok(_) => {}
         Err(sqlx::Error::Database(database)) => {
-            return Ok(Outcome::Failed(dry_run::refusal_message(database.as_ref())));
+            return Ok(StepOutcome::Failed(StepFailure::from_database(
+                database.as_ref(),
+            )));
         }
         Err(error) => return Err(error).context("take the proposal's changes back"),
     }
@@ -191,7 +240,9 @@ async fn undo_in_tx(
             .await?
         {
             Outcome::Done => {}
-            Outcome::Failed(message) => return Ok(Outcome::Failed(message)),
+            Outcome::Failed(message) => {
+                return Ok(StepOutcome::Failed(StepFailure::plain(message)));
+            }
         }
     }
     sqlx::query("SELECT blank.proposal_undone($1, $2::uuid)")
@@ -200,15 +251,22 @@ async fn undo_in_tx(
         .execute(&mut *conn)
         .await
         .context("record the undone proposal")?;
-    Ok(Outcome::Done)
+    Ok(StepOutcome::Done)
 }
 
 async fn record_undo_failure(
     db: &Database,
     id: i64,
     actor: &str,
-    message: &str,
+    reason: &str,
+    shown: &str,
+    kind: dry_run::RefusalKind,
 ) -> anyhow::Result<()> {
+    tracing::warn!(
+        kind = kind.as_str(),
+        id,
+        "a proposal could not be taken back"
+    );
     let mut tx = db
         .core()
         .begin()
@@ -218,7 +276,7 @@ async fn record_undo_failure(
         "UPDATE blank_core.proposals SET error = $2, token = NULL, token_actor = NULL WHERE id = $1",
     )
     .bind(id)
-    .bind(message)
+    .bind(shown)
     .execute(&mut *tx)
     .await
     .context("record the failed undo")?;
@@ -227,7 +285,7 @@ async fn record_undo_failure(
         actor,
         "proposal.undo_failed",
         &format!("proposal:{id}"),
-        Some(message),
+        Some(reason),
     )
     .await?;
     tx.commit()
@@ -648,7 +706,15 @@ impl Database {
                         None => {
                             let reason =
                                 "The change this row stands for is no longer waiting.".to_string();
-                            record_approve_failure(&db, id, &actor, &reason).await?;
+                            record_approve_failure(
+                                &db,
+                                id,
+                                &actor,
+                                &reason,
+                                &reason,
+                                dry_run::RefusalKind::Other,
+                            )
+                            .await?;
                             return Ok(Outcome::Failed(reason));
                         }
                     }
@@ -657,22 +723,22 @@ impl Database {
             };
 
             let mut conn = db.org().acquire().await.context("take an org connection")?;
-            let result: anyhow::Result<Outcome> = async {
+            let result: anyhow::Result<StepOutcome> = async {
                 let mut tx = sqlx::Connection::begin(&mut *conn)
                     .await
                     .context("begin the approve transaction")?;
                 match approve_in_tx(&mut tx, id, &token, &changes, rule.as_ref()).await {
-                    Ok(Outcome::Done) => {
+                    Ok(StepOutcome::Done) => {
                         tx.commit()
                             .await
                             .context("commit the approve transaction")?;
-                        Ok(Outcome::Done)
+                        Ok(StepOutcome::Done)
                     }
-                    Ok(Outcome::Failed(reason)) => {
+                    Ok(StepOutcome::Failed(failure)) => {
                         tx.rollback()
                             .await
                             .context("roll back the approve transaction")?;
-                        Ok(Outcome::Failed(reason))
+                        Ok(StepOutcome::Failed(failure))
                     }
                     Err(error) => {
                         let _ = tx.rollback().await;
@@ -682,14 +748,30 @@ impl Database {
             }
             .await;
             crate::close_quietly(conn).await;
-            let outcome = result?;
-            if let Outcome::Failed(reason) = &outcome {
-                record_approve_failure(&db, id, &actor, reason).await?;
-                if let Some(rule) = &rule {
-                    crate::migrations::record_apply_failure(&db, rule.id, &actor, reason).await?;
+            match result? {
+                StepOutcome::Done => Ok(Outcome::Done),
+                StepOutcome::Failed(failure) => {
+                    record_approve_failure(
+                        &db,
+                        id,
+                        &actor,
+                        &failure.technical,
+                        &failure.for_person,
+                        failure.kind,
+                    )
+                    .await?;
+                    if let Some(rule) = &rule {
+                        crate::migrations::record_apply_failure(
+                            &db,
+                            rule.id,
+                            &actor,
+                            &failure.technical,
+                        )
+                        .await?;
+                    }
+                    Ok(Outcome::Failed(failure.technical))
                 }
             }
-            Ok(outcome)
         })
     }
 
@@ -738,7 +820,15 @@ impl Database {
                             let message =
                                 "A newer change to the workspace has to be undone first."
                                     .to_string();
-                            record_undo_failure(&db, id, &actor, &message).await?;
+                            record_undo_failure(
+                                &db,
+                                id,
+                                &actor,
+                                &message,
+                                &message,
+                                dry_run::RefusalKind::Other,
+                            )
+                            .await?;
                             return Ok(Outcome::Failed(message));
                         }
                     }
@@ -747,22 +837,22 @@ impl Database {
             };
 
             let mut conn = db.org().acquire().await.context("take an org connection")?;
-            let result: anyhow::Result<Outcome> = async {
+            let result: anyhow::Result<StepOutcome> = async {
                 let mut tx = sqlx::Connection::begin(&mut *conn)
                     .await
                     .context("begin the undo transaction")?;
                 match undo_in_tx(&mut tx, id, &token, &undo, rule.as_ref()).await {
-                    Ok(Outcome::Done) => {
+                    Ok(StepOutcome::Done) => {
                         tx.commit()
                             .await
                             .context("commit the undo transaction")?;
-                        Ok(Outcome::Done)
+                        Ok(StepOutcome::Done)
                     }
-                    Ok(Outcome::Failed(message)) => {
+                    Ok(StepOutcome::Failed(failure)) => {
                         tx.rollback()
                             .await
                             .context("roll back the undo transaction")?;
-                        Ok(Outcome::Failed(message))
+                        Ok(StepOutcome::Failed(failure))
                     }
                     Err(error) => {
                         let _ = tx.rollback().await;
@@ -772,14 +862,30 @@ impl Database {
             }
             .await;
             crate::close_quietly(conn).await;
-            let outcome = result?;
-            if let Outcome::Failed(message) = &outcome {
-                record_undo_failure(&db, id, &actor, message).await?;
-                if let Some(rule) = &rule {
-                    crate::migrations::record_undo_failure(&db, rule.id, &actor, message).await?;
+            match result? {
+                StepOutcome::Done => Ok(Outcome::Done),
+                StepOutcome::Failed(failure) => {
+                    record_undo_failure(
+                        &db,
+                        id,
+                        &actor,
+                        &failure.technical,
+                        &failure.for_person,
+                        failure.kind,
+                    )
+                    .await?;
+                    if let Some(rule) = &rule {
+                        crate::migrations::record_undo_failure(
+                            &db,
+                            rule.id,
+                            &actor,
+                            &failure.technical,
+                        )
+                        .await?;
+                    }
+                    Ok(Outcome::Failed(failure.technical))
                 }
             }
-            Ok(outcome)
         })
     }
 }

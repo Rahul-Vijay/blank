@@ -505,6 +505,86 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     });
     checks.result("the day reads like Friday, December 18", check_day);
 
+    let check_out_of_date = db.block_on(async {
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Second customer","plan":"Change the second customer's email."}"#.to_string(),
+                    changes: r#"[{"op":"update","table":"customers","key":{"id":2},"set":{"email":"changed@example.com"},"expect":{"name":"Second customer"}}]"#.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        let id = proposal.id;
+        sqlx::query("UPDATE org.customers SET name = 'Second customer renamed' WHERE id = 2")
+            .execute(db.org())
+            .await?;
+        let outcome = db.approve_proposal(id, "owner").await?;
+        let today = db.today().await?;
+        let row = today.iter().find(|row| row.id == id);
+        let email: Option<String> =
+            sqlx::query_scalar("SELECT email FROM org.customers WHERE id = 2")
+                .fetch_one(db.org())
+                .await?;
+        let technical = match outcome {
+            Outcome::Failed(reason) => reason.contains("has changed since"),
+            Outcome::Done => false,
+        };
+        let plain =
+            "This is out of date: what it would change has changed since. Ask for it again.";
+        Ok::<_, anyhow::Error>(
+            technical
+                && email.is_none()
+                && row.is_some_and(|row| row.state == ItemState::Failed && row.plan == plain),
+        )
+    });
+    checks.result(
+        "a row made out of date fails with the out-of-date sentence on today",
+        check_out_of_date,
+    );
+
+    let check_rule_message = db.block_on(async {
+        sqlx::raw_sql(
+            "CREATE FUNCTION org.refuse_negative_stock() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN IF NEW.amount < 0 THEN RAISE EXCEPTION 'Stock of soy wax would go below zero.'; END IF; RETURN NEW; END $f$; \
+             CREATE TRIGGER invoices_stock BEFORE INSERT OR UPDATE ON org.invoices FOR EACH ROW EXECUTE FUNCTION org.refuse_negative_stock();",
+        )
+        .execute(db.org())
+        .await?;
+        let proposal = db
+            .add_proposal(
+                "ai",
+                NewProposal {
+                    card: r#"{"name":"Refill stock","plan":"Add a credit invoice."}"#.to_string(),
+                    changes: r#"[{"op":"insert","table":"invoices","row":{"customer_id":1,"number":9999,"amount":-5}}]"#.to_string(),
+                    held: false,
+                },
+            )
+            .await?;
+        let id = proposal.id;
+        let outcome = db.approve_proposal(id, "owner").await?;
+        let today = db.today().await?;
+        let row = today.iter().find(|row| row.id == id);
+        let technical = matches!(
+            &outcome,
+            Outcome::Failed(reason) if reason == "Stock of soy wax would go below zero."
+        );
+        let inserted: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM org.invoices WHERE number = 9999)")
+                .fetch_one(db.org())
+                .await?;
+        let plain = "Not done. Stock of soy wax would go below zero.";
+        Ok::<_, anyhow::Error>(
+            technical
+                && !inserted
+                && row.is_some_and(|row| row.state == ItemState::Failed && row.plan == plain),
+        )
+    });
+    checks.result(
+        "a change stopped by a workspace rule shows the rule's message after Not done",
+        check_rule_message,
+    );
+
     let before_restart = db.block_on(async {
         let list = db.proposals().await?;
         Ok::<_, anyhow::Error>(

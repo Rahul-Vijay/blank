@@ -174,6 +174,98 @@ pub(crate) fn refusal_message(database: &(dyn sqlx::error::DatabaseError + 'stat
     message
 }
 
+/// The opening words stored before a reason that one of the workspace's own rules raised.
+/// `blank_core` strips it when it builds the words Today shows.
+pub(crate) const RULE_REFUSAL_PREFIX: &str = "A rule of the workspace refused it: ";
+
+/// How a refusal of row changes is told apart for a log line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefusalKind {
+    OutOfDate,
+    Rule,
+    Other,
+}
+
+impl RefusalKind {
+    /// The short name a log line gives this kind.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::OutOfDate => "out_of_date",
+            Self::Rule => "rule",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// A database refusal of row changes: its exact technical message and what a row keeps
+/// for Today.
+pub(crate) struct Refusal {
+    /// The exact technical message, for the AI and the audit log.
+    pub(crate) technical: String,
+    /// The reason kept on the proposal row for Today.
+    pub(crate) for_person: String,
+    /// How the refusal is told apart for a log line.
+    pub(crate) kind: RefusalKind,
+}
+
+/// Reads a database refusal of row changes. A message raised by one of the workspace's
+/// own functions or triggers in schema `org` is marked with [`RULE_REFUSAL_PREFIX`];
+/// every other refusal keeps its technical message.
+pub(crate) fn refusal(database: &(dyn sqlx::error::DatabaseError + 'static)) -> Refusal {
+    let technical = refusal_message(database);
+    if let Some(message) = workspace_rule_message(database) {
+        return Refusal {
+            technical,
+            for_person: format!("{RULE_REFUSAL_PREFIX}{message}"),
+            kind: RefusalKind::Rule,
+        };
+    }
+    let kind = if is_out_of_date(database, &technical) {
+        RefusalKind::OutOfDate
+    } else {
+        RefusalKind::Other
+    };
+    Refusal {
+        for_person: technical.clone(),
+        technical,
+        kind,
+    }
+}
+
+/// The message a rule of the workspace raised, when the refusal came from a raised
+/// exception in one of the workspace's own functions or triggers.
+fn workspace_rule_message(database: &(dyn sqlx::error::DatabaseError + 'static)) -> Option<String> {
+    let pg = database.try_downcast_ref::<PgDatabaseError>()?;
+    if pg.routine() != Some("exec_stmt_raise") {
+        return None;
+    }
+    let first = pg.r#where()?.lines().next()?.trim();
+    let called = first.strip_prefix("PL/pgSQL function ")?;
+    let name = called.split('(').next()?.trim();
+    // On the workspace connection the search path is schema org, so a workspace
+    // function is written without its schema, while Blank's own are `blank.<name>`.
+    if name.is_empty() || name.starts_with("blank.") {
+        return None;
+    }
+    Some(pg.message().to_string())
+}
+
+/// Whether a refusal says the row is out of date: what it would change has changed since
+/// it was prepared, or what it refers to is gone.
+fn is_out_of_date(database: &(dyn sqlx::error::DatabaseError + 'static), technical: &str) -> bool {
+    if database.is_foreign_key_violation() {
+        return true;
+    }
+    let line = technical
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    line.contains("has changed since")
+        || line.starts_with("no row in ")
+        || line.starts_with("there is no table ")
+}
+
 pub(crate) async fn run_script(
     conn: &mut PgConnection,
     script: &str,
