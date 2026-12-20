@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::Context;
 use blank_client::{Connection, LocalServer, Notices, Setup};
-use blank_core::{ItemState, SheetRef};
+use blank_core::{AiChoice, ItemState, SheetRef};
 use blank_protocol::{
     Decision, Failure, Method, Nothing, Notice, RowsOf, Status, WS_PATH, WorkspacePhase, call,
     code, ws_path_and_query,
@@ -188,6 +188,15 @@ fn run(state_dir: &Path, sample: bool, checks: &mut Checks) -> anyhow::Result<()
         "the server that started again has the workspace open and answers",
         working,
     );
+    let (model, effort) = listed_choice()?;
+    let kept = runtime.block_on(link.call::<call::Settings>(Nothing {}));
+    checks.record(
+        "the AI choice survives a server restart",
+        kept.is_ok_and(|settings| {
+            settings.ai.model.as_deref() == Some(model.as_str())
+                && settings.ai.effort.as_deref() == Some(effort.as_str())
+        }),
+    );
     drop(link);
 
     checks.record("the server stops when the app leaves", server.stop());
@@ -218,6 +227,72 @@ async fn ask(
         "a call the server does not know is refused",
         refused_with(unknown, code::UNKNOWN_METHOD),
     );
+
+    let offered = blank_agent::choices(blank_agent::SCRIPTED);
+    let settings = link.call::<call::Settings>(Nothing {}).await?;
+    checks.record(
+        "settings answers the stand-in's lists, no choice and the version",
+        settings.ai.models == offered.models
+            && settings.ai.efforts == offered.efforts
+            && settings.ai.model.is_none()
+            && settings.ai.effort.is_none()
+            && settings.version == env!("CARGO_PKG_VERSION"),
+    );
+    let (model, effort) = listed_choice()?;
+    let chosen = link
+        .call::<call::SetAi>(AiChoice {
+            model: Some(model.clone()),
+            effort: Some(effort.clone()),
+        })
+        .await?;
+    checks.record(
+        "set_ai with a listed model and effort answers them as chosen",
+        chosen.ai.model.as_deref() == Some(model.as_str())
+            && chosen.ai.effort.as_deref() == Some(effort.as_str())
+            && chosen.ai.models == offered.models
+            && chosen.ai.efforts == offered.efforts
+            && chosen.version == settings.version,
+    );
+    let after = link.call::<call::Settings>(Nothing {}).await?;
+    checks.record("settings after that answers the same", after == chosen);
+
+    let refused_model = link
+        .call::<call::SetAi>(AiChoice {
+            model: Some("not-offered".to_string()),
+            effort: None,
+        })
+        .await;
+    let refused_effort = link
+        .call::<call::SetAi>(AiChoice {
+            model: None,
+            effort: Some("not-offered".to_string()),
+        })
+        .await;
+    let unchanged = link.call::<call::Settings>(Nothing {}).await?;
+    checks.record(
+        "set_ai with a name that is not listed is refused and changes nothing",
+        refused_with(refused_model, code::INVALID_PARAMS)
+            && refused_with(refused_effort, code::INVALID_PARAMS)
+            && unchanged == chosen,
+    );
+
+    let cleared = link
+        .call::<call::SetAi>(AiChoice {
+            model: None,
+            effort: None,
+        })
+        .await?;
+    let after_cleared = link.call::<call::Settings>(Nothing {}).await?;
+    checks.record(
+        "set_ai with both None clears the choice",
+        cleared.ai.model.is_none() && cleared.ai.effort.is_none() && after_cleared == cleared,
+    );
+    // Leave a choice for the restarted server below to find.
+    link.call::<call::SetAi>(AiChoice {
+        model: Some(model),
+        effort: Some(effort),
+    })
+    .await?;
 
     let lists = link.call::<call::Lists>(Nothing {}).await?.lists;
     let names: Vec<String> = lists
@@ -469,10 +544,29 @@ fn knock(port: u16, path: &str, headers: &[(&str, &str)]) -> anyhow::Result<u16>
         .with_context(|| format!("understand the server's answer: {line}"))
 }
 
+/// The first model and effort the stand-in offers.
+fn listed_choice() -> anyhow::Result<(String, String)> {
+    let offered = blank_agent::choices(blank_agent::SCRIPTED);
+    let model = offered
+        .models
+        .first()
+        .context("the stand-in offers a model")?
+        .id
+        .clone();
+    let effort = offered
+        .efforts
+        .first()
+        .context("the stand-in offers an effort")?
+        .id
+        .clone();
+    Ok((model, effort))
+}
+
 /// What a server is started with for the workspace in `state_dir`.
 fn setup(state_dir: &Path) -> Setup {
     Setup {
         state_dir: Some(state_dir.to_path_buf()),
+        agent: Some(blank_agent::SCRIPTED.to_string()),
         ..Setup::default()
     }
 }
