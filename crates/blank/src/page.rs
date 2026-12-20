@@ -281,6 +281,27 @@ fn block_cell(
             }
             frame(colors, content).into_any_element()
         }
+        Block::Text { heading, body } => {
+            let mut content = div().flex().flex_col().w_full().min_w_0();
+            if let Some(heading) = heading {
+                content = content.child(
+                    div()
+                        .text_strong()
+                        .text_color(colors.ink)
+                        .child(heading.clone()),
+                );
+            }
+            if let Some(body) = body {
+                content = content.child(
+                    div()
+                        .when(heading.is_some(), |this| this.mt(px(4.0)))
+                        .text_body()
+                        .text_color(colors.ink_2)
+                        .child(body.clone()),
+                );
+            }
+            frame(colors, content).into_any_element()
+        }
         _ => div().flex_1().min_w_0().into_any_element(),
     }
 }
