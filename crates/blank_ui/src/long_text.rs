@@ -19,6 +19,19 @@ actions!(
         Delete,
         Left,
         Right,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        DeleteWordBack,
+        LogicalHome,
+        LogicalEnd,
+        SelectLogicalHome,
+        SelectLogicalEnd,
+        TextHome,
+        TextEnd,
+        SelectTextHome,
+        SelectTextEnd,
         SelectLeft,
         SelectRight,
         SelectUp,
@@ -301,6 +314,106 @@ impl LongTextInput {
         }
     }
 
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let offset = previous_word_offset(self.content.as_str(), self.cursor_offset());
+        self.move_to(offset, window, cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let offset = next_word_offset(self.content.as_str(), self.cursor_offset());
+        self.move_to(offset, window, cx);
+    }
+
+    fn select_word_left(
+        &mut self,
+        _: &SelectWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = previous_word_offset(self.content.as_str(), self.cursor_offset());
+        self.select_to(offset, window, cx);
+    }
+
+    fn select_word_right(
+        &mut self,
+        _: &SelectWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = next_word_offset(self.content.as_str(), self.cursor_offset());
+        self.select_to(offset, window, cx);
+    }
+
+    fn delete_word_back(
+        &mut self,
+        _: &DeleteWordBack,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let end = self.cursor_offset();
+            let start = previous_word_offset(self.content.as_str(), end);
+            if start == end {
+                window.play_system_bell();
+                return;
+            }
+            self.selected_range = start..end;
+            self.selection_reversed = false;
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn logical_home(&mut self, _: &LogicalHome, window: &mut Window, cx: &mut Context<Self>) {
+        let offset = line_start(self.content.as_str(), self.cursor_offset());
+        self.move_to(offset, window, cx);
+    }
+
+    fn logical_end(&mut self, _: &LogicalEnd, window: &mut Window, cx: &mut Context<Self>) {
+        let offset = line_end(self.content.as_str(), self.cursor_offset());
+        self.move_to(offset, window, cx);
+    }
+
+    fn select_logical_home(
+        &mut self,
+        _: &SelectLogicalHome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = line_start(self.content.as_str(), self.cursor_offset());
+        self.select_to(offset, window, cx);
+    }
+
+    fn select_logical_end(
+        &mut self,
+        _: &SelectLogicalEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = line_end(self.content.as_str(), self.cursor_offset());
+        self.select_to(offset, window, cx);
+    }
+
+    fn text_home(&mut self, _: &TextHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+    }
+
+    fn text_end(&mut self, _: &TextEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), window, cx);
+    }
+
+    fn select_text_home(
+        &mut self,
+        _: &SelectTextHome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(0, window, cx);
+    }
+
+    fn select_text_end(&mut self, _: &SelectTextEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), window, cx);
+    }
+
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
         self.select_to(self.previous_boundary(self.cursor_offset()), window, cx);
     }
@@ -334,22 +447,34 @@ impl LongTextInput {
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
-        let offset = line_start(self.content.as_str(), self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let offset = self
+            .visual_row_offset(cursor, false)
+            .unwrap_or_else(|| line_start(self.content.as_str(), cursor));
         self.move_to(offset, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        let offset = line_end(self.content.as_str(), self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let offset = self
+            .visual_row_offset(cursor, true)
+            .unwrap_or_else(|| line_end(self.content.as_str(), cursor));
         self.move_to(offset, window, cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
-        let offset = line_start(self.content.as_str(), self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let offset = self
+            .visual_row_offset(cursor, false)
+            .unwrap_or_else(|| line_start(self.content.as_str(), cursor));
         self.select_to(offset, window, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
-        let offset = line_end(self.content.as_str(), self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let offset = self
+            .visual_row_offset(cursor, true)
+            .unwrap_or_else(|| line_end(self.content.as_str(), cursor));
         self.select_to(offset, window, cx);
     }
 
@@ -446,9 +571,20 @@ impl LongTextInput {
             return;
         }
         window.focus(&self.focus_handle, cx);
-        self.is_selecting = true;
         window.request_virtual_keyboard();
         self.keep_caret_on(cx);
+
+        if event.click_count >= 2 {
+            self.is_selecting = false;
+            let index = self.index_for_mouse_position(event.position);
+            self.selected_range = word_range_at(self.content.as_str(), index);
+            self.selection_reversed = false;
+            self.caret_needs_view = true;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
+            return;
+        }
+        self.is_selecting = true;
 
         if event.modifiers.shift {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
@@ -528,6 +664,19 @@ impl LongTextInput {
         };
         let total_height = px(rows as f32 * LINE_HEIGHT);
         (total_height - bounds.size.height).max(px(0.0))
+    }
+
+    /// The start or end of the visual row the offset sits on, as wrapped on screen.
+    fn visual_row_offset(&self, offset: usize, to_end: bool) -> Option<usize> {
+        let lines = self.current_lines()?;
+        let text = self.display_text();
+        let place = caret_place(lines, text.as_ref(), offset)?;
+        let row = locate_row(lines, text.as_ref(), place.row)?;
+        Some(if to_end {
+            row.para_start + row.row_end
+        } else {
+            row.para_start + row.row_start
+        })
     }
 
     /// Moves the caret by one box of lines up or down.
@@ -1162,6 +1311,19 @@ impl Render for LongTextInput {
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::delete_word_back))
+            .on_action(cx.listener(Self::logical_home))
+            .on_action(cx.listener(Self::logical_end))
+            .on_action(cx.listener(Self::select_logical_home))
+            .on_action(cx.listener(Self::select_logical_end))
+            .on_action(cx.listener(Self::text_home))
+            .on_action(cx.listener(Self::text_end))
+            .on_action(cx.listener(Self::select_text_home))
+            .on_action(cx.listener(Self::select_text_end))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::up))
@@ -1453,6 +1615,121 @@ fn clamp_to_char_boundary(text: &str, mut offset: usize) -> usize {
     offset
 }
 
+/// The kind of character a word movement groups by.
+fn char_class(ch: char) -> u8 {
+    if ch.is_alphanumeric() || ch == '_' {
+        1
+    } else if ch.is_whitespace() {
+        0
+    } else {
+        2
+    }
+}
+
+/// The byte offset of the start of the word before `offset`.
+fn previous_word_offset(text: &str, offset: usize) -> usize {
+    let mut pos = clamp_to_char_boundary(text, offset);
+    while pos > 0 {
+        let ch = text[..pos].chars().next_back().unwrap();
+        if !ch.is_whitespace() {
+            break;
+        }
+        pos -= ch.len_utf8();
+    }
+    if pos == 0 {
+        return 0;
+    }
+    let class = char_class(text[..pos].chars().next_back().unwrap());
+    while pos > 0 {
+        let ch = text[..pos].chars().next_back().unwrap();
+        if char_class(ch) != class {
+            break;
+        }
+        pos -= ch.len_utf8();
+    }
+    pos
+}
+
+/// The byte offset of the end of the word after `offset`.
+fn next_word_offset(text: &str, offset: usize) -> usize {
+    let mut pos = clamp_to_char_boundary(text, offset);
+    while pos < text.len() {
+        let ch = text[pos..].chars().next().unwrap();
+        if !ch.is_whitespace() {
+            break;
+        }
+        pos += ch.len_utf8();
+    }
+    if pos >= text.len() {
+        return text.len();
+    }
+    let class = char_class(text[pos..].chars().next().unwrap());
+    while pos < text.len() {
+        let ch = text[pos..].chars().next().unwrap();
+        if char_class(ch) != class {
+            break;
+        }
+        pos += ch.len_utf8();
+    }
+    pos
+}
+
+/// The range of the word under `offset`.
+fn word_range_at(text: &str, offset: usize) -> Range<usize> {
+    let offset = clamp_to_char_boundary(text, offset);
+    let mut index = offset;
+    let mut class = None;
+    if index < text.len() {
+        let ch = text[index..].chars().next().unwrap();
+        if !ch.is_whitespace() {
+            class = Some(char_class(ch));
+        }
+    }
+    if class.is_none() && index > 0 {
+        let ch = text[..index].chars().next_back().unwrap();
+        if !ch.is_whitespace() {
+            index -= ch.len_utf8();
+            class = Some(char_class(ch));
+        }
+    }
+    let Some(class) = class else {
+        let mut start = index;
+        while start > 0 {
+            let ch = text[..start].chars().next_back().unwrap();
+            if !ch.is_whitespace() {
+                break;
+            }
+            start -= ch.len_utf8();
+        }
+        let mut end = index;
+        while end < text.len() {
+            let ch = text[end..].chars().next().unwrap();
+            if !ch.is_whitespace() {
+                break;
+            }
+            end += ch.len_utf8();
+        }
+        return start..end;
+    };
+    let mut start = index;
+    while start > 0 {
+        let ch = text[..start].chars().next_back().unwrap();
+        if char_class(ch) != class {
+            break;
+        }
+        start -= ch.len_utf8();
+    }
+    let mut end = index;
+    while end < text.len() {
+        let ch = text[end..].chars().next().unwrap();
+        if char_class(ch) != class {
+            break;
+        }
+        end += ch.len_utf8();
+    }
+    start..end
+}
+
 /// Registers the multi-line field's key bindings (key context "LongTextInput"). Call once
 /// at start-up.
 pub(crate) fn bind_long_text_keys(cx: &mut App) {
@@ -1462,6 +1739,19 @@ pub(crate) fn bind_long_text_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, Some("LongTextInput")),
         KeyBinding::new("left", Left, Some("LongTextInput")),
         KeyBinding::new("right", Right, Some("LongTextInput")),
+        KeyBinding::new("alt-left", WordLeft, Some("LongTextInput")),
+        KeyBinding::new("alt-right", WordRight, Some("LongTextInput")),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, Some("LongTextInput")),
+        KeyBinding::new("alt-shift-right", SelectWordRight, Some("LongTextInput")),
+        KeyBinding::new("alt-backspace", DeleteWordBack, Some("LongTextInput")),
+        KeyBinding::new("cmd-left", LogicalHome, Some("LongTextInput")),
+        KeyBinding::new("cmd-right", LogicalEnd, Some("LongTextInput")),
+        KeyBinding::new("cmd-shift-left", SelectLogicalHome, Some("LongTextInput")),
+        KeyBinding::new("cmd-shift-right", SelectLogicalEnd, Some("LongTextInput")),
+        KeyBinding::new("cmd-up", TextHome, Some("LongTextInput")),
+        KeyBinding::new("cmd-down", TextEnd, Some("LongTextInput")),
+        KeyBinding::new("cmd-shift-up", SelectTextHome, Some("LongTextInput")),
+        KeyBinding::new("cmd-shift-down", SelectTextEnd, Some("LongTextInput")),
         KeyBinding::new("shift-left", SelectLeft, Some("LongTextInput")),
         KeyBinding::new("shift-right", SelectRight, Some("LongTextInput")),
         KeyBinding::new("up", Up, Some("LongTextInput")),
@@ -1494,6 +1784,19 @@ pub(crate) fn bind_long_text_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, Some("LongTextInput")),
         KeyBinding::new("left", Left, Some("LongTextInput")),
         KeyBinding::new("right", Right, Some("LongTextInput")),
+        KeyBinding::new("ctrl-left", WordLeft, Some("LongTextInput")),
+        KeyBinding::new("ctrl-right", WordRight, Some("LongTextInput")),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, Some("LongTextInput")),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, Some("LongTextInput")),
+        KeyBinding::new("ctrl-backspace", DeleteWordBack, Some("LongTextInput")),
+        KeyBinding::new("ctrl-home", LogicalHome, Some("LongTextInput")),
+        KeyBinding::new("ctrl-end", LogicalEnd, Some("LongTextInput")),
+        KeyBinding::new("ctrl-shift-home", SelectLogicalHome, Some("LongTextInput")),
+        KeyBinding::new("ctrl-shift-end", SelectLogicalEnd, Some("LongTextInput")),
+        KeyBinding::new("ctrl-up", TextHome, Some("LongTextInput")),
+        KeyBinding::new("ctrl-down", TextEnd, Some("LongTextInput")),
+        KeyBinding::new("ctrl-shift-up", SelectTextHome, Some("LongTextInput")),
+        KeyBinding::new("ctrl-shift-down", SelectTextEnd, Some("LongTextInput")),
         KeyBinding::new("shift-left", SelectLeft, Some("LongTextInput")),
         KeyBinding::new("shift-right", SelectRight, Some("LongTextInput")),
         KeyBinding::new("up", Up, Some("LongTextInput")),
