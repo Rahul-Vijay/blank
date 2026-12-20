@@ -250,6 +250,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0064_usable_functions.sql"),
     ),
     (
+        65,
+        "0065_hand_changes_refused.sql",
+        include_str!("../sql/0065_hand_changes_refused.sql"),
+    ),
+    (
         66,
         "0066_person_threads.sql",
         include_str!("../sql/0066_person_threads.sql"),

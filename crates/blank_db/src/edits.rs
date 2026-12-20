@@ -109,6 +109,10 @@ fn refusal_from_database(
                 "The thing it points to is no longer there. Nothing was saved.",
                 "foreign_key",
             ),
+            "BK104" | "42501" => (
+                "You are not allowed to change this. Nothing was saved.",
+                "not_allowed",
+            ),
             "23502" => (
                 "A value that is needed was left empty. Nothing was saved.",
                 "missing",

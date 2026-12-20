@@ -3,7 +3,7 @@ use blank_core::{
     parse_json,
 };
 use blank_db::{Database, DbConfig, MigrationProposal, NewProposal, Outcome};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
@@ -1784,8 +1784,8 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
     drop(db);
 
     let db = Database::start(DbConfig {
-        install_dir,
-        state_dir,
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
         person: None,
     })?;
     let admin_history = db.block_on(async {
@@ -1831,8 +1831,138 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         }
     }
     drop(db);
+    check_row_rules(&install_dir, &state_dir, checks)?;
     Ok(())
 }
+
+/// Approves a change as admin that makes a person lee with row rules on a table they may
+/// update only their own rows of, then opens the workspace as lee and checks what a refused
+/// hand change says.
+fn check_row_rules(
+    install_dir: &Path,
+    state_dir: &Path,
+    checks: &mut Checks,
+) -> anyhow::Result<()> {
+    let config = |person: Option<&str>| DbConfig {
+        install_dir: install_dir.to_path_buf(),
+        state_dir: state_dir.to_path_buf(),
+        person: person.map(str::to_string),
+    };
+
+    let db = Database::start(config(None))?;
+    checks.result(
+        "a change approved as admin turns row rules on for a table lee may update only their own rows of",
+        db.block_on(async {
+            let migration = match db
+                .propose_migration("admin", "Add lee and row rules", REFUSED_UP, REFUSED_DOWN)
+                .await?
+            {
+                MigrationProposal::Recorded(migration) => migration,
+                MigrationProposal::Refused(report) => {
+                    println!("  error: {:?}", report.problem());
+                    return Ok(false);
+                }
+            };
+            let proposal = db
+                .add_rule(
+                    "admin",
+                    migration.id,
+                    r#"{"name":"Add lee and row rules","plan":"Make a person lee and a list whose rows they may change only their own of."}"#,
+                )
+                .await?;
+            let outcome = db.approve_proposal(proposal.id, "admin").await?;
+            Ok::<_, anyhow::Error>(outcome == Outcome::Done)
+        }),
+    );
+    db.stop()?;
+    drop(db);
+
+    let db = Database::start(config(Some("lee")))?;
+    let origin = Origin::List {
+        list: "lee_list".to_string(),
+    };
+    checks.result(
+        "changing a row lee may see but not change says they may not change it",
+        db.block_on(async {
+            let refused = db
+                .change(
+                    origin.clone(),
+                    changes(
+                        r#"[{"op":"update","table":"lee_notes","key":{"id":2},"set":{"title":"Changed other"}}]"#,
+                    ),
+                )
+                .await?;
+            let title: String = sqlx::query_scalar("SELECT title FROM org.lee_notes WHERE id = 2")
+                .fetch_one(db.org())
+                .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref()
+                        == Some("You are not allowed to change this. Nothing was saved.")
+                    && refused.kind == "not_allowed"
+                    && title == "Other note",
+            )
+        }),
+    );
+    checks.result(
+        "changing a column lee may not update says they may not change it",
+        db.block_on(async {
+            let refused = db
+                .change(
+                    origin,
+                    changes(
+                        r#"[{"op":"update","table":"lee_notes","key":{"id":1},"set":{"owner":"sam"}}]"#,
+                    ),
+                )
+                .await?;
+            let row: (String, String) =
+                sqlx::query_as("SELECT title, owner FROM org.lee_notes WHERE id = 1")
+                    .fetch_one(db.org())
+                    .await?;
+            Ok::<_, anyhow::Error>(
+                !refused.done
+                    && refused.refusal.as_deref()
+                        == Some("You are not allowed to change this. Nothing was saved.")
+                    && refused.kind == "not_allowed"
+                    && row == ("Lee note".to_string(), "lee".to_string()),
+            )
+        }),
+    );
+    db.stop()?;
+    drop(db);
+    Ok(())
+}
+
+const REFUSED_UP: &str = r#"
+CREATE ROLE lee LOGIN;
+CREATE TABLE org.lee_notes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title text NOT NULL,
+    owner text NOT NULL
+);
+INSERT INTO org.lee_notes (title, owner) VALUES
+    ('Lee note', 'lee'),
+    ('Other note', 'sam');
+CREATE VIEW org.lee_list WITH (security_invoker = true) AS
+    SELECT n.id AS note_id, n.title AS "Title", n.owner AS "Owner"
+      FROM org.lee_notes n ORDER BY n.id;
+COMMENT ON VIEW org.lee_list IS '{"list": {"name": "Lee list", "order": 30,
+    "rows": {"table": "lee_notes", "key": {"id": "note_id"}},
+    "edit": {"Title": "title", "Owner": "owner"}}}';
+ALTER TABLE org.lee_notes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY lee_notes_seen ON org.lee_notes FOR SELECT TO lee USING (true);
+CREATE POLICY lee_notes_changed ON org.lee_notes FOR UPDATE TO lee
+    USING (owner = current_user) WITH CHECK (owner = current_user);
+GRANT SELECT ON org.lee_list TO lee;
+GRANT SELECT (id, title, owner) ON org.lee_notes TO lee;
+GRANT UPDATE (title) ON org.lee_notes TO lee;
+"#;
+
+const REFUSED_DOWN: &str = r#"
+DROP VIEW org.lee_list;
+DROP TABLE org.lee_notes;
+DROP ROLE lee;
+"#;
 
 const SETUP: &str = r#"
 CREATE TYPE org.priority AS ENUM ('Low', 'Medium', 'High');
