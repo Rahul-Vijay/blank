@@ -408,14 +408,19 @@ impl BlankWindow {
                 store.is_setting_up(),
             )),
             FirstRunStep::Describe => {
-                if matches!(store.phase(), Phase::Opening)
+                if matches!(store.phase(), Phase::Opening | Phase::Restarting)
                     && let Some(words) = self.held.front()
                 {
+                    let beside = if matches!(store.phase(), Phase::Restarting) {
+                        "Starting Blank again."
+                    } else {
+                        "Opening your workspace"
+                    };
                     FirstRunScreen::Build {
                         rows: vec![FirstRunRow {
                             state: FirstRunRowState::Working,
                             words: words.clone(),
-                            beside: "Opening your workspace".to_string(),
+                            beside: beside.to_string(),
                         }],
                     }
                 } else {
@@ -1615,31 +1620,39 @@ impl Render for BlankWindow {
                             .when(self.sheets.is_empty(), |this| {
                                 this.child(header)
                                 .when(active_list.is_none(), |this| match &phase {
-                                    Some(Phase::Opening) => this.child(
-                                        div()
-                                            .flex()
-                                            .gap(px(12.0))
-                                            .pt(px(14.0))
-                                            .pr(px(140.0))
-                                            .pb(px(18.0))
-                                            .pl(px(24.0))
-                                            .border_t_1()
-                                            .border_color(colors.hairline)
-                                            .child(
-                                                div()
-                                                    .flex_none()
-                                                    .mt(px(4.0))
-                                                    .child(WorkingRing::new(
-                                                        WorkingRingSize::Small,
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_body()
-                                                    .text_color(colors.ink_3)
-                                                    .child("Opening your workspace."),
-                                            ),
-                                    ),
+                                    Some(Phase::Opening | Phase::Restarting) => {
+                                        let words = if matches!(&phase, Some(Phase::Restarting))
+                                        {
+                                            "Starting Blank again."
+                                        } else {
+                                            "Opening your workspace."
+                                        };
+                                        this.child(
+                                            div()
+                                                .flex()
+                                                .gap(px(12.0))
+                                                .pt(px(14.0))
+                                                .pr(px(140.0))
+                                                .pb(px(18.0))
+                                                .pl(px(24.0))
+                                                .border_t_1()
+                                                .border_color(colors.hairline)
+                                                .child(
+                                                    div()
+                                                        .flex_none()
+                                                        .mt(px(4.0))
+                                                        .child(WorkingRing::new(
+                                                            WorkingRingSize::Small,
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_body()
+                                                        .text_color(colors.ink_3)
+                                                        .child(words),
+                                                ),
+                                        )
+                                    }
                                     Some(Phase::Failed(reason)) => this.child(
                                         div()
                                             .flex()

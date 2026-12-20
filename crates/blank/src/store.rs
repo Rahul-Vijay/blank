@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use blank_client::{Connection, LocalServer, Notices, Setup};
+use blank_client::{Connection, LocalServer, Notices, Restarts, Setup};
 use blank_core::{
     APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, Sheet, SheetRef,
     TodayItem, Turn, TurnState,
@@ -63,6 +63,8 @@ pub enum StoreEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
     Opening,
+    /// The server ended unexpectedly and Blank is starting it again.
+    Restarting,
     Open,
     /// It could not be opened. The text says why.
     Failed(String),
@@ -119,7 +121,7 @@ pub struct Store {
     server: Option<LocalServer>,
     /// The connection to the server, once there is one.
     link: Option<Connection>,
-    /// Where the server arrives while it is still starting.
+    /// Where the server arrives while it is still starting, or starting again.
     starting: Option<mpsc::Receiver<anyhow::Result<Started>>>,
     /// Whether the server has the workspace open, so that it can be asked about it.
     ready: bool,
@@ -155,6 +157,14 @@ pub struct Store {
     following: Vec<Follow>,
     /// The conversation the window's requests go on in, while it is still fresh.
     conversation: Option<Conversation>,
+    /// The times the server was started again after it ended unexpectedly.
+    restarts: Restarts,
+    /// Which server connection the store follows, so that news from an earlier one is passed
+    /// over once the server starts again.
+    generation: u64,
+    /// Watches for the server's child ending without having been asked to stop. Stops when
+    /// the store closes.
+    _watching: Option<Task<()>>,
     /// Takes what the server says unasked. Stops when the store closes.
     _hearing: Option<Task<()>>,
 }
@@ -231,6 +241,9 @@ impl Store {
             turns: Vec::new(),
             following: Vec::new(),
             conversation: None,
+            restarts: Restarts::new(),
+            generation: 0,
+            _watching: None,
             _hearing: None,
         }
     }
@@ -250,8 +263,16 @@ impl Store {
                 link,
                 mut notices,
             }) => {
+                self.generation += 1;
+                let generation = self.generation;
+                let ended = server.ended();
                 self.server = Some(server);
                 self.link = Some(link.clone());
+                self._watching = Some(cx.spawn(async move |this, cx| {
+                    ended.wait().await;
+                    this.update(cx, |store: &mut Store, cx| store.lost(generation, cx))
+                        .ok();
+                }));
                 self._hearing = Some(cx.spawn(async move |this, cx| {
                     // Where the server stands now. What changes later, it says unasked.
                     if let Ok(status) = link.call::<call::Status>(Nothing {}).await {
@@ -268,7 +289,8 @@ impl Store {
                         }
                     }
                     // The connection closed, and the store did not close it.
-                    this.update(cx, |store: &mut Store, cx| store.lost(cx)).ok();
+                    this.update(cx, |store: &mut Store, cx| store.lost(generation, cx))
+                        .ok();
                 }));
             }
             Err(error) => {
@@ -329,9 +351,14 @@ impl Store {
         }
     }
 
-    /// The server went away while the app was running.
-    fn lost(&mut self, cx: &mut Context<Self>) {
+    /// The server went away while the app was running, unless it was an earlier server than
+    /// the one the store follows now.
+    fn lost(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if generation != self.generation {
+            return;
+        }
         tracing::error!("the connection to the Blank server closed");
+        self.generation += 1;
         self.link = None;
         self.ready = false;
         self.reading = None;
@@ -340,14 +367,52 @@ impl Store {
         self.stopping_set_up = None;
         self.approving_all = None;
         self.setup = AiSetup::default();
-        self.phase = Phase::Failed(SERVER_GONE.to_string());
+        self.conversation = None;
         let following = std::mem::take(&mut self.following);
         for follow in following {
             cx.emit(StoreEvent::Lost {
                 request: follow.request,
             });
         }
+        if !self.restarts.allow(Instant::now()) {
+            self.server = None;
+            self.phase = Phase::Failed(SERVER_GONE.to_string());
+            cx.notify();
+            return;
+        }
+        tracing::info!("starting the Blank server again");
+        self.phase = Phase::Restarting;
+        self.start_again(cx);
         cx.notify();
+    }
+
+    /// Starts the app's own server again with the same setup, and returns at once.
+    fn start_again(&mut self, cx: &mut Context<Self>) {
+        let Some(mut server) = self.server.take() else {
+            self.phase = Phase::Failed(SERVER_GONE.to_string());
+            return;
+        };
+        let (started, starting) = mpsc::channel();
+        self.starting = Some(starting);
+        let start = cx.background_spawn(async move {
+            let result = match server.restart() {
+                Ok((link, notices)) => Ok(Started {
+                    server,
+                    link,
+                    notices,
+                }),
+                Err(error) => Err(error),
+            };
+            // With nobody left to take it, a server that started again is dropped here and
+            // stops itself.
+            started.send(result).ok();
+        });
+        cx.spawn(async move |this, cx| {
+            start.await;
+            this.update(cx, |store: &mut Store, cx| store.started(cx))
+                .ok();
+        })
+        .detach();
     }
 
     /// The connection, while the server has the workspace open.
@@ -888,6 +953,9 @@ impl Store {
         self.approving_all = None;
         self.setup = AiSetup::default();
         self.following.clear();
+        self.conversation = None;
+        self.generation += 1;
+        self._watching = None;
         self._hearing = None;
         self.link = None;
         self.ready = false;
@@ -956,7 +1024,7 @@ fn first_run_step(
     };
     match phase {
         Phase::Failed(_) => None,
-        Phase::Opening => {
+        Phase::Opening | Phase::Restarting => {
             if !fresh {
                 return None;
             }
