@@ -647,6 +647,7 @@ impl Store {
             limit,
             offset,
             sort: None,
+            search: None,
         };
         let page = self.open_link()?.call::<call::Rows>(asked);
         Some(cx.background_spawn(page))

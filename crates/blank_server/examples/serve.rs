@@ -538,6 +538,7 @@ fn rows_of(list: &str, scope: Option<&str>) -> RowsOf {
         limit: ROWS,
         offset: 0,
         sort: None,
+        search: None,
     }
 }
 

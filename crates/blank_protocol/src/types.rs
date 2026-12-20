@@ -71,6 +71,9 @@ pub struct RowsOf {
     /// How to order the rows. `None` keeps the view's own order.
     #[serde(default)]
     pub sort: Option<SortBy>,
+    /// Words a person typed. Only the first 200 characters count.
+    #[serde(default)]
+    pub search: Option<String>,
 }
 
 /// One thing's sheet. `None` when there is no such thing.

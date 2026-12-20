@@ -74,7 +74,7 @@ pub(crate) async fn answer(
                         limit: asked.limit,
                         offset: asked.offset,
                         sort: asked.sort,
-                        search: None,
+                        search: asked.search,
                         filters: Vec::new(),
                     })
                     .await

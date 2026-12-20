@@ -192,9 +192,9 @@ mod tests {
             limit: 500,
             offset: 0,
             sort: None,
+            search: None,
         };
-        let params =
-            json!({"list": "leads", "scope": null, "limit": 500, "offset": 0, "sort": null});
+        let params = json!({"list": "leads", "scope": null, "limit": 500, "offset": 0, "sort": null, "search": null});
         let call = Frame::call::<call::Rows>(7, &asked).unwrap();
         assert_eq!(
             written(&call),
