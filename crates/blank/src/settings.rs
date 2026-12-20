@@ -196,6 +196,8 @@ pub struct SettingsView {
     failed: Option<ChoiceRow>,
     /// Whether the choices are being read from the server.
     loading: bool,
+    /// Whether a failed read of the choices was already reported since one last worked.
+    read_failure_warned: bool,
     /// Tab stops of the model choices, the first being the AI's own choice.
     model_handles: Vec<FocusHandle>,
     /// Tab stops of the effort choices, the first being the AI's own choice.
@@ -232,6 +234,7 @@ impl SettingsView {
             saving: None,
             failed: None,
             loading: false,
+            read_failure_warned: false,
             model_handles: Vec::new(),
             effort_handles: Vec::new(),
             look_handles: Vec::new(),
@@ -257,6 +260,7 @@ impl SettingsView {
         self.saving = None;
         self.failed = None;
         self.loading = false;
+        self.read_failure_warned = false;
         cx.notify();
     }
 
@@ -267,6 +271,7 @@ impl SettingsView {
         self.saving = None;
         self.failed = None;
         self.loading = false;
+        self.read_failure_warned = false;
         cx.notify();
     }
 
@@ -300,10 +305,14 @@ impl SettingsView {
         self.loading = true;
     }
 
-    /// Says that reading the choices from the server did not finish.
-    pub fn settings_failed(&mut self, cx: &mut Context<Self>) {
+    /// Says that reading the choices from the server did not finish. Answers whether this is
+    /// the first failure since a read last worked.
+    pub fn settings_failed(&mut self, cx: &mut Context<Self>) -> bool {
         self.loading = false;
+        let first = !self.read_failure_warned;
+        self.read_failure_warned = true;
         cx.notify();
+        first
     }
 
     /// Shows that the server refused the last choice or could not be reached: the row goes

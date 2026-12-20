@@ -605,8 +605,9 @@ impl BlankWindow {
             view.update(cx, |view, cx| match result {
                 Ok(settings) => view.show_choices(settings, cx),
                 Err(_) => {
-                    tracing::warn!("the AI's choices could not be read");
-                    view.settings_failed(cx);
+                    if view.settings_failed(cx) {
+                        tracing::warn!("the AI's choices could not be read");
+                    }
                 }
             });
         })
