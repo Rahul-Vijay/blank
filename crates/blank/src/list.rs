@@ -19,7 +19,7 @@ use gpui::{
 use crate::{
     actions::OpenRow,
     list_form::{FormEvent, NewRowForm},
-    list_select,
+    list_select::{self, SelectionBar, SelectionEvent},
     store::Store,
 };
 
@@ -65,6 +65,25 @@ struct TickBoxEntry {
     _events: Subscription,
 }
 
+/// What a change sent from the list was for.
+#[derive(Clone, Copy)]
+enum ChangeOutcome {
+    /// One row deleted from its menu.
+    DeleteRow,
+    /// Every ticked row deleted at once.
+    DeleteSelection { count: usize },
+}
+
+impl ChangeOutcome {
+    /// How many rows the change touches, for a log line.
+    fn rows(self) -> usize {
+        match self {
+            Self::DeleteRow => 1,
+            Self::DeleteSelection { count } => count,
+        }
+    }
+}
+
 /// One list's rows under its column names.
 pub struct ListView {
     /// The id of the list this view shows, so changes name it as their origin.
@@ -89,6 +108,10 @@ pub struct ListView {
     selected: Vec<Json>,
     /// Each row's tick box, made when its box is first shown.
     tick_boxes: Rc<RefCell<HashMap<usize, TickBoxEntry>>>,
+    /// The quiet line above the column names while rows are ticked.
+    selection_bar: Option<Entity<SelectionBar>>,
+    /// The subscription to the selection line's events.
+    selection_events: Option<Subscription>,
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
@@ -121,6 +144,8 @@ impl Default for ListView {
             row_menus: Rc::new(RefCell::new(HashMap::new())),
             selected: Vec::new(),
             tick_boxes: Rc::new(RefCell::new(HashMap::new())),
+            selection_bar: None,
+            selection_events: None,
             page: None,
             rooms: Vec::new(),
             name_column: None,
@@ -147,6 +172,8 @@ impl ListView {
             self.list_id = Some(list);
             self.selected.clear();
             self.tick_boxes.borrow_mut().clear();
+            self.selection_bar = None;
+            self.selection_events = None;
             cx.notify();
         }
     }
@@ -169,6 +196,13 @@ impl ListView {
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         list_select::prune(&mut self.selected, &page.row_keys);
+        if self.selected.is_empty() {
+            self.selection_bar = None;
+            self.selection_events = None;
+        } else if let Some(bar) = &self.selection_bar {
+            let count = self.selected.len();
+            bar.update(cx, |bar, cx| bar.set_count(count, cx));
+        }
         self.hovered_row = None;
         self.rooms = page.rooms();
         self.name_column = page.name_column();
@@ -188,6 +222,8 @@ impl ListView {
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
+        self.selection_bar = None;
+        self.selection_events = None;
         self.hovered_row = None;
         self.page = None;
         self.rooms.clear();
@@ -209,6 +245,8 @@ impl ListView {
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
+        self.selection_bar = None;
+        self.selection_events = None;
         self.hovered_row = None;
         self.cursor = None;
         self.scroll = UniformListScrollHandle::new();
@@ -400,6 +438,8 @@ impl ListView {
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
+        self.selection_bar = None;
+        self.selection_events = None;
         self.hovered_row = None;
         self.page = None;
         self.rooms.clear();
@@ -614,11 +654,39 @@ impl ListView {
         change.insert("op".to_string(), Json::String("delete".to_string()));
         change.insert("table".to_string(), Json::String(table));
         change.insert("key".to_string(), key);
-        self.send_changes(vec![Json::Object(change)], cx);
+        self.send_changes(vec![Json::Object(change)], ChangeOutcome::DeleteRow, cx);
+    }
+
+    /// Deletes every ticked row as one hand change.
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        let Some(edit) = page.edit.as_ref() else {
+            return;
+        };
+        if !edit.can_delete {
+            return;
+        }
+        let changes = list_select::delete_changes(&edit.table, &self.selected);
+        let count = self.selected.len();
+        self.send_changes(changes, ChangeOutcome::DeleteSelection { count }, cx);
+    }
+
+    /// Drops the ticked rows and the line above the column names.
+    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected.clear();
+        self.refresh_tick_boxes(cx);
+        self.selection_bar = None;
+        self.selection_events = None;
+        cx.notify();
     }
 
     /// Sends changes to the list's table as one hand change.
-    fn send_changes(&mut self, changes: Vec<Json>, cx: &mut Context<Self>) {
+    fn send_changes(&mut self, changes: Vec<Json>, outcome: ChangeOutcome, cx: &mut Context<Self>) {
         let origin = Origin::List {
             list: self.list_id.clone().unwrap_or_default(),
         };
@@ -629,21 +697,35 @@ impl ListView {
         else {
             return;
         };
-        cx.spawn(async move |_this, _cx| {
+        cx.spawn(async move |this, cx| {
             let result = asked.await;
-            match result {
-                Ok(changed) if changed.done => {
-                    tracing::info!("a list change was done");
-                }
-                Ok(_) => {
-                    tracing::info!("a list change was refused");
-                }
-                Err(_) => {
-                    tracing::warn!("a list change did not go through");
-                }
-            }
+            this.update(cx, |this, cx| this.change_finished(result, outcome, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// Takes how one hand change from the list went.
+    fn change_finished(
+        &mut self,
+        result: anyhow::Result<blank_protocol::Changed>,
+        outcome: ChangeOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(changed) if changed.done => {
+                tracing::info!(rows = outcome.rows(), "a list change was done");
+                if let ChangeOutcome::DeleteSelection { .. } = outcome {
+                    self.clear_selection(cx);
+                }
+            }
+            Ok(_) => {
+                tracing::info!("a list change was refused");
+            }
+            Err(_) => {
+                tracing::warn!("a list change did not go through");
+            }
+        }
     }
 
     /// Draws one row of the list, with its cells and whatever a person may do to it.
@@ -848,6 +930,34 @@ impl Render for ListView {
         // A list is as wide as its window, and a character is about 8 wide.
         let chars = (window.viewport_size().width / px(8.0)) as u32;
         self.shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
+
+        let mut root = root;
+        if self.selected.is_empty() {
+            self.selection_bar = None;
+            self.selection_events = None;
+        } else {
+            let can_delete = self
+                .page
+                .as_ref()
+                .and_then(|page| page.edit.as_ref())
+                .is_some_and(|edit| edit.can_delete);
+            if self.selection_bar.is_none() {
+                let count = self.selected.len();
+                let bar = cx.new(|_| SelectionBar::new(window, count, can_delete));
+                let events = cx.subscribe(&bar, |this, _, _: &SelectionEvent, cx| {
+                    this.delete_selected(cx);
+                });
+                self.selection_bar = Some(bar);
+                self.selection_events = Some(events);
+            }
+            if let Some(bar) = self.selection_bar.clone() {
+                let count = self.selected.len();
+                if bar.read(cx).count() != count {
+                    bar.update(cx, |bar, cx| bar.set_count(count, cx));
+                }
+                root = root.child(bar);
+            }
+        }
 
         let Some(page) = self.page.as_ref() else {
             return root;
