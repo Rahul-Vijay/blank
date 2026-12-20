@@ -337,7 +337,7 @@ impl ListPage {
             .iter()
             .enumerate()
             .map(|(i, column)| {
-                let name_len = column.name.chars().count();
+                let name_len = column.label.chars().count();
                 let longest = self
                     .rows
                     .iter()
