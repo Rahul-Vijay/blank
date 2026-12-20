@@ -1,6 +1,6 @@
 //! A calendar block drawn as a month, with each day's items and an opened day beneath it.
 
-use blank_core::Block;
+use blank_core::{Block, CalendarItem};
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
@@ -111,9 +111,31 @@ fn weeks_in_month(year: i32, month: u8) -> usize {
     (first_weekday(year, month) + len).div_ceil(7)
 }
 
+/// One item of the block, with its day already read. Items whose day cannot be read are
+/// left out.
+struct Entry {
+    day: Day,
+    item: CalendarItem,
+}
+
+/// The items of a calendar block whose day can be read, in the order the block gives them.
+fn entries_from(items: &[CalendarItem]) -> Vec<Entry> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let day = parse_day(&item.day)?;
+            Some(Entry {
+                day,
+                item: item.clone(),
+            })
+        })
+        .collect()
+}
+
 /// A calendar block drawn as one month, with its days and items.
 pub struct CalendarView {
     title: String,
+    entries: Vec<Entry>,
     today: Option<Day>,
     selected: Day,
     focus_handle: FocusHandle,
@@ -124,22 +146,35 @@ impl CalendarView {
     /// Makes a view of `block` showing today's month, with the keys on today. `today` is
     /// written `YYYY-MM-DD`.
     pub fn new(block: &Block, today: &str, cx: &mut Context<Self>) -> Self {
-        let title = match block {
-            Block::Calendar { title, .. } => title.clone(),
-            _ => String::new(),
+        let (title, entries) = match block {
+            Block::Calendar { title, items } => (title.clone(), entries_from(items)),
+            _ => (String::new(), Vec::new()),
         };
         let today = parse_day(today);
-        let selected = today.unwrap_or(Day {
-            year: 1970,
-            month: 1,
-            day: 1,
-        });
+        let selected = today
+            .or_else(|| entries.first().map(|entry| entry.day))
+            .unwrap_or(Day {
+                year: 1970,
+                month: 1,
+                day: 1,
+            });
         Self {
             title,
+            entries,
             today,
             selected,
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Gives the view a new block. It stays on the month it shows, keeps the keys where
+    /// they are, and keeps the opened day open.
+    pub fn set_block(&mut self, block: &Block, cx: &mut Context<Self>) {
+        if let Block::Calendar { title, items } = block {
+            self.title = title.clone();
+            self.entries = entries_from(items);
+            cx.notify();
         }
     }
 }
@@ -249,6 +284,52 @@ impl Render for CalendarView {
                                 })
                                 .child(day.day.to_string()),
                         );
+                    let day_entries: Vec<&Entry> = self
+                        .entries
+                        .iter()
+                        .filter(|entry| entry.day == day)
+                        .collect();
+                    if !day_entries.is_empty() {
+                        let mut list = div()
+                            .mt(px(4.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .min_w_0()
+                            .min_h_0()
+                            .flex_shrink(1.0);
+                        for (slot, entry) in day_entries.iter().take(3).enumerate() {
+                            list = list.child(
+                                div()
+                                    .id(("calendar-item", index * 3 + slot))
+                                    .flex_shrink(1.0)
+                                    .min_h_0()
+                                    .h(px(20.0))
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .text_meta()
+                                    .text_color(colors.ink)
+                                    .child(
+                                        div().min_w_0().truncate().child(entry.item.name.clone()),
+                                    ),
+                            );
+                        }
+                        if day_entries.len() > 3 {
+                            list = list.child(
+                                div()
+                                    .flex_shrink(1.0)
+                                    .min_h_0()
+                                    .h(px(20.0))
+                                    .flex()
+                                    .items_center()
+                                    .text_meta()
+                                    .text_color(colors.ink_3)
+                                    .child(format!("{} more", day_entries.len() - 3)),
+                            );
+                        }
+                        cell = cell.child(list);
+                    }
                 }
                 row = row.child(cell);
             }
