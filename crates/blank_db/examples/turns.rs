@@ -1,7 +1,7 @@
 //! Checks that turns are kept: stored once per request, taken in order and ended once.
 
 use blank_core::{Turn, TurnFailure, TurnState};
-use blank_db::{Database, DbConfig, NewTurn, TurnEnd};
+use blank_db::{Database, DbConfig, MigrationProposal, NewTurn, Outcome, TurnEnd};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,8 +104,8 @@ async fn count(db: &Database, table: &'static str) -> anyhow::Result<i64> {
 
 fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow::Result<()> {
     let db = Database::start(DbConfig {
-        install_dir,
-        state_dir,
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
         person: None,
     })?;
 
@@ -326,11 +326,106 @@ fn run(install_dir: PathBuf, state_dir: PathBuf, checks: &mut Checks) -> anyhow:
         listed,
     );
 
+    let mut admin_turns = Vec::new();
+    let made_kim = db.block_on(async {
+        admin_turns = db
+            .turns(100)
+            .await?
+            .into_iter()
+            .map(|turn| turn.id)
+            .collect();
+        let migration = match db
+            .propose_migration("admin", "Add kim", "CREATE ROLE kim LOGIN", "DROP ROLE kim")
+            .await?
+        {
+            MigrationProposal::Recorded(migration) => migration,
+            MigrationProposal::Refused(_) => return Ok(false),
+        };
+        let proposal = db
+            .add_rule(
+                "admin",
+                migration.id,
+                r#"{"name":"Add kim","plan":"Make a person called kim."}"#,
+            )
+            .await?;
+        let outcome = db.approve_proposal(proposal.id, "admin").await?;
+        Ok::<_, anyhow::Error>(outcome == Outcome::Done)
+    });
+    checks.result(
+        "a structure change approved as admin makes a person kim",
+        made_kim,
+    );
+
     match db.stop() {
         Ok(()) => checks.record("database stops", true),
         Err(error) => {
             println!("  error: {error:#}");
             checks.record("database stops", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir: install_dir.clone(),
+        state_dir: state_dir.clone(),
+        person: Some("kim".to_string()),
+    })?;
+    let kim_own = db.block_on(async {
+        let turns = db.turns(100).await?;
+        let other_thread = db
+            .add_turn(ask(
+                "kim-0001-admin-thread",
+                Some(first.thread),
+                "Going on in someone else's thread",
+            ))
+            .await
+            .is_err();
+        let started = db
+            .add_turn(ask("kim-0002-own", None, "Her own question"))
+            .await?;
+        let hers = db.turns(100).await?;
+        Ok::<_, anyhow::Error>(
+            turns.is_empty()
+                && other_thread
+                && started.thread != first.thread
+                && hers.len() == 1
+                && hers[0].id == started.id,
+        )
+    });
+    checks.result(
+        "as kim her turns are empty, she cannot go on in admin's thread and can start her own",
+        kim_own,
+    );
+    match db.stop() {
+        Ok(()) => checks.record("database stops as kim", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops as kim", false);
+        }
+    }
+    drop(db);
+
+    let db = Database::start(DbConfig {
+        install_dir,
+        state_dir,
+        person: None,
+    })?;
+    let only_admin = db.block_on(async {
+        let ids: Vec<i64> = db
+            .turns(100)
+            .await?
+            .into_iter()
+            .map(|turn| turn.id)
+            .collect();
+        Ok::<_, anyhow::Error>(ids == admin_turns)
+    });
+    checks.result("as admin only admin's turns are listed", only_admin);
+
+    match db.stop() {
+        Ok(()) => checks.record("database stops after returning to admin", true),
+        Err(error) => {
+            println!("  error: {error:#}");
+            checks.record("database stops after returning to admin", false);
         }
     }
     drop(db);

@@ -172,18 +172,21 @@ impl Database {
             }
             let thread: i64 = match new.thread {
                 Some(id) => {
-                    let known: Option<i64> =
-                        sqlx::query_scalar("SELECT id FROM blank_core.threads WHERE id = $1")
-                            .bind(id)
-                            .fetch_optional(&mut *tx)
-                            .await
-                            .context("look for the thread")?;
+                    let known: Option<i64> = sqlx::query_scalar(
+                        "SELECT id FROM blank_core.threads WHERE id = $1 AND person = $2",
+                    )
+                    .bind(id)
+                    .bind(db.person())
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .context("look for the thread")?;
                     known.with_context(|| format!("there is no thread {id}"))?
                 }
                 None => sqlx::query_scalar(
-                    "INSERT INTO blank_core.threads (agent) VALUES ($1) RETURNING id",
+                    "INSERT INTO blank_core.threads (agent, person) VALUES ($1, $2) RETURNING id",
                 )
                 .bind(&new.agent)
+                .bind(db.person())
                 .fetch_one(&mut *tx)
                 .await
                 .context("start a thread")?,
@@ -326,9 +329,19 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let rows: Vec<TurnDbRow> = sqlx::query_as(
-                "SELECT id, thread_id, status, activity, summary, failure, error FROM blank_core.turns WHERE status IN ('queued', 'running') OR id IN (SELECT id FROM blank_core.turns WHERE status NOT IN ('queued', 'running') ORDER BY id DESC LIMIT $1) ORDER BY id",
+                "SELECT t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error \
+                   FROM blank_core.turns t \
+                   JOIN blank_core.threads th ON th.id = t.thread_id \
+                  WHERE th.person = $2 \
+                    AND (t.status IN ('queued', 'running') \
+                         OR t.id IN (SELECT t2.id FROM blank_core.turns t2 \
+                                       JOIN blank_core.threads th2 ON th2.id = t2.thread_id \
+                                      WHERE th2.person = $2 AND t2.status NOT IN ('queued', 'running') \
+                                      ORDER BY t2.id DESC LIMIT $1)) \
+                  ORDER BY t.id",
             )
             .bind(i64::from(finished))
+            .bind(db.person())
             .fetch_all(db.core())
             .await
             .context("read the turns")?;
