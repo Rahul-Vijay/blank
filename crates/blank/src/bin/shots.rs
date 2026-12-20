@@ -3298,7 +3298,8 @@ mod macos {
     }
 
     use blank_ui::{
-        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, TileTone,
+        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, ShareChart,
+        TileTone,
     };
 
     /// Four number tiles side by side, the first one under the pointer.
@@ -3568,6 +3569,43 @@ mod macos {
                         )])
                         .format(FigureFormat::new().decimals(1))
                         .into_any_element(),
+                ]]
+            },
+        })
+        .into()
+    }
+
+    fn chart_share(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                ShareChart::new("Tasks by status")
+                    .labels(vec!["To do", "Doing", "Waiting", "Done"])
+                    .series(vec![
+                        ChartSeries::new("Tasks", vec![8.0, 3.0, 2.0, 13.0])
+                            .shown_texts(vec!["8", "3", "2", "13"]),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    fn chart_share_awkward(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartGridScene {
+            build: || {
+                vec![vec![
+                    ShareChart::new("Orders by size")
+                        .labels(vec!["A", "B", "C", "D", "E", "F", "G", "H"])
+                        .series(vec![ChartSeries::new(
+                            "Orders",
+                            vec![40.0, 25.0, 12.0, 9.0, 6.0, 4.0, 3.0, 1.0],
+                        )])
+                        .into_any_element(),
+                    ShareChart::new("Paid this month")
+                        .labels(vec!["Paid"])
+                        .series(vec![ChartSeries::new("Paid", vec![12.0])])
+                        .into_any_element(),
+                    ShareChart::new("Orders by channel").into_any_element(),
                 ]]
             },
         })
@@ -4180,6 +4218,18 @@ mod macos {
                 name: "chart-line-awkward",
                 size: (960.0, 320.0),
                 build: chart_line_awkward,
+                hover: None,
+            },
+            Scene {
+                name: "chart-share",
+                size: (720.0, 280.0),
+                build: chart_share,
+                hover: None,
+            },
+            Scene {
+                name: "chart-share-awkward",
+                size: (960.0, 280.0),
+                build: chart_share_awkward,
                 hover: None,
             },
         ]
