@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::SheetRef;
 
+/// The opening words `crates/blank_db/src/dry_run.rs` puts before a reason that one of
+/// the workspace's own rules raised. The rest of the reason is that rule's message.
+const RULE_REFUSAL_PREFIX: &str = "A rule of the workspace refused it: ";
+
 /// Where a Today row stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,18 +100,8 @@ impl TodayItem {
                 None => when.clone(),
             }
         };
-        let reason_line = reason
-            .into_iter()
-            .flat_map(str::lines)
-            .map(str::trim)
-            .find(|line| !line.is_empty());
         let plan = if state == ItemState::Failed {
-            let mut plan = "This could not be applied, so nothing was changed.".to_string();
-            if let Some(line) = reason_line {
-                plan.push_str(" The reason: ");
-                plan.push_str(line);
-            }
-            plan
+            refusal_sentence(reason, false)
         } else {
             text(card.get("plan")).unwrap_or_default()
         };
@@ -128,7 +122,9 @@ impl TodayItem {
             _ => None,
         };
         let refused = if state == ItemState::Approved {
-            reason_line.map(str::to_string)
+            reason
+                .filter(|reason| !reason.trim().is_empty())
+                .map(|reason| refusal_sentence(Some(reason), true))
         } else {
             None
         };
@@ -220,6 +216,40 @@ pub struct Moment {
     pub today: bool,
     /// How many seconds ago it was.
     pub seconds_ago: i64,
+}
+
+/// The plain words Today shows when an approval or an undo could not be done.
+///
+/// `undo` is true when taking an approval back was refused. A reason marked as a rule's
+/// own message is shown as it is after "Not done." or "Not taken back."; a technical
+/// reason that says the change is out of date gives the out-of-date sentence; anything
+/// else gives the sentence for an unknown failure.
+fn refusal_sentence(reason: Option<&str>, undo: bool) -> String {
+    if let Some(message) = reason.and_then(|reason| reason.strip_prefix(RULE_REFUSAL_PREFIX)) {
+        let opening = if undo { "Not taken back." } else { "Not done." };
+        return format!("{opening} {message}");
+    }
+    let line = reason
+        .into_iter()
+        .flat_map(str::lines)
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if line.contains("has changed since")
+        || line.starts_with("no row in ")
+        || line.starts_with("there is no table ")
+        || line.contains("violates foreign key constraint")
+    {
+        return "This is out of date: what it would change has changed since. Ask for it again."
+            .to_string();
+    }
+    if undo {
+        "This could not be taken back, and nothing was changed. Ask for it again in other words."
+            .to_string()
+    } else {
+        "This could not be done, and nothing was changed. Ask for it again in other words."
+            .to_string()
+    }
 }
 
 pub(crate) fn text(value: Option<&serde_json::Value>) -> Option<String> {
@@ -430,7 +460,13 @@ mod tests {
             Some(&just_now),
             Some("\n  rows changed since \nsecond line"),
         );
-        assert_eq!(refused_row.refused, Some("rows changed since".to_string()));
+        assert_eq!(
+            refused_row.refused,
+            Some(
+                "This could not be taken back, and nothing was changed. Ask for it again in other words."
+                    .to_string()
+            )
+        );
         let waiting_with_reason = TodayItem::from_card(
             6,
             ItemState::Waiting,
@@ -451,7 +487,7 @@ mod tests {
         );
         assert_eq!(
             failed_row.plan,
-            "This could not be applied, so nothing was changed. The reason: the row has changed since"
+            "This is out of date: what it would change has changed since. Ask for it again."
         );
         let failed_without_reason = TodayItem::from_card(
             4,
@@ -463,7 +499,7 @@ mod tests {
         );
         assert_eq!(
             failed_without_reason.plan,
-            "This could not be applied, so nothing was changed."
+            "This could not be done, and nothing was changed. Ask for it again in other words."
         );
 
         let not_json =
@@ -474,6 +510,72 @@ mod tests {
             TodayItem::from_card(5, ItemState::Waiting, "[1, 2]", &prepared, None, None);
         assert_eq!(not_object.name, "");
         assert_eq!(not_object.proof, None);
+    }
+
+    #[test]
+    fn a_refusal_becomes_plain_words_for_a_person() {
+        let prepared = Moment {
+            clock: "9:12 am".to_string(),
+            day: "Dec 18".to_string(),
+            today: true,
+            seconds_ago: 120,
+        };
+        let failed = |reason: &str| {
+            TodayItem::from_card(1, ItemState::Failed, "{}", &prepared, None, Some(reason)).plan
+        };
+        let refused = |reason: &str| {
+            TodayItem::from_card(
+                1,
+                ItemState::Approved,
+                "{}",
+                &prepared,
+                Some(&prepared),
+                Some(reason),
+            )
+            .refused
+            .unwrap_or_default()
+        };
+
+        let out_of_date = r#"the row {"id": 1} of "invoices" has changed since"#;
+        let rule = format!("{RULE_REFUSAL_PREFIX}Stock of soy wax would go below zero.");
+        let other =
+            r#"null value in column "name" of relation "customers" violates not-null constraint"#;
+
+        let shown = vec![
+            failed(out_of_date),
+            failed(&rule),
+            failed(other),
+            refused(out_of_date),
+            refused(&rule),
+            refused(other),
+        ];
+        assert_eq!(
+            shown[0],
+            "This is out of date: what it would change has changed since. Ask for it again."
+        );
+        assert_eq!(shown[1], "Not done. Stock of soy wax would go below zero.");
+        assert_eq!(
+            shown[2],
+            "This could not be done, and nothing was changed. Ask for it again in other words."
+        );
+        assert_eq!(
+            shown[3],
+            "This is out of date: what it would change has changed since. Ask for it again."
+        );
+        assert_eq!(
+            shown[4],
+            "Not taken back. Stock of soy wax would go below zero."
+        );
+        assert_eq!(
+            shown[5],
+            "This could not be taken back, and nothing was changed. Ask for it again in other words."
+        );
+        for sentence in shown {
+            assert!(!sentence.contains('{'));
+            assert!(!sentence.contains('}'));
+            assert!(!sentence.contains('"'));
+            assert!(!sentence.to_lowercase().contains("row"));
+        }
     }
 
     #[test]
