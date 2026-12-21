@@ -2619,7 +2619,7 @@ mod macos {
         cx.new(|_| RingGallery).into()
     }
 
-    /// Blank's logo alone, at the size the sign-in and first-run screens show it.
+    /// Blank's logo alone, at its default size and at the smaller size the top bar shows.
     struct LogoGallery;
 
     impl Render for LogoGallery {
@@ -2637,7 +2637,9 @@ mod macos {
                 .p(px(24.0))
                 .flex()
                 .items_center()
+                .gap(px(24.0))
                 .child(Logo::new())
+                .child(Logo::new().height(18.0))
         }
     }
 
@@ -7004,7 +7006,7 @@ mod macos {
             },
             Scene {
                 name: "logo",
-                size: (200.0, 80.0),
+                size: (280.0, 80.0),
                 build: logo_gallery,
                 hover: None,
             },
