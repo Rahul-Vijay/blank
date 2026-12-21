@@ -63,6 +63,8 @@ struct Settings {
     token: String,
     /// Who an access token belongs to.
     userinfo: String,
+    /// Where a refresh token is revoked, when the service names a safe address.
+    revoke: Option<String>,
 }
 
 /// The client for one sign-in service.
@@ -159,6 +161,39 @@ impl Service {
             .and_then(|value| value.as_str())
             .filter(|token| !token.is_empty())
             .map(str::to_string))
+    }
+
+    /// Tells the service that `refresh_token` is no longer wanted.
+    pub(crate) async fn revoke(&self, refresh_token: &str) -> Result<(), Broken> {
+        let settings = self.settings().await?;
+        let Some(address) = &settings.revoke else {
+            return Ok(());
+        };
+        let http = self.http.as_ref().ok_or(Broken::Unreachable)?;
+        if !allowed(address) {
+            return Err(Broken::Refused);
+        }
+        let mut form = reqwest::Url::parse("http://localhost/").map_err(|_| Broken::Refused)?;
+        form.query_pairs_mut().extend_pairs([
+            ("token", refresh_token),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", self.client.as_str()),
+        ]);
+        let answer = http
+            .post(address)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form.query().unwrap_or("").to_string())
+            .send()
+            .await
+            .map_err(|_| Broken::Unreachable)?;
+        if answer.status().is_success() {
+            Ok(())
+        } else {
+            Err(Broken::Refused)
+        }
     }
 
     /// Asks the service who `access` belongs to.
@@ -261,10 +296,16 @@ impl Service {
                 .map(str::to_string)
                 .ok_or(Broken::Refused)
         };
+        let revoke = document
+            .get("revocation_endpoint")
+            .and_then(|value| value.as_str())
+            .filter(|address| allowed(address) && on_origin(address, &origin))
+            .map(str::to_string);
         let settings = Arc::new(Settings {
             authorization: address("authorization_endpoint")?,
             token: address("token_endpoint")?,
             userinfo: address("userinfo_endpoint")?,
+            revoke,
         });
         *self.settings.lock().await = Some(settings.clone());
         Ok(settings)

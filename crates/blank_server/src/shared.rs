@@ -307,6 +307,45 @@ impl Shared {
         self.status()
     }
 
+    /// Signs out: tells the service to revoke the refresh token as best it can, removes
+    /// the kept account, stops the work the AI is doing, and answers the status.
+    pub(crate) async fn sign_out(&self) -> Result<Status, Failure> {
+        let Some(service) = self.sign_in.service() else {
+            return Err(no_sign_in());
+        };
+        if let Some(refresh) = self.sign_in.refresh_token()
+            && let Err(broken) = service.revoke(&refresh).await
+        {
+            tracing::info!(?broken, "the refresh token could not be revoked");
+        }
+        self.sign_in.forget();
+        self.sign_in
+            .set_standing(AccountStanding::SignedOut { failed: None });
+        self.stop_work().await;
+        self.tell_status();
+        Ok(self.status())
+    }
+
+    /// Stops the turns that wait or run the way the server already stops turns.
+    async fn stop_work(&self) {
+        let active: Vec<i64> = self
+            .turns
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|turn| !turn.state.is_over())
+            .map(|turn| turn.id)
+            .collect();
+        let Some(db) = self.database() else {
+            return;
+        };
+        for id in active {
+            if crate::turns::stop(self, &db, id).await.is_err() {
+                tracing::warn!(turn = id, "a turn could not be stopped when signing out");
+            }
+        }
+    }
+
     /// Keeps `standing` as how signing in stands and tells the app when it changed.
     pub(crate) fn put_standing(&self, standing: AccountStanding) {
         if self.sign_in.set_standing(standing) {

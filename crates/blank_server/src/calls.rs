@@ -48,6 +48,13 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::SignOut::NAME => {
+            reply::<call::SignOut, _, _>(
+                params,
+                |_: Nothing| async move { shared.sign_out().await },
+            )
+            .await
+        }
         name if name == call::Today::NAME => {
             reply::<call::Today, _, _>(params, |_: Nothing| async move {
                 let db = open(shared)?;

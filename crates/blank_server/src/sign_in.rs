@@ -192,12 +192,10 @@ impl SignIn {
 
     /// Forgets the kept account and the attempt that waits, and removes the kept file.
     pub(crate) fn forget(&self) {
-        let forgotten = {
+        {
             let mut state = self.state.lock().unwrap();
-            (state.kept.take(), state.attempt.take())
-        };
-        if forgotten.0.is_none() {
-            return;
+            state.kept.take();
+            state.attempt.take();
         }
         if let Some(folder) = &self.folder {
             let path = folder.join(KEPT_FILE);
