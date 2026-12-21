@@ -14,7 +14,7 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_protocol::{Boot, PROTOCOL_VERSION, Ready, SERVER_FLAG};
+use blank_protocol::{Boot, PROTOCOL_VERSION, Ready, SERVER_FLAG, SignInService};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use tokio::sync::watch;
@@ -46,6 +46,9 @@ pub struct Setup {
     pub install_dir: Option<PathBuf>,
     /// The AI that what people ask for runs on, by the name of its adapter.
     pub agent: Option<String>,
+    /// The sign-in service the server asks people to sign in with. `None` asks for no
+    /// sign-in.
+    pub sign_in: Option<SignInService>,
 }
 
 /// A Blank server that runs as a process of its own for as long as this is kept.
@@ -109,7 +112,7 @@ impl LocalServer {
             state_dir: self.setup.state_dir.clone(),
             install_dir: self.setup.install_dir.clone(),
             agent: self.setup.agent.clone(),
-            sign_in: None,
+            sign_in: self.setup.sign_in.clone(),
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;
         line.push('\n');
