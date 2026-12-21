@@ -21,6 +21,48 @@ pub fn blank_sign_in() -> SignInService {
     }
 }
 
+/// Opens `address` in the person's own browser. Accepts only `https://` addresses, or
+/// `http://127.0.0.1` for a stand-in on this computer.
+pub fn open_in_browser(address: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        may_open(address),
+        "The sign-in address is not one Blank opens."
+    );
+    let program = opener();
+    let mut child = std::process::Command::new(program)
+        .arg(address)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .with_context(|| format!("start {program} to open the browser"))?;
+    std::thread::spawn(move || {
+        child.wait().ok();
+    });
+    Ok(())
+}
+
+/// Whether an address may be handed to the browser: `https://`, or `http://127.0.0.1` for a
+/// stand-in on this computer.
+fn may_open(address: &str) -> bool {
+    if address.starts_with("https://") {
+        return true;
+    }
+    address
+        .strip_prefix("http://127.0.0.1")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
+}
+
+/// The system program that opens an address in the person's browser.
+fn opener() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    }
+}
+
 /// How long a catcher waits for the browser before it gives up by itself.
 const WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
