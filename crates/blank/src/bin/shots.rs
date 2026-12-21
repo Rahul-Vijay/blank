@@ -2763,6 +2763,7 @@ mod macos {
             .mark(TopBarMark::new(("top-bar-leads", bar), "Leads").count("84"))
             .mark(TopBarMark::new(("top-bar-jobs", bar), "Jobs").count("41"))
             .mark(TopBarMark::new(("top-bar-invoices", bar), "Invoices").count("63"))
+            .settings(false)
     }
 
     fn top_bar_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -2830,7 +2831,7 @@ mod macos {
             let bar = TOP_BAR_STEPS
                 .iter()
                 .zip(self.states)
-                .fold(TopBar::new(), |bar, (word, state)| {
+                .fold(TopBar::new().settings(false), |bar, (word, state)| {
                     bar.step(TopBarStep::new(*word).state(state))
                 });
 
@@ -7027,7 +7028,7 @@ mod macos {
                 name: "top-bar",
                 size: (960.0, 96.0),
                 build: top_bar_gallery,
-                hover: Some((884.0, 74.0)),
+                hover: Some((938.0, 74.0)),
             },
             Scene {
                 name: "top-bar-small",

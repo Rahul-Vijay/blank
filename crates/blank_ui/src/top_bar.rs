@@ -1,10 +1,10 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, WindowControlArea,
-    div, prelude::*, px,
+    div, prelude::*, px, svg,
 };
 
-use crate::{Badge, Chip, ChipTone, Logo, Mark, MarkKind, TextStyles};
+use crate::{Badge, Chip, ChipTone, Logo, Mark, MarkKind, TextStyles, TooltipExt};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -28,6 +28,9 @@ const STEP_GAP: f32 = 28.0;
 
 /// How far a step's number or check sits from its word.
 const STEP_MARK_GAP: f32 = 7.0;
+
+/// The gear outline for the Settings button: 16 px square, drawn with a 1.5 px stroke.
+const GEAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.94 1.69 L9.06 1.69 L9.02 3.57 A4.55 4.55 0 0 1 11.33 4.90 L12.94 3.93 L13.99 5.76 L12.35 6.67 A4.55 4.55 0 0 1 12.35 9.33 L13.99 10.24 L12.94 12.07 L11.33 11.10 A4.55 4.55 0 0 1 9.02 12.43 L9.06 14.31 L6.94 14.31 L6.98 12.43 A4.55 4.55 0 0 1 4.67 11.10 L3.06 12.07 L2.01 10.24 L3.65 9.33 A4.55 4.55 0 0 1 3.65 6.67 L2.01 5.76 L3.06 3.93 L4.67 4.90 A4.55 4.55 0 0 1 6.98 3.57 Z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
 
 /// Where one step of a [`TopBarStep`] row stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,6 +130,9 @@ pub struct TopBar {
     marks: Vec<TopBarMark>,
     steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
+    settings: bool,
+    settings_active: bool,
+    on_settings_click: Option<ClickHandler>,
 }
 
 impl TopBar {
@@ -159,6 +165,23 @@ impl TopBar {
         self.notice = Some(notice);
         self
     }
+
+    /// Shows the Settings button at the far right of the bar, marked as the current place
+    /// while `active` is true.
+    pub fn settings(mut self, active: bool) -> Self {
+        self.settings = true;
+        self.settings_active = active;
+        self
+    }
+
+    /// Registers a click handler for the Settings button.
+    pub fn on_settings_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_settings_click = Some(Box::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for TopBar {
@@ -174,12 +197,16 @@ impl RenderOnce for TopBar {
             marks,
             steps,
             notice,
+            settings,
+            settings_active,
+            on_settings_click,
         } = self;
         let has_steps = !steps.is_empty();
         let notice = if has_steps { None } else { notice };
         let has_notice = notice.is_some();
         let marks = if has_steps { Vec::new() } else { marks };
         let show_brand = brand && !has_steps;
+        let right_inset = if settings { 8.0 } else { 24.0 };
 
         div()
             .relative()
@@ -193,7 +220,7 @@ impl RenderOnce for TopBar {
             .border_b_1()
             .border_color(colors.hairline)
             .pl(leading_inset)
-            .pr(px(24.0))
+            .pr(px(right_inset))
             .window_control_area(WindowControlArea::Drag)
             .when(show_brand, |this| {
                 this.child(
@@ -241,6 +268,54 @@ impl RenderOnce for TopBar {
                                 .enumerate()
                                 .map(|(index, step)| step.number(index + 1)),
                         ),
+                )
+            })
+            .when(settings, |this| {
+                let icon_color = if settings_active {
+                    colors.ink
+                } else {
+                    colors.ink_3
+                };
+                let button = div()
+                    .id("top-bar-settings")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.raised))
+                    .with_tooltip("Settings")
+                    .child(
+                        svg()
+                            .data(GEAR)
+                            .flex_none()
+                            .size(px(16.0))
+                            .text_color(icon_color),
+                    )
+                    .when_some(on_settings_click, |this, handler| {
+                        this.on_click(move |event, window, cx| handler(event, window, cx))
+                    });
+                this.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h_full()
+                        .ml(px(8.0))
+                        .when(settings_active, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left(px(4.0))
+                                    .right(px(4.0))
+                                    .bottom(px(-1.0))
+                                    .h(px(2.0))
+                                    .bg(colors.ink),
+                            )
+                        })
+                        .child(button),
                 )
             })
     }
