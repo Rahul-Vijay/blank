@@ -4,14 +4,33 @@ use std::sync::Mutex;
 
 use blank_protocol::{AccountStanding, SignInService};
 
-use crate::service::Service;
+use crate::service::{Service, Started};
+
+/// One sign-in attempt that waits for the browser to come back. It has no `Debug`, so that
+/// its secrets are never printed by accident.
+struct Attempt {
+    /// The PKCE verifier the token trade needs.
+    verifier: String,
+    /// The state the callback must bring back.
+    state: String,
+    /// The address the browser comes back to.
+    redirect: String,
+}
+
+/// What the sign-in state holds now.
+struct State {
+    /// How signing in stands now.
+    standing: AccountStanding,
+    /// The attempt that waits for the browser, if one does.
+    attempt: Option<Attempt>,
+}
 
 /// The server's sign-in state.
 pub(crate) struct SignIn {
     /// The client for the sign-in service, or `None` when no sign-in is asked for.
     service: Option<Service>,
-    /// How signing in stands now.
-    standing: Mutex<AccountStanding>,
+    /// How signing in stands and the attempt that waits.
+    state: Mutex<State>,
 }
 
 impl SignIn {
@@ -25,7 +44,10 @@ impl SignIn {
         };
         SignIn {
             service,
-            standing: Mutex::new(standing),
+            state: Mutex::new(State {
+                standing,
+                attempt: None,
+            }),
         }
     }
 
@@ -36,6 +58,29 @@ impl SignIn {
 
     /// How signing in stands.
     pub(crate) fn standing(&self) -> AccountStanding {
-        self.standing.lock().unwrap().clone()
+        self.state.lock().unwrap().standing.clone()
+    }
+
+    /// Keeps `standing` as how signing in stands and says whether it changed.
+    pub(crate) fn set_standing(&self, standing: AccountStanding) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let changed = state.standing != standing;
+        state.standing = standing;
+        changed
+    }
+
+    /// Remembers an attempt that waits, replacing any earlier one.
+    pub(crate) fn remember(&self, started: Started, redirect: String) {
+        let attempt = Attempt {
+            verifier: started.verifier,
+            state: started.state,
+            redirect,
+        };
+        debug_assert!(
+            !attempt.verifier.is_empty()
+                && !attempt.state.is_empty()
+                && !attempt.redirect.is_empty()
+        );
+        self.state.lock().unwrap().attempt = Some(attempt);
     }
 }

@@ -11,7 +11,9 @@ use blank_core::{
     AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState,
 };
 use blank_db::Database;
-use blank_protocol::{Failure, Notice, SignInService, SignInUrl, Status, WorkspacePhase, code};
+use blank_protocol::{
+    AccountStanding, Failure, Notice, SignInService, SignInUrl, Status, WorkspacePhase, code,
+};
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -174,21 +176,40 @@ impl Shared {
                 "The sign-in address must be on this computer.".to_string(),
             ));
         }
+        let before = self.sign_in.standing();
         match service.begin(&redirect).await {
-            Ok(url) => {
+            Ok(started) => {
+                let url = started.url.clone();
+                self.sign_in.remember(started, redirect);
+                if !matches!(before, AccountStanding::SignedIn { .. }) {
+                    self.put_standing(AccountStanding::SignedOut { failed: None });
+                }
                 tracing::info!("a sign-in attempt waits for the browser");
                 Ok(SignInUrl { url })
             }
             Err(broken) => {
+                let failure = broken.failure();
+                tracing::warn!(?failure, "signing in could not begin");
+                if !matches!(before, AccountStanding::SignedIn { .. }) {
+                    self.put_standing(AccountStanding::SignedOut {
+                        failed: Some(failure),
+                    });
+                }
                 let why = match broken {
                     crate::service::Broken::Unreachable => {
                         "The sign-in service could not be reached."
                     }
                     _ => "The sign-in service refused the request.",
                 };
-                tracing::warn!(why, "signing in could not begin");
                 Err(Failure::new(code::FAILED, why.to_string()))
             }
+        }
+    }
+
+    /// Keeps `standing` as how signing in stands and tells the app when it changed.
+    pub(crate) fn put_standing(&self, standing: AccountStanding) {
+        if self.sign_in.set_standing(standing) {
+            self.tell_status();
         }
     }
 
