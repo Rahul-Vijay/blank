@@ -1,5 +1,5 @@
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{Button, Logo, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     Context, Div, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px,
     svg,
@@ -7,6 +7,10 @@ use gpui::{
 
 /// The ring mark for a row waiting its turn: the shape of `MarkKind::Ring`.
 const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.25" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
+
+/// The shortest window in which the build and ready screens show the logo. Below this the
+/// list fills the room and the logo would be cut off.
+const LOGO_MIN_HEIGHT: f32 = 520.0;
 
 /// What the first-run view tells the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,16 +140,22 @@ impl FirstRunView {
     }
 
     /// The screen for building the workspace while the person waits.
-    fn build(&self, rows: &[FirstRunRow], cx: &mut Context<Self>) -> Div {
+    fn build(&self, rows: &[FirstRunRow], logo: bool, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         column()
-            .child(title("Building your workspace.", colors))
+            .child(title("Building your workspace.", colors, logo))
             .child(sub("Add your own rules below while you wait.", colors))
             .child(list(rows, colors))
     }
 
     /// The screen for approving the workspace once it is ready.
-    fn ready(&self, rows: &[FirstRunRow], approving: bool, cx: &mut Context<Self>) -> Div {
+    fn ready(
+        &self,
+        rows: &[FirstRunRow],
+        approving: bool,
+        logo: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = cx.theme().colors;
         let button = Button::new(
             "first-run-approve",
@@ -154,7 +164,7 @@ impl FirstRunView {
         .disabled(approving)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
         column()
-            .child(title("Your workspace is ready.", colors))
+            .child(title("Your workspace is ready.", colors, logo))
             .child(list(rows, colors))
             .child(div().mt(px(22.0)).child(button))
     }
@@ -163,7 +173,7 @@ impl FirstRunView {
     fn describe(&self, note: &Option<String>, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let mut page = column()
-            .child(title("Describe your business.", colors))
+            .child(title("Describe your business.", colors, true))
             .child(sub("What you do, and the apps you pay for today.", colors));
         if let Some(note) = note {
             page = page.child(
@@ -183,7 +193,7 @@ impl FirstRunView {
     /// The screens for connecting the AI.
     fn connect(&self, state: &ConnectState, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
-        let heading = title("Blank, your AI workspace.", colors);
+        let heading = title("Blank, your AI workspace.", colors, true);
 
         match state {
             ConnectState::Checking => column()
@@ -246,12 +256,13 @@ impl FirstRunView {
 }
 
 impl Render for FirstRunView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let logo = f32::from(window.viewport_size().height) >= LOGO_MIN_HEIGHT;
         let content = match &self.screen {
             FirstRunScreen::Connect(state) => self.connect(state, cx),
             FirstRunScreen::Describe { note } => self.describe(note, cx),
-            FirstRunScreen::Build { rows } => self.build(rows, cx),
-            FirstRunScreen::Ready { rows, approving } => self.ready(rows, *approving, cx),
+            FirstRunScreen::Build { rows } => self.build(rows, logo, cx),
+            FirstRunScreen::Ready { rows, approving } => self.ready(rows, *approving, logo, cx),
         };
         room(content)
     }
@@ -280,13 +291,20 @@ fn column() -> Div {
         .max_w(px(416.0))
 }
 
-/// The title line in the large first-run size.
-fn title(text: &str, colors: ThemeColors) -> Div {
-    div()
-        .text_hello()
-        .text_color(colors.ink)
-        .text_center()
-        .child(text.to_string())
+/// The heading: Blank's lockup 32 px above the title line in the large first-run size,
+/// when `logo` is true.
+fn title(text: &str, colors: ThemeColors, logo: bool) -> Div {
+    let mut heading = div().flex().flex_col().items_center();
+    if logo {
+        heading = heading.child(div().mb(px(32.0)).child(Logo::new()));
+    }
+    heading.child(
+        div()
+            .text_hello()
+            .text_color(colors.ink)
+            .text_center()
+            .child(text.to_string()),
+    )
 }
 
 /// The sub line, centred 6 px under the title.
