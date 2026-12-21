@@ -109,6 +109,7 @@ impl LocalServer {
             state_dir: self.setup.state_dir.clone(),
             install_dir: self.setup.install_dir.clone(),
             agent: self.setup.agent.clone(),
+            sign_in: None,
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;
         line.push('\n');

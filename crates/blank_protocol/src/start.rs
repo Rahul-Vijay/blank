@@ -7,6 +7,15 @@ use serde::{Deserialize, Serialize};
 /// The argument that makes a Blank program run as the server.
 pub const SERVER_FLAG: &str = "--server";
 
+/// The sign-in service a server asks people to sign in with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInService {
+    /// The issuer address of the service.
+    pub issuer: String,
+    /// The client id of Blank's app with the service.
+    pub client: String,
+}
+
 /// What the app writes to the server's standard input when it starts it: one line of JSON.
 /// It has no `Debug`, so that the secret is never printed by accident.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +32,10 @@ pub struct Boot {
     /// normal one.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The sign-in service the server asks people to sign in with. `None` asks for no
+    /// sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInService>,
 }
 
 /// What the server writes to its standard output once it listens: one line of JSON.
