@@ -128,13 +128,10 @@ impl SignInView {
         let colors = cx.theme().colors;
         let button = Button::new("sign-in", "Sign in")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
-        let mut page = column()
-            .child(logo())
-            .child(title("Sign in to Blank", colors))
-            .child(sub(
-                "Your browser opens for this. Come back here when you are done.",
-                colors,
-            ));
+        let mut page = column().child(title_with_logo(colors)).child(sub(
+            "Your browser opens for this. Come back here when you are done.",
+            colors,
+        ));
         if let Some(problem) = problem {
             page = page.child(sentence(&problem.line(), colors));
         }
@@ -197,6 +194,16 @@ fn column() -> Div {
 /// Blank's lockup centred above the heading, 32 px above it.
 fn logo() -> Div {
     div().mb(px(32.0)).child(Logo::new())
+}
+
+/// The sign-in title: the words "Sign in to" with Blank's lockup as the last word.
+fn title_with_logo(colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(title("Sign in to", colors))
+        .child(Logo::new().height(24.0))
 }
 
 /// The title line in the large first-run size.
