@@ -216,15 +216,20 @@ impl Shared {
         let Some(attempt) = self.sign_in.take_attempt(&asked.state) else {
             return Ok(self.attempt_failed(crate::service::Broken::Refused));
         };
-        if let Err(broken) = service
+        let access = match service
             .trade_code(&asked.code, &attempt.redirect, &attempt.verifier)
             .await
         {
-            return Ok(self.attempt_failed(broken));
-        }
+            Ok(access) => access,
+            Err(broken) => return Ok(self.attempt_failed(broken)),
+        };
+        let account = match service.userinfo(&access).await {
+            Ok(account) => account,
+            Err(broken) => return Ok(self.attempt_failed(broken)),
+        };
         self.put_standing(AccountStanding::SignedIn {
-            email: None,
-            name: None,
+            email: account.email,
+            name: account.name,
         });
         tracing::info!("signed in");
         Ok(self.status())

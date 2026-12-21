@@ -50,6 +50,8 @@ struct Settings {
     authorization: String,
     /// Where a code is traded for tokens.
     token: String,
+    /// Who an access token belongs to.
+    userinfo: String,
 }
 
 /// The client for one sign-in service.
@@ -124,6 +126,38 @@ impl Service {
         text_field(&answer, "access_token")
     }
 
+    /// Asks the service who `access` belongs to.
+    pub(crate) async fn userinfo(&self, access: &str) -> Result<blank_db::Account, Broken> {
+        let settings = self.settings().await?;
+        let http = self.http.as_ref().ok_or(Broken::Unreachable)?;
+        if !allowed(&settings.userinfo) {
+            return Err(Broken::Refused);
+        }
+        let answer = http
+            .get(&settings.userinfo)
+            .bearer_auth(access)
+            .send()
+            .await
+            .map_err(|_| Broken::Unreachable)?;
+        if !answer.status().is_success() {
+            return Err(Broken::Refused);
+        }
+        let document: serde_json::Value = answer.json().await.map_err(|_| Broken::Refused)?;
+        let id = text_field(&document, "sub")?;
+        let optional = |name: &str| {
+            document
+                .get(name)
+                .and_then(|value| value.as_str())
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        Ok(blank_db::Account {
+            id,
+            email: optional("email"),
+            name: optional("name"),
+        })
+    }
+
     /// Sends one form-encoded request to `address` and answers its JSON body.
     async fn post_form(
         &self,
@@ -186,6 +220,7 @@ impl Service {
         let settings = Arc::new(Settings {
             authorization: address("authorization_endpoint")?,
             token: address("token_endpoint")?,
+            userinfo: address("userinfo_endpoint")?,
         });
         *self.settings.lock().await = Some(settings.clone());
         Ok(settings)
