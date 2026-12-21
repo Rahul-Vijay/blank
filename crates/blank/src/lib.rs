@@ -62,7 +62,7 @@ pub fn run() {
         })
         .detach();
 
-        store::open_shared(cx);
+        store::open_shared(cx, Some(blank_client::blank_sign_in()));
         install_menus(cx);
         open_blank_window(cx);
         cx.activate(true);

@@ -9,7 +9,8 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{
-    Catcher, Connection, GiveUp, LocalServer, Notices, Restarts, Setup, open_in_browser,
+    Catcher, Connection, GiveUp, LocalServer, Notices, Restarts, Setup, SignInService,
+    open_in_browser,
 };
 use blank_core::ListLook;
 use blank_core::ListQuery;
@@ -222,7 +223,7 @@ impl Store {
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one, and
     /// returns at once.
     pub fn open(state_dir: Option<PathBuf>, cx: &mut App) -> Entity<Store> {
-        Store::open_with_agent(state_dir, None, cx)
+        Store::open_with(state_dir, None, None, cx)
     }
 
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
@@ -232,6 +233,18 @@ impl Store {
         agent: Option<String>,
         cx: &mut App,
     ) -> Entity<Store> {
+        Store::open_with(state_dir, agent, None, cx)
+    }
+
+    /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
+    /// with the AI named `agent` and the sign-in service `sign_in`, or no sign-in when
+    /// `None`, and returns at once.
+    fn open_with(
+        state_dir: Option<PathBuf>,
+        agent: Option<String>,
+        sign_in: Option<SignInService>,
+        cx: &mut App,
+    ) -> Entity<Store> {
         let fresh = workspace_is_new(state_dir.as_ref());
         cx.new(|cx| {
             // The server is handed over through `starting`, so that quitting can wait for
@@ -239,7 +252,7 @@ impl Store {
             let (started, starting) = mpsc::channel();
             let start = cx.background_spawn(async move {
                 // With nobody left to take it, the server is dropped here and stops itself.
-                started.send(start_server(state_dir, agent)).ok();
+                started.send(start_server(state_dir, agent, sign_in)).ok();
             });
             cx.spawn(async move |this, cx| {
                 start.await;
@@ -1650,12 +1663,17 @@ fn new_request() -> String {
 }
 
 /// Starts the app's own server and connects to it. Blocks for a moment.
-fn start_server(state_dir: Option<PathBuf>, agent: Option<String>) -> anyhow::Result<Started> {
+fn start_server(
+    state_dir: Option<PathBuf>,
+    agent: Option<String>,
+    sign_in: Option<SignInService>,
+) -> anyhow::Result<Started> {
     // The server is this same program, started with another argument.
     let program = std::env::current_exe().context("find the Blank program")?;
     let setup = Setup {
         state_dir,
         agent,
+        sign_in,
         ..Setup::default()
     };
     let server = LocalServer::start(&program, setup)?;
@@ -1668,12 +1686,12 @@ fn start_server(state_dir: Option<PathBuf>, agent: Option<String>) -> anyhow::Re
 }
 
 /// Opens the app's own workspace, shares it with every window and closes it when the app quits.
-pub fn open_shared(cx: &mut App) {
+pub fn open_shared(cx: &mut App, sign_in: Option<SignInService>) {
     // `BLANK_STATE_DIR` names another folder than the normal one.
     let state_dir = std::env::var_os("BLANK_STATE_DIR")
         .filter(|state_dir| !state_dir.is_empty())
         .map(PathBuf::from);
-    let store = Store::open(state_dir, cx);
+    let store = Store::open_with(state_dir, None, sign_in, cx);
     cx.set_global(SharedStore(store.clone()));
     cx.on_app_quit(move |cx| {
         store.update(cx, |store, _| store.close());
