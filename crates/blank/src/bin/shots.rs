@@ -11,7 +11,8 @@ mod macos {
         ConnectState, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     };
     use blank::settings::{
-        AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason, SetupStep,
+        AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
+        SetupStep,
     };
     use blank::sheet::SheetView;
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
@@ -1738,6 +1739,38 @@ mod macos {
             Some("claude auth login"),
         );
         values.setup = Some(SetupStep::SigningIn);
+        settings_scene(cx, values)
+    }
+
+    fn settings_account(_window: &mut Window, cx: &mut App) -> AnyView {
+        let mut values = connected_ai(
+            AiState::Ready,
+            "Claude Code",
+            Some("2.1.348"),
+            None,
+            None,
+            false,
+        );
+        values.account = Some(AccountDetails {
+            email: Some("alex@example.com".to_string()),
+            name: Some("Alex Morgan".to_string()),
+        });
+        settings_scene(cx, values)
+    }
+
+    fn settings_account_no_name(_window: &mut Window, cx: &mut App) -> AnyView {
+        let mut values = connected_ai(
+            AiState::Ready,
+            "Claude Code",
+            Some("2.1.348"),
+            None,
+            None,
+            false,
+        );
+        values.account = Some(AccountDetails {
+            email: Some("alex@example.com".to_string()),
+            name: None,
+        });
         settings_scene(cx, values)
     }
 
@@ -7066,6 +7099,18 @@ mod macos {
                 name: "settings-signing-in-small",
                 size: (640.0, 420.0),
                 build: settings_signing_in,
+                hover: None,
+            },
+            Scene {
+                name: "settings-account",
+                size: (1440.0, 820.0),
+                build: settings_account,
+                hover: None,
+            },
+            Scene {
+                name: "settings-account-no-name",
+                size: (1440.0, 820.0),
+                build: settings_account_no_name,
                 hover: None,
             },
             Scene {
