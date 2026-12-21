@@ -2159,6 +2159,21 @@ mod macos {
         )
     }
 
+    /// A window without a store showing `screen` of signing in.
+    fn blank_window_sign_in(screen: SignInScreen, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
+        view.update(cx, |view, cx| view.set_sign_in_screen(screen, cx));
+        view.into()
+    }
+
+    fn window_sign_in(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_sign_in(SignInScreen::SignIn { problem: None }, window, cx)
+    }
+
+    fn window_sign_in_waiting(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_sign_in(SignInScreen::Waiting, window, cx)
+    }
+
     struct SettingsStates {
         rows: Vec<Entity<SettingsView>>,
     }
@@ -7303,6 +7318,18 @@ mod macos {
                 name: "window-first-run-ready-small",
                 size: (640.0, 420.0),
                 build: window_first_run_ready,
+                hover: None,
+            },
+            Scene {
+                name: "window-sign-in",
+                size: (1440.0, 900.0),
+                build: window_sign_in,
+                hover: None,
+            },
+            Scene {
+                name: "window-sign-in-waiting",
+                size: (1440.0, 900.0),
+                build: window_sign_in_waiting,
                 hover: None,
             },
             Scene {
