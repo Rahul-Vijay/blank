@@ -21,6 +21,7 @@ mod lists;
 mod looks;
 mod migrations;
 mod org_schema;
+mod owner;
 
 mod pages;
 
@@ -43,6 +44,7 @@ pub use finds::{ColumnValues, FindError, ListFind};
 pub use looks::LookArranged;
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
+pub use owner::{Account, OwnerClaim};
 pub use proposals::{NewProposal, Proposal, ProposalStatus};
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
