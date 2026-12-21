@@ -97,11 +97,15 @@ impl Service {
         if let Some(address) = self.authorization.lock().await.clone() {
             return Ok(address);
         }
+        let origin = origin_of(&self.issuer).ok_or(Broken::Refused)?;
         let address = format!(
             "{}/.well-known/openid-configuration",
             self.issuer.trim_end_matches('/')
         );
         let http = self.http.as_ref().ok_or(Broken::Unreachable)?;
+        if !allowed(&address) {
+            return Err(Broken::Refused);
+        }
         let answer = http
             .get(&address)
             .send()
@@ -114,11 +118,44 @@ impl Service {
         let address = document
             .get("authorization_endpoint")
             .and_then(|value| value.as_str())
+            .filter(|address| allowed(address) && on_origin(address, &origin))
             .ok_or(Broken::Refused)?
             .to_string();
         *self.authorization.lock().await = Some(address.clone());
         Ok(address)
     }
+}
+
+/// Whether an address may be spoken to: HTTPS, or plain HTTP to a stand-in on this
+/// computer.
+fn allowed(address: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(address) else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => url.username().is_empty() && url.password().is_none(),
+        "http" => {
+            url.host_str() == Some("127.0.0.1")
+                && url.port().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        }
+        _ => false,
+    }
+}
+
+/// The issuer's own origin, when it is an address Blank may speak to.
+fn origin_of(issuer: &str) -> Option<String> {
+    if !allowed(issuer) {
+        return None;
+    }
+    let url = reqwest::Url::parse(issuer).ok()?;
+    Some(url.origin().ascii_serialization())
+}
+
+/// Whether `address` belongs to the origin, and not to another host or scheme.
+fn on_origin(address: &str, origin: &str) -> bool {
+    reqwest::Url::parse(address).is_ok_and(|url| url.origin().ascii_serialization() == origin)
 }
 
 /// A fresh secret of `length` letters and digits from the system's random source.
