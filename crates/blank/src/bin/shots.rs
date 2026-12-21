@@ -14,6 +14,7 @@ mod macos {
         AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason, SetupStep,
     };
     use blank::sheet::SheetView;
+    use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
     use blank_core::{
@@ -1777,6 +1778,97 @@ mod macos {
     fn first_run_scene(cx: &mut App, screen: FirstRunScreen) -> AnyView {
         let view = first_run_view(cx, screen);
         cx.new(|_| FirstRunScene { view }).into()
+    }
+
+    /// A SignInView holding `screen`.
+    fn sign_in_view(cx: &mut App, screen: SignInScreen) -> Entity<SignInView> {
+        let view = cx.new(|_| SignInView::new());
+        view.update(cx, |view, cx| view.show(screen, cx));
+        view
+    }
+
+    /// The sign-in view alone in the room the window gives it.
+    struct SignInScene {
+        view: Entity<SignInView>,
+    }
+
+    impl Render for SignInScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.view.clone())
+        }
+    }
+
+    /// A sign-in view alone holding `screen`.
+    fn sign_in_scene(cx: &mut App, screen: SignInScreen) -> AnyView {
+        let view = sign_in_view(cx, screen);
+        cx.new(|_| SignInScene { view }).into()
+    }
+
+    fn sign_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(cx, SignInScreen::SignIn { problem: None })
+    }
+
+    fn sign_in_waiting(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(cx, SignInScreen::Waiting)
+    }
+
+    fn sign_in_unreachable(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(
+            cx,
+            SignInScreen::SignIn {
+                problem: Some(SignInProblem::Unreachable),
+            },
+        )
+    }
+
+    fn sign_in_did_not_finish(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(
+            cx,
+            SignInScreen::SignIn {
+                problem: Some(SignInProblem::DidNotFinish),
+            },
+        )
+    }
+
+    fn sign_in_other_owner(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(
+            cx,
+            SignInScreen::SignIn {
+                problem: Some(SignInProblem::OtherOwner { email: None }),
+            },
+        )
+    }
+
+    fn sign_in_other_owner_named(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(
+            cx,
+            SignInScreen::SignIn {
+                problem: Some(SignInProblem::OtherOwner {
+                    email: Some("owner@example.com".to_string()),
+                }),
+            },
+        )
+    }
+
+    fn sign_in_browser(_window: &mut Window, cx: &mut App) -> AnyView {
+        sign_in_scene(
+            cx,
+            SignInScreen::SignIn {
+                problem: Some(SignInProblem::Browser),
+            },
+        )
     }
 
     /// A row in a first-run list.
@@ -7037,6 +7129,48 @@ mod macos {
                 name: "controls-pick-list-nothing",
                 size: (640.0, 420.0),
                 build: controls_pick_list_nothing,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in",
+                size: (1440.0, 900.0),
+                build: sign_in,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-waiting",
+                size: (1440.0, 900.0),
+                build: sign_in_waiting,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-unreachable",
+                size: (1440.0, 900.0),
+                build: sign_in_unreachable,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-did-not-finish",
+                size: (1440.0, 900.0),
+                build: sign_in_did_not_finish,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-other-owner",
+                size: (1440.0, 900.0),
+                build: sign_in_other_owner,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-other-owner-named",
+                size: (1440.0, 900.0),
+                build: sign_in_other_owner_named,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-browser",
+                size: (1440.0, 900.0),
+                build: sign_in_browser,
                 hover: None,
             },
             Scene {
