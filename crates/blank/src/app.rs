@@ -2710,6 +2710,10 @@ impl Render for BlankWindow {
             }
         }
 
+        top_bar = top_bar
+            .settings(self.settings.is_some())
+            .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+
         let chosen_scope = self.current_scope();
         let mut header = ViewHeader::new(title);
         // A list split into two or more processes offers them beside its title.
