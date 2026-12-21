@@ -16,11 +16,11 @@ use blank_core::{
     SheetRef, TodayItem, Turn, TurnState,
 };
 use blank_core::{Json, Origin, RowRef};
-use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{
-    Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing, Notice, RowsOf,
-    Status, TodayRows, WorkspacePhase, call, code,
+    AccountStanding, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing,
+    Notice, RowsOf, Status, TodayRows, WorkspacePhase, call, code,
 };
+use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use rand::{RngExt, distr::Alphanumeric};
@@ -153,6 +153,8 @@ pub struct Store {
     /// Whether the person using Blank is the workspace's admin, as the server last said.
     /// True until it says otherwise.
     admin: bool,
+    /// How signing in to Blank stands, as the server last said. Missing reads as not asked.
+    account: AccountStanding,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -258,6 +260,7 @@ impl Store {
             setup: AiSetup::default(),
             ai_allowed: true,
             admin: true,
+            account: AccountStanding::NotAsked,
             reading: None,
             looking: None,
             setting_up: None,
@@ -338,7 +341,7 @@ impl Store {
             setup,
             ai_allowed,
             admin,
-            account: _,
+            account,
         } = status;
         if self.turns != turns {
             self.turns = turns;
@@ -360,10 +363,16 @@ impl Store {
             self.admin = admin;
             cx.notify();
         }
+        let account = *account;
+        if self.account != account {
+            self.account = account;
+            cx.notify();
+        }
+        let signed_out = matches!(self.account, AccountStanding::SignedOut { .. });
         match workspace {
             WorkspacePhase::Opening => {}
             WorkspacePhase::Open => {
-                if !self.ready {
+                if !self.ready && !signed_out {
                     tracing::info!("the workspace is open");
                     self.ready = true;
                     self.read(cx);
@@ -670,6 +679,11 @@ impl Store {
     /// Whether the person using Blank may ask the AI, as the server last said.
     pub fn ai_allowed(&self) -> bool {
         self.ai_allowed
+    }
+
+    /// How signing in to Blank stands, as the server last said.
+    pub fn account(&self) -> &AccountStanding {
+        &self.account
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
