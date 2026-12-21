@@ -1,14 +1,81 @@
 //! The sign-in screen shown in place of the whole window while nobody is signed in.
 
+use std::fmt;
+
+use blank_protocol::SignInFailure;
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles};
 use gpui::{Context, Div, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
+/// Why the last sign-in attempt did not get through, as the sign-in screen says it. It
+/// has no `Debug` that prints its words, so that another account's email is never printed
+/// by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub enum SignInProblem {
+    /// The sign-in service could not be reached.
+    Unreachable,
+    /// The service refused the code, the wait was given up, or it took too long.
+    DidNotFinish,
+    /// The workspace belongs to another account.
+    OtherOwner {
+        /// That account's email, when known.
+        email: Option<String>,
+    },
+    /// Blank could not open the person's browser.
+    Browser,
+}
+
+impl fmt::Debug for SignInProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignInProblem::Unreachable => f.write_str("SignInProblem::Unreachable"),
+            SignInProblem::DidNotFinish => f.write_str("SignInProblem::DidNotFinish"),
+            SignInProblem::OtherOwner { .. } => f.write_str("SignInProblem::OtherOwner"),
+            SignInProblem::Browser => f.write_str("SignInProblem::Browser"),
+        }
+    }
+}
+
+impl SignInProblem {
+    /// The problem a failed attempt's standing names.
+    pub fn from_failure(failure: &SignInFailure) -> SignInProblem {
+        match failure {
+            SignInFailure::Unreachable => SignInProblem::Unreachable,
+            SignInFailure::Refused => SignInProblem::DidNotFinish,
+            SignInFailure::OtherOwner { email } => SignInProblem::OtherOwner {
+                email: email.clone(),
+            },
+        }
+    }
+
+    /// The line the sign-in screen shows above its button.
+    pub fn line(&self) -> String {
+        match self {
+            SignInProblem::Unreachable => {
+                "Blank could not reach the sign-in service. Check your internet connection and try again."
+                    .to_string()
+            }
+            SignInProblem::DidNotFinish => "Signing in did not finish. Try again.".to_string(),
+            SignInProblem::OtherOwner { email: Some(email) } => {
+                format!("This workspace belongs to {email}. Sign in with that account.")
+            }
+            SignInProblem::OtherOwner { email: None } => {
+                "This workspace belongs to another account. Sign in with that account."
+                    .to_string()
+            }
+            SignInProblem::Browser => "Blank could not open your browser. Try again.".to_string(),
+        }
+    }
+}
+
 /// What the sign-in view shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignInScreen {
-    /// Ask the person to sign in.
-    SignIn,
+    /// Ask the person to sign in, with one line above the button when an attempt failed.
+    SignIn {
+        /// The problem shown above the button, when one is.
+        problem: Option<SignInProblem>,
+    },
 }
 
 /// What the sign-in view tells the window.
@@ -35,7 +102,7 @@ impl SignInView {
     /// A sign-in view that asks the person to sign in.
     pub fn new() -> Self {
         Self {
-            screen: SignInScreen::SignIn,
+            screen: SignInScreen::SignIn { problem: None },
         }
     }
 
@@ -51,24 +118,25 @@ impl SignInView {
     }
 
     /// The screen asking the person to sign in.
-    fn sign_in(&self, cx: &mut Context<Self>) -> Div {
+    fn sign_in(&self, problem: &Option<SignInProblem>, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let button = Button::new("sign-in", "Sign in")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
-        column()
-            .child(title("Sign in to Blank", colors))
-            .child(sub(
-                "Your browser opens for this. Come back here when you are done.",
-                colors,
-            ))
-            .child(div().mt(px(22.0)).child(button))
+        let mut page = column().child(title("Sign in to Blank", colors)).child(sub(
+            "Your browser opens for this. Come back here when you are done.",
+            colors,
+        ));
+        if let Some(problem) = problem {
+            page = page.child(sentence(&problem.line(), colors));
+        }
+        page.child(div().mt(px(22.0)).child(button))
     }
 }
 
 impl Render for SignInView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
-            SignInScreen::SignIn => self.sign_in(cx),
+            SignInScreen::SignIn { problem } => self.sign_in(problem, cx),
         };
         room(content)
     }
@@ -114,4 +182,51 @@ fn sub(text: &str, colors: ThemeColors) -> Div {
         .text_color(colors.ink_2)
         .text_center()
         .child(text.to_string())
+}
+
+/// A sentence under the sub line, at most 416 px wide and wrapped.
+fn sentence(text: &str, colors: ThemeColors) -> Div {
+    div()
+        .mt(px(22.0))
+        .max_w(px(416.0))
+        .text_body()
+        .text_color(colors.ink_2)
+        .text_center()
+        .child(text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SignInProblem;
+
+    #[test]
+    fn every_problem_has_its_plain_line() {
+        let cases = [
+            (
+                SignInProblem::Unreachable,
+                "Blank could not reach the sign-in service. Check your internet connection and try again.",
+            ),
+            (
+                SignInProblem::DidNotFinish,
+                "Signing in did not finish. Try again.",
+            ),
+            (
+                SignInProblem::OtherOwner {
+                    email: Some("owner@example.com".to_string()),
+                },
+                "This workspace belongs to owner@example.com. Sign in with that account.",
+            ),
+            (
+                SignInProblem::OtherOwner { email: None },
+                "This workspace belongs to another account. Sign in with that account.",
+            ),
+            (
+                SignInProblem::Browser,
+                "Blank could not open your browser. Try again.",
+            ),
+        ];
+        for (problem, line) in cases {
+            assert_eq!(problem.line(), line);
+        }
+    }
 }
