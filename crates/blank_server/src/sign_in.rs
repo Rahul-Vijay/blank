@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
 };
 
-use blank_protocol::{AccountStanding, SignInService};
+use blank_protocol::{AccountStanding, Method, SignInService, call};
 use serde::{Deserialize, Serialize};
 
 use crate::service::{Service, Started};
@@ -99,6 +99,31 @@ impl SignIn {
     /// How signing in stands.
     pub(crate) fn standing(&self) -> AccountStanding {
         self.state.lock().unwrap().standing.clone()
+    }
+
+    /// Whether `method` is refused because this server asks for sign-in and nobody is
+    /// signed in. Only the calls about the server, signing in, the AI's set-up and
+    /// Settings are answered then; every other call is refused by default.
+    pub(crate) fn refuses(&self, method: &str) -> bool {
+        if self.service.is_none() {
+            return false;
+        }
+        let state = self.state.lock().unwrap();
+        if matches!(state.standing, AccountStanding::SignedIn { .. }) {
+            return false;
+        }
+        !matches!(
+            method,
+            call::Status::NAME
+                | call::Look::NAME
+                | call::SignInBegin::NAME
+                | call::SignInFinish::NAME
+                | call::SignOut::NAME
+                | call::SetUp::NAME
+                | call::StopSetUp::NAME
+                | call::Settings::NAME
+                | call::SetAi::NAME
+        )
     }
 
     /// Keeps `standing` as how signing in stands and says whether it changed.

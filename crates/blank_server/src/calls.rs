@@ -24,6 +24,12 @@ pub(crate) async fn answer(
     method: &str,
     params: Value,
 ) -> Result<Value, Failure> {
+    if shared.refuses(method) {
+        return Err(Failure::new(
+            code::NOT_SIGNED_IN,
+            "Sign in to Blank first.".to_string(),
+        ));
+    }
     match method {
         name if name == call::Status::NAME => {
             reply::<call::Status, _, _>(params, |_: Nothing| async move { Ok(shared.status()) })

@@ -208,6 +208,12 @@ impl Shared {
         }
     }
 
+    /// Whether `method` is refused because this server asks for sign-in and nobody is
+    /// signed in.
+    pub(crate) fn refuses(&self, method: &str) -> bool {
+        self.sign_in.refuses(method)
+    }
+
     /// Renews the kept account in the background at start, once the workspace's folder has
     /// been read. An unreachable service leaves the person signed in; a refresh token the
     /// service says is no good is forgotten.
