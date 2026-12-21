@@ -6,7 +6,7 @@ use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
     Ask, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice, RowsOf, SheetFound,
-    SignInRedirect, TodayRows, call, code,
+    SignInCode, SignInRedirect, TodayRows, call, code,
 };
 use serde_json::Value;
 
@@ -39,6 +39,12 @@ pub(crate) async fn answer(
         name if name == call::SignInBegin::NAME => {
             reply::<call::SignInBegin, _, _>(params, |asked: SignInRedirect| async move {
                 shared.sign_in_begin(asked.redirect).await
+            })
+            .await
+        }
+        name if name == call::SignInFinish::NAME => {
+            reply::<call::SignInFinish, _, _>(params, |asked: SignInCode| async move {
+                shared.sign_in_finish(asked).await
             })
             .await
         }

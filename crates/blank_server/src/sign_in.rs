@@ -8,13 +8,13 @@ use crate::service::{Service, Started};
 
 /// One sign-in attempt that waits for the browser to come back. It has no `Debug`, so that
 /// its secrets are never printed by accident.
-struct Attempt {
+pub(crate) struct Attempt {
     /// The PKCE verifier the token trade needs.
-    verifier: String,
+    pub(crate) verifier: String,
     /// The state the callback must bring back.
-    state: String,
+    pub(crate) state: String,
     /// The address the browser comes back to.
-    redirect: String,
+    pub(crate) redirect: String,
 }
 
 /// What the sign-in state holds now.
@@ -71,16 +71,21 @@ impl SignIn {
 
     /// Remembers an attempt that waits, replacing any earlier one.
     pub(crate) fn remember(&self, started: Started, redirect: String) {
-        let attempt = Attempt {
+        self.state.lock().unwrap().attempt = Some(Attempt {
             verifier: started.verifier,
             state: started.state,
             redirect,
-        };
-        debug_assert!(
-            !attempt.verifier.is_empty()
-                && !attempt.state.is_empty()
-                && !attempt.redirect.is_empty()
-        );
-        self.state.lock().unwrap().attempt = Some(attempt);
+        });
+    }
+
+    /// Takes the waiting attempt when `shown` is its state, compared without stopping at
+    /// the first byte that differs. A wrong state leaves the attempt waiting.
+    pub(crate) fn take_attempt(&self, shown: &str) -> Option<Attempt> {
+        let mut state = self.state.lock().unwrap();
+        let attempt = state.attempt.as_ref()?;
+        if !crate::shared::same(shown.as_bytes(), attempt.state.as_bytes()) {
+            return None;
+        }
+        state.attempt.take()
     }
 }

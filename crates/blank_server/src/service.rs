@@ -1,6 +1,6 @@
 //! Talking to the sign-in service over HTTPS, or plain HTTP to a stand-in on this computer.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use blank_protocol::SignInFailure;
@@ -44,13 +44,21 @@ pub(crate) struct Started {
     pub(crate) state: String,
 }
 
+/// What the service's settings document says that Blank uses.
+struct Settings {
+    /// Where the browser signs in.
+    authorization: String,
+    /// Where a code is traded for tokens.
+    token: String,
+}
+
 /// The client for one sign-in service.
 pub(crate) struct Service {
     issuer: String,
     client: String,
     http: Option<reqwest::Client>,
-    /// Where the browser signs in, once the service's settings have been read.
-    authorization: Mutex<Option<String>>,
+    /// The service's settings, read once and kept for the server's life.
+    settings: Mutex<Option<Arc<Settings>>>,
 }
 
 impl Service {
@@ -65,18 +73,18 @@ impl Service {
             issuer,
             client,
             http,
-            authorization: Mutex::new(None),
+            settings: Mutex::new(None),
         }
     }
 
     /// Begins an attempt that returns to `redirect`: makes fresh attempt secrets and
     /// answers the browser's address with what to remember until it comes back.
     pub(crate) async fn begin(&self, redirect: &str) -> Result<Started, Broken> {
-        let authorization = self.authorization().await?;
+        let settings = self.settings().await?;
         let verifier = random_text(64);
         let state = random_text(48);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        let mut url = reqwest::Url::parse(&authorization).map_err(|_| Broken::Refused)?;
+        let mut url = reqwest::Url::parse(&settings.authorization).map_err(|_| Broken::Refused)?;
         url.query_pairs_mut()
             .append_pair("client_id", &self.client)
             .append_pair("response_type", "code")
@@ -92,10 +100,62 @@ impl Service {
         })
     }
 
-    /// The service's authorization address, read from its settings once and kept.
-    async fn authorization(&self) -> Result<String, Broken> {
-        if let Some(address) = self.authorization.lock().await.clone() {
-            return Ok(address);
+    /// Trades `code` at the token endpoint, as the attempt that returns to `redirect` and
+    /// holds `verifier`, and answers the access token.
+    pub(crate) async fn trade_code(
+        &self,
+        code: &str,
+        redirect: &str,
+        verifier: &str,
+    ) -> Result<String, Broken> {
+        let settings = self.settings().await?;
+        let answer = self
+            .post_form(
+                &settings.token,
+                &[
+                    ("grant_type", "authorization_code"),
+                    ("code", code),
+                    ("redirect_uri", redirect),
+                    ("client_id", &self.client),
+                    ("code_verifier", verifier),
+                ],
+            )
+            .await?;
+        text_field(&answer, "access_token")
+    }
+
+    /// Sends one form-encoded request to `address` and answers its JSON body.
+    async fn post_form(
+        &self,
+        address: &str,
+        pairs: &[(&str, &str)],
+    ) -> Result<serde_json::Value, Broken> {
+        let http = self.http.as_ref().ok_or(Broken::Unreachable)?;
+        if !allowed(address) {
+            return Err(Broken::Refused);
+        }
+        let mut form = reqwest::Url::parse("http://localhost/").map_err(|_| Broken::Refused)?;
+        form.query_pairs_mut().extend_pairs(pairs);
+        let answer = http
+            .post(address)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form.query().unwrap_or("").to_string())
+            .send()
+            .await
+            .map_err(|_| Broken::Unreachable)?;
+        if !answer.status().is_success() {
+            return Err(Broken::Refused);
+        }
+        answer.json().await.map_err(|_| Broken::Refused)
+    }
+
+    /// The service's settings document, read once and kept for the server's life.
+    async fn settings(&self) -> Result<Arc<Settings>, Broken> {
+        if let Some(settings) = self.settings.lock().await.clone() {
+            return Ok(settings);
         }
         let origin = origin_of(&self.issuer).ok_or(Broken::Refused)?;
         let address = format!(
@@ -115,15 +175,31 @@ impl Service {
             return Err(Broken::Refused);
         }
         let document: serde_json::Value = answer.json().await.map_err(|_| Broken::Refused)?;
-        let address = document
-            .get("authorization_endpoint")
-            .and_then(|value| value.as_str())
-            .filter(|address| allowed(address) && on_origin(address, &origin))
-            .ok_or(Broken::Refused)?
-            .to_string();
-        *self.authorization.lock().await = Some(address.clone());
-        Ok(address)
+        let address = |name: &str| {
+            document
+                .get(name)
+                .and_then(|value| value.as_str())
+                .filter(|address| allowed(address) && on_origin(address, &origin))
+                .map(str::to_string)
+                .ok_or(Broken::Refused)
+        };
+        let settings = Arc::new(Settings {
+            authorization: address("authorization_endpoint")?,
+            token: address("token_endpoint")?,
+        });
+        *self.settings.lock().await = Some(settings.clone());
+        Ok(settings)
     }
+}
+
+/// A non-empty text field of a JSON document.
+fn text_field(document: &serde_json::Value, name: &str) -> Result<String, Broken> {
+    document
+        .get(name)
+        .and_then(|value| value.as_str())
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+        .ok_or(Broken::Refused)
 }
 
 /// Whether an address may be spoken to: HTTPS, or plain HTTP to a stand-in on this

@@ -12,7 +12,8 @@ use blank_core::{
 };
 use blank_db::Database;
 use blank_protocol::{
-    AccountStanding, Failure, Notice, SignInService, SignInUrl, Status, WorkspacePhase, code,
+    AccountStanding, Failure, Notice, SignInCode, SignInService, SignInUrl, Status, WorkspacePhase,
+    code,
 };
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -204,6 +205,39 @@ impl Shared {
                 Err(Failure::new(code::FAILED, why.to_string()))
             }
         }
+    }
+
+    /// Ends signing in with the code and state the browser came back with, and answers the
+    /// status. A failed attempt leaves the standing signed out, and why.
+    pub(crate) async fn sign_in_finish(&self, asked: SignInCode) -> Result<Status, Failure> {
+        let Some(service) = self.sign_in.service() else {
+            return Err(no_sign_in());
+        };
+        let Some(attempt) = self.sign_in.take_attempt(&asked.state) else {
+            return Ok(self.attempt_failed(crate::service::Broken::Refused));
+        };
+        if let Err(broken) = service
+            .trade_code(&asked.code, &attempt.redirect, &attempt.verifier)
+            .await
+        {
+            return Ok(self.attempt_failed(broken));
+        }
+        self.put_standing(AccountStanding::SignedIn {
+            email: None,
+            name: None,
+        });
+        tracing::info!("signed in");
+        Ok(self.status())
+    }
+
+    /// Keeps a failed attempt's reason in the standing and answers the status.
+    fn attempt_failed(&self, broken: crate::service::Broken) -> Status {
+        let failure = broken.failure();
+        tracing::warn!(?failure, "signing in did not finish");
+        self.put_standing(AccountStanding::SignedOut {
+            failed: Some(failure),
+        });
+        self.status()
     }
 
     /// Keeps `standing` as how signing in stands and tells the app when it changed.
@@ -905,7 +939,7 @@ fn rank(state: TurnState) -> u8 {
 }
 
 /// Compares two secrets without stopping at the first byte that differs.
-fn same(shown: &[u8], secret: &[u8]) -> bool {
+pub(crate) fn same(shown: &[u8], secret: &[u8]) -> bool {
     shown.len() == secret.len()
         && shown
             .iter()
