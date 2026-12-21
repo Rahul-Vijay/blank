@@ -242,6 +242,32 @@ pub enum ContextItem {
     },
 }
 
+/// Asks the server to begin signing in. It has no `Debug`, so that the address is not
+/// printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInRedirect {
+    /// The address the browser comes back to, on this computer only.
+    pub redirect: String,
+}
+
+/// Where the browser should go to sign in. It has no `Debug`, so that the attempt's secrets
+/// are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInUrl {
+    /// The sign-in page's address.
+    pub url: String,
+}
+
+/// The code and state the browser came back with. It has no `Debug`, so that they are never
+/// printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInCode {
+    /// The code the sign-in service gave the browser.
+    pub code: String,
+    /// The state that matches this attempt.
+    pub state: String,
+}
+
 /// A request to the AI. It has no `Debug`, so that what a person typed is never printed by
 /// accident.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -3,7 +3,10 @@
 use blank_core::{ListPage, SheetRef};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Ask, Asked, Decided, Decision, Halt, Nothing, RowsOf, SheetFound, TodayRows};
+use crate::{
+    Ask, Asked, Decided, Decision, Halt, Nothing, RowsOf, SheetFound, SignInCode, SignInRedirect,
+    SignInUrl, TodayRows,
+};
 
 /// One call: its name on the wire, what it is asked with and what it answers.
 pub trait Method {
@@ -29,6 +32,35 @@ pub struct Look;
 
 impl Method for Look {
     const NAME: &'static str = "look";
+    type Params = Nothing;
+    type Answer = crate::Status;
+}
+
+/// Begins signing in: the server keeps the attempt's secrets and answers where the browser
+/// should go. Answered whether the workspace is open or not.
+pub struct SignInBegin;
+
+impl Method for SignInBegin {
+    const NAME: &'static str = "sign_in_begin";
+    type Params = SignInRedirect;
+    type Answer = SignInUrl;
+}
+
+/// Ends signing in with the code and state the browser came back with. Answered whether the
+/// workspace is open or not.
+pub struct SignInFinish;
+
+impl Method for SignInFinish {
+    const NAME: &'static str = "sign_in_finish";
+    type Params = SignInCode;
+    type Answer = crate::Status;
+}
+
+/// Signs out of Blank. Answered whether the workspace is open or not.
+pub struct SignOut;
+
+impl Method for SignOut {
+    const NAME: &'static str = "sign_out";
     type Params = Nothing;
     type Answer = crate::Status;
 }

@@ -46,6 +46,8 @@ pub mod code {
     pub const FAILED: i64 = -32603;
     /// The workspace is not open.
     pub const NOT_OPEN: i64 = -32000;
+    /// Nobody is signed in.
+    pub const NOT_SIGNED_IN: i64 = -32001;
 }
 
 /// One message on the wire.

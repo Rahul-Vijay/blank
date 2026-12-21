@@ -28,8 +28,8 @@ pub use pages::{PageFound, PageRef, Pages};
 
 pub use types::{
     AccountStanding, AiChoice, AiSettings, Ask, Asked, Cell, ContextItem, Decided, Decision, Halt,
-    History, HistoryOf, Lists, Named, Nothing, Notice, RowsOf, Settings, SheetFound, SignInFailure,
-    Status, TodayRows, WorkspacePhase,
+    History, HistoryOf, Lists, Named, Nothing, Notice, RowsOf, Settings, SheetFound, SignInCode,
+    SignInFailure, SignInRedirect, SignInUrl, Status, TodayRows, WorkspacePhase,
 };
 
 /// The version of the protocol this crate speaks. The app names it when it connects, and a
