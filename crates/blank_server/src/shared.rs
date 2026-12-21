@@ -11,7 +11,7 @@ use blank_core::{
     AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState,
 };
 use blank_db::Database;
-use blank_protocol::{Notice, SignInService, Status, WorkspacePhase};
+use blank_protocol::{Failure, Notice, SignInService, SignInUrl, Status, WorkspacePhase, code};
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -160,6 +160,36 @@ impl Shared {
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
         &self.tried
+    }
+
+    /// Begins signing in: answers where the browser should go, or fails plainly when this
+    /// server asks for no sign-in or the service cannot be reached.
+    pub(crate) async fn sign_in_begin(&self, redirect: String) -> Result<SignInUrl, Failure> {
+        let Some(service) = self.sign_in.service() else {
+            return Err(no_sign_in());
+        };
+        if !redirect.starts_with("http://127.0.0.1:") {
+            return Err(Failure::new(
+                code::INVALID_PARAMS,
+                "The sign-in address must be on this computer.".to_string(),
+            ));
+        }
+        match service.begin(&redirect).await {
+            Ok(url) => {
+                tracing::info!("a sign-in attempt waits for the browser");
+                Ok(SignInUrl { url })
+            }
+            Err(broken) => {
+                let why = match broken {
+                    crate::service::Broken::Unreachable => {
+                        "The sign-in service could not be reached."
+                    }
+                    _ => "The sign-in service refused the request.",
+                };
+                tracing::warn!(why, "signing in could not begin");
+                Err(Failure::new(code::FAILED, why.to_string()))
+            }
+        }
     }
 
     /// Whether `shown` is the secret the app was given.
@@ -794,6 +824,11 @@ impl Shared {
             }
         }
     }
+}
+
+/// The failure for a sign-in call when this server asks for no sign-in.
+fn no_sign_in() -> Failure {
+    Failure::new(code::FAILED, "This server asks for no sign-in.".to_string())
 }
 
 /// How a part of a set-up ended, as a fixed word for logs.

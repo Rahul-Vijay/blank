@@ -14,6 +14,7 @@ blank_core = { workspace = true }
 blank_db = { workspace = true }
 blank_protocol = { workspace = true }
 rand = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
