@@ -7,6 +7,7 @@ mod calls;
 mod manual;
 mod mcp;
 mod shared;
+mod sign_in;
 mod tools;
 mod tried;
 mod turns;
@@ -82,7 +83,12 @@ fn run() -> anyhow::Result<()> {
         .map(|config| absolute(&config.state_dir));
     // The worker that runs the turns is told of work through this.
     let (nudges, nudged) = mpsc::unbounded_channel();
-    let shared = Arc::new(Shared::new(boot.secret.clone(), agent, nudges));
+    let shared = Arc::new(Shared::new(
+        boot.secret.clone(),
+        agent,
+        nudges,
+        boot.sign_in.clone(),
+    ));
     let app_gone = boot::watch_for_the_end()?;
 
     // Looking how the AI stands blocks, and must not happen on the runtime's own threads.

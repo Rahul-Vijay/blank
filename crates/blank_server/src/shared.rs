@@ -11,11 +11,11 @@ use blank_core::{
     AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState,
 };
 use blank_db::Database;
-use blank_protocol::{Notice, Status, WorkspacePhase};
+use blank_protocol::{Notice, SignInService, Status, WorkspacePhase};
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::tried::TriedChanges;
+use crate::{sign_in::SignIn, tried::TriedChanges};
 
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
@@ -117,6 +117,8 @@ pub(crate) struct Shared {
     look_stop: LookStop,
     /// How setting the AI up stands.
     setup: Mutex<Setup>,
+    /// How signing in to Blank stands.
+    sign_in: SignIn,
     notices: broadcast::Sender<Notice>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
@@ -131,6 +133,7 @@ impl Shared {
         secret: String,
         agent: String,
         nudges: mpsc::UnboundedSender<Nudge>,
+        sign_in: Option<SignInService>,
     ) -> Shared {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         let (looks, _) = watch::channel(0);
@@ -146,6 +149,7 @@ impl Shared {
             looks,
             look_stop: LookStop::new(),
             setup: Mutex::new(Setup::default()),
+            sign_in: SignIn::new(sign_in),
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -268,7 +272,7 @@ impl Shared {
             },
             ai_allowed,
             admin,
-            account: Box::default(),
+            account: Box::new(self.sign_in.standing()),
         }
     }
 
@@ -865,6 +869,7 @@ mod tests {
             "the-apps-own-secret".to_string(),
             "scripted".to_string(),
             nudges,
+            None,
         );
         let first = shared.open_tools();
         let second = shared.open_tools();
@@ -895,6 +900,7 @@ mod tests {
             "the-apps-own-secret".to_string(),
             blank_agent::SCRIPTED.to_string(),
             nudges,
+            None,
         );
         let failed = FailedSetup {
             step: SetupStep::SigningIn,
