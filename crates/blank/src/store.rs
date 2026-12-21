@@ -176,6 +176,8 @@ pub struct Store {
     sign_in_problem: Option<SignInProblem>,
     /// Whether the sign-in screen leaves its last failure line out after Cancel.
     sign_in_muted: bool,
+    /// The ask to sign out that is under way. Dropping it stops waiting for its answer.
+    signing_out: Option<Task<()>>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -285,6 +287,7 @@ impl Store {
             sign_in_attempt: None,
             sign_in_problem: None,
             sign_in_muted: false,
+            signing_out: None,
             reading: None,
             looking: None,
             setting_up: None,
@@ -445,6 +448,7 @@ impl Store {
             self.sign_in_problem = None;
             self.sign_in_muted = true;
         }
+        self.signing_out = None;
         self.conversation = None;
         let following = std::mem::take(&mut self.following);
         for follow in following {
@@ -882,6 +886,40 @@ impl Store {
             give_up.give_up();
         }
         drop(attempt.task);
+    }
+
+    /// Asks the server to sign out of Blank. Does nothing while a sign-out is already under
+    /// way or while there is no connection to the server.
+    pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        if self.signing_out.is_some() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        tracing::info!("signing out of Blank");
+        let asked = link.call::<call::SignOut>(Nothing {});
+        self.signing_out = Some(cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store: &mut Store, cx| store.signed_out(result, cx))
+                .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Takes the server's answer to signing out.
+    fn signed_out(&mut self, result: anyhow::Result<Status>, cx: &mut Context<Self>) {
+        self.signing_out = None;
+        match result {
+            Ok(status) => {
+                tracing::info!("signed out of Blank");
+                self.sign_in_problem = None;
+                self.sign_in_muted = false;
+                self.status(status, cx);
+            }
+            Err(_) => tracing::warn!("signing out could not be carried out"),
+        }
+        cx.notify();
     }
 
     /// Takes the server's answer to finishing the sign-in.
@@ -1413,6 +1451,7 @@ impl Store {
         self.give_up_sign_in();
         self.sign_in_problem = None;
         self.sign_in_muted = false;
+        self.signing_out = None;
         self.account = AccountStanding::NotAsked;
         self.following.clear();
         self.conversation = None;
