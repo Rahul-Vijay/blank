@@ -8,7 +8,9 @@ use std::{
 };
 
 use anyhow::Context as _;
-use blank_client::{Connection, LocalServer, Notices, Restarts, Setup};
+use blank_client::{
+    Catcher, Connection, GiveUp, LocalServer, Notices, Restarts, Setup, open_in_browser,
+};
 use blank_core::ListLook;
 use blank_core::ListQuery;
 use blank_core::{
@@ -18,7 +20,7 @@ use blank_core::{
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
     AccountStanding, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing,
-    Notice, RowsOf, Status, TodayRows, WorkspacePhase, call, code,
+    Notice, RowsOf, SignInCode, SignInRedirect, Status, TodayRows, WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -125,6 +127,14 @@ struct Follow {
     agent: Option<String>,
 }
 
+/// An attempt to sign in through the browser that is under way.
+struct SignInAttempt {
+    /// Ends the catcher's wait early. `None` until the catcher listens.
+    give_up: Option<GiveUp>,
+    /// The task carrying the attempt out. Dropping it stops following the attempt.
+    task: Task<()>,
+}
+
 /// What the windows show of the workspace, and the server it is read from.
 pub struct Store {
     /// The app's own server. It runs until the store closes.
@@ -157,6 +167,10 @@ pub struct Store {
     admin: bool,
     /// How signing in to Blank stands, as the server last said. Missing reads as not asked.
     account: AccountStanding,
+    /// The attempt to sign in that is under way.
+    sign_in_attempt: Option<SignInAttempt>,
+    /// Why this store's own last attempt did not get through, when one did not.
+    sign_in_problem: Option<SignInProblem>,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -263,6 +277,8 @@ impl Store {
             ai_allowed: true,
             admin: true,
             account: AccountStanding::NotAsked,
+            sign_in_attempt: None,
+            sign_in_problem: None,
             reading: None,
             looking: None,
             setting_up: None,
@@ -694,9 +710,138 @@ impl Store {
         match &self.account {
             AccountStanding::NotAsked | AccountStanding::SignedIn { .. } => None,
             AccountStanding::SignedOut { failed } => Some(SignInScreen::SignIn {
-                problem: failed.as_ref().map(SignInProblem::from_failure),
+                problem: self
+                    .sign_in_problem
+                    .clone()
+                    .or_else(|| failed.as_ref().map(SignInProblem::from_failure)),
             }),
         }
+    }
+
+    /// Asks the server to begin signing in, opens the sign-in page in the person's browser,
+    /// waits for the browser to come back and finishes signing in. Does nothing while an
+    /// attempt is already under way or while there is no connection to the server.
+    pub fn sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.sign_in_attempt.is_some() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        self.sign_in_problem = None;
+        tracing::info!("a sign-in attempt was asked for");
+        let task = cx.spawn(async move |this, cx| {
+            let result: Result<(), SignInProblem> = async {
+                let catcher = cx
+                    .background_spawn(async move { Catcher::start() })
+                    .await
+                    .map_err(|_| SignInProblem::DidNotFinish)?;
+                let give_up = catcher.give_up();
+                let redirect = catcher.address().to_string();
+                this.update(cx, |store: &mut Store, cx| {
+                    store.sign_in_got_catcher(give_up, cx)
+                })
+                .map_err(|_| SignInProblem::DidNotFinish)?;
+                let url = link
+                    .call::<call::SignInBegin>(SignInRedirect { redirect })
+                    .await
+                    .map(|answer| answer.url)
+                    .map_err(|_| SignInProblem::DidNotFinish)?;
+                cx.background_spawn(async move { open_in_browser(&url) })
+                    .await
+                    .map_err(|_| SignInProblem::Browser)?;
+                let (said, heard) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("blank-sign-in".to_string())
+                    .spawn(move || {
+                        said.send(catcher.wait()).ok();
+                    })
+                    .map_err(|_| SignInProblem::DidNotFinish)?;
+                let callback = loop {
+                    match heard.try_recv() {
+                        Ok(callback) => break callback,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(20))
+                                .await;
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            return Err(SignInProblem::DidNotFinish);
+                        }
+                    }
+                };
+                let Some(callback) = callback else {
+                    return Err(SignInProblem::DidNotFinish);
+                };
+                let result = link
+                    .call::<call::SignInFinish>(SignInCode {
+                        code: callback.code,
+                        state: callback.state,
+                    })
+                    .await;
+                this.update(cx, |store: &mut Store, cx| {
+                    store.sign_in_finished(result, cx)
+                })
+                .map_err(|_| SignInProblem::DidNotFinish)?;
+                Ok(())
+            }
+            .await;
+            if let Err(problem) = result {
+                this.update(cx, |store: &mut Store, cx| {
+                    store.sign_in_failed(problem, cx)
+                })
+                .ok();
+            }
+        });
+        self.sign_in_attempt = Some(SignInAttempt {
+            give_up: None,
+            task,
+        });
+        cx.notify();
+    }
+
+    /// Notes the catcher that ends this attempt's wait early.
+    fn sign_in_got_catcher(&mut self, give_up: GiveUp, cx: &mut Context<Self>) {
+        if let Some(attempt) = &mut self.sign_in_attempt {
+            attempt.give_up = Some(give_up);
+        }
+        cx.notify();
+    }
+
+    /// Ends the attempt under way and gives it up.
+    fn give_up_sign_in(&mut self) {
+        let Some(attempt) = self.sign_in_attempt.take() else {
+            return;
+        };
+        if let Some(give_up) = attempt.give_up {
+            give_up.give_up();
+        }
+        drop(attempt.task);
+    }
+
+    /// Takes the server's answer to finishing the sign-in.
+    fn sign_in_finished(&mut self, result: anyhow::Result<Status>, cx: &mut Context<Self>) {
+        self.sign_in_attempt = None;
+        match result {
+            Ok(status) => {
+                tracing::info!("the sign-in attempt finished");
+                self.sign_in_problem = None;
+                self.status(status, cx);
+            }
+            Err(_) => {
+                tracing::warn!("the sign-in attempt's answer could not be read");
+                self.sign_in_problem = Some(SignInProblem::DidNotFinish);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Takes why the attempt under way did not get through.
+    fn sign_in_failed(&mut self, problem: SignInProblem, cx: &mut Context<Self>) {
+        tracing::warn!("a sign-in attempt did not finish");
+        self.give_up_sign_in();
+        self.sign_in_problem = Some(problem);
+        cx.notify();
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
