@@ -76,6 +76,8 @@ pub enum SignInScreen {
         /// The problem shown above the button, when one is.
         problem: Option<SignInProblem>,
     },
+    /// Wait for the person to finish signing in in their browser.
+    Waiting,
 }
 
 /// What the sign-in view tells the window.
@@ -83,6 +85,10 @@ pub enum SignInScreen {
 pub enum SignInEvent {
     /// `Sign in` was clicked.
     SignIn,
+    /// `Open the browser again` was clicked.
+    OpenBrowserAgain,
+    /// `Cancel` was clicked.
+    Cancel,
 }
 
 /// The screen shown before anything else while nobody is signed in.
@@ -131,12 +137,31 @@ impl SignInView {
         }
         page.child(div().mt(px(22.0)).child(button))
     }
+
+    /// The screen waiting for the person to finish in their browser.
+    fn waiting(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let open_again = Button::new("sign-in-open-browser", "Open the browser again")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::OpenBrowserAgain)));
+        let cancel = Button::new("sign-in-cancel", "Cancel")
+            .text()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Cancel)));
+        column()
+            .child(title("Waiting for your browser", colors))
+            .child(sub(
+                "Finish signing in there. This window continues by itself.",
+                colors,
+            ))
+            .child(div().mt(px(22.0)).child(open_again))
+            .child(div().mt(px(16.0)).child(cancel))
+    }
 }
 
 impl Render for SignInView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
             SignInScreen::SignIn { problem } => self.sign_in(problem, cx),
+            SignInScreen::Waiting => self.waiting(cx),
         };
         room(content)
     }
