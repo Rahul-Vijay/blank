@@ -3,6 +3,10 @@
 use std::{
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -39,6 +43,16 @@ const SUCCESS_PAGE: &str = r#"<!doctype html>
 </html>
 "#;
 
+/// What the browser shows when signing in did not finish.
+const FAILED_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Signing in did not finish</title></head>
+<body style="font-family: system-ui, sans-serif; margin: 4rem auto; max-width: 36rem; line-height: 1.5;">
+<p>Signing in did not finish. Go back to Blank and try again.</p>
+</body>
+</html>
+"#;
+
 /// The code and state the browser came back with. It has no `Debug`, so that they are never
 /// printed by accident.
 pub struct Callback {
@@ -53,6 +67,18 @@ pub struct Callback {
 pub struct Catcher {
     listener: TcpListener,
     address: String,
+    stop: Arc<AtomicBool>,
+}
+
+/// Ends a catcher's wait early from another thread. Cheap to clone.
+#[derive(Clone)]
+pub struct GiveUp(Arc<AtomicBool>);
+
+impl GiveUp {
+    /// Ends the catcher's wait early. Does nothing when it has already ended.
+    pub fn give_up(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Catcher {
@@ -68,7 +94,11 @@ impl Catcher {
             .context("watch for the sign-in")?;
         let address = format!("http://127.0.0.1:{port}/callback");
         tracing::info!(port, "the sign-in catcher listens");
-        Ok(Catcher { listener, address })
+        Ok(Catcher {
+            listener,
+            address,
+            stop: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     /// The address the browser comes back to: `http://127.0.0.1:<port>/callback`.
@@ -76,12 +106,17 @@ impl Catcher {
         &self.address
     }
 
+    /// Gives a way to end the wait early from another thread.
+    pub fn give_up(&self) -> GiveUp {
+        GiveUp(self.stop.clone())
+    }
+
     /// Waits for the browser to come back once. Returns the code and state it brought, or
     /// `None` when signing in did not finish, was given up, or took longer than ten minutes.
     pub fn wait(self) -> Option<Callback> {
         let deadline = Instant::now() + WAIT_LIMIT;
         loop {
-            if Instant::now() >= deadline {
+            if self.stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
                 return None;
             }
             match self.listener.accept() {
@@ -109,10 +144,7 @@ fn answer(stream: &mut TcpStream) -> Option<Option<Callback>> {
         respond(stream, "400 Bad Request", "text/plain", "Bad request.");
         return None;
     }
-    let Some((path, query)) = target.split_once('?') else {
-        respond(stream, "400 Bad Request", "text/plain", "Bad request.");
-        return None;
-    };
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     if path != "/callback" {
         respond(stream, "404 Not Found", "text/plain", "Not found.");
         return None;
@@ -120,6 +152,10 @@ fn answer(stream: &mut TcpStream) -> Option<Option<Callback>> {
     if let (Some(code), Some(state)) = (query_value(query, "code"), query_value(query, "state")) {
         respond(stream, "200 OK", "text/html", SUCCESS_PAGE);
         return Some(Some(Callback { code, state }));
+    }
+    if query_value(query, "error").is_some() {
+        respond(stream, "200 OK", "text/html", FAILED_PAGE);
+        return Some(None);
     }
     respond(stream, "400 Bad Request", "text/plain", "Bad request.");
     None
@@ -208,5 +244,42 @@ mod tests {
         let callback = waiting.join().unwrap().unwrap();
         assert_eq!(callback.code, "a/b");
         assert_eq!(callback.state, "xyz");
+    }
+
+    #[test]
+    fn a_request_to_another_path_does_not_end_the_wait() {
+        let catcher = Catcher::start().unwrap();
+        let port = catcher.listener.local_addr().unwrap().port();
+        let waiting = std::thread::spawn(move || catcher.wait());
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .write_all(b"GET /other HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains("Not found."));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!waiting.is_finished());
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .write_all(b"GET /callback?code=c&state=s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let callback = waiting.join().unwrap().unwrap();
+        assert_eq!(callback.code, "c");
+        assert_eq!(callback.state, "s");
+    }
+
+    #[test]
+    fn giving_up_ends_the_wait_and_frees_the_port() {
+        let catcher = Catcher::start().unwrap();
+        let port = catcher.listener.local_addr().unwrap().port();
+        let give_up = catcher.give_up();
+        let waiting = std::thread::spawn(move || catcher.wait());
+        give_up.give_up();
+        assert!(waiting.join().unwrap().is_none());
+        TcpListener::bind(("127.0.0.1", port)).unwrap();
     }
 }
