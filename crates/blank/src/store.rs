@@ -28,6 +28,8 @@ use rand::{RngExt, distr::Alphanumeric};
 use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
 
+use crate::sign_in::{SignInProblem, SignInScreen};
+
 /// How many rows of a list a window reads at once.
 pub const LIST_ROWS: u32 = 500;
 
@@ -684,6 +686,17 @@ impl Store {
     /// How signing in to Blank stands, as the server last said.
     pub fn account(&self) -> &AccountStanding {
         &self.account
+    }
+
+    /// The screen the window shows for signing in, or `None` when this server asks for no
+    /// sign-in or someone is signed in.
+    pub fn sign_in_screen(&self) -> Option<SignInScreen> {
+        match &self.account {
+            AccountStanding::NotAsked | AccountStanding::SignedIn { .. } => None,
+            AccountStanding::SignedOut { failed } => Some(SignInScreen::SignIn {
+                problem: failed.as_ref().map(SignInProblem::from_failure),
+            }),
+        }
     }
 
     /// Reads a list's columns and `limit` of its rows after the first `offset`, or with a
@@ -1415,6 +1428,8 @@ pub fn open_shared(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use blank_protocol::SignInFailure;
+
     use super::*;
 
     /// A Today row in the given state.
@@ -1627,6 +1642,48 @@ mod tests {
         assert_eq!(
             step(&open, true, &[], &[], &[], Some(&ready)),
             Some(FirstRunStep::Describe)
+        );
+    }
+
+    #[test]
+    fn the_sign_in_screen_follows_the_account_standing() {
+        let mut store = Store::empty(Phase::Opening);
+        assert_eq!(store.sign_in_screen(), None);
+
+        store.account = AccountStanding::SignedIn {
+            email: Some("owner@example.com".to_string()),
+            name: None,
+        };
+        assert_eq!(store.sign_in_screen(), None);
+
+        store.account = AccountStanding::SignedOut { failed: None };
+        assert_eq!(
+            store.sign_in_screen(),
+            Some(SignInScreen::SignIn { problem: None })
+        );
+
+        store.account = AccountStanding::SignedOut {
+            failed: Some(SignInFailure::Refused),
+        };
+        assert_eq!(
+            store.sign_in_screen(),
+            Some(SignInScreen::SignIn {
+                problem: Some(SignInProblem::DidNotFinish),
+            })
+        );
+
+        store.account = AccountStanding::SignedOut {
+            failed: Some(SignInFailure::OtherOwner {
+                email: Some("owner@example.com".to_string()),
+            }),
+        };
+        assert_eq!(
+            store.sign_in_screen(),
+            Some(SignInScreen::SignIn {
+                problem: Some(SignInProblem::OtherOwner {
+                    email: Some("owner@example.com".to_string()),
+                }),
+            })
         );
     }
 
