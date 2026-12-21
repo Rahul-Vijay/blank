@@ -27,9 +27,9 @@ pub use start::{Boot, Ready, SERVER_FLAG, SignInService};
 pub use pages::{PageFound, PageRef, Pages};
 
 pub use types::{
-    AiChoice, AiSettings, Ask, Asked, Cell, ContextItem, Decided, Decision, Halt, History,
-    HistoryOf, Lists, Named, Nothing, Notice, RowsOf, Settings, SheetFound, Status, TodayRows,
-    WorkspacePhase,
+    AccountStanding, AiChoice, AiSettings, Ask, Asked, Cell, ContextItem, Decided, Decision, Halt,
+    History, HistoryOf, Lists, Named, Nothing, Notice, RowsOf, Settings, SheetFound, SignInFailure,
+    Status, TodayRows, WorkspacePhase,
 };
 
 /// The version of the protocol this crate speaks. The app names it when it connects, and a

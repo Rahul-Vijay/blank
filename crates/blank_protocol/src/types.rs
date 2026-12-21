@@ -4,6 +4,7 @@ use blank_core::{AiSetup, AiStanding, ListSummary, Sheet, SheetRef, TodayItem, T
 use blank_core::{Filter, SortBy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fmt;
 
 pub use blank_core::History;
 pub use blank_core::{AiChoice, AiSettings, Named, Settings};
@@ -34,6 +35,9 @@ pub struct Status {
     /// not open, so the first run and a workspace that failed to open look as they always have.
     #[serde(default = "admin_by_default")]
     pub admin: bool,
+    /// How signing in to Blank stands. Missing reads as not asked.
+    #[serde(default)]
+    pub account: Box<AccountStanding>,
 }
 
 /// Whether a person may ask the AI when a status does not say: true, as it always was.
@@ -45,6 +49,68 @@ fn ai_allowed_by_default() -> bool {
 /// as it always was.
 fn admin_by_default() -> bool {
     true
+}
+
+/// How signing in to Blank stands. It has no `Debug`, so that an account's email and name
+/// are never printed by accident.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AccountStanding {
+    /// This server asks for no sign-in.
+    #[default]
+    NotAsked,
+    /// Sign-in is asked for and nobody is signed in.
+    SignedOut {
+        /// Why the last attempt failed, when one did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<SignInFailure>,
+    },
+    /// Someone is signed in.
+    SignedIn {
+        /// The account's email, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<String>,
+        /// The account's name, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+impl fmt::Debug for AccountStanding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AccountStanding::NotAsked => f.write_str("AccountStanding::NotAsked"),
+            AccountStanding::SignedOut { .. } => f.write_str("AccountStanding::SignedOut"),
+            AccountStanding::SignedIn { .. } => f.write_str("AccountStanding::SignedIn"),
+        }
+    }
+}
+
+/// Why a sign-in attempt did not get through. It has no `Debug`, so that another account's
+/// email is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SignInFailure {
+    /// The sign-in service could not be reached.
+    Unreachable,
+    /// The service refused the code, or the state did not match.
+    Refused,
+    /// The workspace belongs to another account.
+    OtherOwner {
+        /// That account's email, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<String>,
+    },
+}
+
+impl fmt::Debug for SignInFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignInFailure::Unreachable => f.write_str("SignInFailure::Unreachable"),
+            SignInFailure::Refused => f.write_str("SignInFailure::Refused"),
+            SignInFailure::OtherOwner { .. } => f.write_str("SignInFailure::OtherOwner"),
+        }
+    }
 }
 
 /// Where opening the workspace stands.
@@ -257,6 +323,16 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(today.date, None);
+    }
+
+    #[test]
+    fn a_status_without_account_reads_as_not_asked() {
+        let status: Status = serde_json::from_value(json!({
+            "workspace": {"phase": "open"},
+            "turns": [],
+        }))
+        .unwrap();
+        assert_eq!(*status.account, AccountStanding::NotAsked);
     }
 
     #[test]

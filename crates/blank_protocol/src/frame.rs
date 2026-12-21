@@ -174,7 +174,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Ask, ContextItem, RowsOf, Status, WorkspacePhase, call};
+    use crate::{AccountStanding, Ask, ContextItem, RowsOf, Status, WorkspacePhase, call};
 
     fn written(frame: &Frame) -> Value {
         serde_json::from_str(&frame.to_text()).unwrap()
@@ -246,11 +246,12 @@ mod tests {
             setup: AiSetup::default(),
             ai_allowed: true,
             admin: true,
+            account: Box::new(AccountStanding::NotAsked),
         });
         let notice = Frame::notice(&failed);
         assert_eq!(
             written(&notice),
-            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": [], "setup": {"can_install": false, "can_sign_in": false}, "ai_allowed": true, "admin": true}})
+            json!({"jsonrpc": "2.0", "method": "status", "params": {"workspace": {"phase": "failed", "reason": "no room"}, "turns": [], "setup": {"can_install": false, "can_sign_in": false}, "ai_allowed": true, "admin": true, "account": {"state": "not_asked"}}})
         );
         let Some(Message::Notice { method, params }) = read(&notice) else {
             panic!("a notice reads as a notice");
@@ -287,6 +288,7 @@ mod tests {
                 setup: AiSetup::default(),
                 ai_allowed: true,
                 admin: true,
+                account: Box::new(AccountStanding::NotAsked),
             }))
         );
 

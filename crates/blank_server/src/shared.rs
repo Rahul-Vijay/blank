@@ -268,6 +268,7 @@ impl Shared {
             },
             ai_allowed,
             admin,
+            account: Box::default(),
         }
     }
 

@@ -338,6 +338,7 @@ impl Store {
             setup,
             ai_allowed,
             admin,
+            account: _,
         } = status;
         if self.turns != turns {
             self.turns = turns;
