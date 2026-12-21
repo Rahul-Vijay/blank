@@ -2724,8 +2724,8 @@ mod macos {
         cx.new(|_| ViewHeaderAsideGallery).into()
     }
 
-    /// The two bars shown in the picture of a top bar: one with marks only, then the
-    /// same marks with a notice at the right end.
+    /// The two bars shown in the picture of a top bar: one with the logo, the Beta badge
+    /// and marks only, then the same bar with a notice at the right end.
     struct TopBarGallery;
 
     impl Render for TopBarGallery {
@@ -2753,6 +2753,7 @@ mod macos {
 
     fn top_bar_marks(bar: usize) -> TopBar {
         TopBar::new()
+            .brand()
             .mark(
                 TopBarMark::new(("top-bar-today", bar), "Today")
                     .count("4")

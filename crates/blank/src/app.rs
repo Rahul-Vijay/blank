@@ -2668,6 +2668,7 @@ impl Render for BlankWindow {
                 top_bar = top_bar.step(TopBarStep::new(word).state(state));
             }
         } else {
+            top_bar = top_bar.brand();
             let today = TopBarMark::new("top-bar-today", "Today")
                 .active(matches!(&place, Place::Today))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));

@@ -4,7 +4,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use crate::{Badge, Mark, MarkKind, TextStyles};
+use crate::{Badge, Chip, ChipTone, Logo, Mark, MarkKind, TextStyles};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -13,6 +13,15 @@ const TOP_BAR_HEIGHT: f32 = 44.0;
 
 /// Horizontal inset reserved for macOS traffic lights.
 const MACOS_INSET: f32 = 88.0;
+
+/// The height of the logo in the top bar: 18 px, so each cell of the mark is 3 px.
+const LOGO_HEIGHT: f32 = 18.0;
+
+/// How far the logo and the Beta badge sit apart.
+const BRAND_GAP: f32 = 8.0;
+
+/// How far the brand sits before the first mark.
+const BRAND_MARGIN: f32 = 16.0;
 
 /// How far apart the steps of a [`TopBarStep`] row sit.
 const STEP_GAP: f32 = 28.0;
@@ -110,10 +119,11 @@ impl RenderOnce for TopBarStep {
     }
 }
 
-/// The top bar: a draggable strip holding either the workspace's view marks and at
-/// most one notice at its right end, or a centred row of steps.
+/// The top bar: a draggable strip holding either the workspace's logo, Beta badge, view
+/// marks and at most one notice at its right end, or a centred row of steps.
 #[derive(IntoElement, Default)]
 pub struct TopBar {
+    brand: bool,
     marks: Vec<TopBarMark>,
     steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
@@ -123,6 +133,13 @@ impl TopBar {
     /// Creates an empty top bar.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Shows Blank's logo with the Beta badge at the left of the bar. A bar of steps
+    /// never shows them.
+    pub fn brand(mut self) -> Self {
+        self.brand = true;
+        self
     }
 
     /// Appends a clickable mark to the bar.
@@ -153,6 +170,7 @@ impl RenderOnce for TopBar {
             px(16.0)
         };
         let TopBar {
+            brand,
             marks,
             steps,
             notice,
@@ -161,6 +179,7 @@ impl RenderOnce for TopBar {
         let notice = if has_steps { None } else { notice };
         let has_notice = notice.is_some();
         let marks = if has_steps { Vec::new() } else { marks };
+        let show_brand = brand && !has_steps;
 
         div()
             .relative()
@@ -176,6 +195,19 @@ impl RenderOnce for TopBar {
             .pl(leading_inset)
             .pr(px(24.0))
             .window_control_area(WindowControlArea::Drag)
+            .when(show_brand, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(BRAND_GAP))
+                        .mr(px(BRAND_MARGIN))
+                        .h_full()
+                        .child(Logo::new().height(LOGO_HEIGHT))
+                        .child(div().flex_none().child(Chip::new("Beta", ChipTone::Plain))),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -183,7 +215,9 @@ impl RenderOnce for TopBar {
                     .items_stretch()
                     .gap(px(4.0))
                     .h_full()
-                    .when(has_notice, |this| this.flex_1().min_w_0().overflow_hidden())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .children(marks),
             )
             .when_some(notice, |this, notice| this.child(notice))
