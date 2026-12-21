@@ -14,9 +14,9 @@ use blank_ui::{
     WorkingRingSize, ui_font_features,
 };
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu, MenuItem,
-    Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, point, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu,
+    MenuItem, Stateful, Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -38,6 +38,7 @@ use crate::{
         SetupStep, failure_line, state_line,
     },
     sheet::{SheetEvent, SheetView},
+    sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
 };
@@ -158,6 +159,11 @@ pub struct BlankWindow {
     sheets: Vec<OpenSheet>,
     /// Settings, when it is open over what the window shows.
     settings: Option<ShownSettings>,
+    /// The sign-in screen shown in place of the whole window while nobody is signed in.
+    sign_in: Entity<SignInView>,
+    /// The sign-in screen the picture tool put a window without a store on.
+    sign_in_preview: Option<SignInScreen>,
+    _sign_in_events: Subscription,
     /// How the AI stands when the window has no store. The picture tool gives a window
     /// this standing so that its pictures can show the AI's states.
     standing: Option<AiStanding>,
@@ -263,6 +269,10 @@ impl BlankWindow {
                 this.first_run_event(event, window, cx);
             },
         );
+        let sign_in = cx.new(|_| SignInView::new());
+        let sign_in_events = cx.subscribe(&sign_in, |this, _, event: &SignInEvent, cx| {
+            this.sign_in_event(event, cx);
+        });
         let toasts = cx.new(ToastHolder::new);
         let toast_events = cx.subscribe(&toasts, |this, _, event: &ToastEvent, cx| {
             this.toast_event(event, cx);
@@ -298,6 +308,9 @@ impl BlankWindow {
             list_notices: None,
             sheets: Vec::new(),
             settings: None,
+            sign_in,
+            sign_in_preview: None,
+            _sign_in_events: sign_in_events,
             standing: None,
             setup: AiSetup::default(),
             ai_allowed_preview: true,
@@ -347,10 +360,12 @@ impl BlankWindow {
                 this.load_list(cx);
                 this.load_sheet(cx);
                 this.load_page(cx);
+                this.refresh_sign_in(cx);
                 this.refresh_first_run(window, cx);
                 cx.notify();
             }));
         this.store = Some(store.clone());
+        this.refresh_sign_in(cx);
         this.refresh_first_run(window, cx);
         this._store_events =
             Some(
@@ -554,6 +569,55 @@ impl BlankWindow {
         self.first_run_preview = Some(step);
         self.first_run.update(cx, |view, cx| view.show(screen, cx));
         cx.notify();
+    }
+
+    /// Puts a window without a store on `screen` of signing in. The picture tool uses this.
+    pub fn set_sign_in_screen(&mut self, screen: SignInScreen, cx: &mut Context<Self>) {
+        self.sign_in_preview = Some(screen);
+        self.refresh_sign_in(cx);
+        cx.notify();
+    }
+
+    /// The sign-in screen the window shows, or `None` when it shows the workspace.
+    fn sign_in_screen(&self, cx: &App) -> Option<SignInScreen> {
+        if let Some(screen) = &self.sign_in_preview {
+            return Some(screen.clone());
+        }
+        self.store
+            .as_ref()
+            .and_then(|store| store.read(cx).sign_in_screen())
+    }
+
+    /// Shows the sign-in screen for how the store stands now.
+    fn refresh_sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(screen) = self.sign_in_screen(cx) else {
+            return;
+        };
+        self.settings = None;
+        if self.sign_in.read(cx).screen() != &screen {
+            self.sign_in.update(cx, |view, cx| view.show(screen, cx));
+        }
+    }
+
+    /// Takes what the sign-in screen says was clicked.
+    fn sign_in_event(&mut self, event: &SignInEvent, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        match event {
+            SignInEvent::SignIn => {
+                tracing::info!("signing in from the sign-in screen");
+                store.update(cx, |store, cx| store.sign_in(cx));
+            }
+            SignInEvent::OpenBrowserAgain => {
+                store.update(cx, |store, cx| store.open_browser_again(cx));
+            }
+            SignInEvent::Cancel => {
+                tracing::info!("cancelling signing in");
+                store.update(cx, |store, cx| store.cancel_sign_in(cx));
+            }
+        }
+        self.refresh_sign_in(cx);
     }
 
     /// Which step of the first run the window is on, or `None` when it shows Today.
@@ -906,7 +970,7 @@ impl BlankWindow {
 
     /// Opens Settings over what the window shows. Does nothing while Settings is open.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.is_some() {
+        if self.settings.is_some() || self.sign_in_screen(cx).is_some() {
             return;
         }
         tracing::info!("settings opened");
@@ -2126,6 +2190,9 @@ impl BlankWindow {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sign_in_screen(cx).is_some() {
+            return;
+        }
         if self.bar.read(cx).is_working() {
             if let (Some(request), Some(store)) = (self.request.clone(), self.store.clone()) {
                 store.update(cx, |store, cx| store.stop(&request, cx));
@@ -2165,6 +2232,9 @@ impl BlankWindow {
     /// Typing goes to the bar unless the focused element sits in a text field's key context.
     /// When it does, the field itself takes what is typed and this leaves the key alone.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sign_in_screen(cx).is_some() {
+            return;
+        }
         let keystroke = &event.keystroke;
         if keystroke.modifiers.platform
             || keystroke.modifiers.control
@@ -2190,7 +2260,10 @@ impl BlankWindow {
     }
 
     fn paste_in_bar(&mut self, _: &PasteInBar, window: &mut Window, cx: &mut Context<Self>) {
-        if self.bar.read(cx).has_keyboard(window, cx) || Self::text_field_has_keys(window) {
+        if self.sign_in_screen(cx).is_some()
+            || self.bar.read(cx).has_keyboard(window, cx)
+            || Self::text_field_has_keys(window)
+        {
             return;
         }
         self.bar.update(cx, |bar, cx| bar.paste(window, cx));
@@ -2496,6 +2569,42 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+impl BlankWindow {
+    /// The root of the window, carrying its keys, its actions and its base styling.
+    fn root(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        div()
+            .id("blank-window")
+            .key_context("BlankWindow")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::close_window))
+            .on_action(cx.listener(Self::open_settings_action))
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::paste_in_bar))
+            .on_action(cx.listener(Self::move_down))
+            .on_action(cx.listener(Self::move_up))
+            .on_action(cx.listener(Self::move_page_down))
+            .on_action(cx.listener(Self::move_page_up))
+            .on_action(cx.listener(Self::move_to_first))
+            .on_action(cx.listener(Self::move_to_last))
+            .on_action(cx.listener(Self::open_row))
+            .on_action(cx.listener(Self::undo_hand_change_action))
+            .on_action(cx.listener(Self::focus_next))
+            .on_action(cx.listener(Self::focus_prev))
+            .on_action(cx.listener(Self::focus_list_search))
+            .on_key_down(cx.listener(Self::key_down))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(colors.window)
+            .text_color(colors.ink)
+            .font_family(UI_FONT)
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .font_features(ui_font_features())
+    }
+}
+
 impl Focusable for BlankWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -2505,6 +2614,10 @@ impl Focusable for BlankWindow {
 impl Render for BlankWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let mut root = self.root(cx);
+        if self.sign_in_screen(cx).is_some() {
+            return root.child(self.sign_in.clone()).into_any_element();
+        }
         let place = self.current_place();
         let active_list = match &place {
             Place::Today | Place::Page(_) => None,
@@ -2670,35 +2783,7 @@ impl Render for BlankWindow {
         let settings = self.settings.as_ref().map(|open| open.view.clone());
         let settings_open = settings.is_some();
 
-        div()
-            .id("blank-window")
-            .key_context("BlankWindow")
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::close_window))
-            .on_action(cx.listener(Self::open_settings_action))
-            .on_action(cx.listener(Self::dismiss))
-            .on_action(cx.listener(Self::paste_in_bar))
-            .on_action(cx.listener(Self::move_down))
-            .on_action(cx.listener(Self::move_up))
-            .on_action(cx.listener(Self::move_page_down))
-            .on_action(cx.listener(Self::move_page_up))
-            .on_action(cx.listener(Self::move_to_first))
-            .on_action(cx.listener(Self::move_to_last))
-            .on_action(cx.listener(Self::open_row))
-            .on_action(cx.listener(Self::undo_hand_change_action))
-            .on_action(cx.listener(Self::focus_next))
-            .on_action(cx.listener(Self::focus_prev))
-            .on_action(cx.listener(Self::focus_list_search))
-            .on_key_down(cx.listener(Self::key_down))
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(colors.window)
-            .text_color(colors.ink)
-            .font_family(UI_FONT)
-            .text_size(px(14.0))
-            .line_height(px(20.0))
-            .font_features(ui_font_features())
+        root = root
             .child(top_bar)
             .child(
                 div()
@@ -2832,7 +2917,8 @@ impl Render for BlankWindow {
             .when(
                 first_run_step != Some(FirstRunStep::Connect) && ai_allowed,
                 |this| this.child(self.bar.clone()),
-            )
+            );
+        root.into_any_element()
     }
 }
 
