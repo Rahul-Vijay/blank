@@ -137,6 +137,7 @@ impl Shared {
         agent: String,
         nudges: mpsc::UnboundedSender<Nudge>,
         sign_in: Option<SignInService>,
+        folder: Option<std::path::PathBuf>,
     ) -> Shared {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         let (looks, _) = watch::channel(0);
@@ -152,7 +153,7 @@ impl Shared {
             looks,
             look_stop: LookStop::new(),
             setup: Mutex::new(Setup::default()),
-            sign_in: SignIn::new(sign_in),
+            sign_in: SignIn::new(sign_in, folder),
             notices,
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -216,21 +217,23 @@ impl Shared {
         let Some(attempt) = self.sign_in.take_attempt(&asked.state) else {
             return Ok(self.attempt_failed(crate::service::Broken::Refused));
         };
-        let access = match service
+        let tokens = match service
             .trade_code(&asked.code, &attempt.redirect, &attempt.verifier)
             .await
         {
-            Ok(access) => access,
+            Ok(tokens) => tokens,
             Err(broken) => return Ok(self.attempt_failed(broken)),
         };
-        let account = match service.userinfo(&access).await {
+        let account = match service.userinfo(&tokens.access).await {
             Ok(account) => account,
             Err(broken) => return Ok(self.attempt_failed(broken)),
         };
-        self.put_standing(AccountStanding::SignedIn {
-            email: account.email,
-            name: account.name,
-        });
+        let email = account.email.clone();
+        let name = account.name.clone();
+        if self.sign_in.keep(tokens.refresh, account).is_err() {
+            tracing::warn!("the kept account could not be written");
+        }
+        self.put_standing(AccountStanding::SignedIn { email, name });
         tracing::info!("signed in");
         Ok(self.status())
     }
@@ -965,6 +968,7 @@ mod tests {
             "scripted".to_string(),
             nudges,
             None,
+            None,
         );
         let first = shared.open_tools();
         let second = shared.open_tools();
@@ -995,6 +999,7 @@ mod tests {
             "the-apps-own-secret".to_string(),
             blank_agent::SCRIPTED.to_string(),
             nudges,
+            None,
             None,
         );
         let failed = FailedSetup {

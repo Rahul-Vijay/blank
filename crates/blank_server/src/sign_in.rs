@@ -1,10 +1,18 @@
 //! How signing in to Blank stands, the attempts under way and the kept account.
 
-use std::sync::Mutex;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use blank_protocol::{AccountStanding, SignInService};
+use serde::{Deserialize, Serialize};
 
 use crate::service::{Service, Started};
+
+/// The file the kept account lives in, in the workspace's folder.
+const KEPT_FILE: &str = "sign_in.json";
 
 /// One sign-in attempt that waits for the browser to come back. It has no `Debug`, so that
 /// its secrets are never printed by accident.
@@ -17,36 +25,68 @@ pub(crate) struct Attempt {
     pub(crate) redirect: String,
 }
 
+/// The account kept so that a person signs in once per computer. It has no `Debug`, so
+/// that the refresh token, email and name are never printed by accident.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// The token that keeps the person signed in.
+    refresh_token: String,
+    /// The account's id as the sign-in service gives it.
+    id: String,
+    /// The account's email address, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    /// The account's name, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
 /// What the sign-in state holds now.
 struct State {
     /// How signing in stands now.
     standing: AccountStanding,
     /// The attempt that waits for the browser, if one does.
     attempt: Option<Attempt>,
+    /// The kept account, when someone is signed in and it was read or written.
+    kept: Option<Kept>,
 }
 
 /// The server's sign-in state.
 pub(crate) struct SignIn {
     /// The client for the sign-in service, or `None` when no sign-in is asked for.
     service: Option<Service>,
+    /// The workspace's folder, where the kept account lives.
+    folder: Option<PathBuf>,
     /// How signing in stands and the attempt that waits.
     state: Mutex<State>,
 }
 
 impl SignIn {
-    /// A server that asks for no sign-in with `None`, or one that asks with `service`.
-    pub(crate) fn new(service: Option<SignInService>) -> SignIn {
+    /// A server that asks for no sign-in with `None`, or one that asks with `service`. A
+    /// kept account in `folder` signs the person in at once.
+    pub(crate) fn new(service: Option<SignInService>, folder: Option<PathBuf>) -> SignIn {
         let service = service.map(|service| Service::new(service.issuer, service.client));
-        let standing = if service.is_some() {
-            AccountStanding::SignedOut { failed: None }
-        } else {
+        let kept = match (&service, &folder) {
+            (Some(_), Some(folder)) => read_kept(folder),
+            _ => None,
+        };
+        let standing = if service.is_none() {
             AccountStanding::NotAsked
+        } else if let Some(kept) = &kept {
+            AccountStanding::SignedIn {
+                email: kept.email.clone(),
+                name: kept.name.clone(),
+            }
+        } else {
+            AccountStanding::SignedOut { failed: None }
         };
         SignIn {
             service,
+            folder,
             state: Mutex::new(State {
                 standing,
                 attempt: None,
+                kept,
             }),
         }
     }
@@ -88,4 +128,71 @@ impl SignIn {
         }
         state.attempt.take()
     }
+
+    /// Keeps the account and its refresh token in memory and in the workspace's folder.
+    pub(crate) fn keep(
+        &self,
+        refresh_token: String,
+        account: blank_db::Account,
+    ) -> std::io::Result<()> {
+        let kept = Kept {
+            refresh_token,
+            id: account.id,
+            email: account.email,
+            name: account.name,
+        };
+        let written = match &self.folder {
+            Some(folder) => write_kept(folder, &kept),
+            None => Ok(()),
+        };
+        self.state.lock().unwrap().kept = Some(kept);
+        written
+    }
+}
+
+/// Reads the kept account from `folder`, or `None` when there is none that can be read.
+fn read_kept(folder: &Path) -> Option<Kept> {
+    let path = folder.join(KEPT_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            tracing::warn!("the kept account file could not be read");
+            return None;
+        }
+    };
+    match serde_json::from_str::<Kept>(&text) {
+        Ok(kept) if !kept.refresh_token.is_empty() && !kept.id.is_empty() => Some(kept),
+        _ => {
+            tracing::warn!("the kept account file could not be read");
+            None
+        }
+    }
+}
+
+/// Writes the kept account to `folder` whole, through a file only its owner can read, and
+/// replaces any earlier one whole.
+fn write_kept(folder: &Path, kept: &Kept) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
+    std::fs::create_dir_all(folder)?;
+    let path = folder.join(KEPT_FILE);
+    let temp = folder.join(format!(".{KEPT_FILE}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, &path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }

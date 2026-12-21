@@ -44,6 +44,15 @@ pub(crate) struct Started {
     pub(crate) state: String,
 }
 
+/// The tokens the service gives for a code. It has no `Debug`, so that they are never
+/// printed by accident.
+pub(crate) struct Tokens {
+    /// The token that asks who signed in.
+    pub(crate) access: String,
+    /// The token that keeps the person signed in.
+    pub(crate) refresh: String,
+}
+
 /// What the service's settings document says that Blank uses.
 struct Settings {
     /// Where the browser signs in.
@@ -103,13 +112,13 @@ impl Service {
     }
 
     /// Trades `code` at the token endpoint, as the attempt that returns to `redirect` and
-    /// holds `verifier`, and answers the access token.
+    /// holds `verifier`, and answers its tokens.
     pub(crate) async fn trade_code(
         &self,
         code: &str,
         redirect: &str,
         verifier: &str,
-    ) -> Result<String, Broken> {
+    ) -> Result<Tokens, Broken> {
         let settings = self.settings().await?;
         let answer = self
             .post_form(
@@ -123,7 +132,10 @@ impl Service {
                 ],
             )
             .await?;
-        text_field(&answer, "access_token")
+        Ok(Tokens {
+            access: text_field(&answer, "access_token")?,
+            refresh: text_field(&answer, "refresh_token")?,
+        })
     }
 
     /// Asks the service who `access` belongs to.

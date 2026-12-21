@@ -89,6 +89,7 @@ fn run() -> anyhow::Result<()> {
         agent,
         nudges,
         boot.sign_in.clone(),
+        folder.clone(),
     ));
     let app_gone = boot::watch_for_the_end()?;
 
