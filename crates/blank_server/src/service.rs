@@ -15,12 +15,14 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 const SCOPE: &str = "openid profile email offline_access";
 
 /// Why work with the service did not get through.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Broken {
     /// The service could not be reached.
     Unreachable,
     /// The service answered, and refused.
     Refused,
+    /// The service said the code or the refresh token is no good.
+    InvalidGrant,
 }
 
 impl Broken {
@@ -28,7 +30,7 @@ impl Broken {
     pub(crate) fn failure(self) -> SignInFailure {
         match self {
             Broken::Unreachable => SignInFailure::Unreachable,
-            Broken::Refused => SignInFailure::Refused,
+            Broken::Refused | Broken::InvalidGrant => SignInFailure::Refused,
         }
     }
 }
@@ -138,6 +140,27 @@ impl Service {
         })
     }
 
+    /// Trades `refresh_token` for new tokens, and answers the new refresh token when the
+    /// service gives one.
+    pub(crate) async fn refresh(&self, refresh_token: &str) -> Result<Option<String>, Broken> {
+        let settings = self.settings().await?;
+        let answer = self
+            .post_form(
+                &settings.token,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", refresh_token),
+                    ("client_id", &self.client),
+                ],
+            )
+            .await?;
+        Ok(answer
+            .get("refresh_token")
+            .and_then(|value| value.as_str())
+            .filter(|token| !token.is_empty())
+            .map(str::to_string))
+    }
+
     /// Asks the service who `access` belongs to.
     pub(crate) async fn userinfo(&self, access: &str) -> Result<blank_db::Account, Broken> {
         let settings = self.settings().await?;
@@ -193,7 +216,16 @@ impl Service {
             .await
             .map_err(|_| Broken::Unreachable)?;
         if !answer.status().is_success() {
-            return Err(Broken::Refused);
+            let document: Option<serde_json::Value> = answer.json().await.ok();
+            let refused = document
+                .as_ref()
+                .and_then(|document| document.get("error"))
+                .and_then(|error| error.as_str());
+            return Err(if refused == Some("invalid_grant") {
+                Broken::InvalidGrant
+            } else {
+                Broken::Refused
+            });
         }
         answer.json().await.map_err(|_| Broken::Refused)
     }

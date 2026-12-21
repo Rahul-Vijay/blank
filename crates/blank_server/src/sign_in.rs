@@ -148,6 +148,52 @@ impl SignIn {
         self.state.lock().unwrap().kept = Some(kept);
         written
     }
+
+    /// The kept account's refresh token, when there is one.
+    pub(crate) fn refresh_token(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .kept
+            .as_ref()
+            .map(|kept| kept.refresh_token.clone())
+    }
+
+    /// Replaces the kept refresh token with `next` and writes the kept account again.
+    pub(crate) fn replace_refresh(&self, next: &str) {
+        let mut state = self.state.lock().unwrap();
+        let Some(kept) = state.kept.as_mut() else {
+            return;
+        };
+        if kept.refresh_token == next {
+            return;
+        }
+        kept.refresh_token = next.to_string();
+        if let Some(folder) = &self.folder
+            && write_kept(folder, kept).is_err()
+        {
+            tracing::warn!("the kept account could not be written");
+        }
+    }
+
+    /// Forgets the kept account and the attempt that waits, and removes the kept file.
+    pub(crate) fn forget(&self) {
+        let forgotten = {
+            let mut state = self.state.lock().unwrap();
+            (state.kept.take(), state.attempt.take())
+        };
+        if forgotten.0.is_none() {
+            return;
+        }
+        if let Some(folder) = &self.folder {
+            let path = folder.join(KEPT_FILE);
+            if let Err(error) = std::fs::remove_file(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("the kept account file could not be removed");
+            }
+        }
+    }
 }
 
 /// Reads the kept account from `folder`, or `None` when there is none that can be read.

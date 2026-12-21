@@ -120,6 +120,10 @@ fn run() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("start the server's runtime")?;
+    {
+        let shared = shared.clone();
+        runtime.spawn(async move { shared.refresh_at_start().await });
+    }
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     // The app is gone, so a look that is still under way ends the program it started.
     shared.stop_looking();

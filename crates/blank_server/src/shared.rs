@@ -208,6 +208,33 @@ impl Shared {
         }
     }
 
+    /// Renews the kept account in the background at start, once the workspace's folder has
+    /// been read. An unreachable service leaves the person signed in; a refresh token the
+    /// service says is no good is forgotten.
+    pub(crate) async fn refresh_at_start(&self) {
+        let Some(service) = self.sign_in.service() else {
+            return;
+        };
+        let Some(refresh) = self.sign_in.refresh_token() else {
+            return;
+        };
+        match service.refresh(&refresh).await {
+            Ok(Some(next)) => {
+                self.sign_in.replace_refresh(&next);
+                tracing::info!("the kept account was renewed");
+            }
+            Ok(None) => tracing::info!("the kept account was renewed without a new refresh token"),
+            Err(crate::service::Broken::InvalidGrant) => {
+                tracing::warn!("the kept account is no longer accepted");
+                self.sign_in.forget();
+                self.put_standing(AccountStanding::SignedOut { failed: None });
+            }
+            Err(broken) => {
+                tracing::warn!(?broken, "the kept account could not be renewed");
+            }
+        }
+    }
+
     /// Ends signing in with the code and state the browser came back with, and answers the
     /// status. A failed attempt leaves the standing signed out, and why.
     pub(crate) async fn sign_in_finish(&self, asked: SignInCode) -> Result<Status, Failure> {
