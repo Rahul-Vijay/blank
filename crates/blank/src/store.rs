@@ -131,6 +131,9 @@ struct Follow {
 struct SignInAttempt {
     /// Ends the catcher's wait early. `None` until the catcher listens.
     give_up: Option<GiveUp>,
+    /// The sign-in page's address, once the server has answered. It has no `Debug`, so that
+    /// the address is never printed by accident.
+    url: Option<String>,
     /// The task carrying the attempt out. Dropping it stops following the attempt.
     task: Task<()>,
 }
@@ -171,6 +174,8 @@ pub struct Store {
     sign_in_attempt: Option<SignInAttempt>,
     /// Why this store's own last attempt did not get through, when one did not.
     sign_in_problem: Option<SignInProblem>,
+    /// Whether the sign-in screen leaves its last failure line out after Cancel.
+    sign_in_muted: bool,
     /// The read that is under way. Dropping it stops waiting for its answer.
     reading: Option<Task<()>>,
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
@@ -279,6 +284,7 @@ impl Store {
             account: AccountStanding::NotAsked,
             sign_in_attempt: None,
             sign_in_problem: None,
+            sign_in_muted: false,
             reading: None,
             looking: None,
             setting_up: None,
@@ -433,6 +439,12 @@ impl Store {
         self.setup = AiSetup::default();
         self.ai_allowed = true;
         self.admin = true;
+        let was_signing_in = self.sign_in_attempt.is_some();
+        self.give_up_sign_in();
+        if was_signing_in {
+            self.sign_in_problem = None;
+            self.sign_in_muted = true;
+        }
         self.conversation = None;
         let following = std::mem::take(&mut self.following);
         for follow in following {
@@ -709,12 +721,21 @@ impl Store {
     pub fn sign_in_screen(&self) -> Option<SignInScreen> {
         match &self.account {
             AccountStanding::NotAsked | AccountStanding::SignedIn { .. } => None,
-            AccountStanding::SignedOut { failed } => Some(SignInScreen::SignIn {
-                problem: self
-                    .sign_in_problem
-                    .clone()
-                    .or_else(|| failed.as_ref().map(SignInProblem::from_failure)),
-            }),
+            AccountStanding::SignedOut { failed } => {
+                if self.sign_in_attempt.is_some() {
+                    Some(SignInScreen::Waiting)
+                } else {
+                    Some(SignInScreen::SignIn {
+                        problem: if self.sign_in_muted {
+                            None
+                        } else {
+                            self.sign_in_problem
+                                .clone()
+                                .or_else(|| failed.as_ref().map(SignInProblem::from_failure))
+                        },
+                    })
+                }
+            }
         }
     }
 
@@ -729,6 +750,7 @@ impl Store {
             return;
         };
         self.sign_in_problem = None;
+        self.sign_in_muted = false;
         tracing::info!("a sign-in attempt was asked for");
         let task = cx.spawn(async move |this, cx| {
             let result: Result<(), SignInProblem> = async {
@@ -746,6 +768,9 @@ impl Store {
                     .call::<call::SignInBegin>(SignInRedirect { redirect })
                     .await
                     .map(|answer| answer.url)
+                    .map_err(|_| SignInProblem::DidNotFinish)?;
+                let shown = url.clone();
+                this.update(cx, |store: &mut Store, cx| store.sign_in_got_url(shown, cx))
                     .map_err(|_| SignInProblem::DidNotFinish)?;
                 cx.background_spawn(async move { open_in_browser(&url) })
                     .await
@@ -795,8 +820,40 @@ impl Store {
         });
         self.sign_in_attempt = Some(SignInAttempt {
             give_up: None,
+            url: None,
             task,
         });
+        cx.notify();
+    }
+
+    /// Opens the sign-in page of the attempt under way in the person's browser again.
+    pub fn open_browser_again(&mut self, cx: &mut Context<Self>) {
+        let url = self
+            .sign_in_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.url.clone());
+        let Some(url) = url else {
+            return;
+        };
+        if open_in_browser(&url).is_err() {
+            tracing::warn!("the sign-in page could not be opened in the browser again");
+            self.give_up_sign_in();
+            self.sign_in_problem = Some(SignInProblem::Browser);
+            self.sign_in_muted = false;
+            cx.notify();
+        }
+    }
+
+    /// Cancels the attempt under way, when one is, and goes back to the sign-in screen with
+    /// no failure line.
+    pub fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.sign_in_attempt.is_none() {
+            return;
+        }
+        tracing::info!("the sign-in attempt was cancelled");
+        self.give_up_sign_in();
+        self.sign_in_problem = None;
+        self.sign_in_muted = true;
         cx.notify();
     }
 
@@ -804,6 +861,14 @@ impl Store {
     fn sign_in_got_catcher(&mut self, give_up: GiveUp, cx: &mut Context<Self>) {
         if let Some(attempt) = &mut self.sign_in_attempt {
             attempt.give_up = Some(give_up);
+        }
+        cx.notify();
+    }
+
+    /// Notes the sign-in page's address for this attempt.
+    fn sign_in_got_url(&mut self, url: String, cx: &mut Context<Self>) {
+        if let Some(attempt) = &mut self.sign_in_attempt {
+            attempt.url = Some(url);
         }
         cx.notify();
     }
@@ -826,11 +891,13 @@ impl Store {
             Ok(status) => {
                 tracing::info!("the sign-in attempt finished");
                 self.sign_in_problem = None;
+                self.sign_in_muted = false;
                 self.status(status, cx);
             }
             Err(_) => {
                 tracing::warn!("the sign-in attempt's answer could not be read");
                 self.sign_in_problem = Some(SignInProblem::DidNotFinish);
+                self.sign_in_muted = false;
             }
         }
         cx.notify();
@@ -841,6 +908,7 @@ impl Store {
         tracing::warn!("a sign-in attempt did not finish");
         self.give_up_sign_in();
         self.sign_in_problem = Some(problem);
+        self.sign_in_muted = false;
         cx.notify();
     }
 
@@ -1342,6 +1410,10 @@ impl Store {
         self.setup = AiSetup::default();
         self.ai_allowed = true;
         self.admin = true;
+        self.give_up_sign_in();
+        self.sign_in_problem = None;
+        self.sign_in_muted = false;
+        self.account = AccountStanding::NotAsked;
         self.following.clear();
         self.conversation = None;
         self.generation += 1;
@@ -1816,6 +1888,12 @@ mod tests {
                 problem: Some(SignInProblem::DidNotFinish),
             })
         );
+        store.sign_in_muted = true;
+        assert_eq!(
+            store.sign_in_screen(),
+            Some(SignInScreen::SignIn { problem: None })
+        );
+        store.sign_in_muted = false;
 
         store.account = AccountStanding::SignedOut {
             failed: Some(SignInFailure::OtherOwner {
