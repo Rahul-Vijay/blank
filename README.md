@@ -65,7 +65,7 @@ You need a Mac, the Xcode command line tools (`xcode-select --install`) and
 `rust-toolchain.toml`).
 
 ```bash
-git clone https://github.com/Rahul-Vijay/blank.git
+git clone https://github.com/runblank/blank.git
 cd blank
 cargo run
 ```

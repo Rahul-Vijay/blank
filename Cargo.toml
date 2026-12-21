@@ -7,7 +7,7 @@ default-members = ["crates/blank"]
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/Rahul-Vijay/blank"
+repository = "https://github.com/runblank/blank"
 publish = false
 
 [workspace.dependencies]
