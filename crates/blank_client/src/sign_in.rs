@@ -75,25 +75,83 @@ const READ_WAIT: Duration = Duration::from_secs(2);
 /// The most of a request from the browser the catcher reads.
 const MOST_REQUEST: usize = 16 * 1024;
 
-/// What the browser shows when signing in worked.
-const SUCCESS_PAGE: &str = r#"<!doctype html>
+/// The top of the browser's sign-in pages: the page head, the styles and Blank's lowercase
+/// lockup with its fills taken from the page's colours. Everything is inline so the page
+/// works with the internet off.
+const PAGE_TOP: &str = concat!(
+    r#"<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Signed in</title></head>
-<body style="font-family: system-ui, sans-serif; margin: 4rem auto; max-width: 36rem; line-height: 1.5;">
-<p>You are signed in. You can close this tab and go back to Blank.</p>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blank</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: #FFFFFF;
+  --ink: #141A18;
+  --pencil: #106BA5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #090C0B;
+    --ink: #EEF1F0;
+    --pencil: #8DD0E7;
+  }
+}
+html, body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  padding: 2rem;
+  box-sizing: border-box;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 18px;
+  line-height: 1.5;
+  text-align: center;
+}
+svg {
+  display: block;
+  height: 32px;
+  width: auto;
+}
+p {
+  margin: 0;
+  max-width: 36rem;
+}
+</style>
+</head>
+<body>
+"#,
+    include_str!("../assets/blank-lockup-lowercase.svg"),
+    r#"
+<p>"#
+);
+
+/// The bottom of the browser's sign-in pages, after the sentence.
+const PAGE_BOTTOM: &str = r#"</p>
 </body>
 </html>
 "#;
 
+/// What the browser shows when signing in worked.
+const SUCCESS_WORDS: &str = "You are signed in. You can close this tab and go back to Blank.";
+
 /// What the browser shows when signing in did not finish.
-const FAILED_PAGE: &str = r#"<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Signing in did not finish</title></head>
-<body style="font-family: system-ui, sans-serif; margin: 4rem auto; max-width: 36rem; line-height: 1.5;">
-<p>Signing in did not finish. Go back to Blank and try again.</p>
-</body>
-</html>
-"#;
+const FAILED_WORDS: &str = "Signing in did not finish. Go back to Blank and try again.";
+
+/// One whole browser sign-in page: Blank's lockup above `sentence`.
+fn page(sentence: &str) -> String {
+    format!("{PAGE_TOP}{sentence}{PAGE_BOTTOM}")
+}
 
 /// The code and state the browser came back with. It has no `Debug`, so that they are never
 /// printed by accident.
@@ -192,11 +250,11 @@ fn answer(stream: &mut TcpStream) -> Option<Option<Callback>> {
         return None;
     }
     if let (Some(code), Some(state)) = (query_value(query, "code"), query_value(query, "state")) {
-        respond(stream, "200 OK", "text/html", SUCCESS_PAGE);
+        respond(stream, "200 OK", "text/html", &page(SUCCESS_WORDS));
         return Some(Some(Callback { code, state }));
     }
     if query_value(query, "error").is_some() {
-        respond(stream, "200 OK", "text/html", FAILED_PAGE);
+        respond(stream, "200 OK", "text/html", &page(FAILED_WORDS));
         return Some(None);
     }
     respond(stream, "400 Bad Request", "text/plain", "Bad request.");
