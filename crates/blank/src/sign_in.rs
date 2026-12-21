@@ -4,7 +4,7 @@ use std::fmt;
 
 use blank_protocol::SignInFailure;
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, Logo, TextStyles};
 use gpui::{Context, Div, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
 /// Why the last sign-in attempt did not get through, as the sign-in screen says it. It
@@ -128,10 +128,13 @@ impl SignInView {
         let colors = cx.theme().colors;
         let button = Button::new("sign-in", "Sign in")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
-        let mut page = column().child(title("Sign in to Blank", colors)).child(sub(
-            "Your browser opens for this. Come back here when you are done.",
-            colors,
-        ));
+        let mut page = column()
+            .child(logo())
+            .child(title("Sign in to Blank", colors))
+            .child(sub(
+                "Your browser opens for this. Come back here when you are done.",
+                colors,
+            ));
         if let Some(problem) = problem {
             page = page.child(sentence(&problem.line(), colors));
         }
@@ -147,6 +150,7 @@ impl SignInView {
             .text()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Cancel)));
         column()
+            .child(logo())
             .child(title("Waiting for your browser", colors))
             .child(sub(
                 "Finish signing in there. This window continues by itself.",
@@ -188,6 +192,11 @@ fn column() -> Div {
         .items_center()
         .w_full()
         .max_w(px(416.0))
+}
+
+/// Blank's lockup centred above the heading, 32 px above it.
+fn logo() -> Div {
+    div().mb(px(32.0)).child(Logo::new())
 }
 
 /// The title line in the large first-run size.
