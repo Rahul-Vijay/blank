@@ -10,7 +10,7 @@ use blank_agent::{LookStop, SetupEnd, offers};
 use blank_core::{
     AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState,
 };
-use blank_db::Database;
+use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
     AccountStanding, Failure, Notice, SignInCode, SignInService, SignInUrl, Status, WorkspacePhase,
     code,
@@ -255,6 +255,22 @@ impl Shared {
             Ok(account) => account,
             Err(broken) => return Ok(self.attempt_failed(broken)),
         };
+        if let Some(db) = self.database() {
+            match self.claim(&db, &account).await {
+                Ok(OwnerClaim::OtherOwner { email }) => return Ok(self.other_owner(email)),
+                Ok(OwnerClaim::Claimed(_) | OwnerClaim::Updated(_)) => {}
+                Err(error) => {
+                    tracing::error!(
+                        reason = %format!("{error:#}"),
+                        "the workspace owner could not be claimed"
+                    );
+                    return Err(Failure::new(
+                        code::FAILED,
+                        "Blank could not check who owns this workspace.".to_string(),
+                    ));
+                }
+            }
+        }
         let email = account.email.clone();
         let name = account.name.clone();
         if self.sign_in.keep(tokens.refresh, account).is_err() {
@@ -263,6 +279,22 @@ impl Shared {
         self.put_standing(AccountStanding::SignedIn { email, name });
         tracing::info!("signed in");
         Ok(self.status())
+    }
+
+    /// Claims the open workspace's ownership for `account`.
+    async fn claim(&self, db: &Database, account: &Account) -> anyhow::Result<OwnerClaim> {
+        db.claim_owner(account.clone()).await
+    }
+
+    /// Forgets the account because the workspace belongs to another one, tells the app
+    /// whose workspace it is, and answers the status.
+    fn other_owner(&self, email: Option<String>) -> Status {
+        tracing::warn!("the workspace belongs to another account");
+        self.sign_in.forget();
+        self.put_standing(AccountStanding::SignedOut {
+            failed: Some(blank_protocol::SignInFailure::OtherOwner { email }),
+        });
+        self.status()
     }
 
     /// Keeps a failed attempt's reason in the standing and answers the status.
@@ -341,7 +373,40 @@ impl Shared {
             }
         };
         *self.workspace.write().unwrap() = workspace;
+        self.claim_on_open();
         self.tell_status();
+    }
+
+    /// Claims the workspace for the kept account once the workspace is open. Another owner
+    /// signs the account out with that owner's email.
+    fn claim_on_open(&self) {
+        if self.sign_in.service().is_none() {
+            return;
+        }
+        let Some(account) = self.sign_in.account() else {
+            return;
+        };
+        let Some(db) = self.database() else {
+            return;
+        };
+        match db.block_on(db.claim_owner(account)) {
+            Ok(OwnerClaim::Claimed(_) | OwnerClaim::Updated(_)) => {
+                tracing::info!("the kept account owns the workspace");
+            }
+            Ok(OwnerClaim::OtherOwner { email }) => {
+                tracing::warn!("the workspace belongs to another account");
+                self.sign_in.forget();
+                self.sign_in.set_standing(AccountStanding::SignedOut {
+                    failed: Some(blank_protocol::SignInFailure::OtherOwner { email }),
+                });
+            }
+            Err(error) => {
+                tracing::error!(
+                    reason = %format!("{error:#}"),
+                    "the workspace owner could not be claimed"
+                );
+            }
+        }
     }
 
     /// Whether the person using Blank may ask the AI. True while the workspace is not

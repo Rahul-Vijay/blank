@@ -149,6 +149,20 @@ impl SignIn {
         written
     }
 
+    /// The kept account, when there is one.
+    pub(crate) fn account(&self) -> Option<blank_db::Account> {
+        self.state
+            .lock()
+            .unwrap()
+            .kept
+            .as_ref()
+            .map(|kept| blank_db::Account {
+                id: kept.id.clone(),
+                email: kept.email.clone(),
+                name: kept.name.clone(),
+            })
+    }
+
     /// The kept account's refresh token, when there is one.
     pub(crate) fn refresh_token(&self) -> Option<String> {
         self.state
