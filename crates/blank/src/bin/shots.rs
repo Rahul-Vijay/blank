@@ -27,8 +27,9 @@ mod macos {
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
-        BackLink, Button, HeaderScope, StepState, TextInput, TopBar, TopBarMark, TopBarNotice,
-        TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box, ui_font_features,
+        BackLink, Button, HeaderScope, Logo, StepState, TextInput, TopBar, TopBarMark,
+        TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
+        ui_font_features,
     };
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
@@ -2616,6 +2617,32 @@ mod macos {
 
     fn ring_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| RingGallery).into()
+    }
+
+    /// Blank's logo alone, at the size the sign-in and first-run screens show it.
+    struct LogoGallery;
+
+    impl Render for LogoGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .items_center()
+                .child(Logo::new())
+        }
+    }
+
+    fn logo_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| LogoGallery).into()
     }
 
     struct ViewHeaderGallery;
@@ -6973,6 +7000,12 @@ mod macos {
                 name: "ring",
                 size: (120.0, 80.0),
                 build: ring_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "logo",
+                size: (200.0, 80.0),
+                build: logo_gallery,
                 hover: None,
             },
             Scene {

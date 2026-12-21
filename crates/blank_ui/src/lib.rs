@@ -7,6 +7,7 @@ pub mod date_picker;
 pub mod field;
 pub mod fonts;
 pub mod key_hint;
+pub mod logo;
 pub mod long_text;
 pub mod mark;
 pub mod number_field;
@@ -41,6 +42,7 @@ pub use date_picker::{DatePicker, DatePickerEvent};
 pub use field::{FieldSize, bind_field_keys};
 pub use fonts::{UI_FONT, load_fonts, ui_font_features};
 pub use key_hint::KeyHint;
+pub use logo::Logo;
 pub use long_text::{LongTextInput, LongTextInputEvent};
 pub use mark::{Mark, MarkKind};
 pub use number_field::{NumberField, NumberFieldEvent};
@@ -79,7 +81,7 @@ pub mod prelude {
         TileTone,
     };
     pub use crate::{
-        Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint,
+        Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint, Logo,
         LongTextInput, LongTextInputEvent, Mark, MarkKind, NumberField, NumberFieldEvent,
         StepState, TextInput, TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice,
         TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, bind_field_keys,
