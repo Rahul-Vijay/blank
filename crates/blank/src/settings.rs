@@ -1,3 +1,5 @@
+use std::fmt;
+
 use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeMode};
 use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
@@ -56,6 +58,8 @@ pub enum SettingsEvent {
     SetUp,
     /// `Cancel` was clicked.
     Cancel,
+    /// `Sign out` was clicked.
+    SignOut,
     /// A model or effort was chosen. Carries both choices to keep.
     SetAi(AiChoice),
     /// `Light` or `Dark` was chosen.
@@ -105,6 +109,22 @@ struct Saving {
     choice: AiChoice,
 }
 
+/// The signed-in Blank account as Settings shows it. It has no `Debug` that prints its
+/// words, so that the email and name are never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountDetails {
+    /// The account's email, when known.
+    pub email: Option<String>,
+    /// The account's name, when known.
+    pub name: Option<String>,
+}
+
+impl fmt::Debug for AccountDetails {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccountDetails")
+    }
+}
+
 /// The values the Settings view shows, given again whenever the store changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsValues {
@@ -112,6 +132,8 @@ pub struct SettingsValues {
     pub connected: bool,
     /// How the AI stands, once the server has said.
     pub ai: Option<AiDetails>,
+    /// The signed-in Blank account, when sign-in is asked for and someone is signed in.
+    pub account: Option<AccountDetails>,
     /// Whether an ask to look again is under way.
     pub checking: bool,
     /// Whether Blank can install this AI by itself.
@@ -229,6 +251,7 @@ impl SettingsView {
             values: SettingsValues {
                 connected: false,
                 ai: None,
+                account: None,
                 checking: false,
                 can_install: false,
                 can_sign_in: false,
@@ -750,6 +773,50 @@ impl SettingsView {
                     .text_color(colors.ink_2)
                     .child(format!("Version {version}")),
             )
+    }
+
+    /// The `Account` section: the signed-in account's email and name, and `Sign out`.
+    fn account_section(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let Some(account) = &self.values.account else {
+            return div();
+        };
+        let mut words = div().flex().flex_col().flex_1().min_w_0().mt(px(6.0));
+        match (&account.email, &account.name) {
+            (Some(email), name) => {
+                words = words.child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(email.clone()),
+                );
+                if let Some(name) = name {
+                    words = words.child(
+                        div()
+                            .mt(px(2.0))
+                            .text_meta()
+                            .text_color(colors.ink_3)
+                            .child(name.clone()),
+                    );
+                }
+            }
+            (None, Some(name)) => {
+                words = words.child(div().text_body().text_color(colors.ink).child(name.clone()));
+            }
+            (None, None) => {
+                words = words.child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink_2)
+                        .child("Signed in."),
+                );
+            }
+        }
+        let sign_out = Button::new("settings-sign-out", "Sign out")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SignOut)));
+        self.choice_row_base(cx)
+            .child(words)
+            .child(div().flex_none().child(sign_out))
     }
 
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
@@ -1302,11 +1369,20 @@ impl Render for SettingsView {
         let look_row = self.look_row(window, cx);
         let about_heading = self.part_heading("About", cx);
         let about_row = self.about_row(cx);
+        let account_heading = if self.values.account.is_some() {
+            Some(self.part_heading("Account", cx))
+        } else {
+            None
+        };
+        let account_row = self.account_section(cx);
         body = body
             .child(look_heading)
             .child(look_row)
             .child(about_heading)
             .child(about_row);
+        if let Some(heading) = account_heading {
+            body = body.child(heading).child(account_row);
+        }
 
         div()
             .flex()

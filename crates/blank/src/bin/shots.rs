@@ -1602,6 +1602,7 @@ mod macos {
                 sign_in: sign_in.map(str::to_string),
                 setup_url: setup_url.map(str::to_string),
             }),
+            account: None,
             checking,
             can_install: false,
             can_sign_in: false,
@@ -2099,6 +2100,7 @@ mod macos {
                 SettingsValues {
                     connected: false,
                     ai: None,
+                    account: None,
                     checking: false,
                     can_install: false,
                     can_sign_in: false,
@@ -2113,6 +2115,7 @@ mod macos {
                 SettingsValues {
                     connected: true,
                     ai: None,
+                    account: None,
                     checking: false,
                     can_install: false,
                     can_sign_in: false,
@@ -2368,6 +2371,7 @@ mod macos {
         values.push(SettingsValues {
             connected: true,
             ai: None,
+            account: None,
             checking: false,
             can_install: false,
             can_sign_in: false,

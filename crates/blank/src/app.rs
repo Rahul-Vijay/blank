@@ -6,7 +6,7 @@ use blank_core::{
     SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
     WorkspaceSession,
 };
-use blank_protocol::{Changed, ContextItem};
+use blank_protocol::{AccountStanding, Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
@@ -34,8 +34,8 @@ use crate::{
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
     settings::{
-        AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
-        SetupStep, failure_line, state_line,
+        AccountDetails, AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure,
+        SetupFailureReason, SetupStep, failure_line, state_line,
     },
     sheet::{SheetEvent, SheetView},
     sign_in::{SignInEvent, SignInScreen, SignInView},
@@ -869,6 +869,7 @@ impl BlankWindow {
                 } else {
                     None
                 },
+                account: account_details(store.account()),
                 checking: connected && store.is_looking(),
                 can_install,
                 can_sign_in,
@@ -894,6 +895,7 @@ impl BlankWindow {
             SettingsValues {
                 connected,
                 ai,
+                account: None,
                 checking: false,
                 can_install,
                 can_sign_in,
@@ -1023,6 +1025,12 @@ impl BlankWindow {
                 tracing::info!("asking to stop setting the AI up");
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.stop_set_up(cx));
+                }
+            }
+            SettingsEvent::SignOut => {
+                tracing::info!("signing out from Settings");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.sign_out(cx));
                 }
             }
             SettingsEvent::SetAi(choice) => {
@@ -2385,6 +2393,17 @@ impl BlankWindow {
             Place::Page(_) => {}
             Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
+    }
+}
+
+/// What Settings is told about the signed-in account.
+fn account_details(standing: &AccountStanding) -> Option<AccountDetails> {
+    match standing {
+        AccountStanding::SignedIn { email, name } => Some(AccountDetails {
+            email: email.clone(),
+            name: name.clone(),
+        }),
+        AccountStanding::NotAsked | AccountStanding::SignedOut { .. } => None,
     }
 }
 
