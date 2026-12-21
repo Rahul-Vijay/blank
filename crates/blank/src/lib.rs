@@ -6,6 +6,8 @@ pub mod attention;
 pub mod bar;
 pub mod board_view;
 pub mod calendar_view;
+#[cfg(target_os = "macos")]
+mod dock_icon;
 pub mod first_run;
 mod history;
 pub mod list;
@@ -36,6 +38,8 @@ use crate::{
 /// Launches the `blank` GPUI desktop application.
 pub fn run() {
     gpui_platform::application().run(|cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        dock_icon::show();
         cx.set_app_identity("dev.blank.app", "Blank");
         if let Err(error) = blank_ui::load_fonts(cx) {
             tracing::error!(%error, "failed to load fonts");

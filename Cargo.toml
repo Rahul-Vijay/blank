@@ -25,6 +25,11 @@ blank_ui = { path = "crates/blank_ui" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 
+# macOS
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData"] }
+
 # Database
 dirs = "7"
 postgresql_embedded = "0.22"
