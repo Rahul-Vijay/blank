@@ -120,7 +120,7 @@ body {
 }
 svg {
   display: block;
-  height: 32px;
+  height: 30px;
   width: auto;
 }
 p {

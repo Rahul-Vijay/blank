@@ -4,7 +4,7 @@ use blank_theme::ActiveTheme;
 use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, svg};
 
 /// The height of the logo in pixels.
-const HEIGHT: f32 = 28.0;
+const HEIGHT: f32 = 30.0;
 
 /// The width of the logo in pixels, kept to the kit's proportions.
 const WIDTH: f32 = HEIGHT * 323.23 / 83.145;
@@ -15,7 +15,7 @@ const REST: &[u8] = include_bytes!("../assets/brand/blank-lockup-lowercase-rest.
 /// The pencil cell at the top of the stem, drawn in the theme's pencil colour.
 const PENCIL: &[u8] = include_bytes!("../assets/brand/blank-lockup-lowercase-pencil.svg");
 
-/// The lowercase Blank lockup, 28 px high, in the theme's ink and pencil colours.
+/// The lowercase Blank lockup, 30 px high, in the theme's ink and pencil colours.
 #[derive(IntoElement)]
 pub struct Logo;
 
