@@ -434,6 +434,8 @@ impl Store {
             Notice::Status(status) => self.status(status, cx),
             // While a decision of this store's own is carried out, `read` waits for it.
             Notice::Changed => self.read(cx),
+            // A picture is drawn when the app asks for one.
+            Notice::Picture(_) => {}
         }
     }
 

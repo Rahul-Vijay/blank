@@ -36,6 +36,15 @@ impl Method for Look {
     type Answer = crate::Status;
 }
 
+/// Hands the server the picture a window drew, or why it drew none.
+pub struct Picture;
+
+impl Method for Picture {
+    const NAME: &'static str = "picture";
+    type Params = crate::PictureAnswer;
+    type Answer = Nothing;
+}
+
 /// Begins signing in: the server keeps the attempt's secrets and answers where the browser
 /// should go. Answered whether the workspace is open or not.
 pub struct SignInBegin;
