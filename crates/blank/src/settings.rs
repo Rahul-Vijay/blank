@@ -265,12 +265,6 @@ pub struct SettingsView {
     /// The choices of light or dark.
     look: Entity<Segmented>,
     _look_event: Subscription,
-    /// Tab stops of the model choices, the first being the AI's own choice.
-    model_handles: Vec<FocusHandle>,
-    /// Tab stops of the effort choices, the first being the AI's own choice.
-    effort_handles: Vec<FocusHandle>,
-    /// Tab stops of the window's light and dark choices.
-    look_handles: Vec<FocusHandle>,
     /// The view itself, which holds the keyboard when Settings opens.
     focus_handle: FocusHandle,
     /// Whether the view has taken the keyboard for itself when it opened.
@@ -334,9 +328,6 @@ impl SettingsView {
             _effort_event: effort_event,
             look,
             _look_event: look_event,
-            model_handles: Vec::new(),
-            effort_handles: Vec::new(),
-            look_handles: Vec::new(),
             focus_handle: cx.focus_handle(),
             focus_placed: false,
         }
@@ -380,24 +371,16 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Puts the keyboard on one choice of `row`, for a picture.
+    /// Puts the keyboard on the view, for a picture.
     pub fn focus_choice(
         &mut self,
-        row: ChoiceRow,
-        index: usize,
+        _row: ChoiceRow,
+        _index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ensure_handles(cx);
-        let handle = match row {
-            ChoiceRow::Model => self.model_handles.get(index),
-            ChoiceRow::Effort => self.effort_handles.get(index),
-        }
-        .cloned();
-        if let Some(handle) = handle {
-            self.focus_placed = true;
-            window.focus(&handle, cx);
-        }
+        self.focus_placed = true;
+        window.focus(&self.focus_handle, cx);
     }
 
     /// Whether the view still waits for the server's choices to be read.
@@ -509,35 +492,6 @@ impl SettingsView {
         });
         cx.emit(SettingsEvent::SetAi(choice));
         cx.notify();
-    }
-
-    /// Makes one tab stop for each choice that is shown.
-    fn ensure_handles(&mut self, cx: &mut Context<Self>) {
-        let (models, efforts) = self.choices.as_ref().map_or((0, 0), |choices| {
-            (
-                if choices.models.is_empty() {
-                    0
-                } else {
-                    choices.models.len() + 1
-                },
-                if choices.efforts.is_empty() {
-                    0
-                } else {
-                    choices.efforts.len() + 1
-                },
-            )
-        });
-        Self::fit_handles(&mut self.model_handles, models, cx);
-        Self::fit_handles(&mut self.effort_handles, efforts, cx);
-        Self::fit_handles(&mut self.look_handles, 2, cx);
-    }
-
-    /// Grows or shrinks `handles` to `count` tab stops.
-    fn fit_handles(handles: &mut Vec<FocusHandle>, count: usize, cx: &mut Context<Self>) {
-        while handles.len() < count {
-            handles.push(cx.focus_handle().tab_stop(true));
-        }
-        handles.truncate(count);
     }
 
     /// The box of a Settings row that shows a label and its choices. Its room above and
@@ -1191,7 +1145,6 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        self.ensure_handles(cx);
         if !self.focus_placed {
             self.focus_placed = true;
             window.focus(&self.focus_handle, cx);
