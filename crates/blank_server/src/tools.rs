@@ -1392,18 +1392,21 @@ fn look_takes() -> Value {
 }
 
 /// Shows the AI a picture of one screen, or why there is no picture.
-async fn look(
-    db: &Database,
-    given: Value,
-    tried: &TriedChanges,
-    shared: &Shared,
-) -> Said {
+async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared) -> Said {
     let asked: LookAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
     };
-    let list = asked.list.as_deref().map(str::trim).filter(|id| !id.is_empty());
-    let page = asked.page.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    let list = asked
+        .list
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let page = asked
+        .page
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
     let today = asked.today.unwrap_or(false);
     let sheet = match &asked.sheet {
         Some(sheet) => {
@@ -1433,9 +1436,7 @@ async fn look(
     }
     let size = match (asked.width, asked.height) {
         (None, None) => None,
-        (Some(width), Some(height)) if width > 0 && height > 0 => {
-            Some(LookSize { width, height })
-        }
+        (Some(width), Some(height)) if width > 0 && height > 0 => Some(LookSize { width, height }),
         (Some(_), Some(_)) => {
             return Said::no("The picture size must be wider and taller than zero points.");
         }

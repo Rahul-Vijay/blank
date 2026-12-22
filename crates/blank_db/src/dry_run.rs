@@ -83,7 +83,11 @@ impl ScreenProblem {
             }
             ScreenProblem::Trial(why) => {
                 let why = flat(why);
-                let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+                let end = if why.ends_with(['.', '!', '?']) {
+                    ""
+                } else {
+                    "."
+                };
                 format!("The tried change could not be shown: {why}{end}")
             }
         }
@@ -857,8 +861,7 @@ async fn load_screen(
             else {
                 return Ok(Err(ScreenProblem::UnknownList(list.clone())));
             };
-            let page =
-                crate::lists::read_list_page(&mut *conn, list, None, SCREEN_ROWS, 0).await?;
+            let page = crate::lists::read_list_page(&mut *conn, list, None, SCREEN_ROWS, 0).await?;
             ScreenView::List { summary, page }
         }
         Screen::Sheet { kind, key } => {
@@ -943,7 +946,10 @@ impl Database {
                     load_screen(&db, &mut tx, &screen).await
                 }
                 .await;
-                let rollback = tx.rollback().await.context("roll back the trial for a look");
+                let rollback = tx
+                    .rollback()
+                    .await
+                    .context("roll back the trial for a look");
                 match (outcome, rollback) {
                     (Ok(value), Ok(())) => Ok(value),
                     (Err(error), _) => Err(error),

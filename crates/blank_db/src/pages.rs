@@ -19,10 +19,7 @@ pub(crate) async fn read_pages(conn: &mut PgConnection) -> anyhow::Result<Vec<Pa
 /// Reads one page of blocks on `conn`. `None` when there is no such page, its function
 /// raises an error or runs out of time, or what it returned is not an object with a list
 /// of `"rows"`.
-pub(crate) async fn read_page(
-    conn: &mut PgConnection,
-    id: &str,
-) -> anyhow::Result<Option<Page>> {
+pub(crate) async fn read_page(conn: &mut PgConnection, id: &str) -> anyhow::Result<Option<Page>> {
     let exists: bool = sqlx::query_scalar("SELECT blank.has_page($1)")
         .bind(id)
         .fetch_one(&mut *conn)

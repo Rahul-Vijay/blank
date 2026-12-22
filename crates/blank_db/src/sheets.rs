@@ -39,9 +39,7 @@ pub(crate) async fn read_sheet(
             .groups
             .iter()
             .enumerate()
-            .filter_map(|(index, group)| {
-                group.add.as_ref().map(|add| (index, add.list.clone()))
-            })
+            .filter_map(|(index, group)| group.add.as_ref().map(|add| (index, add.list.clone())))
             .collect();
         for (index, list) in adds {
             let keeps = match crate::edits::list_declaration(&mut *conn, &list).await? {
@@ -89,11 +87,9 @@ impl Database {
         let key = key.into();
         let db = self.clone();
         self.run(async move {
-            let built = read_only(&db, async |conn| {
-                read_sheet(&mut *conn, &kind, &key).await
-            })
-            .await
-            .context("read the sheet")?;
+            let built = read_only(&db, async |conn| read_sheet(&mut *conn, &kind, &key).await)
+                .await
+                .context("read the sheet")?;
             let Some(mut sheet) = built else {
                 return Ok(None);
             };
