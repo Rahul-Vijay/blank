@@ -1411,7 +1411,19 @@ impl Render for NewRowForm {
         let buttons = div()
             .flex()
             .items_center()
-            .gap(px(12.0))
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id("list-form-cancel-focus")
+                    .track_focus(&self.cancel_focus)
+                    .key_context("ListFormButton")
+                    .child(
+                        Button::new("list-form-cancel", "Cancel")
+                            .quiet()
+                            .disabled(self.saving)
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    ),
+            )
             .child(
                 div()
                     .id("list-form-add-focus")
@@ -1421,18 +1433,6 @@ impl Render for NewRowForm {
                         Button::new("list-form-add", if self.saving { "Adding" } else { "Add" })
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .id("list-form-cancel-focus")
-                    .track_focus(&self.cancel_focus)
-                    .key_context("ListFormButton")
-                    .child(
-                        Button::new("list-form-cancel", "Cancel")
-                            .text()
-                            .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
             );
 
