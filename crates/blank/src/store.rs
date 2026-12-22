@@ -812,14 +812,20 @@ impl Store {
         if !self.admin {
             return None;
         }
-        first_run_step(
+        let step = first_run_step(
             &self.phase,
             self.fresh,
             &self.lists,
             &self.today,
             &self.turns,
             self.ai.as_ref(),
-        )
+        )?;
+        // With more than one AI offered, a ready AI does not move on by itself until a
+        // person has picked one.
+        if step == FirstRunStep::Describe && self.ais.len() > 1 && !self.picked {
+            return Some(FirstRunStep::Connect);
+        }
+        Some(step)
     }
 
     /// The work asked of the AI, as the server last told it, oldest first.
