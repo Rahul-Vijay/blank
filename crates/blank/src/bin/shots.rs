@@ -5266,6 +5266,53 @@ mod macos {
         view.into()
     }
 
+    /// The page shown in the page-arranged pictures: a narrow figure beside a wide chart
+    /// and a short list, with a tall board under them.
+    fn sample_arranged_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [
+            [
+              {"kind":"number","label":"Unpaid","value":"$8,450","note":"3 invoices overdue","tone":"bad","width":200},
+              {"kind":"chart","shape":"bar","title":"Jobs by month","grow":3,"height":260,
+               "labels":["Sep","Oct","Nov","Dec"],
+               "series":[{"name":"Started","values":[6,9,7,11]},{"name":"Finished","values":[5,8,8,6]}]},
+              {"kind":"rows","title":"Due this week","grow":1,"max_rows":3,"rows":[
+                 {"name":"Crestline Roof","detail":"North slope quote","amount":"Dec 22","sheet":"job","key":"17"},
+                 {"name":"Harbor Plumbing","detail":"Yearly inspection","amount":"Dec 23","sheet":"job","key":"18"},
+                 {"name":"Northstar Co.","detail":"Invoice 1041","amount":"$725","sheet":"invoice","key":"1041"},
+                 {"name":"Bayside Freight","detail":"Gutter repair","amount":"Dec 24","sheet":"job","key":"19"}
+              ]}
+            ],
+            [
+              {"kind":"board","title":"Jobs by stage","height":470,"column_width":230,"columns":[
+                 {"name":"Quoted","value":"Quoted","cards":[
+                    {"name":"Crestline Roof","detail":"North slope replacement","amount":"$18,600","sheet":"job","key":"31","row":{"id":31}},
+                    {"name":"Kestrel Foods","detail":"Flat roof coating","amount":"$9,400","sheet":"job","key":"32","row":{"id":32}}
+                 ]},
+                 {"name":"Scheduled","value":"Scheduled","cards":[
+                    {"name":"Harbor Plumbing","detail":"Yearly inspection","amount":"Dec 23","sheet":"job","key":"33","row":{"id":33}}
+                 ]},
+                 {"name":"In progress","value":"In progress","cards":[
+                    {"name":"Alder & Finch Dental","detail":"Skylight seals","amount":"$3,800","sheet":"job","key":"34","row":{"id":34}}
+                 ]},
+                 {"name":"Done","value":"Done","cards":[]}
+              ]}
+            ]
+          ]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample arranged page reads")
+    }
+
+    fn page_arranged(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_arranged_page(), cx));
+        });
+        view.into()
+    }
+
     fn page_empty(window: &mut Window, cx: &mut App) -> AnyView {
         let view = overview_window(window, cx);
         view.update(cx, |view, cx| {
@@ -7911,6 +7958,18 @@ mod macos {
                 name: "page-board-calendar-action",
                 size: (1440.0, 900.0),
                 build: page_board_calendar_action,
+                hover: None,
+            },
+            Scene {
+                name: "page-arranged",
+                size: (1440.0, 900.0),
+                build: page_arranged,
+                hover: None,
+            },
+            Scene {
+                name: "page-arranged-narrow",
+                size: (640.0, 900.0),
+                build: page_arranged,
                 hover: None,
             },
             Scene {
