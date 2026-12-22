@@ -1,15 +1,13 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, WindowControlArea,
-    div, prelude::*, px, svg,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window,
+    WindowControlArea, div, prelude::*, px,
 };
 
-use crate::{Badge, Chip, ChipTone, Logo, Mark, MarkKind, TextStyles, TooltipExt};
+use crate::sizes::TOP_BAR_HEIGHT;
+use crate::{Badge, Button, Chip, ChipTone, Logo, Mark, MarkKind, TextStyles, TooltipExt};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-
-/// Height of the top bar.
-const TOP_BAR_HEIGHT: f32 = 44.0;
 
 /// Horizontal inset reserved for macOS traffic lights.
 const MACOS_INSET: f32 = 88.0;
@@ -84,9 +82,9 @@ impl RenderOnce for TopBarStep {
             number,
         } = self;
         let text_color = match state {
-            StepState::Later => colors.ink_3,
+            StepState::Later => colors.soft,
             StepState::Now => colors.ink,
-            StepState::Done => colors.ink_2,
+            StepState::Done => colors.ink,
         };
 
         div()
@@ -130,6 +128,7 @@ pub struct TopBar {
     marks: Vec<TopBarMark>,
     steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
+    aside: Option<SharedString>,
     settings: bool,
     settings_active: bool,
     on_settings_click: Option<ClickHandler>,
@@ -166,6 +165,12 @@ impl TopBar {
         self
     }
 
+    /// Puts a quiet line of context at the right end of the bar, before the Settings button.
+    pub fn aside(mut self, aside: impl Into<SharedString>) -> Self {
+        self.aside = Some(aside.into());
+        self
+    }
+
     /// Shows the Settings button at the far right of the bar, marked as the current place
     /// while `active` is true.
     pub fn settings(mut self, active: bool) -> Self {
@@ -197,6 +202,7 @@ impl RenderOnce for TopBar {
             marks,
             steps,
             notice,
+            aside,
             settings,
             settings_active,
             on_settings_click,
@@ -205,8 +211,8 @@ impl RenderOnce for TopBar {
         let notice = if has_steps { None } else { notice };
         let has_notice = notice.is_some();
         let marks = if has_steps { Vec::new() } else { marks };
+        let aside = if has_steps { None } else { aside };
         let show_brand = brand && !has_steps;
-        let right_inset = if settings { 8.0 } else { 24.0 };
 
         div()
             .relative()
@@ -216,11 +222,11 @@ impl RenderOnce for TopBar {
             .when(has_notice, |this| this.gap(px(2.0)))
             .w_full()
             .h(px(TOP_BAR_HEIGHT))
-            .bg(colors.window)
+            .bg(colors.bg)
             .border_b_1()
-            .border_color(colors.hairline)
+            .border_color(colors.line)
             .pl(leading_inset)
-            .pr(px(right_inset))
+            .pr(px(16.0))
             .window_control_area(WindowControlArea::Drag)
             .when(show_brand, |this| {
                 this.child(
@@ -240,7 +246,7 @@ impl RenderOnce for TopBar {
                     .flex()
                     .flex_row()
                     .items_stretch()
-                    .gap(px(4.0))
+                    .gap(px(22.0))
                     .h_full()
                     .flex_1()
                     .min_w_0()
@@ -248,6 +254,17 @@ impl RenderOnce for TopBar {
                     .children(marks),
             )
             .when_some(notice, |this, notice| this.child(notice))
+            .when_some(aside, |this, aside| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .ml(px(12.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .whitespace_nowrap()
+                        .child(aside),
+                )
+            })
             .when(has_steps, |this| {
                 this.child(
                     div()
@@ -271,31 +288,12 @@ impl RenderOnce for TopBar {
                 )
             })
             .when(settings, |this| {
-                let icon_color = if settings_active {
-                    colors.ink
-                } else {
-                    colors.ink_3
-                };
-                let button = div()
-                    .id("top-bar-settings")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.0))
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(colors.raised))
-                    .with_tooltip("Settings")
-                    .child(
-                        svg()
-                            .data(GEAR)
-                            .flex_none()
-                            .size(px(16.0))
-                            .text_color(icon_color),
-                    )
-                    .when_some(on_settings_click, |this, handler| {
-                        this.on_click(move |event, window, cx| handler(event, window, cx))
-                    });
+                let mut button = Button::new("top-bar-settings-button", "")
+                    .quiet()
+                    .icon_only(GEAR);
+                if let Some(handler) = on_settings_click {
+                    button = button.on_click(move |event, window, cx| handler(event, window, cx));
+                }
                 this.child(
                     div()
                         .relative()
@@ -315,7 +313,12 @@ impl RenderOnce for TopBar {
                                     .bg(colors.ink),
                             )
                         })
-                        .child(button),
+                        .child(
+                            div()
+                                .id("top-bar-settings")
+                                .with_tooltip("Settings")
+                                .child(button),
+                        ),
                 )
             })
     }
@@ -368,7 +371,7 @@ impl RenderOnce for TopBarNotice {
             .pl(px(10.0))
             .h_full()
             .text_strong()
-            .text_color(colors.ink_2)
+            .text_color(colors.soft)
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(move |style| style.text_color(colors.ink))
@@ -452,12 +455,7 @@ impl RenderOnce for TopBarMark {
             active,
             on_click,
         } = self;
-        let text_color = if active { colors.ink } else { colors.ink_3 };
-        let count_color = if pencil_count {
-            colors.pencil
-        } else {
-            colors.ink_3
-        };
+        let text_color = if active { colors.ink } else { colors.soft };
 
         div()
             .id(id)
@@ -466,7 +464,6 @@ impl RenderOnce for TopBarMark {
             .flex_none()
             .items_center()
             .gap(px(6.0))
-            .px(px(10.0))
             .h_full()
             .text_strong()
             .text_color(text_color)
@@ -481,15 +478,25 @@ impl RenderOnce for TopBarMark {
             })
             .when(badge.is_none(), |this| {
                 this.when_some(count, |this, count| {
-                    this.child(div().text_meta().text_color(count_color).child(count))
+                    this.child(
+                        div()
+                            .text_meta()
+                            .when(pencil_count, |this| this.font_weight(FontWeight::SEMIBOLD))
+                            .text_color(if pencil_count {
+                                colors.wait
+                            } else {
+                                colors.soft
+                            })
+                            .child(count),
+                    )
                 })
             })
             .when(active, |this| {
                 this.child(
                     div()
                         .absolute()
-                        .left(px(10.0))
-                        .right(px(10.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
                         .bottom(px(-1.0))
                         .h(px(2.0))
                         .bg(colors.ink),
