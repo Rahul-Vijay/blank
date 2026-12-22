@@ -61,6 +61,9 @@ pub struct Bar {
     field: Entity<TextInput>,
     focus_handle: FocusHandle,
     state: BarState,
+    /// Whether the bar is drawn without its bottom-strip frame, so that its field can sit
+    /// inside a screen.
+    frameless: bool,
     /// Where the reply is scrolled to while it is shown.
     reply_scroll: ScrollHandle,
     _subscription: Subscription,
@@ -78,8 +81,18 @@ impl Bar {
             field,
             focus_handle: cx.focus_handle(),
             state: BarState::Ready,
+            frameless: false,
             reply_scroll: ScrollHandle::new(),
             _subscription: subscription,
+        }
+    }
+
+    /// Draws the bar without its bottom strip: no background, top line or padding, so the field
+    /// can sit inside a screen.
+    pub fn set_frameless(&mut self, frameless: bool, cx: &mut Context<Self>) {
+        if self.frameless != frameless {
+            self.frameless = frameless;
+            cx.notify();
         }
     }
 
@@ -572,19 +585,24 @@ impl Render for Bar {
             }
         };
 
-        div()
+        let strip = div()
             .flex()
             .flex_col()
             .flex_none()
             .track_focus(&self.focus_handle)
             .w_full()
-            .bg(colors.bg)
-            .border_t_1()
-            .border_color(colors.line)
-            .px(px(16.0))
-            .pt(px(8.0))
-            .pb(px(12.0))
-            .child(content)
+            .child(content);
+        if self.frameless {
+            strip
+        } else {
+            strip
+                .bg(colors.bg)
+                .border_t_1()
+                .border_color(colors.line)
+                .px(px(16.0))
+                .pt(px(8.0))
+                .pb(px(12.0))
+        }
     }
 }
 
