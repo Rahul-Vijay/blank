@@ -9,8 +9,8 @@ use blank_core::{
 use blank_protocol::{AccountStanding, Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
-    TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
+    Button, HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
+    ToastTone, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
     WorkingRingSize, ui_font_features,
 };
 use gpui::{
@@ -2615,11 +2615,10 @@ impl BlankWindow {
             .flex()
             .flex_col()
             .size_full()
-            .bg(colors.window)
+            .bg(colors.bg)
             .text_color(colors.ink)
             .font_family(UI_FONT)
-            .text_size(px(14.0))
-            .line_height(px(20.0))
+            .text_body()
             .font_features(ui_font_features())
     }
 }
@@ -2708,6 +2707,11 @@ impl Render for BlankWindow {
                         .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                 );
             }
+            if matches!(&place, Place::Today)
+                && let Some(day) = self.aside()
+            {
+                top_bar = top_bar.aside(day);
+            }
         }
 
         top_bar = top_bar
@@ -2770,38 +2774,16 @@ impl Render for BlankWindow {
                 .list
                 .update(cx, |list, cx| list.search_element(_window, cx));
             header = header.field(search);
-            let filters_active = active_list.is_some_and(|list| {
-                self.chosen_finds
-                    .borrow()
-                    .get(&list.id)
-                    .is_some_and(|choices| !choices.filters.is_empty())
-            });
-            let filter = div()
-                .id("list-filter-action")
-                .text_body()
-                .text_color(if filters_active {
-                    colors.ink
-                } else {
-                    colors.ink_3
-                })
-                .cursor_pointer()
-                .underline()
-                .text_decoration_1()
-                .text_decoration_color(colors.hairline_strong)
-                .pb(px(6.0))
-                .hover(move |style| {
-                    style
-                        .text_color(colors.ink)
-                        .underline()
-                        .text_decoration_color(colors.ink_3)
-                })
+            let filter = Button::new("list-filter-action", "Filter")
+                .plain()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.list.update(cx, |list, cx| list.toggle_filters(cx));
-                }))
-                .child("Filter");
+                }));
             header = header.action(filter);
         }
-        if let Some(aside) = self.aside() {
+        if !matches!(&place, Place::Today)
+            && let Some(aside) = self.aside()
+        {
             header = header.aside(aside);
         }
         let settings = self.settings.as_ref().map(|open| open.view.clone());
@@ -2831,7 +2813,9 @@ impl Render for BlankWindow {
                                 this.child(open.view.clone())
                             })
                             .when(self.sheets.is_empty(), |this| {
-                                this.child(header)
+                                this.when(!matches!(&place, Place::Today), |this| {
+                                    this.child(header)
+                                })
                                 .when(active_list.is_none() && !active_page, |this| match &phase {
                                     Some(Phase::Opening | Phase::Restarting) => {
                                         let words = if matches!(&phase, Some(Phase::Restarting))
@@ -2930,10 +2914,10 @@ impl Render for BlankWindow {
                             div()
                                 .absolute()
                                 .left_0()
-                                .right_0()
-                                .bottom(px(12.0))
+                                .right(px(16.0))
+                                .bottom(px(4.0))
                                 .flex()
-                                .justify_center()
+                                .justify_end()
                                 .child(self.toasts.clone()),
                         )
                     }),
