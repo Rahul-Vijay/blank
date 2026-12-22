@@ -71,6 +71,9 @@ impl WindowCounter {
 struct OpenSheet {
     at: SheetRef,
     view: Entity<SheetView>,
+    /// Whether the record was opened from a row of a list, so in a wide window it shows
+    /// in a pane beside that list.
+    from_list: bool,
     /// The read that is under way. Dropping it stops waiting for its answer.
     load: Option<Task<()>>,
     _events: Subscription,
@@ -223,7 +226,7 @@ impl BlankWindow {
             &list,
             window,
             |this, _, event: &ListEvent, window, cx| match event {
-                ListEvent::Opened(at) => this.open_sheet(at.clone(), cx),
+                ListEvent::Opened(at) => this.open_list_row(at.clone(), cx),
                 ListEvent::NearEnd => this.load_more(cx),
                 ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
                 ListEvent::Arranged {
@@ -1511,6 +1514,7 @@ impl BlankWindow {
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
         self.sheets.clear();
+        self.list.update(cx, |list, cx| list.set_picked_row(None, cx));
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
             self.page.update(cx, |page, cx| page.clear(cx));
@@ -2011,8 +2015,31 @@ impl BlankWindow {
         if self.sheets.last().is_some_and(|open| open.at == at) {
             return;
         }
+        self.push_sheet(at, false, cx);
+    }
+
+    /// Opens the record of a list's row. In a wide window it shows in a pane beside the
+    /// list, replacing a record already open there.
+    fn open_list_row(&mut self, at: SheetRef, cx: &mut Context<Self>) {
+        if let Some(open) = self.sheets.last()
+            && open.from_list
+        {
+            if open.at == at {
+                return;
+            }
+            self.sheets.pop();
+        }
+        self.push_sheet(at, true, cx);
+    }
+
+    /// Opens a thing's sheet on top of what the window shows. `from_list` says it was
+    /// opened from a row of a list.
+    fn push_sheet(&mut self, at: SheetRef, from_list: bool, cx: &mut Context<Self>) {
         let back = self.back_title(cx);
         let view = cx.new(|_| SheetView::new(back));
+        if from_list {
+            view.update(cx, |view, _| view.set_from_list());
+        }
         let store = self.store.clone();
         view.update(cx, |view, cx| view.hand_over(at.clone(), store, cx));
         let events = cx.subscribe(&view, |this, _, event: &SheetEvent, cx| match event {
@@ -2024,6 +2051,7 @@ impl BlankWindow {
         self.sheets.push(OpenSheet {
             at,
             view,
+            from_list,
             load: None,
             _events: events,
         });
@@ -2082,6 +2110,9 @@ impl BlankWindow {
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.sheets.pop().is_none() {
             return;
+        }
+        if !self.sheets.last().is_some_and(|open| open.from_list) {
+            self.list.update(cx, |list, cx| list.set_picked_row(None, cx));
         }
         // What is now on top may have changed while it was covered.
         self.load_sheet(cx);

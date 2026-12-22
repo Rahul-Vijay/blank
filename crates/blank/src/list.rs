@@ -250,6 +250,8 @@ pub struct ListView {
     scroll: UniformListScrollHandle,
     /// The row the keyboard is on.
     cursor: Option<usize>,
+    /// The row whose record is open beside the list, when one is.
+    picked_row: Option<usize>,
     /// Whether the list holds rows after the ones that have been read.
     more: bool,
     /// Whether the rows after these have been asked for and have not come yet.
@@ -293,6 +295,7 @@ impl Default for ListView {
             problem: None,
             scroll: UniformListScrollHandle::new(),
             cursor: None,
+            picked_row: None,
             more: false,
             asked: false,
         }
@@ -309,6 +312,7 @@ impl ListView {
         let list = list.into();
         if self.list_id.as_deref() != Some(list.as_str()) {
             self.list_id = Some(list.clone());
+            self.picked_row = None;
             self.selected.clear();
             self.tick_boxes.borrow_mut().clear();
             self.selection_bar = None;
@@ -755,6 +759,7 @@ impl ListView {
         }
         self.hovered_row = None;
         self.cursor = None;
+        self.picked_row = None;
         self.matching.set(None);
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
@@ -802,6 +807,9 @@ impl ListView {
         self.figure_column = page.figure_column();
         // The keyboard's row stays where it is while that row still exists.
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
+        self.picked_row = self
+            .picked_row
+            .filter(|&row| row < page.rows.len());
         self.matching.set(page.matching);
         self.page = Some(page);
         self.problem = None;
@@ -832,6 +840,7 @@ impl ListView {
         self.figure_column = None;
         self.problem = None;
         self.cursor = None;
+        self.picked_row = None;
         self.more = false;
         self.asked = false;
         // Another list starts at its top.
@@ -851,6 +860,7 @@ impl ListView {
         self.selection_events = None;
         self.hovered_row = None;
         self.cursor = None;
+        self.picked_row = None;
         self.matching.set(None);
         self.drop_filter_bar();
         self.scroll = UniformListScrollHandle::new();
@@ -1081,12 +1091,21 @@ impl ListView {
         self.name_column = None;
         self.figure_column = None;
         self.cursor = None;
+        self.picked_row = None;
         self.more = false;
         self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
         cx.notify();
+    }
+
+    /// Tells the view which row's record is open beside it, so that row shows as picked.
+    pub fn set_picked_row(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
+        if self.picked_row != row {
+            self.picked_row = row;
+            cx.notify();
+        }
     }
 
     /// Asks for the sheet of the thing a row is about: what the cell that names the row
@@ -1097,6 +1116,10 @@ impl ListView {
             .as_ref()
             .and_then(|page| self.name_column.and_then(|column| page.opens(row, column)));
         if let Some(at) = opens {
+            if self.picked_row != Some(row) {
+                self.picked_row = Some(row);
+                cx.notify();
+            }
             cx.emit(ListEvent::Opened(at));
         }
     }
@@ -1490,10 +1513,12 @@ impl ListView {
         let show_menu = can_delete
             && (self.hovered_row == Some(row_index) || self.cursor == Some(row_index) || menu_open);
         let menu = show_menu.then(|| self.ensure_row_menu(row_index, cx));
-        let active = self.cursor == Some(row_index) || menu_open;
+        let picked = self.picked_row == Some(row_index);
+        let active = self.cursor == Some(row_index) || menu_open || picked;
         let ticked = self.row_selected(row_index);
         let next_active = row_index + 1 < page.rows.len()
             && (self.cursor == Some(row_index + 1)
+                || self.picked_row == Some(row_index + 1)
                 || self
                     .row_menus
                     .borrow()
@@ -1565,8 +1590,12 @@ impl ListView {
                             .truncate()
                             .cursor_pointer()
                             .hover(|style| style.underline())
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
+                                if this.picked_row != Some(row_index) {
+                                    this.picked_row = Some(row_index);
+                                    cx.notify();
+                                }
                                 cx.emit(ListEvent::Opened(at.clone()));
                             }))
                             .child(text),
