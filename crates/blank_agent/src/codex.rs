@@ -3,7 +3,11 @@
 
 #![expect(dead_code, reason = "the model list uses these in the next commits")]
 
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
 
 use blank_core::Named;
 use serde_json::{Value, json};
@@ -133,6 +137,85 @@ fn list_all(wire: &CodexWire) -> Option<Choices> {
         cursor = next;
     }
     Some(Choices { models, efforts })
+}
+
+/// The file Codex keeps its model catalog in, when its home can be told.
+fn cache_path() -> Option<PathBuf> {
+    codex_home().map(|home| home.join("models_cache.json"))
+}
+
+/// The folder Codex keeps its own state in, from `CODEX_HOME` or `~/.codex`.
+fn codex_home() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("CODEX_HOME") {
+        let path = PathBuf::from(home);
+        if let Ok(rest) = path.strip_prefix("~") {
+            return std::env::var_os("HOME").map(|home| PathBuf::from(home).join(rest));
+        }
+        return Some(path);
+    }
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex"))
+}
+
+/// When Codex last wrote its model catalog, in milliseconds since the Unix epoch.
+fn cache_stamp(path: &Path) -> Option<u128> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    stamp_millis(value.get("fetched_at").and_then(Value::as_str)?)
+}
+
+/// Milliseconds since the Unix epoch for a UTC stamp such as
+/// `2026-11-26T09:55:49.291707Z`, as Codex writes in its model catalog.
+fn stamp_millis(stamp: &str) -> Option<u128> {
+    let (date, rest) = stamp.trim().split_once('T')?;
+    let clock = rest.strip_suffix('Z')?;
+    let (clock, fraction) = match clock.split_once('.') {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (clock, None),
+    };
+    let mut date = date.split('-');
+    let year: i64 = date.next()?.parse().ok()?;
+    let month: i64 = date.next()?.parse().ok()?;
+    let day: i64 = date.next()?.parse().ok()?;
+    if date.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut clock = clock.split(':');
+    let hour: i64 = clock.next()?.parse().ok()?;
+    let minute: i64 = clock.next()?.parse().ok()?;
+    let second: i64 = clock.next()?.parse().ok()?;
+    if clock.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let millis = match fraction {
+        Some(fraction) => {
+            if fraction.is_empty() || !fraction.chars().all(|digit| digit.is_ascii_digit()) {
+                return None;
+            }
+            let mut digits: String = fraction.chars().take(3).collect();
+            while digits.len() < 3 {
+                digits.push('0');
+            }
+            digits.parse::<u128>().ok()?
+        }
+        None => 0,
+    };
+    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second;
+    u128::try_from(seconds)
+        .ok()?
+        .checked_mul(1_000)?
+        .checked_add(millis)
+}
+
+/// Days since 1970-01-01 for a date in the proleptic Gregorian calendar, as Howard
+/// Hinnant's `days_from_civil` counts them.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_from_march = month + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// The name a person reads for one of Codex's efforts. Codex gives no display name for an
