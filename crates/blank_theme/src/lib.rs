@@ -195,6 +195,24 @@ pub struct ThemeColors {
     pub status_ok: Hsla,
     /// Status square, bad.
     pub status_late: Hsla,
+    /// Graph: this period or first series; the today mark.
+    pub now: Hsla,
+    /// Graph: comparison or second series.
+    pub then: Hsla,
+    /// Graph: earlier periods.
+    pub past: Hsla,
+    /// Graph: middle share.
+    pub mid: Hsla,
+    /// Text on `mid`.
+    pub on_mid: Hsla,
+    /// A switch that is off.
+    pub slot: Hsla,
+    /// The knob of a switch.
+    pub knob: Hsla,
+    /// A tooltip or key hint block.
+    pub tag: Hsla,
+    /// The key inside a key hint.
+    pub key: Hsla,
 }
 
 impl ThemeColors {
@@ -269,6 +287,15 @@ impl ThemeColors {
             status_sent: rgb(0xe3a233).into(),
             status_ok: rgb(0x3fb374).into(),
             status_late: rgb(0xe8685c).into(),
+            now: rgb(0xb9bfc7).into(),
+            then: rgb(0x666d76).into(),
+            past: rgb(0x495058).into(),
+            mid: rgb(0x858c95).into(),
+            on_mid: rgb(0x16181b).into(),
+            slot: rgb(0x575d64).into(),
+            knob: rgb(0xeceef0).into(),
+            tag: rgb(0x474d55).into(),
+            key: rgb(0x676c73).into(),
         }
     }
 
@@ -343,6 +370,15 @@ impl ThemeColors {
             status_sent: rgb(0xdc8e00).into(),
             status_ok: rgb(0x1d9753).into(),
             status_late: rgb(0xcf3428).into(),
+            now: rgb(0x2c3541).into(),
+            then: rgb(0xa0a8b2).into(),
+            past: rgb(0xcdd3da).into(),
+            mid: rgb(0x677181).into(),
+            on_mid: rgb(0xffffff).into(),
+            slot: rgb(0xbac1ca).into(),
+            knob: rgb(0xffffff).into(),
+            tag: rgb(0x2b3440).into(),
+            key: rgb(0x4f5967).into(),
         }
     }
 
