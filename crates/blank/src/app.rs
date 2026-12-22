@@ -2223,6 +2223,17 @@ impl BlankWindow {
                 let id = *id;
                 store.update(cx, |store, cx| store.undo(id, cx));
             }
+            TodayEvent::Deleted(id) => {
+                let Some(store) = self.store.clone() else {
+                    return;
+                };
+                let id = *id;
+                store.update(cx, |store, cx| {
+                    if let Some(asked) = store.withdraw(id, cx) {
+                        asked.detach();
+                    }
+                });
+            }
         }
     }
 

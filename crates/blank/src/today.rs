@@ -1,10 +1,10 @@
 use blank_core::{ItemState, Proof, SheetRef, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::CORNER_CONTROL;
-use blank_ui::{Button, Mark, MarkKind, TextStyles};
+use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
 use gpui::{
-    App, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, Focusable, FontWeight, IntoElement, Render,
+    ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::quote::quoted;
@@ -48,6 +48,24 @@ pub struct Today {
     scroll: ScrollHandle,
     /// The row the keyboard is on, by its id.
     cursor: Option<i64>,
+    /// The menu of the picked row.
+    menu: Option<RowMenuEntry>,
+    /// Whether the next render should open the menu, for pictures.
+    open_menu_scene: bool,
+}
+
+/// A row menu kept with the subscription that listens to it.
+struct RowMenuEntry {
+    menu: Entity<RowMenu>,
+    _events: Subscription,
+}
+
+/// Whether a row in this state can be taken off Today for good.
+fn can_delete(state: ItemState) -> bool {
+    matches!(
+        state,
+        ItemState::Waiting | ItemState::NeedsLook | ItemState::Failed
+    )
 }
 
 /// What a person did on a row.
@@ -55,6 +73,7 @@ pub struct Today {
 pub enum TodayEvent {
     Approved(i64),
     Undone(i64),
+    Deleted(i64),
     /// The row's name was clicked. Carries the sheet it opens.
     Opened(SheetRef),
 }
@@ -67,7 +86,51 @@ impl Today {
             items,
             scroll: ScrollHandle::new(),
             cursor: None,
+            menu: None,
+            open_menu_scene: false,
         }
+    }
+
+    /// The menu of the picked row, made the first time it is shown.
+    fn ensure_menu(&mut self, cx: &mut Context<Self>) -> Entity<RowMenu> {
+        if let Some(entry) = &self.menu {
+            return entry.menu.clone();
+        }
+        let menu = cx.new(|cx| RowMenu::new(vec![RowMenuItem::new("Delete").dangerous()], cx));
+        let events = cx.subscribe(&menu, |this, _, event: &RowMenuEvent, cx| {
+            if let RowMenuEvent::Taken(0) = event {
+                this.delete_picked(cx);
+            }
+        });
+        self.menu = Some(RowMenuEntry {
+            menu: menu.clone(),
+            _events: events,
+        });
+        menu
+    }
+
+    /// The id of the picked row, the first row when no row is picked yet.
+    fn picked_id(&self) -> Option<i64> {
+        let index = self.cursor_index().unwrap_or(0);
+        self.ordered_items().get(index).map(|item| item.id)
+    }
+
+    /// Tells whoever listens to take the picked row off Today, when it can be taken off.
+    fn delete_picked(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.picked_id()
+            && self
+                .items
+                .iter()
+                .any(|item| item.id == id && can_delete(item.state))
+        {
+            cx.emit(TodayEvent::Deleted(id));
+        }
+    }
+
+    /// Opens the picked item's menu, for pictures.
+    pub fn open_menu_for_scene(&mut self, cx: &mut Context<Self>) {
+        self.open_menu_scene = true;
+        cx.notify();
     }
 
     /// Shows freshly read rows. A row already on screen keeps its place.
@@ -407,6 +470,8 @@ impl Render for Today {
             return div().flex().flex_1().min_h_0();
         }
         let colors = cx.theme().colors;
+        let menu = self.ensure_menu(cx);
+        let open_menu = std::mem::take(&mut self.open_menu_scene);
         let groups = self.groups();
         let total_rows: usize = groups.iter().map(|(_, items)| items.len()).sum();
         let picked_index = self
@@ -529,9 +594,12 @@ impl Render for Today {
         let Some(picked) = picked else {
             return div().flex().flex_1().min_h_0().child(side);
         };
+        let open_menu = open_menu && can_delete(picked.state);
         let picked_id = picked.id;
         let mut title = div()
             .id(("today-title", picked_index))
+            .flex_1()
+            .min_w_0()
             .text_title()
             .text_color(colors.ink);
         if picked.about.is_some() {
@@ -541,6 +609,10 @@ impl Render for Today {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_sheet(picked_id, cx)));
         }
         let title = title.child(picked.name.clone());
+        let mut title_line = div().flex().items_center().gap(px(8.0)).child(title);
+        if can_delete(picked.state) {
+            title_line = title_line.child(menu.clone());
+        }
 
         let (plan_text, plan_color) = match picked.state {
             ItemState::Waiting | ItemState::NeedsLook => (picked.plan.clone(), colors.wait),
@@ -557,9 +629,12 @@ impl Render for Today {
             .text_color(plan_color)
             .child(plan_text);
 
-        let mut content = div().flex().flex_col().child(title).child(plan).when_some(
-            picked.refused.clone(),
-            |this, refused| {
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .child(title_line)
+            .child(plan)
+            .when_some(picked.refused.clone(), |this, refused| {
                 this.child(
                     div()
                         .mt(px(2.0))
@@ -567,8 +642,7 @@ impl Render for Today {
                         .text_color(colors.bad)
                         .child(refused),
                 )
-            },
-        );
+            });
 
         let action = match picked.state {
             ItemState::Waiting | ItemState::NeedsLook => {
@@ -626,6 +700,14 @@ impl Render for Today {
             .px(px(26.0))
             .py(px(20.0))
             .child(content);
+
+        if open_menu {
+            let handle = menu.focus_handle(cx);
+            window.defer(cx, move |window, cx| {
+                handle.focus(window, cx);
+                handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
+            });
+        }
 
         div()
             .flex()
