@@ -280,60 +280,72 @@ pub(crate) async fn read_list_summaries(
     Ok(lists)
 }
 
+/// Reads the workspace's lists, in the order the top bar shows them, on `conn`.
+pub(crate) async fn read_lists(conn: &mut PgConnection) -> anyhow::Result<Vec<ListSummary>> {
+    let mut lists = read_list_summaries(conn).await?;
+    add_list_details(conn, &mut lists).await?;
+    Ok(lists)
+}
+
+/// Adds each list's figures and saved views, and keeps only the links its lists and the
+/// workspace's sheets still have.
+async fn add_list_details(
+    conn: &mut PgConnection,
+    lists: &mut Vec<ListSummary>,
+) -> anyhow::Result<()> {
+        let kinds = sheet_kinds(&mut *conn).await?;
+        for list in lists.iter_mut() {
+            let id = list.id.clone();
+            if let Some(whole) = tiles_of(&mut *conn, &id, None).await? {
+                list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
+            }
+            let shown: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+                    .bind(&id)
+                    .fetch_all(&mut *conn)
+                    .await?;
+            let views: Option<String> =
+                sqlx::query_scalar("SELECT blank.list_views($1)::text")
+                    .bind(&id)
+                    .fetch_one(&mut *conn)
+                    .await?;
+            let views = views.as_deref().and_then(blank_core::parse_json);
+            list.views = blank_core::SavedView::read_all(views.as_ref(), &shown);
+            let scopes: Vec<String> =
+                list.scopes.iter().map(|scope| scope.name.clone()).collect();
+            for scope in scopes {
+                if let Some(scope_tiles) = tiles_of(&mut *conn, &id, Some(&scope)).await?
+                    && let Some(part) =
+                        list.scopes.iter_mut().find(|part| part.name == scope)
+                {
+                    part.tiles = blank_core::Block::tiles_from_json(Some(&scope_tiles));
+                }
+            }
+        }
+        let list_ids: Vec<String> = lists.iter().map(|list| list.id.clone()).collect();
+        for list in lists.iter_mut() {
+            for tile in &mut list.tiles {
+                tile.keep_links_to(&kinds, &list_ids);
+            }
+            for part in &mut list.scopes {
+                for tile in &mut part.tiles {
+                    tile.keep_links_to(&kinds, &list_ids);
+                }
+            }
+        }
+    Ok(())
+}
+
 impl Database {
     /// The workspace's lists, in the order the top bar shows them.
     pub fn lists(&self) -> impl Future<Output = anyhow::Result<Vec<ListSummary>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            read_only(&db, async |conn| {
-                let mut lists = read_list_summaries(&mut *conn).await?;
-                let kinds = sheet_kinds(&mut *conn).await?;
-                for list in &mut lists {
-                    let id = list.id.clone();
-                    if let Some(whole) = tiles_of(&mut *conn, &id, None).await? {
-                        list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
-                    }
-                    let shown: Vec<String> =
-                        sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
-                            .bind(&id)
-                            .fetch_all(&mut *conn)
-                            .await?;
-                    let views: Option<String> =
-                        sqlx::query_scalar("SELECT blank.list_views($1)::text")
-                            .bind(&id)
-                            .fetch_one(&mut *conn)
-                            .await?;
-                    let views = views.as_deref().and_then(blank_core::parse_json);
-                    list.views = blank_core::SavedView::read_all(views.as_ref(), &shown);
-                    let scopes: Vec<String> =
-                        list.scopes.iter().map(|scope| scope.name.clone()).collect();
-                    for scope in scopes {
-                        if let Some(scope_tiles) = tiles_of(&mut *conn, &id, Some(&scope)).await?
-                            && let Some(part) =
-                                list.scopes.iter_mut().find(|part| part.name == scope)
-                        {
-                            part.tiles = blank_core::Block::tiles_from_json(Some(&scope_tiles));
-                        }
-                    }
-                }
-                let list_ids: Vec<String> = lists.iter().map(|list| list.id.clone()).collect();
-                for list in &mut lists {
-                    for tile in &mut list.tiles {
-                        tile.keep_links_to(&kinds, &list_ids);
-                    }
-                    for part in &mut list.scopes {
-                        for tile in &mut part.tiles {
-                            tile.keep_links_to(&kinds, &list_ids);
-                        }
-                    }
-                }
-                Ok(lists)
-            })
-            .await
-            .context("read the lists")
+            read_only(&db, async |conn| read_lists(&mut *conn).await)
+                .await
+                .context("read the lists")
         })
     }
-
 }
 
 /// Reads `limit` rows of a list, skipping the first `offset`, on `conn`. With a `scope`,
