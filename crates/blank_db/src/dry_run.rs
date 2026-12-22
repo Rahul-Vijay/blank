@@ -826,6 +826,28 @@ impl Database {
     }
 }
 
+/// Puts the sequences of `org` back where they stood before a trial, since a sequence's
+/// number is not rolled back with the transaction that used it.
+async fn restore_sequences(
+    conn: &mut PgConnection,
+    sequences: &[(String, Option<i64>, i64)],
+) -> anyhow::Result<()> {
+    for (name, last, start) in sequences {
+        let (value, called) = match last {
+            Some(last) => (*last, true),
+            None => (*start, false),
+        };
+        sqlx::query("SELECT pg_catalog.setval(pg_catalog.format('org.%I', $1)::regclass, $2, $3)")
+            .bind(name)
+            .bind(value)
+            .bind(called)
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("put sequence {name} back after the trial"))?;
+    }
+    Ok(())
+}
+
 /// How many rows of a list a picture reads at first.
 const SCREEN_ROWS: u32 = 500;
 
@@ -915,6 +937,19 @@ impl Database {
                 .execute(&mut *tx)
                 .await
                 .context("switch to org for the trial")?;
+                let sequences: Vec<(String, Option<i64>, i64)> = match sqlx::query_as(
+                    "SELECT sequencename::text, last_value, start_value \
+                     FROM pg_catalog.pg_sequences WHERE schemaname = 'org'",
+                )
+                .fetch_all(&mut *tx)
+                .await
+                {
+                    Ok(sequences) => sequences,
+                    Err(error) => {
+                        let _ = tx.rollback().await;
+                        return Err(error).context("read the sequences before the trial");
+                    }
+                };
                 let outcome = async {
                     if let ScriptOutcome::Refused(message) = run_script(&mut tx, &up)
                         .await
@@ -950,10 +985,16 @@ impl Database {
                     .rollback()
                     .await
                     .context("roll back the trial for a look");
-                match (outcome, rollback) {
-                    (Ok(value), Ok(())) => Ok(value),
-                    (Err(error), _) => Err(error),
-                    (Ok(_), Err(error)) => Err(error),
+                let reset = if rollback.is_ok() {
+                    restore_sequences(&mut conn, &sequences).await
+                } else {
+                    Ok(())
+                };
+                match (outcome, rollback, reset) {
+                    (Ok(value), Ok(()), Ok(())) => Ok(value),
+                    (Err(error), _, _) => Err(error),
+                    (Ok(_), Err(error), _) => Err(error),
+                    (Ok(_), Ok(()), Err(error)) => Err(error),
                 }
             }
             .await;
