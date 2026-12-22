@@ -2763,13 +2763,19 @@ impl SheetView {
             )
             .child(value_col)
     }
-}
 
-impl SheetView {
-    /// A group's heading with its count, padded above when it follows another part.
-    fn group_heading(&self, group: &SheetGroup, top_padding: bool, colors: ThemeColors) -> Div {
-        div()
-            .flex_none()
+    /// One group of linked rows under its heading, with its add footer.
+    fn group_part(
+        &self,
+        group_index: usize,
+        group: &SheetGroup,
+        row_number: &mut usize,
+        top_padding: bool,
+        colors: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut part = div().flex().flex_col().flex_none().min_w_0();
+        let heading = div()
             .flex()
             .items_baseline()
             .gap(px(6.0))
@@ -2787,23 +2793,8 @@ impl SheetView {
                     .text_meta()
                     .text_color(colors.soft)
                     .child(group.rows.len().to_string()),
-            )
-    }
-}
-
-impl SheetView {
-    /// One group of linked rows under its heading, with its add footer.
-    fn group_part(
-        &self,
-        group_index: usize,
-        group: &SheetGroup,
-        row_number: &mut usize,
-        top_padding: bool,
-        colors: ThemeColors,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let mut part = div().flex().flex_col().flex_none().min_w_0();
-        part = part.child(self.group_heading(group, top_padding, colors));
+            );
+        part = part.child(heading);
         for row in &group.rows {
             let mut line = div()
                 .id(("sheet-row", *row_number))
