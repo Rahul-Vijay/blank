@@ -24,17 +24,17 @@ pub(crate) const META: ChartText = ChartText {
     weight: FontWeight::NORMAL,
 };
 
-/// Body text: 14/20 regular.
+/// Body text: 13/18 regular.
 pub(crate) const BODY: ChartText = ChartText {
-    size: 14.0,
-    line_height: 20.0,
+    size: 13.0,
+    line_height: 18.0,
     weight: FontWeight::NORMAL,
 };
 
-/// Strong text: 14/20 medium.
+/// Strong text: 13/18 medium.
 pub(crate) const STRONG: ChartText = ChartText {
-    size: 14.0,
-    line_height: 20.0,
+    size: 13.0,
+    line_height: 18.0,
     weight: FontWeight::MEDIUM,
 };
 
@@ -318,15 +318,15 @@ pub(crate) fn build_scale(min_value: f64, max_value: f64, include_zero: bool) ->
     }
 }
 
-/// The series colour for `index`, cycling through the six chart tokens.
+/// The series colour for `index`, cycling through the six graph colours.
 pub(crate) fn series_color(colors: &ThemeColors, index: usize) -> Hsla {
     match index % 6 {
-        0 => colors.chart_1,
-        1 => colors.chart_2,
-        2 => colors.chart_3,
-        3 => colors.chart_4,
-        4 => colors.chart_5,
-        _ => colors.chart_6,
+        0 => colors.now,
+        1 => colors.then,
+        2 => colors.mid,
+        3 => colors.past,
+        4 => colors.wait_mark,
+        _ => colors.wait_line,
     }
 }
 
@@ -500,8 +500,8 @@ pub(crate) fn draw_legend(
     let mut cursors = vec![cursor];
     let mut entries = Vec::new();
     for (index, item) in series.iter().enumerate() {
-        let name = ellipsize(window, &item.name, max_name_width, META, colors.ink_2);
-        let width = px(14.0) + text_width(window, &name, META, colors.ink_2);
+        let name = ellipsize(window, &item.name, max_name_width, META, colors.soft);
+        let width = px(14.0) + text_width(window, &name, META, colors.soft);
         let Some((left, line, next)) = cursor.place(bounds, width) else {
             break;
         };
@@ -524,9 +524,9 @@ pub(crate) fn draw_legend(
                 &raw,
                 bounds.size.width.max(px(0.0)),
                 META,
-                colors.ink_3,
+                colors.soft,
             );
-            let width = text_width(window, &text, META, colors.ink_3);
+            let width = text_width(window, &text, META, colors.soft);
             if let Some((left, line, _next)) = cursors[shown].place(bounds, width) {
                 overflow = Some(LegendOverflow { text, left, line });
                 entries.truncate(shown);
@@ -544,7 +544,7 @@ pub(crate) fn draw_legend(
             )
             .corner_radii(px(2.0)),
         );
-        let line = shape_line(window, &entry.name, META, colors.ink_2);
+        let line = shape_line(window, &entry.name, META, colors.soft);
         let _ = line.paint(
             point(entry.left + px(14.0), y),
             px(META.line_height),
@@ -557,7 +557,7 @@ pub(crate) fn draw_legend(
     }
     if let Some(overflow) = &overflow {
         let y = top + px(overflow.line as f32 * META.line_height);
-        let line = shape_line(window, &overflow.text, META, colors.ink_3);
+        let line = shape_line(window, &overflow.text, META, colors.soft);
         let _ = line.paint(
             point(overflow.left, y),
             px(META.line_height),
@@ -583,7 +583,7 @@ pub(crate) fn draw_no_data(
     let title_bottom = draw_title(window, cx, bounds, title, colors);
     let room_top = title_bottom + px(12.0);
     let room_height = (bounds.bottom() - room_top).max(px(0.0));
-    let line = shape_line(window, "No data yet.", BODY, colors.ink_3);
+    let line = shape_line(window, "No data yet.", BODY, colors.soft);
     let x = bounds.left() + ((bounds.size.width - line.width()).max(px(0.0))) * 0.5;
     let y = (room_top + (room_height - px(BODY.line_height)) * 0.5).max(bounds.top());
     let _ = line.paint(
@@ -611,7 +611,7 @@ pub(crate) fn axis_labels(
         .collect();
     let widest = labels
         .iter()
-        .map(|label| text_width(window, label, META, colors.ink_3))
+        .map(|label| text_width(window, label, META, colors.soft))
         .fold(px(0.0), |widest, width| widest.max(width));
     Axis {
         width: widest + px(8.0),
@@ -631,9 +631,9 @@ pub(crate) fn draw_grid(
     for (value, label) in scale.lines.iter().zip(axis.labels.iter()) {
         let y = plot.y_for(*value, scale);
         let color = if *value == 0.0 {
-            ctx.colors.hairline_strong
+            ctx.colors.edge
         } else {
-            ctx.colors.hairline
+            ctx.colors.line
         };
         window.paint_quad(fill(
             Bounds::new(
@@ -642,7 +642,7 @@ pub(crate) fn draw_grid(
             ),
             color,
         ));
-        let line = shape_line(window, label, META, ctx.colors.ink_3);
+        let line = shape_line(window, label, META, ctx.colors.soft);
         let _ = line.paint(
             point(ctx.bounds.left(), y - px(8.0)),
             px(META.line_height),
@@ -703,11 +703,11 @@ pub(crate) fn draw_x_labels(
     }
     let texts: Vec<SharedString> = labels[..count]
         .iter()
-        .map(|label| ellipsize(window, label, max_label, META, colors.ink_3))
+        .map(|label| ellipsize(window, label, max_label, META, colors.soft))
         .collect();
     let widths: Vec<Pixels> = texts
         .iter()
-        .map(|text| text_width(window, text, META, colors.ink_3))
+        .map(|text| text_width(window, text, META, colors.soft))
         .collect();
     let mut stride = 1usize;
     while stride < count {
@@ -737,7 +737,7 @@ pub(crate) fn draw_x_labels(
         let max_center = (plot.right - width * 0.5).max(min_center);
         let center = centers[index].max(min_center).min(max_center);
         let left = center - width * 0.5;
-        let line = shape_line(window, &texts[index], META, colors.ink_3);
+        let line = shape_line(window, &texts[index], META, colors.soft);
         let _ = line.paint(
             point(left, y),
             px(META.line_height),
