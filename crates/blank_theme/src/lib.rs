@@ -103,6 +103,30 @@ pub struct ThemeColors {
     pub chart_5: Hsla,
     /// Sixth chart series colour.
     pub chart_6: Hsla,
+    /// The window.
+    pub bg: Hsla,
+    /// Things that float: menus, toasts, tooltips.
+    pub raise: Hsla,
+    /// Inside a text field, a pick list, a tick box.
+    pub field: Hsla,
+    /// A card on a board.
+    pub tile: Hsla,
+    /// A plain button at rest.
+    pub btn: Hsla,
+    /// Plain button under the pointer.
+    pub btn_over: Hsla,
+    /// Plain button pressed.
+    pub btn_down: Hsla,
+    /// A row under the pointer.
+    pub hover: Hsla,
+    /// The new-row form, the bar over ticked rows.
+    pub band: Hsla,
+    /// A closed day in a calendar.
+    pub shut: Hsla,
+    /// A settled block (a job in a calendar), a quiet button under the pointer.
+    pub fill: Hsla,
+    /// The grey bars shown while something opens.
+    pub bone: Hsla,
 }
 
 impl ThemeColors {
@@ -131,6 +155,18 @@ impl ThemeColors {
             chart_4: rgb(0xc88bd0).into(),
             chart_5: rgb(0xa8c85a).into(),
             chart_6: rgb(0x9aa5a0).into(),
+            bg: rgb(0x19212b).into(),
+            raise: rgb(0x272e38).into(),
+            field: rgb(0x202831).into(),
+            tile: rgb(0x222a33).into(),
+            btn: rgb(0x29313a).into(),
+            btn_over: rgb(0x353c44).into(),
+            btn_down: rgb(0x202831).into(),
+            hover: rgb(0x222a33).into(),
+            band: rgb(0x242c36).into(),
+            shut: rgb(0x141a22).into(),
+            fill: rgb(0x2e353e).into(),
+            bone: rgb(0x2e353e).into(),
         }
     }
 
@@ -159,6 +195,18 @@ impl ThemeColors {
             chart_4: rgb(0x8e4a8e).into(),
             chart_5: rgb(0x6b8e23).into(),
             chart_6: rgb(0x7a8480).into(),
+            bg: rgb(0xfafbfc).into(),
+            raise: rgb(0xfefeff).into(),
+            field: rgb(0xfefeff).into(),
+            tile: rgb(0xfefeff).into(),
+            btn: rgb(0xfefeff).into(),
+            btn_over: rgb(0xf1f4f7).into(),
+            btn_down: rgb(0xe1e6ec).into(),
+            hover: rgb(0xf3f5f8).into(),
+            band: rgb(0xf2f5f8).into(),
+            shut: rgb(0xf3f5f8).into(),
+            fill: rgb(0xebeff3).into(),
+            bone: rgb(0xe9edf1).into(),
         }
     }
 
