@@ -2973,7 +2973,11 @@ mod macos {
                 .child(field_box(cx).child(self.placeholder.clone()))
                 .child(
                     field_box(cx)
-                        .border_color(colors.ink_3)
+                        .border_color(colors.focus)
+                        .shadow(vec![
+                            gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo)
+                                .spread_radius(px(3.0)),
+                        ])
                         .child(self.focused.clone()),
                 )
                 .child(field_box(cx).child(self.long.clone()))

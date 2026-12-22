@@ -690,7 +690,7 @@ impl Element for TextElement {
         let colors = cx.theme().colors;
 
         let (display_text, text_color) = if content.is_empty() {
-            (placeholder, colors.ink_3)
+            (placeholder, colors.hint)
         } else {
             (display_text, colors.ink)
         };
@@ -775,7 +775,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    colors.hairline_strong,
+                    colors.pick,
                 )),
                 None,
             )
@@ -881,20 +881,21 @@ impl Focusable for TextInput {
 
 impl EventEmitter<TextInputEvent> for TextInput {}
 
-/// The standard box a text field sits in. The holder adds the field and anything that
-/// belongs beside it, and may change the border colour.
+/// The standard box a text field sits in: 28 px high, radius 6 px, a 1 px edge line,
+/// the field background, 9 px left and right, body text in ink. The holder adds the
+/// field and anything that belongs beside it, and may change the border colour.
 pub fn field_box(cx: &App) -> gpui::Div {
     let colors = cx.theme().colors;
     div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .h(px(40.0))
-        .px(px(12.0))
+        .gap(px(5.0))
+        .h(px(28.0))
+        .px(px(9.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(colors.hairline)
-        .bg(colors.raised)
+        .border_color(colors.edge)
+        .bg(colors.field)
         .overflow_hidden()
         .text_body()
         .text_color(colors.ink)

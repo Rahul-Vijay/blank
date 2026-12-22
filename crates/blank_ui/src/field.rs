@@ -1,15 +1,16 @@
 use blank_theme::ActiveTheme;
-use gpui::{App, Div, Pixels, Styled, div, px};
+use gpui::{App, BoxShadow, Div, Pixels, Styled, div, px};
 
 use crate::TextStyles;
+use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 
 /// The height of a single-line field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldSize {
-    /// A field 40 px high, for a page or a form.
+    /// A field 28 px high, for a page or a form.
     #[default]
     Regular,
-    /// A field 32 px high, for a sheet's field row.
+    /// A field 28 px high, for a sheet's field row.
     Compact,
 }
 
@@ -17,32 +18,34 @@ impl FieldSize {
     /// The height of a field of this size.
     pub(crate) fn height(self) -> Pixels {
         match self {
-            Self::Regular => px(40.0),
-            Self::Compact => px(32.0),
+            Self::Regular | Self::Compact => px(CONTROL_HEIGHT),
         }
     }
 }
 
-/// The box a field of the round sits in: radius 6 px, a 1 px border, the raised
-/// background, 12 px left and right, body text in ink, and an `ink_3` border while it
-/// holds the keyboard.
+/// The box a field of the round sits in: radius 6 px, a 1 px edge line, the field
+/// background, 9 px left and right, body text in ink, and a focus line with a 3 px halo
+/// while it holds the keyboard.
 pub(crate) fn field_frame(cx: &App, focused: bool, disabled: bool) -> Div {
     let colors = cx.theme().colors;
-    div()
+    let frame = div()
         .flex()
         .items_center()
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .px(px(9.0))
+        .rounded(px(CORNER_CONTROL))
         .border_1()
-        .border_color(if focused {
-            colors.ink_3
-        } else {
-            colors.hairline
-        })
-        .bg(colors.raised)
+        .border_color(if focused { colors.focus } else { colors.edge })
+        .bg(colors.field)
         .overflow_hidden()
         .text_body()
-        .text_color(if disabled { colors.ink_4 } else { colors.ink })
+        .text_color(if disabled { colors.off } else { colors.ink });
+    if focused {
+        frame.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+        ])
+    } else {
+        frame
+    }
 }
 
 /// Registers the key bindings of the round's fields. Call once at start-up.
