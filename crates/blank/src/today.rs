@@ -4,7 +4,7 @@ use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
     App, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px, relative,
+    prelude::*, px,
 };
 
 use crate::quote::quoted;
@@ -339,54 +339,62 @@ fn proof_view(proof: &Proof, cx: &App) -> Div {
         view = view.child(facts);
     }
     if has_lines {
-        view = view.child(
-            div()
-                .flex()
-                .flex_col()
-                .children(proof.lines.iter().enumerate().map(|(line_index, line)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(px(28.0))
-                        .gap(px(16.0))
-                        .text_body()
-                        .text_color(colors.ink_2)
-                        .when(line_index > 0, |this| {
-                            this.border_t_1().border_color(colors.hairline)
-                        })
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(relative(0.37))
-                                .truncate()
-                                .text_color(colors.ink)
-                                .child(line.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(line.detail.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(72.0))
-                                .text_right()
-                                .whitespace_nowrap()
-                                .text_color(colors.ink)
-                                .child(line.amount.clone()),
-                        )
-                })),
-        );
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(colors.line)
+            .pt(px(6.0))
+            .when(has_quote || has_facts, |this| this.mt(px(16.0)));
+        for line in &proof.lines {
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .h(px(23.0))
+                    .child(
+                        div()
+                            .flex_grow(1.1)
+                            .flex_shrink_1()
+                            .flex_basis(px(0.0))
+                            .min_w_0()
+                            .truncate()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(line.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_grow(1.0)
+                            .flex_shrink_1()
+                            .flex_basis(px(0.0))
+                            .min_w_0()
+                            .truncate()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(line.detail.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(60.0))
+                            .text_right()
+                            .whitespace_nowrap()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(line.amount.clone()),
+                    ),
+            );
+        }
+        view = view.child(rows);
     }
     if let Some(more) = proof.more.clone() {
         view = view.child(
             div()
                 .mt(px(8.0))
                 .text_body()
-                .text_color(colors.ink_3)
+                .text_color(colors.soft)
                 .child(more),
         );
     }
