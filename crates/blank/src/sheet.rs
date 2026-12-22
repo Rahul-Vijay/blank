@@ -2532,62 +2532,6 @@ impl SheetView {
 }
 
 impl SheetView {
-    /// A tick box field's value, as children of its value column.
-    fn field_flag(
-        &self,
-        index: usize,
-        field: &SheetField,
-        cx: &mut Context<Self>,
-    ) -> Option<Vec<Div>> {
-        if !field
-            .edit
-            .as_ref()
-            .is_some_and(|spec| spec.kind == FieldKind::Flag)
-        {
-            return None;
-        }
-        let colors = cx.theme().colors;
-        let mut children = Vec::new();
-        if let Some(flag) = self.flags.get(&index) {
-            let ticked = flag.tick.read(cx).is_ticked();
-            let color = if flag.busy { colors.off } else { colors.ink };
-            let mut row = div().flex().items_center().min_w_0().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(flag.tick.clone())
-                    .child(div().text_body().text_color(color).child(if ticked {
-                        "Yes"
-                    } else {
-                        "No"
-                    })),
-            );
-            if flag.busy {
-                row = row.child(
-                    div()
-                        .ml(px(8.0))
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .child("Saving"),
-                );
-            }
-            children.push(row);
-            if let Some(message) = &flag.message {
-                children.push(
-                    div()
-                        .mt(px(2.0))
-                        .text_meta()
-                        .text_color(colors.bad)
-                        .child(message.clone()),
-                );
-            }
-        }
-        Some(children)
-    }
-}
-
-impl SheetView {
     /// The clickable value of an editable field.
     fn field_input(
         &self,
@@ -2784,9 +2728,45 @@ impl SheetView {
                         .child(message.clone()),
                 );
             }
-        } else if let Some(children) = self.field_flag(index, field, cx) {
-            for child in children {
-                value_col = value_col.child(child);
+        } else if field
+            .edit
+            .as_ref()
+            .is_some_and(|spec| spec.kind == FieldKind::Flag)
+        {
+            if let Some(flag) = self.flags.get(&index) {
+                let ticked = flag.tick.read(cx).is_ticked();
+                let color = if flag.busy { colors.off } else { colors.ink };
+                let mut row = div().flex().items_center().min_w_0().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(flag.tick.clone())
+                        .child(div().text_body().text_color(color).child(if ticked {
+                            "Yes"
+                        } else {
+                            "No"
+                        })),
+                );
+                if flag.busy {
+                    row = row.child(
+                        div()
+                            .ml(px(8.0))
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child("Saving"),
+                    );
+                }
+                value_col = value_col.child(row);
+                if let Some(message) = &flag.message {
+                    value_col = value_col.child(
+                        div()
+                            .mt(px(2.0))
+                            .text_meta()
+                            .text_color(colors.bad)
+                            .child(message.clone()),
+                    );
+                }
             }
         } else {
             let mut value_row = div().flex().items_center().min_w_0();
