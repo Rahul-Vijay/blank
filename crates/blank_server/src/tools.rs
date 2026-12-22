@@ -1,6 +1,6 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_core::{ItemState, TodayItem};
+use blank_core::{ItemState, SheetRef, TodayItem};
 use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, FactOutcome, MOST_READ_ROWS,
     MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen, ScreenView,
@@ -1322,6 +1322,8 @@ struct LookAsked {
     #[serde(default)]
     form: Option<bool>,
     #[serde(default)]
+    sheet: Option<SheetRef>,
+    #[serde(default)]
     today: Option<bool>,
 }
 
@@ -1336,6 +1338,16 @@ fn look_takes() -> Value {
             "form": {
                 "type": "boolean",
                 "description": "With list: show the list with its new-row form open.",
+            },
+            "sheet": {
+                "type": "object",
+                "description": "A sheet (a record): its kind and key.",
+                "properties": {
+                    "kind": { "type": "string", "description": "The sheet's kind, as the workspace names it." },
+                    "key": { "type": "string", "description": "Which one." },
+                },
+                "required": ["kind", "key"],
+                "additionalProperties": false,
             },
             "today": {
                 "type": "boolean",
@@ -1354,17 +1366,30 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
     };
     let list = asked.list.as_deref().map(str::trim).filter(|id| !id.is_empty());
     let today = asked.today.unwrap_or(false);
-    if list.is_none() && !today {
-        return Said::no("Say what to look at: today or a list.");
+    let sheet = match &asked.sheet {
+        Some(sheet) => {
+            let kind = sheet.kind.trim();
+            let key = sheet.key.trim();
+            if kind.is_empty() || key.is_empty() {
+                return Said::no("A sheet needs both its kind and its key.");
+            }
+            Some((kind, key))
+        }
+        None => None,
+    };
+    let named =
+        u8::from(list.is_some()) + u8::from(sheet.is_some()) + u8::from(today);
+    if named == 0 {
+        return Said::no("Say what to look at: today, a list or a sheet with kind and key.");
     }
-    if list.is_some() && today {
-        return Said::no("Look at one screen at a time.");
+    if named > 1 {
+        return Said::no("Look at one screen at a time: today, a list or a sheet.");
     }
     if asked.form.is_some() && list.is_none() {
         return Said::no("The form key goes with list, the id of a list.");
     }
-    let (screen, at) = match list {
-        Some(list) => (
+    let (screen, at) = match (list, sheet) {
+        (Some(list), _) => (
             Screen::List {
                 list: list.to_string(),
             },
@@ -1373,7 +1398,17 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
                 form: asked.form.unwrap_or(false),
             },
         ),
-        None => (Screen::Today, LookAt::Today),
+        (_, Some((kind, key))) => (
+            Screen::Sheet {
+                kind: kind.to_string(),
+                key: key.to_string(),
+            },
+            LookAt::Sheet {
+                kind: kind.to_string(),
+                key: key.to_string(),
+            },
+        ),
+        _ => (Screen::Today, LookAt::Today),
     };
     let loaded = match db.screen(screen).await {
         Ok(Ok(loaded)) => loaded,
@@ -1390,6 +1425,7 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         view: match loaded.view {
             ScreenView::Today(items) => LookView::Today { items },
             ScreenView::List { summary, page } => LookView::List { summary, page },
+            ScreenView::Sheet(sheet) => LookView::Sheet { sheet },
             _ => return Said::no("The screen could not be shown."),
         },
     };
@@ -1420,6 +1456,21 @@ fn picture_shows(screen: &LookAt, content: &LookContent) -> String {
                 )
             } else {
                 format!("The picture shows the list \"{}\"", flat(&name))
+            }
+        }
+        LookAt::Sheet { kind, key } => {
+            let title = match &content.view {
+                LookView::Sheet { sheet } => sheet.title.trim().to_string(),
+                _ => String::new(),
+            };
+            if title.is_empty() {
+                format!("The picture shows the {} sheet {}", flat(kind), flat(key))
+            } else {
+                format!(
+                    "The picture shows the {} sheet \"{}\"",
+                    flat(kind),
+                    flat(&title)
+                )
             }
         }
         _ => "The picture shows Today".to_string(),
