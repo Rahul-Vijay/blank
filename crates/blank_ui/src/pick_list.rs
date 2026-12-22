@@ -819,19 +819,28 @@ impl Render for PickList {
                 ])
                 .on_mouse_down_out(cx.listener(Self::clicked_outside));
             if self.searchable {
-                menu = menu.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(px(28.0))
-                        .mb(px(4.0))
-                        .px(px(9.0))
-                        .rounded(px(CORNER_CONTROL))
-                        .border_1()
-                        .border_color(colors.edge)
-                        .bg(colors.field)
-                        .child(self.search.clone()),
-                );
+                let search_focused = self.search_handle.is_focused(window);
+                let mut search_box = div()
+                    .flex()
+                    .items_center()
+                    .h(px(28.0))
+                    .mb(px(4.0))
+                    .px(px(9.0))
+                    .rounded(px(CORNER_CONTROL))
+                    .border_1()
+                    .border_color(if search_focused {
+                        colors.focus
+                    } else {
+                        colors.edge
+                    })
+                    .bg(colors.field)
+                    .child(self.search.clone());
+                if search_focused {
+                    search_box = search_box.shadow(vec![
+                        BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                    ]);
+                }
+                menu = menu.child(search_box);
             }
             menu = menu.child(
                 uniform_list(
