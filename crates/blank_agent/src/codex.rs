@@ -60,7 +60,7 @@ impl Listener for Quiet {
 /// Asks Codex itself which models and efforts it offers. Gives empty lists when Codex is
 /// not found, cannot be started, does not answer in time, or offers nothing.
 fn ask_codex() -> Choices {
-    let Some(program) = find_program() else {
+    let Some(program) = find_program(None) else {
         return Choices::default();
     };
     let spawned_at = now_millis();
@@ -87,13 +87,9 @@ fn ask_codex() -> Choices {
     first
 }
 
-/// Finds the program to start. For now this looks for plain `codex` on the search path;
-/// wave 2 replaces this with the proper finder, as `claude::find_program` finds Claude Code.
-fn find_program() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|folder| folder.join("codex"))
-        .find(|candidate| candidate.is_file())
+/// Finds the program to start: the given one, or Codex on this computer.
+pub(super) fn find_program(given: Option<&Path>) -> Option<PathBuf> {
+    crate::setup::codex_program(given)
 }
 
 /// Asks Codex for every page of its model list and turns its answer into models and
