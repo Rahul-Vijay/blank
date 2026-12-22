@@ -28,8 +28,8 @@ use crate::{
     attention,
     bar::{Bar, BarEvent},
     first_run::{
-        ConnectState, DESCRIBE_HINT, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen,
-        FirstRunView,
+        ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunEvent,
+        FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     },
     list::{ListEvent, ListNotice, ListView},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
@@ -747,7 +747,15 @@ impl BlankWindow {
             FirstRunEvent::Connect => {
                 tracing::info!("asking to set the AI up from the first run");
                 if let Some(store) = self.store.clone() {
-                    store.update(cx, |store, cx| store.set_up(cx));
+                    store.update(cx, |store, cx| {
+                        if store.ais().len() > 1
+                            && let Some(adapter) = store.chosen_ai().map(str::to_string)
+                        {
+                            store.pick_ai_and_set_up(&adapter, cx);
+                        } else {
+                            store.set_up(cx);
+                        }
+                    });
                 }
             }
             FirstRunEvent::Cancel => {
@@ -788,11 +796,7 @@ impl BlankWindow {
     fn first_run_screen(&self, step: FirstRunStep, cx: &App) -> Option<FirstRunScreen> {
         let store = self.store.as_ref()?.read(cx);
         let screen = match step {
-            FirstRunStep::Connect => FirstRunScreen::Connect(connect_state(
-                store.ai(),
-                store.setup(),
-                store.is_setting_up(),
-            )),
+            FirstRunStep::Connect => FirstRunScreen::Connect(connect_screen_state(store)),
             FirstRunStep::Describe => {
                 if matches!(store.phase(), Phase::Opening | Phase::Restarting)
                     && let Some(words) = self.held.front()
@@ -2588,6 +2592,71 @@ fn setup_failure(failed: FailedSetup) -> SetupFailure {
             CoreSetupFailure::Failed => SetupFailureReason::Failed,
             CoreSetupFailure::TookTooLong => SetupFailureReason::TookTooLong,
         },
+    }
+}
+
+/// How the Connect step stands for the store: a choice between the offered AIs when there is
+/// more than one, otherwise how the one AI stands.
+fn connect_screen_state(store: &Store) -> ConnectState {
+    if store.ais().len() <= 1 {
+        return connect_state(store.ai(), store.setup(), store.is_setting_up());
+    }
+    let Some(ai) = store.ai() else {
+        return ConnectState::Checking;
+    };
+    if store.is_setting_up() && store.setup().step.is_none() {
+        return ConnectState::Checking;
+    }
+    let name = ai.name.clone();
+    if let Some(step) = store.setup().step {
+        return match step {
+            CoreSetupStep::Installing => ConnectState::Installing { name },
+            CoreSetupStep::SigningIn => ConnectState::SigningIn { name },
+        };
+    }
+    if let Some(failed) = store.setup().failed {
+        let SetupFailure { step, reason } = setup_failure(failed);
+        return ConnectState::Failed {
+            sentence: failure_line(&name, step, reason),
+        };
+    }
+    let setup = store.setup();
+    let action = match ai.state {
+        AiState::Ready => ChooseAction::Continue,
+        AiState::NotInstalled if setup.can_install => ChooseAction::Connect,
+        AiState::NotSignedIn if setup.can_sign_in => ChooseAction::SignIn,
+        state => {
+            return ConnectState::Other {
+                sentence: state_line(&ai.name, state),
+            };
+        }
+    };
+    let chosen = store.chosen_ai().unwrap_or(ai.adapter.as_str()).to_string();
+    let ais = store
+        .ais()
+        .iter()
+        .map(|standing| ChoiceRow {
+            adapter: standing.adapter.clone(),
+            name: standing.name.clone(),
+            status: ai_state_words(standing.state).to_string(),
+        })
+        .collect();
+    ConnectState::Choose(ChooseState {
+        ais,
+        chosen,
+        name: ai.name.clone(),
+        action,
+        picking: store.is_picking_ai(),
+    })
+}
+
+/// How one offered AI's state reads at the end of a choice row.
+fn ai_state_words(state: AiState) -> &'static str {
+    match state {
+        AiState::Ready => "Ready",
+        AiState::NotSignedIn => "Not signed in",
+        AiState::NotInstalled => "Not installed",
+        AiState::Unknown => "Checking",
     }
 }
 
