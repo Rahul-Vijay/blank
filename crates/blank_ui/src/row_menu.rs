@@ -4,10 +4,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, ClickEvent, ElementId, EntityId,
-    EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent, Pixels, Render,
-    SharedString, Subscription, Window, actions, anchored, canvas, deferred, div, point,
-    prelude::*, px, svg,
+    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId,
+    EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
+    Pixels, Render, SharedString, Subscription, Window, actions, anchored, canvas, deferred, div,
+    point, prelude::*, px, svg,
 };
 
 use crate::TextStyles;
@@ -15,11 +15,11 @@ use crate::TextStyles;
 actions!(row_menu, [Activate, MoveDown, MoveUp, Dismiss]);
 
 /// The size of the mark's box.
-const MARK_SIZE: f32 = 24.0;
+const MARK_SIZE: f32 = 28.0;
 /// The size of the three dots inside the mark.
 const DOTS_SIZE: f32 = 16.0;
 /// The height of one item in the list.
-const ITEM_HEIGHT: f32 = 32.0;
+const ITEM_HEIGHT: f32 = 26.0;
 /// The smallest width of the list.
 const MIN_LIST_WIDTH: f32 = 160.0;
 /// The largest width of the list.
@@ -283,34 +283,51 @@ impl RowMenu {
     /// Builds the floating list of items, put under the mark and kept inside the window.
     fn render_list(&self, menu_id: EntityId, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let items = self
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let base: ElementId = ("row-menu-item", menu_id).into();
-                let id = (base, index.to_string());
-                let active = !item.disabled && self.active == Some(index);
-                let words = if item.disabled {
-                    colors.ink_4
-                } else if item.dangerous {
-                    colors.red
-                } else {
-                    colors.ink
-                };
+        let mut items = Vec::new();
+        let mut previous_dangerous = false;
+        for (index, item) in self.items.iter().enumerate() {
+            if item.dangerous && index > 0 && !previous_dangerous {
+                items.push(
+                    div()
+                        .flex_none()
+                        .h(px(1.0))
+                        .mx(px(8.0))
+                        .my(px(4.0))
+                        .bg(colors.line)
+                        .into_any_element(),
+                );
+            }
+            previous_dangerous = item.dangerous;
+            let base: ElementId = ("row-menu-item", menu_id).into();
+            let id = (base, index.to_string());
+            let active = !item.disabled && self.active == Some(index);
+            let words = if item.disabled {
+                colors.off
+            } else if item.dangerous {
+                colors.bad
+            } else {
+                colors.ink
+            };
+            let pick = if item.dangerous {
+                colors.bad_fill
+            } else {
+                colors.pick
+            };
 
+            items.push(
                 div()
                     .id(id)
                     .flex()
                     .flex_none()
                     .items_center()
                     .h(px(ITEM_HEIGHT))
-                    .px(px(12.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
                     .text_body()
                     .text_color(words)
-                    .when(active, |this| this.bg(colors.raised))
+                    .when(active, |this| this.bg(pick))
                     .when(!item.disabled, |this| {
-                        this.hover(move |style| style.bg(colors.raised))
+                        this.hover(move |style| style.bg(pick))
                             .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered, window, cx| {
                                 this.on_item_hover(index, hovered, window, cx)
@@ -320,9 +337,9 @@ impl RowMenu {
                             }))
                     })
                     .child(div().min_w_0().truncate().child(item.label.clone()))
-                    .into_any_element()
-            })
-            .collect::<Vec<_>>();
+                    .into_any_element(),
+            );
+        }
 
         let list = div()
             .id(("row-menu-list", menu_id))
@@ -332,11 +349,14 @@ impl RowMenu {
             .flex_col()
             .min_w(px(MIN_LIST_WIDTH))
             .max_w(px(MAX_LIST_WIDTH))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .bg(colors.window)
+            .p(px(4.0))
+            .rounded(px(8.0))
+            .bg(colors.raise)
             .border_1()
-            .border_color(colors.hairline_strong)
+            .border_color(colors.edge)
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
             .children(items);
 
         deferred(
@@ -373,11 +393,7 @@ impl Render for RowMenu {
             "RowMenuClosed"
         };
         let highlighted = self.focus_handle.is_focused(window) || self.mark_hovered;
-        let dots_color = if highlighted {
-            colors.ink
-        } else {
-            colors.ink_3
-        };
+        let dots_color = if highlighted { colors.ink } else { colors.soft };
 
         let mark_bounds = self.mark_bounds.clone();
         let mark = div()
@@ -398,7 +414,7 @@ impl Render for RowMenu {
             .size(px(MARK_SIZE))
             .rounded(px(6.0))
             .cursor_pointer()
-            .when(highlighted, |this| this.bg(colors.pressed))
+            .when(highlighted, |this| this.bg(colors.fill))
             .child(
                 svg()
                     .data(DOTS)
