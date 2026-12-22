@@ -21,12 +21,12 @@ use crate::{
 
 /// The space between two rows and between two blocks of a row.
 const GAP: f32 = 16.0;
-/// The space above the first row of a page.
-const TOP: f32 = 8.0;
-/// The space at each side of a page.
-const SIDE: f32 = 24.0;
-/// The space under the last row of a page.
-const BOTTOM: f32 = 24.0;
+/// The space above a block's content.
+const BLOCK_PAD_TOP: f32 = 14.0;
+/// The space at each side of a block's content.
+const BLOCK_PAD_SIDE: f32 = 26.0;
+/// The space under a block's content.
+const BLOCK_PAD_BOTTOM: f32 = 18.0;
 /// The height of a chart block, frame included.
 const TALL_BLOCK_HEIGHT: f32 = 280.0;
 /// The height of a board block, frame included.
@@ -378,20 +378,15 @@ impl Default for PageView {
     }
 }
 
-/// The box every kind of block draws its contents in, except the number tile, which
-/// draws its own.
-fn frame(colors: ThemeColors, content: impl IntoElement) -> Div {
+/// The room a block draws its contents in, without a box around it.
+fn frame(content: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .p(px(16.0))
-        .border_1()
-        .border_color(colors.hairline)
-        .rounded(px(6.0))
-        .bg(colors.window)
+        .w_full()
         .child(content)
 }
 
@@ -401,7 +396,6 @@ fn chart_block(
     title: String,
     labels: Vec<String>,
     core_series: &[CoreChartSeries],
-    colors: ThemeColors,
 ) -> AnyElement {
     let series: Vec<ChartSeries> = core_series
         .iter()
@@ -440,9 +434,7 @@ fn chart_block(
         .min_h_0()
         .w_full()
         .child(chart);
-    frame(colors, room)
-        .h(px(TALL_BLOCK_HEIGHT))
-        .into_any_element()
+    room.h(px(TALL_BLOCK_HEIGHT)).into_any_element()
 }
 
 /// One block, as wide as the others of its row and as tall as the tallest of them.
@@ -505,7 +497,7 @@ fn block_cell(
             if let Some(note) = note {
                 bar = bar.note(note.clone());
             }
-            frame(colors, bar).into_any_element()
+            frame(bar).into_any_element()
         }
         Block::Chart {
             shape,
@@ -513,7 +505,7 @@ fn block_cell(
             labels,
             series,
             ..
-        } => chart_block(*shape, title.clone(), labels.clone(), series, colors),
+        } => chart_block(*shape, title.clone(), labels.clone(), series),
         Block::Rows { title, rows, opens } => {
             let mut heading = div()
                 .id(("page-rows-heading", index))
@@ -629,7 +621,7 @@ fn block_cell(
                 }
                 content = content.child(list);
             }
-            frame(colors, content).into_any_element()
+            frame(content).into_any_element()
         }
         Block::Text { heading, body } => {
             let mut content = div().flex().flex_col().w_full().min_w_0();
@@ -650,32 +642,25 @@ fn block_cell(
                         .child(body.clone()),
                 );
             }
-            frame(colors, content).into_any_element()
+            frame(content).into_any_element()
         }
         Block::Board { .. } => match board {
-            Some(board) => frame(colors, board.clone())
+            Some(board) => frame(board.clone())
                 .h(px(BOARD_BLOCK_HEIGHT))
                 .into_any_element(),
-            None => frame(colors, div())
-                .h(px(BOARD_BLOCK_HEIGHT))
-                .into_any_element(),
+            None => frame(div()).h(px(BOARD_BLOCK_HEIGHT)).into_any_element(),
         },
         Block::Calendar { .. } => match calendar {
-            Some(calendar) => frame(colors, calendar.clone())
+            Some(calendar) => frame(calendar.clone())
                 .h(px(CALENDAR_BLOCK_HEIGHT))
                 .into_any_element(),
-            None => frame(colors, div())
-                .h(px(CALENDAR_BLOCK_HEIGHT))
-                .into_any_element(),
+            None => frame(div()).h(px(CALENDAR_BLOCK_HEIGHT)).into_any_element(),
         },
         Block::Action { label, act, ask } => {
             if !ask.is_empty() {
                 let button = Button::new(("page-action", index), label.clone()).disabled(true);
-                return frame(
-                    colors,
-                    div().flex().flex_row().w_full().min_w_0().child(button),
-                )
-                .into_any_element();
+                return frame(div().flex().flex_row().w_full().min_w_0().child(button))
+                    .into_any_element();
             }
             let disabled = action_running;
             let click_act = act.clone();
@@ -703,7 +688,7 @@ fn block_cell(
                         this.start_action(index, enter_act.clone(), cx);
                     }));
             }
-            frame(colors, cell).into_any_element()
+            frame(cell).into_any_element()
         }
     }
 }
@@ -761,17 +746,32 @@ impl Render for PageView {
                             .hint("Ask below for what you want to see here."),
                     );
                 }
-                let available = (f32::from(window.viewport_size().width) - 2.0 * SIDE).max(0.0);
+                let available = f32::from(window.viewport_size().width).max(0.0);
+                let total_lines: usize = page
+                    .rows
+                    .iter()
+                    .filter(|row| !row.is_empty())
+                    .map(|row| row.len().div_ceil(blocks_per_line(available, row.len())))
+                    .sum();
                 let mut rows = Vec::new();
                 let mut index = 0usize;
+                let mut line_index = 0usize;
                 let mut board_index = 0usize;
                 let mut calendar_index = 0usize;
                 for row in &page.rows {
                     let per_line = blocks_per_line(available, row.len());
                     let mut lines = Vec::new();
                     for chunk in row.chunks(per_line) {
-                        let mut line = div().flex().flex_row().items_stretch().gap(px(GAP));
-                        for block in chunk {
+                        let mut line = div()
+                            .flex()
+                            .flex_row()
+                            .items_stretch()
+                            .w_full()
+                            .min_w_0()
+                            .when(line_index + 1 < total_lines, |this| {
+                                this.border_b_1().border_color(colors.line)
+                            });
+                        for (position, block) in chunk.iter().enumerate() {
                             let board = if matches!(block, Block::Board { .. }) {
                                 let board = self.boards.get(board_index);
                                 board_index += 1;
@@ -787,32 +787,35 @@ impl Render for PageView {
                                 None
                             };
                             let action_running = self.running_actions.contains(&index);
-                            line = line.child(block_cell(
-                                block,
-                                index,
-                                board,
-                                calendar,
-                                action_running,
-                                colors,
-                                cx,
-                            ));
+                            let cell = div()
+                                .flex()
+                                .flex_row()
+                                .flex_1()
+                                .min_w_0()
+                                .pt(px(BLOCK_PAD_TOP))
+                                .pb(px(BLOCK_PAD_BOTTOM))
+                                .px(px(BLOCK_PAD_SIDE))
+                                .when(position > 0, |this| {
+                                    this.border_l_1().border_color(colors.line)
+                                })
+                                .child(block_cell(
+                                    block,
+                                    index,
+                                    board,
+                                    calendar,
+                                    action_running,
+                                    colors,
+                                    cx,
+                                ));
+                            line = line.child(cell);
                             index += 1;
                         }
                         lines.push(line);
+                        line_index += 1;
                     }
-                    rows.push(div().flex().flex_col().gap(px(GAP)).children(lines));
+                    rows.push(div().flex().flex_col().w_full().children(lines));
                 }
-                root.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .pt(px(TOP))
-                        .px(px(SIDE))
-                        .pb(px(BOTTOM))
-                        .gap(px(GAP))
-                        .children(rows),
-                )
+                root.child(div().flex().flex_col().flex_none().w_full().children(rows))
             }
         }
     }
