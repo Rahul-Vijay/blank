@@ -9,14 +9,14 @@ use blank_core::{
 use blank_protocol::{AccountStanding, Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, HeaderScope, Mark, MarkKind, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
-    ToastTone, TopBar, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
-    WorkingRingSize, ui_font_features,
+    Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, TopBar,
+    TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, ui_font_features,
 };
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Menu,
-    MenuItem, Stateful, Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent,
+    Menu, MenuItem, Stateful, Subscription, SystemMenuType, SystemNotification, Task,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, relative,
+    size,
 };
 
 use crate::{
@@ -2818,87 +2818,80 @@ impl Render for BlankWindow {
                                 })
                                 .when(active_list.is_none() && !active_page, |this| match &phase {
                                     Some(Phase::Opening | Phase::Restarting) => {
-                                        let words = if matches!(&phase, Some(Phase::Restarting))
-                                        {
-                                            "Starting Blank again."
-                                        } else {
-                                            "Opening your workspace."
-                                        };
+                                        let widths = [1.0_f32, 0.84, 0.92, 0.70];
                                         this.child(
                                             div()
                                                 .flex()
-                                                .gap(px(12.0))
-                                                .pt(px(14.0))
-                                                .pr(px(140.0))
-                                                .pb(px(18.0))
-                                                .pl(px(24.0))
-                                                .border_t_1()
-                                                .border_color(colors.hairline)
-                                                .child(
+                                                .flex_col()
+                                                .w_full()
+                                                .gap(px(15.0))
+                                                .pt(px(20.0))
+                                                .px(px(26.0))
+                                                .pb(px(22.0))
+                                                .children(widths.into_iter().map(|share| {
                                                     div()
                                                         .flex_none()
-                                                        .mt(px(4.0))
-                                                        .child(WorkingRing::new(
-                                                            WorkingRingSize::Small,
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_body()
-                                                        .text_color(colors.ink_3)
-                                                        .child(words),
-                                                ),
+                                                        .h(px(9.0))
+                                                        .w(relative(share))
+                                                        .rounded(px(3.0))
+                                                        .bg(colors.bone)
+                                                })),
                                         )
                                     }
                                     Some(Phase::Failed(reason)) => this.child(
                                         div()
                                             .flex()
-                                            .gap(px(12.0))
-                                            .pt(px(14.0))
-                                            .px(px(24.0))
-                                            .pb(px(18.0))
-                                            .border_t_1()
-                                            .border_color(colors.hairline)
-                                            .child(
-                                                div()
-                                                    .flex_none()
-                                                    .mt(px(4.0))
-                                                    .child(Mark::new(MarkKind::Fail)),
-                                            )
+                                            .flex_col()
+                                            .pt(px(20.0))
+                                            .px(px(26.0))
+                                            .pb(px(22.0))
                                             .child(
                                                 div()
                                                     .flex()
-                                                    .flex_col()
-                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap(px(7.0))
                                                     .child(
                                                         div()
-                                                            .text_body()
-                                                            .text_color(colors.red)
-                                                            .child(
-                                                                "Blank could not open your workspace.",
-                                                            ),
+                                                            .flex_none()
+                                                            .size(px(7.0))
+                                                            .rounded(px(2.0))
+                                                            .bg(colors.status_late),
                                                     )
                                                     .child(
                                                         div()
-                                                            .mt(px(2.0))
-                                                            .text_meta()
-                                                            .text_color(colors.ink_3)
-                                                            .child(reason.clone()),
+                                                            .text_plan()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(colors.ink)
+                                                            .child(
+                                                                "Blank could not open your workspace.",
+                                                            ),
                                                     ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .mt(px(2.0))
+                                                    .max_w(px(360.0))
+                                                    .text_body()
+                                                    .text_color(colors.soft)
+                                                    .child(reason.clone()),
                                             ),
                                     ),
                                     _ if today_empty => this.child(
                                         div()
-                                            .pt(px(14.0))
-                                            .pr(px(140.0))
-                                            .pb(px(18.0))
-                                            .pl(px(48.0))
-                                            .border_t_1()
-                                            .border_color(colors.hairline)
-                                            .text_body()
-                                            .text_color(colors.ink_3)
+                                            .flex()
+                                            .flex_1()
+                                            .items_center()
+                                            .justify_center()
+                                            .px(px(26.0))
                                             .child(
-                                                "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                                div()
+                                                    .max_w(px(360.0))
+                                                    .text_center()
+                                                    .text_body()
+                                                    .text_color(colors.soft)
+                                                    .child(
+                                                        "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                                    ),
                                             ),
                                     ),
                                     _ => this.child(self.today.clone()),
