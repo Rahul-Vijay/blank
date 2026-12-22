@@ -1,12 +1,12 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding,
-    Render, SharedString, Window, actions, div, prelude::*, px, svg,
+    App, BoxShadow, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, Render, SharedString, Window, actions, div, prelude::*, px, svg,
 };
 
 use crate::TextStyles;
 
-const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 actions!(tick_box, [TickBoxToggle]);
 
@@ -110,30 +110,31 @@ impl Render for TickBox {
         let colors = cx.theme().colors;
         let enabled = !self.disabled;
         let focused = enabled && self.focus_handle.is_focused(window);
-        let group: SharedString = format!("tick-box-{:?}", cx.entity_id()).into();
 
         let border = if self.disabled {
-            colors.hairline
+            colors.off_line
         } else if focused {
-            colors.ink
+            colors.focus
+        } else if self.ticked {
+            colors.main
         } else {
-            colors.hairline_strong
+            colors.mark
         };
         let fill = if self.disabled {
             if self.ticked {
-                colors.pressed
+                colors.off_fill
             } else {
-                colors.window
+                colors.field
             }
         } else if self.ticked {
-            colors.ink
+            colors.main
         } else {
-            colors.window
+            colors.field
         };
         let check_color = if self.disabled {
-            colors.ink_4
+            colors.off_ink
         } else {
-            colors.window
+            colors.on_main
         };
 
         let mut mark = div()
@@ -141,35 +142,36 @@ impl Render for TickBox {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(16.0))
+            .size(px(15.0))
             .rounded(px(4.0))
             .border_1()
             .border_color(border)
             .bg(fill);
-        if enabled && !focused {
-            mark = mark.group_hover(group.clone(), move |style| style.border_color(colors.ink_3));
+        if focused {
+            mark = mark.shadow(vec![
+                BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+            ]);
         }
         if self.ticked {
             mark = mark.child(
                 svg()
                     .data(CHECK)
                     .flex_none()
-                    .size(px(12.0))
+                    .size(px(13.0))
                     .text_color(check_color),
             );
         }
 
         let label_color = if self.disabled {
-            colors.ink_4
+            colors.off
         } else {
             colors.ink
         };
         let mut root = div()
             .id(("tick-box", cx.entity_id()))
-            .group(group)
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(9.0))
             .min_h(px(24.0))
             .key_context("TickBox")
             .when(enabled, |this| this.track_focus(&self.focus_handle))
