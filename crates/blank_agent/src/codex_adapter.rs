@@ -93,7 +93,7 @@ async fn run(start: Start, wires: Wires) {
         };
         let Job::Turn(input) = command else { continue };
         if program.is_none() {
-            match start_program(&start, &events, start.session.as_deref()).await {
+            match start_program(&start, &events, start.session.as_deref(), &mut commands).await {
                 Ok(started) => program = Some(started),
                 Err(ending) => {
                     let _ = events.send(Event::Ended(ending));
@@ -125,6 +125,7 @@ async fn start_program(
     start: &Start,
     events: &mpsc::UnboundedSender<Event>,
     resume: Option<&str>,
+    commands: &mut mpsc::UnboundedReceiver<Job>,
 ) -> Result<Program, Ending> {
     let Some(path) = find_program(start.program.as_deref()) else {
         return Err(failed_closed(TurnFailure::NotInstalled, NOT_INSTALLED));
@@ -137,15 +138,33 @@ async fn start_program(
     let (seen_tx, seen) = mpsc::unbounded_channel();
     let wire = CodexWire::start(&path, start.folder.as_deref(), Box::new(Relay(seen_tx)))
         .map_err(|_| failed_closed(TurnFailure::Agent, NOT_STARTED))?;
-    wire.handshake_async(WAIT)
-        .await
-        .map_err(|_| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
-    match signed_in(&wire).await {
-        Some(true) => {}
-        Some(false) => {
-            return Err(failed_closed(TurnFailure::NotSignedIn, NOT_SIGNED_IN));
+    let waited = wait(wire.handshake_async(WAIT), commands).await;
+    let (handshake, wire) = settle(waited, wire).await?;
+    if handshake.is_err() {
+        stop_wire(wire).await;
+        return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
+    }
+    let waited = wait(
+        wire.request_async("account/read", json!({}), WAIT),
+        commands,
+    )
+    .await;
+    let (account, wire) = settle(waited, wire).await?;
+    match account {
+        Ok(answer) => {
+            let signed_in = answer
+                .get("account")
+                .and_then(Value::as_object)
+                .is_some_and(|account| !account.is_empty());
+            if !signed_in {
+                stop_wire(wire).await;
+                return Err(failed_closed(TurnFailure::NotSignedIn, NOT_SIGNED_IN));
+            }
         }
-        None => return Err(failed_closed(TurnFailure::Agent, DID_NOT_START)),
+        Err(_) => {
+            stop_wire(wire).await;
+            return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
+        }
     }
     let off = user_mcp_servers(&wire, start)
         .await
@@ -553,20 +572,12 @@ fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> V
 }
 
 /// Waits for one request while the session may be let go of or told to stop.
-#[expect(
-    dead_code,
-    reason = "the adapter waits on Codex's start-up in a later step"
-)]
 enum Waited<T> {
     Done(T),
     Stopped,
     Gone,
 }
 
-#[expect(
-    dead_code,
-    reason = "the adapter waits on Codex's start-up in a later step"
-)]
 async fn wait<T>(
     future: impl Future<Output = T>,
     commands: &mut mpsc::UnboundedReceiver<Job>,
@@ -586,10 +597,6 @@ async fn wait<T>(
 
 /// Keeps the Codex process on a good answer, and stops it when the request was interrupted
 /// or the session let go of.
-#[expect(
-    dead_code,
-    reason = "the adapter waits on Codex's start-up in a later step"
-)]
 async fn settle<T>(waited: Waited<T>, wire: CodexWire) -> Result<(T, CodexWire), Ending> {
     match waited {
         Waited::Done(value) => Ok((value, wire)),
@@ -609,26 +616,8 @@ async fn settle<T>(waited: Waited<T>, wire: CodexWire) -> Result<(T, CodexWire),
 }
 
 /// Ends a Codex process before its conversation was ready.
-#[expect(
-    dead_code,
-    reason = "the adapter waits on Codex's start-up in a later step"
-)]
 async fn stop_wire(wire: CodexWire) {
     let _ = tokio::task::spawn_blocking(move || drop(wire)).await;
-}
-
-/// Whether Codex says somebody is signed in, or `None` when it gives no answer.
-async fn signed_in(wire: &CodexWire) -> Option<bool> {
-    let answer = wire
-        .request_async("account/read", json!({}), WAIT)
-        .await
-        .ok()?;
-    Some(
-        answer
-            .get("account")
-            .and_then(Value::as_object)
-            .is_some_and(|account| !account.is_empty()),
-    )
 }
 
 /// Reads the names of the person's own MCP servers from Codex's config. Names with a dot
