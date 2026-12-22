@@ -248,7 +248,7 @@ async fn run(
     // The AI's model and effort now in force. A kept session opened with another choice is
     // let go of, so the next turn starts a new session with the new choice and picks the
     // conversation up by its name.
-    let choice = match db.ai_choice().await {
+    let choice = match db.ai_choice(&agent).await {
         Ok(choice) => choice,
         Err(error) => {
             tracing::warn!(reason = %format!("{error:#}"), "the AI choice could not be read");

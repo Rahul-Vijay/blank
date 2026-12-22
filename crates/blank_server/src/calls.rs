@@ -385,7 +385,7 @@ pub(crate) async fn answer(
         name if name == call::Settings::NAME => {
             reply::<call::Settings, _, _>(params, |_: Nothing| async move {
                 let db = open(shared)?;
-                let choice = db.ai_choice().await.map_err(failed)?;
+                let choice = db.ai_choice(&shared.agent()).await.map_err(failed)?;
                 Ok(settings_of(shared, choice))
             })
             .await
@@ -410,7 +410,10 @@ pub(crate) async fn answer(
                     ));
                 }
                 let db = open(shared)?;
-                let kept = db.set_ai_choice(choice).await.map_err(failed)?;
+                let kept = db
+                    .set_ai_choice(&shared.agent(), choice)
+                    .await
+                    .map_err(failed)?;
                 tracing::info!(
                     model = kept.model.as_deref().unwrap_or("none"),
                     effort = kept.effort.as_deref().unwrap_or("none"),

@@ -275,6 +275,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0069_conversations.sql"),
     ),
     (70, "0070_owner.sql", include_str!("../sql/0070_owner.sql")),
+    (
+        71,
+        "0071_ai_choice_agent.sql",
+        include_str!("../sql/0071_ai_choice_agent.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
