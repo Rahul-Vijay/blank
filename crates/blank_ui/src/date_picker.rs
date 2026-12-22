@@ -607,16 +607,46 @@ impl DatePicker {
                     .flex()
                     .items_center()
                     .child(
-                        Button::new(("date-prev", entity), "Earlier")
-                            .quiet()
-                            .icon_only(CHEVRON_LEFT)
-                            .on_click(cx.listener(Self::click_prev)),
+                        div()
+                            .id(("date-prev", entity))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(24.0))
+                            .rounded(px(CORNER_SMALL))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(colors.fill))
+                            .active(move |style| style.bg(colors.btn_down))
+                            .on_click(cx.listener(Self::click_prev))
+                            .child(
+                                svg()
+                                    .data(CHEVRON_LEFT)
+                                    .flex_none()
+                                    .size(px(16.0))
+                                    .text_color(colors.soft),
+                            ),
                     )
                     .child(
-                        Button::new(("date-next", entity), "Later")
-                            .quiet()
-                            .icon_only(CHEVRON_RIGHT)
-                            .on_click(cx.listener(Self::click_next)),
+                        div()
+                            .id(("date-next", entity))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(24.0))
+                            .rounded(px(CORNER_SMALL))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(colors.fill))
+                            .active(move |style| style.bg(colors.btn_down))
+                            .on_click(cx.listener(Self::click_next))
+                            .child(
+                                svg()
+                                    .data(CHEVRON_RIGHT)
+                                    .flex_none()
+                                    .size(px(16.0))
+                                    .text_color(colors.soft),
+                            ),
                     ),
             );
 
