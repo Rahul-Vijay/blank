@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Block;
+use crate::block::BlockLayout;
 
 /// The most rows a page keeps.
 const MOST_ROWS: usize = 12;
@@ -26,6 +27,9 @@ pub struct Page {
     /// could not be read.
     #[serde(default)]
     pub rows: Vec<Vec<Block>>,
+    /// Each block's layout, in the same shape as `rows`. Empty when none was read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<Vec<BlockLayout>>,
 }
 
 impl Page {
@@ -37,20 +41,33 @@ impl Page {
         let object = built.as_object()?;
         let rows = object.get("rows")?.as_array()?;
         let mut page_rows = Vec::new();
+        let mut page_layout = Vec::new();
         for row in rows.iter().take(MOST_ROWS) {
             let Some(row) = row.as_array() else {
                 continue;
             };
-            let blocks: Vec<Block> = row
-                .iter()
-                .take(MOST_BLOCKS)
-                .filter_map(Block::from_value)
-                .collect();
+            let mut blocks = Vec::new();
+            let mut layouts = Vec::new();
+            for value in row.iter().take(MOST_BLOCKS) {
+                if let Some(block) = Block::from_value(value) {
+                    blocks.push(block);
+                    layouts.push(BlockLayout::from_value(value));
+                }
+            }
             if !blocks.is_empty() {
                 page_rows.push(blocks);
+                page_layout.push(layouts);
             }
         }
-        Some(Page { rows: page_rows })
+        Some(Page {
+            rows: page_rows,
+            layout: page_layout,
+        })
+    }
+
+    /// The layout of the block at `row` and `block`, when the page carries one.
+    pub fn layout_of(&self, row: usize, block: usize) -> Option<&BlockLayout> {
+        self.layout.get(row)?.get(block)
     }
 
     /// Drops every link on the page to a list that is not in `lists` or a sheet of a kind

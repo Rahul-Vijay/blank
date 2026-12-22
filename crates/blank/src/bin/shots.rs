@@ -5252,6 +5252,7 @@ mod macos {
                     ask: Vec::new(),
                 },
             ]],
+            layout: Vec::new(),
         }
     }
 

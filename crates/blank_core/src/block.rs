@@ -191,6 +191,107 @@ pub struct ActionButton {
     pub ask: Vec<AskField>,
 }
 
+/// How a block is sized on a page: its width in its row, its height, and the sizes of the
+/// parts inside it. A key that was not given or could not be read is left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockLayout {
+    /// A fixed width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<Number>,
+    /// Its share of the width left over in the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grow: Option<Number>,
+    /// A fixed height in pixels, for a block without a natural height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<Number>,
+    /// The width of each column of a board, in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_width: Option<Number>,
+    /// The least number of week rows a calendar shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weeks: Option<Number>,
+    /// The most rows a short list draws.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rows: Option<Number>,
+}
+
+impl BlockLayout {
+    /// Reads the layout keys of one block's JSON, leniently. A key that is missing or
+    /// holds a value that cannot be read is left out.
+    pub(crate) fn from_value(value: &Value) -> BlockLayout {
+        let Some(object) = value.as_object() else {
+            return BlockLayout::default();
+        };
+        BlockLayout {
+            width: positive_number(object.get("width")),
+            grow: positive_number(object.get("grow")),
+            height: positive_number(object.get("height")),
+            column_width: positive_number(object.get("column_width")),
+            weeks: whole_number(object.get("weeks"), 6),
+            max_rows: whole_number(object.get("max_rows"), u64::MAX),
+        }
+    }
+
+    /// The fixed width in pixels, when the block has one.
+    pub fn width_px(&self) -> Option<f32> {
+        pixels(self.width.as_ref())
+    }
+
+    /// The block's share of the width left over in its row. One when it gives none.
+    pub fn grow_share(&self) -> f32 {
+        pixels(self.grow.as_ref()).unwrap_or(1.0)
+    }
+
+    /// The fixed height in pixels, when the block has one.
+    pub fn height_px(&self) -> Option<f32> {
+        pixels(self.height.as_ref())
+    }
+
+    /// The fixed width of each board column in pixels, when the block gives one.
+    pub fn column_width_px(&self) -> Option<f32> {
+        pixels(self.column_width.as_ref())
+    }
+
+    /// The least number of week rows a calendar shows, when the block gives one.
+    pub fn weeks(&self) -> Option<usize> {
+        self.weeks
+            .as_ref()
+            .and_then(Number::as_u64)
+            .map(|n| n as usize)
+    }
+
+    /// The most rows a short list draws, when the block gives one.
+    pub fn max_rows(&self) -> Option<usize> {
+        self.max_rows
+            .as_ref()
+            .and_then(Number::as_u64)
+            .map(|n| n as usize)
+    }
+}
+
+/// Reads a JSON number in pixels or shares that is greater than zero.
+fn positive_number(value: Option<&Value>) -> Option<Number> {
+    let Value::Number(number) = value? else {
+        return None;
+    };
+    let amount = number.as_f64()?;
+    (amount.is_finite() && amount > 0.0).then(|| number.clone())
+}
+
+/// Reads a JSON whole number from one to `most`.
+fn whole_number(value: Option<&Value>, most: u64) -> Option<Number> {
+    let Value::Number(number) = value? else {
+        return None;
+    };
+    let amount = number.as_u64()?;
+    (amount >= 1 && amount <= most).then(|| number.clone())
+}
+
+/// A read number as a pixel size or share.
+fn pixels(number: Option<&Number>) -> Option<f32> {
+    number.and_then(Number::as_f64).map(|value| value as f32)
+}
+
 /// One block of a page, above a list or on a sheet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
