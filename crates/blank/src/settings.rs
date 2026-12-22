@@ -298,6 +298,8 @@ pub struct SettingsView {
     picking_adapter: Option<String>,
     /// The name of the AI being picked, for the toast that says it is in use.
     picking_name: Option<String>,
+    /// The server's words when it refused the last pick.
+    pick_failure: Option<String>,
     /// The toasts this view shows, such as the one that says the AI changed.
     toasts: Entity<ToastHolder>,
     /// The next id to give a toast.
@@ -369,6 +371,7 @@ impl SettingsView {
             picking: false,
             picking_adapter: None,
             picking_name: None,
+            pick_failure: None,
             toasts,
             next_toast: 0,
         }
@@ -427,6 +430,17 @@ impl SettingsView {
         self.failed = None;
         self.loading = false;
         self.read_failure_warned = false;
+        self.pick_failure = None;
+    }
+
+    /// Shows the words the server gave when it refused a pick, in the part's line for a
+    /// failure.
+    pub fn pick_failed(&mut self, words: impl Into<String>, cx: &mut Context<Self>) {
+        self.picking = false;
+        self.picking_adapter = None;
+        self.picking_name = None;
+        self.pick_failure = Some(words.into());
+        cx.notify();
     }
 
     /// Shows a toast that says Blank is now using the AI named `name`.
@@ -458,6 +472,7 @@ impl SettingsView {
         self.picking = picking.is_some();
         self.picking_adapter = picking.map(str::to_string);
         self.picking_name = None;
+        self.pick_failure = None;
         cx.notify();
     }
 
@@ -482,6 +497,7 @@ impl SettingsView {
         if store.read(cx).is_picking_ai() {
             return;
         }
+        self.pick_failure = None;
         self.picking = true;
         self.picking_adapter = Some(adapter.clone());
         self.picking_name = self
@@ -1374,6 +1390,21 @@ impl SettingsView {
             .collect()
     }
 
+    /// The server's words when it refused a pick, when one was refused.
+    fn pick_failure_line(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let words = self.pick_failure.clone()?;
+        let colors = cx.theme().colors;
+        Some(
+            div()
+                .flex_none()
+                .px(px(26.0))
+                .pt(px(10.0))
+                .text_body()
+                .text_color(colors.bad)
+                .child(words),
+        )
+    }
+
     /// The small soft line under the offered AIs that says what switching does.
     fn switching_note(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
@@ -1462,9 +1493,11 @@ impl Render for SettingsView {
             .child(your_ai_heading)
             .child(self.row(cx));
         if self.shows_several() {
-            body = body
-                .children(self.other_ai_rows(cx))
-                .child(self.switching_note(cx));
+            body = body.children(self.other_ai_rows(cx));
+            if let Some(line) = self.pick_failure_line(cx) {
+                body = body.child(line);
+            }
+            body = body.child(self.switching_note(cx));
         }
         if let Some(row) = model_row {
             body = body.child(row);
