@@ -4,15 +4,24 @@ use gpui::{
 };
 
 use crate::TextStyles;
+use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// Visual style variant for [`Button`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
+    /// The one main action: soft blue fill with white text.
     #[default]
     Filled,
+    /// A quiet text action, with no line and no fill.
     Text,
+    /// A plain button with a thin line around it.
+    Plain,
+    /// A quiet text action, with no line and no fill.
+    Quiet,
+    /// A plain button for a problem or Delete, with red text.
+    Danger,
 }
 
 /// A themed clickable button component.
@@ -43,9 +52,24 @@ impl Button {
         self
     }
 
-    /// Uses the plain-text action style.
+    /// Uses the quiet text action style.
     pub fn text(self) -> Self {
         self.variant(ButtonVariant::Text)
+    }
+
+    /// Uses the plain button style.
+    pub fn plain(self) -> Self {
+        self.variant(ButtonVariant::Plain)
+    }
+
+    /// Uses the quiet text action style.
+    pub fn quiet(self) -> Self {
+        self.variant(ButtonVariant::Quiet)
+    }
+
+    /// Uses the danger button style.
+    pub fn danger(self) -> Self {
+        self.variant(ButtonVariant::Danger)
     }
 
     /// Disables pointer interaction and applies the disabled style.
@@ -75,62 +99,102 @@ impl RenderOnce for Button {
             on_click,
         } = self;
 
-        match variant {
-            ButtonVariant::Filled => {
-                let bg = if disabled { colors.pressed } else { colors.ink };
-                let label_color = if disabled {
-                    colors.ink_4
-                } else {
-                    colors.window
-                };
+        let (rest_bg, rest_border, text_color, hover_bg, hover_border, down_bg, down_border) =
+            if disabled {
+                match variant {
+                    ButtonVariant::Filled => (
+                        Some(colors.off_fill),
+                        colors.off_fill,
+                        colors.off_ink,
+                        colors.off_fill,
+                        colors.off_fill,
+                        colors.off_fill,
+                        colors.off_fill,
+                    ),
+                    ButtonVariant::Plain | ButtonVariant::Danger => (
+                        None,
+                        colors.off_line,
+                        colors.off,
+                        colors.off_line,
+                        colors.off_line,
+                        colors.off_line,
+                        colors.off_line,
+                    ),
+                    ButtonVariant::Text | ButtonVariant::Quiet => (
+                        None,
+                        gpui::transparent_black(),
+                        colors.off,
+                        gpui::transparent_black(),
+                        gpui::transparent_black(),
+                        gpui::transparent_black(),
+                        gpui::transparent_black(),
+                    ),
+                }
+            } else {
+                match variant {
+                    ButtonVariant::Filled => (
+                        Some(colors.main),
+                        colors.main,
+                        colors.on_main,
+                        colors.over,
+                        colors.over,
+                        colors.down,
+                        colors.down,
+                    ),
+                    ButtonVariant::Plain => (
+                        Some(colors.btn),
+                        colors.edge,
+                        colors.ink,
+                        colors.btn_over,
+                        colors.edge,
+                        colors.btn_down,
+                        colors.edge,
+                    ),
+                    ButtonVariant::Text | ButtonVariant::Quiet => (
+                        None,
+                        gpui::transparent_black(),
+                        colors.ink,
+                        colors.fill,
+                        gpui::transparent_black(),
+                        colors.btn_down,
+                        gpui::transparent_black(),
+                    ),
+                    ButtonVariant::Danger => (
+                        Some(colors.btn),
+                        colors.edge,
+                        colors.bad,
+                        colors.bad_fill,
+                        colors.bad_line,
+                        colors.bad_down,
+                        colors.bad_line,
+                    ),
+                }
+            };
 
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(32.0))
-                    .px(px(12.0))
-                    .rounded(px(6.0))
-                    .bg(bg)
-                    .text_button()
-                    .text_color(label_color)
-                    .when(!disabled, |this| {
-                        this.cursor_pointer()
-                            .hover(move |style| style.bg(colors.ink_hover))
-                            .active(move |style| style.bg(colors.ink_2))
-                            .when_some(on_click, |this, handler| {
-                                this.on_click(move |event, window, cx| handler(event, window, cx))
-                            })
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(CONTROL_HEIGHT))
+            .px(px(12.0))
+            .rounded(px(CORNER_CONTROL))
+            .border_1()
+            .border_color(rest_border)
+            .when_some(rest_bg, |this, bg| this.bg(bg))
+            .text_button()
+            .text_color(text_color)
+            .whitespace_nowrap()
+            .when(!disabled, |this| {
+                this.cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+                    .active(move |style| style.bg(down_bg).border_color(down_border))
+                    .when_some(on_click, |this, handler| {
+                        this.on_click(move |event, window, cx| handler(event, window, cx))
                     })
-                    .child(label)
-                    .into_any_element()
-            }
-            ButtonVariant::Text => {
-                let label_color = if disabled { colors.ink_4 } else { colors.ink_3 };
-
-                div()
-                    .id(id)
-                    .text_body()
-                    .text_color(label_color)
-                    .when(!disabled, |this| {
-                        this.cursor_pointer()
-                            .underline()
-                            .text_decoration_1()
-                            .text_decoration_color(colors.hairline_strong)
-                            .hover(move |style| {
-                                style
-                                    .text_color(colors.ink)
-                                    .underline()
-                                    .text_decoration_color(colors.ink_3)
-                            })
-                            .when_some(on_click, |this, handler| {
-                                this.on_click(move |event, window, cx| handler(event, window, cx))
-                            })
-                    })
-                    .child(label)
-                    .into_any_element()
-            }
-        }
+            })
+            .child(label)
+            .into_any_element()
     }
 }
