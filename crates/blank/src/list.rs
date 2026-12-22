@@ -1455,6 +1455,8 @@ impl ListView {
             .text_color(colors.ink);
         element = if active {
             element.bg(colors.pick).rounded(px(sizes::CORNER_CONTROL))
+        } else if ticked {
+            element.bg(colors.pick)
         } else {
             element.hover(move |style| style.bg(colors.hover))
         };
