@@ -916,9 +916,23 @@ impl Render for FilterBar {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .w(px(160.0))
                     .h(px(sizes::CONTROL_HEIGHT))
                     .px(px(9.0))
+                    .rounded(px(sizes::CORNER_CONTROL))
+                    .border_1()
+                    .border_color(if is_open { colors.focus } else { colors.edge })
+                    .when(is_open, |this| {
+                        this.shadow(vec![
+                            gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo)
+                                .spread_radius(px(3.0)),
+                        ])
+                    })
+                    .bg(colors.field)
+                    .overflow_hidden()
+                    .text_body()
+                    .text_color(colors.ink)
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_values(cx)))
                     .child(div().min_w_0().truncate().child(column.clone()))
@@ -926,7 +940,8 @@ impl Render for FilterBar {
                         gpui::svg()
                             .data(CHEVRON)
                             .flex_none()
-                            .size(px(12.0)),
+                            .size(px(12.0))
+                            .text_color(colors.soft),
                     );
                 let mut wrapper = div().relative().flex_none().child(field).child(
                     canvas(
