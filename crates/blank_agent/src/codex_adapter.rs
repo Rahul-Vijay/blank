@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::{
     claude::prompt_text,
     codex::find_program,
-    codex_wire::{CodexWire, Listener, WireError},
+    codex_wire::{CodexWire, Listener},
     session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires},
 };
 
@@ -198,30 +198,42 @@ async fn start_program(
     if let Some(name) = resume {
         params["threadId"] = json!(name);
         params["excludeTurns"] = json!(true);
-        let answer = wire
-            .request_async("thread/resume", params.clone(), WAIT)
-            .await;
-        match answer {
-            Ok(answer) => {
-                if let Some(thread) = thread_id(&answer, name) {
-                    return Ok(ready(wire, seen, thread, start, events));
-                }
-            }
-            Err(WireError::Gone) => {
-                return Err(failed_closed(TurnFailure::Agent, STOPPED));
-            }
-            Err(_) => {}
+        let waited = wait(
+            wire.request_async("thread/resume", params.clone(), WAIT),
+            commands,
+        )
+        .await;
+        let (answer, back) = settle(waited, wire).await?;
+        if let Ok(answer) = answer
+            && let Some(thread) = thread_id(&answer, name)
+        {
+            return Ok(ready(back, seen, thread, start, events));
         }
         if let Some(object) = params.as_object_mut() {
             object.remove("threadId");
             object.remove("excludeTurns");
         }
+        return start_thread(back, seen, params, start, events, commands).await;
     }
-    let answer = wire
-        .request_async("thread/start", params, WAIT)
-        .await
-        .map_err(|_| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
+    start_thread(wire, seen, params, start, events, commands).await
+}
+
+async fn start_thread(
+    wire: CodexWire,
+    seen: mpsc::UnboundedReceiver<(String, Value)>,
+    params: Value,
+    start: &Start,
+    events: &mpsc::UnboundedSender<Event>,
+    commands: &mut mpsc::UnboundedReceiver<Job>,
+) -> Result<Program, Ending> {
+    let waited = wait(wire.request_async("thread/start", params, WAIT), commands).await;
+    let (answer, wire) = settle(waited, wire).await?;
+    let Ok(answer) = answer else {
+        stop_wire(wire).await;
+        return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
+    };
     let Some(thread) = thread_id(&answer, "") else {
+        stop_wire(wire).await;
         return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
     };
     Ok(ready(wire, seen, thread, start, events))
