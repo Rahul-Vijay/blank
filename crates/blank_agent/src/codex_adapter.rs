@@ -135,9 +135,12 @@ async fn start_program(
     {
         return Err(failed_closed(TurnFailure::Agent, NOT_STARTED));
     }
-    if start.effort.is_some() {
-        let _ = tokio::task::spawn_blocking(crate::codex::choices).await;
-    }
+    let _ = tokio::task::spawn_blocking(crate::codex::choices).await;
+    let Some((model, effort)) =
+        crate::codex::run_choice(start.model.as_deref(), start.effort.as_deref())
+    else {
+        return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
+    };
     let (seen_tx, seen) = mpsc::unbounded_channel();
     let wire = CodexWire::start(&path, start.folder.as_deref(), Box::new(Relay(seen_tx)))
         .map_err(|_| failed_closed(TurnFailure::Agent, NOT_STARTED))?;
@@ -184,19 +187,16 @@ async fn start_program(
         return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
     };
     let off = user_mcp_servers(&config_read);
-    let effort = chosen_effort(start);
     let mut params = json!({
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "config": conversation_config(start, &off, effort),
+        "model": model,
+        "config": conversation_config(start, &off, Some(&effort)),
     });
     place_briefing(&mut params, &start.briefing);
     if let Some(folder) = &start.folder {
         params["cwd"] = json!(folder);
-    }
-    if let Some(model) = &start.model {
-        params["model"] = json!(model);
     }
     if let Some(name) = resume {
         params["threadId"] = json!(name);
@@ -283,10 +283,10 @@ async fn ask(
     if let Some(folder) = &start.folder {
         params["cwd"] = json!(folder);
     }
-    if let Some(model) = &start.model {
+    if let Some((model, effort)) =
+        crate::codex::run_choice(start.model.as_deref(), start.effort.as_deref())
+    {
         params["model"] = json!(model);
-    }
-    if let Some(effort) = chosen_effort(start) {
         params["effort"] = json!(effort);
     }
     let mut stop_asked = false;
@@ -693,15 +693,6 @@ fn user_mcp_servers(answer: &Value) -> Vec<String> {
         })
         .map(|(name, _)| name.clone())
         .collect()
-}
-
-/// The effort to ask for, when the chosen model accepts it. Codex fixes effort when the
-/// conversation is loaded, and one it does not support is left out rather than sent.
-fn chosen_effort(start: &Start) -> Option<&str> {
-    start
-        .effort
-        .as_deref()
-        .filter(|effort| crate::codex::accepts_effort(start.model.as_deref(), effort))
 }
 
 /// Puts Blank's whole briefing where Codex reads a conversation's developer instructions.

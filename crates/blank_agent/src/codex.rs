@@ -54,8 +54,61 @@ struct ModelChoice {
     id: String,
     /// The efforts the model accepts, as Codex names them.
     efforts: Vec<String>,
+    /// The effort Codex uses for this model when none is chosen.
+    default_effort: Option<String>,
     /// Whether Codex calls this its default model.
     default: bool,
+}
+
+impl Catalog {
+    /// The model Codex offers by default, or the first one it lists.
+    fn default_model(&self) -> Option<&str> {
+        self.models
+            .iter()
+            .find(|choice| choice.default)
+            .or_else(|| self.models.first())
+            .map(|choice| choice.id.as_str())
+    }
+}
+
+impl ModelChoice {
+    /// The default effort of this model, or its first supported one when it names none.
+    fn default_effort(&self) -> Option<String> {
+        self.default_effort
+            .clone()
+            .or_else(|| self.efforts.first().cloned())
+    }
+}
+
+/// The model and effort Blank asks Codex to use: the person's own choice in Blank when
+/// given, otherwise Codex's defaults from its model list. `None` when the list could not be
+/// read and either was not chosen, so the person's own Codex settings are never used.
+pub(crate) fn run_choice(model: Option<&str>, effort: Option<&str>) -> Option<(String, String)> {
+    let Some(catalog) = LEARNED.get().filter(|catalog| !catalog.models.is_empty()) else {
+        return Some((model?.to_string(), effort?.to_string()));
+    };
+    let chosen_model = model
+        .map(str::to_string)
+        .or_else(|| catalog.default_model().map(str::to_string))?;
+    let chosen = catalog
+        .models
+        .iter()
+        .find(|choice| choice.id == chosen_model);
+    let fallback = catalog
+        .models
+        .iter()
+        .find(|choice| choice.default)
+        .or_else(|| catalog.models.first());
+    let accepted = effort.filter(|effort| {
+        chosen
+            .or(fallback)
+            .is_some_and(|choice| choice.efforts.iter().any(|known| known == effort))
+    });
+    let effort = accepted
+        .map(str::to_string)
+        .or_else(|| chosen.and_then(ModelChoice::default_effort))
+        .or_else(|| fallback.and_then(ModelChoice::default_effort))?;
+    Some((chosen_model, effort))
 }
 
 /// The models and efforts Codex offers, read from Codex itself. Remembers what Codex said
@@ -70,23 +123,6 @@ pub(crate) fn choices() -> Choices {
         return fresh.choices;
     }
     LEARNED.get_or_init(|| fresh).choices.clone()
-}
-
-/// Whether the model Codex would choose accepts `effort`. `model` names the chosen model,
-/// or `None` for Codex's default. False until Codex's model list has been read.
-pub(crate) fn accepts_effort(model: Option<&str>, effort: &str) -> bool {
-    let Some(catalog) = LEARNED.get() else {
-        return false;
-    };
-    let chosen = match model {
-        Some(id) => catalog.models.iter().find(|choice| choice.id == id),
-        None => catalog
-            .models
-            .iter()
-            .find(|choice| choice.default)
-            .or_else(|| catalog.models.first()),
-    };
-    chosen.is_some_and(|choice| choice.efforts.iter().any(|known| known == effort))
 }
 
 /// A listener that has no use for what Codex says on its own and answers none of its
@@ -195,9 +231,15 @@ fn list_all(wire: &CodexWire) -> Option<Catalog> {
                     name: effort_name(effort),
                 });
             }
+            let default_effort = model
+                .get("defaultReasoningEffort")
+                .and_then(Value::as_str)
+                .filter(|effort| !effort.is_empty())
+                .map(str::to_string);
             choices.push(ModelChoice {
                 id: id.to_string(),
                 efforts: taken,
+                default_effort,
                 default: model
                     .get("isDefault")
                     .and_then(Value::as_bool)
