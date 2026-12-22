@@ -7,8 +7,8 @@ use blank_ui::{
     WorkingRing, WorkingRingSize, sizes,
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
+    Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
@@ -371,16 +371,20 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Puts the keyboard on the view, for a picture.
+    /// Puts the keyboard on the control of `row`, for a picture.
     pub fn focus_choice(
         &mut self,
-        _row: ChoiceRow,
+        row: ChoiceRow,
         _index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.focus_placed = true;
-        window.focus(&self.focus_handle, cx);
+        let handle = match row {
+            ChoiceRow::Model => self.model.read(cx).focus_handle(cx),
+            ChoiceRow::Effort => self.effort.read(cx).focus_handle(cx),
+        };
+        window.focus(&handle, cx);
     }
 
     /// Whether the view still waits for the server's choices to be read.
