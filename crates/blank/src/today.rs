@@ -179,6 +179,16 @@ impl Today {
         cx.notify();
     }
 
+    /// Keeps `id` picked and scrolls its row into view where it now stands.
+    fn pin_cursor(&mut self, id: i64) {
+        self.cursor = Some(id);
+        if let Some(index) = self.cursor_index()
+            && let Some(child) = self.row_child_indices().get(index)
+        {
+            self.scroll.scroll_to_item(*child);
+        }
+    }
+
     /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
     /// in view. The first press puts it on the first row in view.
     pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -246,6 +256,7 @@ impl Today {
             }
             item.state = ItemState::Approved;
             item.approved = Some("just now".to_string());
+            self.pin_cursor(id);
             cx.notify();
             cx.emit(TodayEvent::Approved(id));
         }
@@ -261,6 +272,7 @@ impl Today {
             item.state = ItemState::Waiting;
             item.approved = None;
             item.refused = None;
+            self.pin_cursor(id);
             cx.notify();
             cx.emit(TodayEvent::Undone(id));
         }
