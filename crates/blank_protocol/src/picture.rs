@@ -65,3 +65,33 @@ pub struct LookContent {
     pub workspace: LookWorkspace,
     pub view: LookView,
 }
+
+/// A picture the server asks a window to draw.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureAsked {
+    /// The number the server knows this request by.
+    pub id: u64,
+    /// Which screen to draw.
+    pub screen: LookAt,
+    /// What the screen holds.
+    pub content: LookContent,
+    /// The size to draw at in points. `None` asks for the person's own window size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<LookSize>,
+}
+
+/// What a window drew, or why it drew nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureAnswer {
+    /// The number the picture was asked with.
+    pub id: u64,
+    /// The picture as a PNG, base64 encoded. `None` when there is no picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png: Option<String>,
+    /// Why there is no picture, in one plain sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The size the picture was drawn at in points, when one was drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<LookSize>,
+}
