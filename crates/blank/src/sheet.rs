@@ -3,16 +3,16 @@ use std::{collections::HashMap, time::Duration};
 use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, parse_json};
 use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::ActiveTheme;
-use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
+use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, Mark,
     MarkKind, NumberField, NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput,
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
-    transparent_black,
+    AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, Render, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*,
+    px, relative, transparent_black,
 };
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
@@ -2656,21 +2656,27 @@ impl Render for SheetView {
                                         .track_focus(&handles.value)
                                         .cursor_pointer()
                                         .min_w_0()
-                                        .rounded(px(if focused { 6.0 } else { 4.0 }))
+                                        .ml(px(-4.0))
+                                        .px(px(4.0))
+                                        .py(px(1.0))
+                                        .my(px(-2.0))
+                                        .rounded(px(CORNER_SMALL))
                                         .border_1()
                                         .border_color(if focused {
-                                            colors.ink_3
+                                            colors.focus
                                         } else {
                                             transparent_black()
                                         })
-                                        .ml(px(-5.0))
-                                        .px(px(4.0))
-                                        .my(px(-1.0))
                                         .text_body()
-                                        .text_color(if empty { colors.ink_4 } else { colors.ink })
-                                        .when(focused, |this| this.bg(colors.raised))
-                                        .when(!focused, |this| {
-                                            this.hover(move |style| style.bg(colors.raised))
+                                        .text_color(if empty { colors.hint } else { colors.ink })
+                                        .when(focused, move |this| {
+                                            this.bg(colors.hover).shadow(vec![
+                                                BoxShadow::new(px(0.0), px(0.0), colors.halo)
+                                                    .spread_radius(px(3.0)),
+                                            ])
+                                        })
+                                        .when(!focused, move |this| {
+                                            this.hover(move |style| style.bg(colors.hover))
                                         })
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.begin_edit(index, window, cx)
@@ -2695,24 +2701,28 @@ impl Render for SheetView {
                                     if let Some((word, opens)) = quiet {
                                         let action_focused = handles.action.is_focused(window);
                                         let field_focused = handles.value.is_focused(window);
-                                        let word_color = if action_focused || field_focused {
-                                            colors.ink_3
-                                        } else {
-                                            colors.ink_3.opacity(0.0)
-                                        };
                                         let mut word_element = div()
                                             .id(("sheet-field-word", index))
                                             .key_context("SheetField")
                                             .track_focus(&handles.action)
                                             .flex_none()
                                             .ml(px(8.0))
+                                            .px(px(4.0))
+                                            .py(px(1.0))
+                                            .my(px(-2.0))
+                                            .rounded(px(CORNER_SMALL))
                                             .cursor_pointer()
                                             .text_meta()
-                                            .text_color(word_color)
-                                            .group_hover(line_group.clone(), move |style| {
-                                                style.text_color(colors.ink_3)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if action_focused || field_focused {
+                                                colors.ink
+                                            } else {
+                                                colors.soft.opacity(0.0)
                                             })
-                                            .hover(|style| style.underline())
+                                            .group_hover(line_group.clone(), move |style| {
+                                                style.text_color(colors.ink)
+                                            })
+                                            .hover(move |style| style.bg(colors.fill))
                                             .child(word);
                                         if let Some(opens) = opens {
                                             word_element = word_element.on_click(cx.listener(
@@ -2745,7 +2755,13 @@ impl Render for SheetView {
                                     if let Some(opens) = field.opens.clone() {
                                         value = value
                                             .cursor_pointer()
-                                            .hover(|style| style.underline())
+                                            .ml(px(-4.0))
+                                            .px(px(4.0))
+                                            .py(px(1.0))
+                                            .my(px(-2.0))
+                                            .rounded(px(CORNER_SMALL))
+                                            .text_strong()
+                                            .hover(move |style| style.bg(colors.fill))
                                             .on_click(cx.listener(move |_, _, _, cx| {
                                                 cx.emit(SheetEvent::Opened(opens.clone()))
                                             }));
