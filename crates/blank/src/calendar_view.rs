@@ -6,8 +6,8 @@ use blank_core::{Block, CalendarItem, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
-    Render, ScrollHandle, Subscription, Window, actions, div, prelude::*, px, svg,
+    App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding,
+    KeyDownEvent, Render, ScrollHandle, Subscription, Window, actions, div, prelude::*, px,
 };
 
 actions!(
@@ -62,6 +62,8 @@ const MIN_WEEK_HEIGHT: f32 = 96.0;
 const ITEM_HEIGHT: f32 = 20.0;
 /// The gap between rows of a day's items.
 const ITEM_GAP: f32 = 2.0;
+/// The height of one row of an opened day.
+const OPENED_ROW_HEIGHT: f32 = 34.0;
 
 /// The chevron for the button that turns to the month before.
 const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -583,12 +585,12 @@ impl Render for CalendarView {
         let opened_height = match self.opened {
             None => 0.0,
             Some(day) => match self.entries.iter().filter(|entry| entry.day == day).count() {
-                0 => 16.0 + 20.0 + 8.0 + 20.0,
-                rows => 16.0 + 20.0 + 8.0 + 40.0 * rows as f32,
+                0 => 16.0 + 18.0 + 8.0 + 18.0,
+                rows => 16.0 + 18.0 + 8.0 + OPENED_ROW_HEIGHT * rows as f32,
             },
         };
-        // The title, month line and weekday line take 84 above the grid.
-        let grid_height = (layout_height - 84.0 - opened_height).max(min_grid_height);
+        // The title, month line and weekday line take 80 above the grid.
+        let grid_height = (layout_height - 80.0 - opened_height).max(min_grid_height);
         let row_capacity = rows_that_fit(grid_height, weeks);
 
         let title = div()
@@ -599,52 +601,16 @@ impl Render for CalendarView {
             .child(self.title.clone());
 
         let today_button = Button::new("calendar-today", "Today")
-            .text()
+            .plain()
             .on_click(cx.listener(|this, _, window, cx| this.go_today(window, cx)));
-        let previous_button = div()
-            .id("calendar-previous-month")
-            .group("calendar-previous-month")
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(24.0))
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(move |style| style.bg(colors.raised))
-            .on_click(cx.listener(|this, _, window, cx| this.turn_month(-1, window, cx)))
-            .child(
-                svg()
-                    .data(CHEVRON_LEFT)
-                    .flex_none()
-                    .size(px(12.0))
-                    .text_color(colors.ink_3)
-                    .group_hover("calendar-previous-month", move |style| {
-                        style.text_color(colors.ink)
-                    }),
-            );
-        let next_button = div()
-            .id("calendar-next-month")
-            .group("calendar-next-month")
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(24.0))
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(move |style| style.bg(colors.raised))
-            .on_click(cx.listener(|this, _, window, cx| this.turn_month(1, window, cx)))
-            .child(
-                svg()
-                    .data(CHEVRON_RIGHT)
-                    .flex_none()
-                    .size(px(12.0))
-                    .text_color(colors.ink_3)
-                    .group_hover("calendar-next-month", move |style| {
-                        style.text_color(colors.ink)
-                    }),
-            );
+        let previous_button = Button::new("calendar-previous-month", "")
+            .plain()
+            .icon_only(CHEVRON_LEFT)
+            .on_click(cx.listener(|this, _, window, cx| this.turn_month(-1, window, cx)));
+        let next_button = Button::new("calendar-next-month", "")
+            .plain()
+            .icon_only(CHEVRON_RIGHT)
+            .on_click(cx.listener(|this, _, window, cx| this.turn_month(1, window, cx)));
 
         let month_line = div()
             .flex_none()
@@ -672,11 +638,11 @@ impl Render for CalendarView {
                     .child(next_button),
             );
 
-        // The 1 px sides line the weekday names up with the cells inside the grid's border.
         let weekday_line = div()
             .flex_none()
-            .h(px(24.0))
-            .px(px(1.0))
+            .h(px(22.0))
+            .border_b_1()
+            .border_color(colors.edge)
             .flex()
             .items_center()
             .children(WEEKDAY_SHORT.into_iter().map(|name| {
@@ -685,7 +651,7 @@ impl Render for CalendarView {
                     .min_w_0()
                     .pl(px(6.0))
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(name)
             }));
 
@@ -694,9 +660,7 @@ impl Render for CalendarView {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h(px(min_grid_height))
-            .border_1()
-            .border_color(colors.hairline);
+            .min_h(px(min_grid_height));
 
         for week in 0..weeks {
             let mut row = div()
@@ -704,17 +668,19 @@ impl Render for CalendarView {
                 .flex_1()
                 .min_h(px(MIN_WEEK_HEIGHT))
                 .when(week + 1 < weeks, |this| {
-                    this.border_b_1().border_color(colors.hairline)
+                    this.border_b_1().border_color(colors.line)
                 });
             for column in 0..7 {
                 let index = week * 7 + column;
                 let day_number = index as isize - first as isize + 1;
+                let inside = day_number >= 1 && day_number <= isize::from(len);
                 let mut cell = div()
                     .id(("calendar-cell", index))
                     .relative()
                     .flex()
                     .flex_1()
                     .min_w_0()
+                    .when(!inside, |this| this.bg(colors.shut))
                     .when(column < 6, |this| {
                         this.child(
                             div()
@@ -723,10 +689,10 @@ impl Render for CalendarView {
                                 .right_0()
                                 .h_full()
                                 .w(px(1.0))
-                                .bg(colors.hairline),
+                                .bg(colors.line),
                         )
                     });
-                if day_number >= 1 && day_number <= isize::from(len) {
+                if inside {
                     let day = Day {
                         year,
                         month,
@@ -735,7 +701,6 @@ impl Render for CalendarView {
                     let is_today = self.today == Some(day);
                     let is_selected = self.selected == day;
                     let is_opened = self.opened == Some(day);
-                    let number_color = if is_today { colors.ink } else { colors.ink_2 };
                     let mut inner = div()
                         .id(("calendar-cell-content", index))
                         .flex()
@@ -746,8 +711,9 @@ impl Render for CalendarView {
                         .overflow_hidden()
                         .p(px(6.0))
                         .cursor_pointer()
-                        .when(is_opened, |this| this.bg(colors.pressed))
-                        .when(is_selected && !is_opened, |this| this.bg(colors.raised))
+                        .when(is_opened || is_selected, |this| {
+                            this.bg(colors.pick).rounded(px(6.0))
+                        })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.click_day(day, window, cx);
                         }))
@@ -758,14 +724,17 @@ impl Render for CalendarView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .h(px(20.0))
-                                .min_w(px(20.0))
-                                .text_meta()
-                                .text_color(number_color)
+                                .h(px(17.0))
+                                .text_size(px(12.0))
+                                .line_height(px(17.0))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(colors.soft)
                                 .when(is_today, |this| {
-                                    this.border_1()
-                                        .border_color(colors.hairline_strong)
-                                        .rounded(px(6.0))
+                                    this.px(px(5.0))
+                                        .rounded(px(4.0))
+                                        .bg(colors.now)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(colors.on)
                                 })
                                 .child(day.day.to_string()),
                         );
@@ -880,7 +849,7 @@ impl Render for CalendarView {
                 .child(
                     div()
                         .text_meta()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(rows.len().to_string()),
                 );
             let mut section = div()
@@ -895,7 +864,7 @@ impl Render for CalendarView {
                     div()
                         .mt(px(8.0))
                         .text_body()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child("Nothing on this day."),
                 );
             } else {
@@ -907,12 +876,12 @@ impl Render for CalendarView {
                         .flex()
                         .items_center()
                         .gap(px(16.0))
-                        .h(px(40.0))
+                        .h(px(OPENED_ROW_HEIGHT))
                         .when(row_index == 0, |this| this.mt(px(8.0)))
                         .border_t_1()
-                        .border_color(colors.hairline)
+                        .border_color(colors.line)
                         .text_body()
-                        .text_color(colors.ink_2)
+                        .text_color(colors.soft)
                         .child(
                             div()
                                 .min_w_0()
@@ -941,7 +910,7 @@ impl Render for CalendarView {
                     if let Some(sheet) = sheet {
                         row = row
                             .cursor_pointer()
-                            .hover(move |style| style.bg(colors.raised))
+                            .hover(move |style| style.bg(colors.hover))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 cx.emit(CalendarEvent::Opened(sheet.clone()));
