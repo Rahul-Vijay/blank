@@ -78,7 +78,7 @@ pub(crate) struct CodexWire {
     /// The child, shared so it can be killed while the watcher watches it.
     child: Arc<Mutex<Child>>,
     /// Told once when Codex has ended and been collected.
-    exited: Option<mpsc::Receiver<()>>,
+    exited: Mutex<Option<mpsc::Receiver<()>>>,
     /// The threads that write to Codex, read from it and wait for it.
     threads: Vec<JoinHandle<()>>,
 }
@@ -140,7 +140,7 @@ impl CodexWire {
         Ok(CodexWire {
             inner,
             child,
-            exited: Some(exited),
+            exited: Mutex::new(Some(exited)),
             threads: vec![writer, reader, waiter],
         })
     }
@@ -512,8 +512,7 @@ impl Drop for CodexWire {
     fn drop(&mut self) {
         // Close Codex's input so it can stop by itself.
         lock(&self.inner.to_codex).take();
-        let ended = self
-            .exited
+        let ended = lock(&self.exited)
             .take()
             .is_some_and(|exited| exited.recv_timeout(END_WAIT).is_ok());
         if !ended {
