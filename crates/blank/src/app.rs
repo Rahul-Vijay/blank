@@ -2028,7 +2028,7 @@ impl BlankWindow {
 
     /// Opens the record of a list's row. In a wide window it shows in a pane beside the
     /// list, replacing a record already open there.
-    fn open_list_row(&mut self, at: SheetRef, cx: &mut Context<Self>) {
+    pub fn open_list_row(&mut self, at: SheetRef, cx: &mut Context<Self>) {
         if let Some(open) = self.sheets.last()
             && open.from_list
         {

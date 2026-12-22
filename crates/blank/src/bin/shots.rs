@@ -573,6 +573,30 @@ mod macos {
         }
     }
 
+    /// The sheet shown beside the leads list in its picture.
+    fn sample_beside_sheet() -> Sheet {
+        let field = |label: &str, value: &str| SheetField {
+            label: label.to_string(),
+            value: value.to_string(),
+            opens: None,
+            edit: None,
+        };
+        let mut sheet = sample_sheet();
+        sheet.title = "Crestline Roof".to_string();
+        sheet.sub = "Customer".to_string();
+        sheet.row = Some(blank_core::RowRef {
+            table: "customers".to_string(),
+            key: stored(r#"{"id": 1}"#),
+        });
+        sheet.fields = vec![
+            field("Contact", "Tom Becker"),
+            field("Phone", "(512) 555-0142"),
+            field("Address", "48 Alder Street"),
+            field("Looked after by", "Sarah"),
+        ];
+        sheet
+    }
+
     fn sample_sheet() -> Sheet {
         let field = |label: &str, value: &str| SheetField {
             label: label.to_string(),
@@ -1058,6 +1082,42 @@ mod macos {
                 .clone()
                 .update(cx, |list, cx| list.show(sample_leads(), cx));
         });
+        view.into()
+    }
+
+    /// Opens the sample leads list with its first row's record open beside it.
+    fn blank_window_list_beside(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+        });
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            let mut page = sample_leads();
+            page.columns[0].sheet = Some("customer".to_string());
+            page.keys = page
+                .rows
+                .iter()
+                .map(|_| vec![Some("1".to_string())])
+                .collect();
+            list.show(page, cx);
+        });
+        list.update(cx, |list, cx| list.set_picked_row(Some(0), cx));
+        view.update(cx, |view, cx| {
+            view.open_list_row(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "1".to_string(),
+                },
+                cx,
+            );
+        });
+        if let Some(sheet) = view.read(cx).sheet().cloned() {
+            sheet.update(cx, |sheet, cx| {
+                sheet.show(sample_beside_sheet(), cx);
+                sheet.preview_history(sample_history_entries(), false, cx);
+            });
+        }
         view.into()
     }
 
@@ -6947,6 +7007,18 @@ mod macos {
                 name: "window-list-small",
                 size: (640.0, 420.0),
                 build: blank_window_list_small,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-beside",
+                size: (1440.0, 900.0),
+                build: blank_window_list_beside,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-beside-900",
+                size: (900.0, 900.0),
+                build: blank_window_list_beside,
                 hover: None,
             },
             Scene {
