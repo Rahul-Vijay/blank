@@ -264,7 +264,10 @@ impl RenderOnce for TopBar {
             .when_some(aside, |this, aside| {
                 this.child(
                     div()
+                        .flex()
                         .flex_none()
+                        .items_center()
+                        .h_full()
                         .ml(px(12.0))
                         .text_body()
                         .text_color(colors.soft)
