@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::{
     claude::prompt_text,
     codex::find_program,
-    codex_wire::{CodexWire, Listener},
+    codex_wire::{CodexWire, Listener, WireError},
     session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires},
 };
 
@@ -286,9 +286,39 @@ async fn ask(
     if let Some(effort) = chosen_effort(start) {
         params["effort"] = json!(effort);
     }
-    let answer = match program.wire.request_async("turn/start", params, WAIT).await {
+    let mut stop_asked = false;
+    let request = program.wire.request_async("turn/start", params, WAIT);
+    tokio::pin!(request);
+    let answer = loop {
+        tokio::select! {
+            answer = &mut request => break answer,
+            command = commands.recv() => match command {
+                None => return None,
+                Some(Job::Interrupt) => stop_asked = true,
+                Some(Job::Turn(_)) => {}
+            }
+        }
+    };
+    let answer = match answer {
         Ok(answer) => answer,
-        Err(_) => return Some(failed_closed(TurnFailure::Agent, NO_ANSWER)),
+        Err(WireError::Refused(error)) => {
+            let words = error
+                .get("message")
+                .and_then(Value::as_str)
+                .filter(|words| !words.is_empty())
+                .unwrap_or(COULD_NOT_DO);
+            return Some(Ending {
+                how: How::Failed(TurnFailure::Agent),
+                words: Some(words.to_string()),
+                reusable: true,
+            });
+        }
+        Err(WireError::Gone) => {
+            return Some(failed_closed(TurnFailure::Agent, STOPPED));
+        }
+        Err(WireError::TookTooLong) => {
+            return Some(failed_closed(TurnFailure::Agent, NO_ANSWER));
+        }
     };
     let turn = answer
         .pointer("/turn/id")
@@ -299,7 +329,6 @@ async fn ask(
     let mut last_message: Option<String> = None;
     let mut written = String::new();
     let mut last_error: Option<Value> = None;
-    let mut stop_asked = false;
     let mut started = false;
     let mut interrupt_sent = false;
     loop {
