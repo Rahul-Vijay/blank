@@ -3,12 +3,13 @@
 use blank_core::{ItemState, TodayItem};
 use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, FactOutcome, MOST_READ_ROWS,
-    MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome,
+    MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen, ScreenView,
 };
+use blank_protocol::{LookAt, LookContent, LookView, LookWorkspace};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::{manual, tried::Tried, tried::TriedChanges};
+use crate::{manual, shared::Shared, tried::Tried, tried::TriedChanges};
 
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
 const MOST_SAID: usize = 80_000;
@@ -80,6 +81,16 @@ impl Said {
             refused: true,
             changed: false,
             image: None,
+        }
+    }
+
+    /// What a tool says when it has a picture to show with its words.
+    fn pictured(text: impl Into<String>, image: String) -> Said {
+        Said {
+            text: clip(text.into()),
+            refused: false,
+            changed: false,
+            image: Some(image),
         }
     }
 }
@@ -192,6 +203,13 @@ const TOOLS: &[Tool] = &[
                       reads. A kind without a rule is refused.",
         takes: fact_takes,
     },
+    Tool {
+        name: "look",
+        description: "Shows you a picture of Today as the person sees it. Use it when the \
+                      person talks about how something looks or where something is. A look \
+                      needs a window of Blank open, and each one costs a few seconds.",
+        takes: look_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -221,6 +239,7 @@ pub(crate) async fn call(
     name: &str,
     given: Value,
     tried: &TriedChanges,
+    shared: &Shared,
 ) -> Said {
     match name {
         "guide" => guide(given),
@@ -232,6 +251,7 @@ pub(crate) async fn call(
         "propose_change" => propose_change(db, actor, given, tried).await,
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
+        "look" => look(db, given, shared).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -1291,6 +1311,63 @@ fn quote_text(quote: Option<Value>) -> Result<String, Said> {
     let text = pieces.to_string();
     written("The quote", &text, MOST_CARD)?;
     Ok(text)
+}
+
+/// What the `look` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LookAsked {
+    #[serde(default)]
+    today: Option<bool>,
+}
+
+fn look_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "today": {
+                "type": "boolean",
+                "description": "Set it to true to show Today.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// Shows the AI a picture of Today, or why there is no picture.
+async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
+    let asked: LookAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    if asked.today != Some(true) {
+        return Said::no("Say what to look at: today.");
+    }
+    let loaded = match db.screen(Screen::Today).await {
+        Ok(Ok(loaded)) => loaded,
+        Ok(Err(problem)) => return Said::no(problem.sentence()),
+        Err(error) => return broke(error),
+    };
+    let content = LookContent {
+        workspace: LookWorkspace {
+            lists: loaded.workspace.lists,
+            pages: loaded.workspace.pages,
+            day: loaded.workspace.day,
+            date: loaded.workspace.date,
+        },
+        view: match loaded.view {
+            ScreenView::Today(items) => LookView::Today { items },
+            _ => return Said::no("The screen could not be shown."),
+        },
+    };
+    match shared.ask_picture(LookAt::Today, content, None).await {
+        Ok(answer) => match (answer.png, answer.reason) {
+            (Some(png), _) => Said::pictured("The picture shows Today.", png),
+            (None, Some(reason)) if !reason.trim().is_empty() => Said::no(reason),
+            (None, _) => Said::no("No window of Blank gave a picture."),
+        },
+        Err(reason) => Said::no(reason),
+    }
 }
 
 /// A count with its noun: `1 row`, `3 rows`.

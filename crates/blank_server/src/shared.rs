@@ -2,7 +2,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Condvar, Mutex, RwLock},
+    sync::{
+        Arc, Condvar, Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -13,8 +16,8 @@ use blank_core::{
 };
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
-    AccountStanding, Failure, Notice, PictureAnswer, SignInCode, SignInService, SignInUrl, Status,
-    WorkspacePhase, code,
+    AccountStanding, Failure, LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked,
+    SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -34,6 +37,12 @@ const LOOK_WAIT_STEP: Duration = Duration::from_millis(10);
 
 /// How long stopping a set-up waits for its thread to end.
 const SETUP_STOP_WAIT: Duration = Duration::from_secs(10);
+
+/// How long the server waits for a window to draw a picture.
+const PICTURE_WAIT: Duration = Duration::from_secs(15);
+
+/// What a picture request says when no window of Blank is open.
+const NO_WINDOW: &str = "No window of Blank is open, so there is no picture.";
 
 /// How many turns that are over the app is told of. Turns that are not over are all told.
 pub(crate) const KEPT_TURNS: u32 = 8;
@@ -132,6 +141,8 @@ pub(crate) struct Shared {
     tried: TriedChanges,
     /// The pictures the server waits for a window to draw, by request id.
     pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
+    /// The number the next picture request gets. It counts up from 1.
+    next_picture: AtomicU64,
 }
 
 impl Shared {
@@ -162,12 +173,43 @@ impl Shared {
             tool_passes: Mutex::new(Vec::new()),
             tried: TriedChanges::new(),
             pictures: Mutex::new(HashMap::new()),
+            next_picture: AtomicU64::new(1),
         }
     }
 
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
         &self.tried
+    }
+
+    /// Asks a window to draw a picture of a screen, and waits at most fifteen seconds for
+    /// its answer. Gives the plain reason when no window is open or none answers in time.
+    pub(crate) async fn ask_picture(
+        &self,
+        screen: LookAt,
+        content: LookContent,
+        size: Option<LookSize>,
+    ) -> Result<PictureAnswer, String> {
+        let id = self.next_picture.fetch_add(1, Ordering::Relaxed);
+        let (waiting, answer) = oneshot::channel();
+        self.pictures.lock().unwrap().insert(id, waiting);
+        let asked = PictureAsked {
+            id,
+            screen,
+            content,
+            size,
+        };
+        if self.notices.send(Notice::Picture(asked)).is_err() {
+            self.pictures.lock().unwrap().remove(&id);
+            return Err(NO_WINDOW.to_string());
+        }
+        match tokio::time::timeout(PICTURE_WAIT, answer).await {
+            Ok(Ok(answer)) => Ok(answer),
+            _ => {
+                self.pictures.lock().unwrap().remove(&id);
+                Err("No window of Blank answered in time, so there is no picture.".to_string())
+            }
+        }
     }
 
     /// Takes a window's answer to a picture the server asked for. An answer to a request
