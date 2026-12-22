@@ -15,6 +15,13 @@ use crate::{
     codex_wire::{CodexWire, Listener},
 };
 
+#[path = "codex_adapter.rs"]
+#[expect(
+    dead_code,
+    reason = "the adapter is wired into a session in a later step"
+)]
+mod adapter;
+
 /// How long Codex may take to answer the handshake.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
