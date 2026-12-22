@@ -33,6 +33,29 @@ const WATCH_WAIT: Duration = Duration::from_millis(200);
 /// The most characters of one line of Codex's error output kept in Blank's log.
 const LOG_MOST: usize = 200;
 
+/// Whoever listens to what Codex says on its own and asks of Blank. Its methods are called
+/// one at a time, in the order Codex sent them, on a thread of the line's own, so they
+/// must not block for long and must not ask the line anything.
+pub(crate) trait Listener: Send + 'static {
+    /// A notification from Codex. There is no answer to send back.
+    fn notified(&mut self, method: &str, params: Value);
+    /// A request from Codex, such as an approval. The value returned is sent back as its
+    /// result; `None` answers that the method is not known.
+    fn asked(&mut self, method: &str, params: Value) -> Option<Value>;
+}
+
+/// Something Codex sends that the listener handles on its own thread.
+enum Incoming {
+    /// A notification from Codex.
+    Notified { method: String, params: Value },
+    /// A request from Codex, with the id its answer goes back by.
+    Asked {
+        id: Value,
+        method: String,
+        params: Value,
+    },
+}
+
 /// Why a request on the line to Codex did not give an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum WireError {
@@ -61,7 +84,11 @@ impl CodexWire {
     /// Starts `codex app-server` from `program`, in `folder` when given, and keeps its
     /// output off the screen. Codex's error output is logged, shortened. Blocks only while
     /// the program starts.
-    pub(crate) fn start(program: &Path, folder: Option<&Path>) -> std::io::Result<CodexWire> {
+    pub(crate) fn start(
+        program: &Path,
+        folder: Option<&Path>,
+        listener: Box<dyn Listener>,
+    ) -> std::io::Result<CodexWire> {
         let mut command = Command::new(program);
         command.args(["app-server", "-c", "thread_unload_delay_secs=0"]);
         if let Some(folder) = folder {
@@ -91,6 +118,11 @@ impl CodexWire {
         });
         let writer = std::thread::spawn(move || write_loop(stdin, from_codex));
         drop(std::thread::spawn(move || stderr_loop(stderr)));
+        let (incoming_tx, incoming) = mpsc::channel::<Incoming>();
+        drop(std::thread::spawn({
+            let inner = Arc::clone(&inner);
+            move || listen_loop(listener, incoming, inner)
+        }));
         let child = Arc::new(Mutex::new(child));
         let (exit_tx, exited) = mpsc::channel::<()>();
         let waiter = {
@@ -100,7 +132,7 @@ impl CodexWire {
         };
         let reader = {
             let inner = Arc::clone(&inner);
-            std::thread::spawn(move || read_loop(stdout, inner))
+            std::thread::spawn(move || read_loop(stdout, inner, incoming_tx))
         };
         Ok(CodexWire {
             inner,
@@ -257,8 +289,8 @@ fn write_loop(mut stdin: ChildStdin, lines: mpsc::Receiver<String>) {
 }
 
 /// Reads Codex's output line by line: answers go to whoever waits for them, lines that are
-/// not JSON are skipped, and the rest is handed on until there is more to hand it to.
-fn read_loop(stdout: ChildStdout, inner: Arc<Inner>) {
+/// not JSON are skipped, and notifications and requests go to the listener in order.
+fn read_loop(stdout: ChildStdout, inner: Arc<Inner>, incoming: mpsc::Sender<Incoming>) {
     let mut reader = BufReader::new(stdout);
     let mut bytes = Vec::new();
     loop {
@@ -274,12 +306,51 @@ fn read_loop(stdout: ChildStdout, inner: Arc<Inner>) {
         let Some(object) = value.as_object() else {
             continue;
         };
-        if object.contains_key("method") {
+        let Some(method) = object.get("method").and_then(Value::as_str) else {
+            deliver(&inner, object);
             continue;
+        };
+        let params = object.get("params").cloned().unwrap_or(Value::Null);
+        match object.get("id") {
+            Some(id) => {
+                let _ = incoming.send(Incoming::Asked {
+                    id: id.clone(),
+                    method: method.to_string(),
+                    params,
+                });
+            }
+            None => {
+                let _ = incoming.send(Incoming::Notified {
+                    method: method.to_string(),
+                    params,
+                });
+            }
         }
-        deliver(&inner, object);
     }
     inner.mark_gone();
+}
+
+/// Hands what Codex sends to `listener` in order and sends its answers back by id.
+fn listen_loop(
+    mut listener: Box<dyn Listener>,
+    incoming: mpsc::Receiver<Incoming>,
+    inner: Arc<Inner>,
+) {
+    while let Ok(item) = incoming.recv() {
+        match item {
+            Incoming::Notified { method, params } => listener.notified(&method, params),
+            Incoming::Asked { id, method, params } => {
+                let answer = match listener.asked(&method, params) {
+                    Some(result) => json!({"id": id, "result": result}),
+                    None => json!({
+                        "id": id,
+                        "error": {"code": -32601, "message": format!("No method named {method}.")},
+                    }),
+                };
+                let _ = inner.send(answer);
+            }
+        }
+    }
 }
 
 /// Hands an answer from Codex to the request with its id, when one waits.
