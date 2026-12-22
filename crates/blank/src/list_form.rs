@@ -794,8 +794,8 @@ impl NewRowForm {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_body()
-                    .text_color(colors.ink_3)
+                    .text_meta()
+                    .text_color(colors.soft)
                     .child(field.label.clone()),
             )
             .when(field.spec.required, |this| {
@@ -803,7 +803,7 @@ impl NewRowForm {
                     div()
                         .flex_none()
                         .text_meta()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child("Needed"),
                 )
             });
@@ -817,7 +817,7 @@ impl NewRowForm {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(14.0))
                     .child(label)
                     .child(div().flex_1().min_w_0().child(control_element(
                         field,
@@ -829,9 +829,9 @@ impl NewRowForm {
         if field.missing {
             column = column.child(
                 div()
-                    .pl(px(116.0))
+                    .pl(px(118.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child("This needs a value."),
             );
         }
