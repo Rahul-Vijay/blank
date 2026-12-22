@@ -33,6 +33,17 @@ const CROSS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1
 /// The small plus in front of the word that opens the columns menu.
 const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
+/// One value a filter for a column can keep, with its count.
+#[derive(Clone)]
+struct ValueRow {
+    /// The value as plain text.
+    key: String,
+    /// The words a person reads.
+    words: String,
+    /// How many rows hold it.
+    count: String,
+}
+
 /// What the row of filters tells the list.
 #[derive(Clone, PartialEq, Eq)]
 pub enum FilterBarEvent {
@@ -52,6 +63,10 @@ enum Choosing {
         column: String,
         /// The column's kind.
         kind: ColumnKind,
+        /// The values read, or empty while they are still being read.
+        rows: Vec<ValueRow>,
+        /// Whether the values are still being read.
+        loading: bool,
         /// The compact pick-list of values.
         pick: Entity<PickList>,
         /// Counts the reads asked for, so an old answer is left out.
@@ -184,6 +199,8 @@ impl FilterBar {
         self.choosing = Choosing::Values {
             column: column.to_string(),
             kind,
+            rows: Vec::new(),
+            loading: true,
             pick: pick.clone(),
             generation: 1,
         };
@@ -294,6 +311,8 @@ impl FilterBar {
         let Choosing::Values {
             column,
             kind,
+            rows,
+            loading,
             pick,
             generation,
             ..
@@ -301,30 +320,32 @@ impl FilterBar {
         else {
             return;
         };
+        if let Some((values, more)) = given {
+            *generation += 1;
+            *rows = value_rows(*kind, &values, more);
+            *loading = false;
+            let choices = rows_to_choices(rows);
+            pick.update(cx, |pick, cx| {
+                pick.set_choices(choices, cx);
+                pick.set_loading(false, cx);
+            });
+            return;
+        }
         let column = column.clone();
         let kind = *kind;
         let pick = pick.clone();
-        let asked = match given {
-            Some((values, more)) => {
-                *generation += 1;
-                let choices = value_choices(kind, &values, more);
-                pick.update(cx, |pick, cx| {
-                    pick.set_choices(choices, cx);
-                    pick.set_loading(false, cx);
-                });
-                return;
-            }
-            None => self.store.as_ref().and_then(|store| {
-                store.read(cx).values(
-                    &self.list_id,
-                    &column,
-                    self.scope.as_deref(),
-                    VALUES_LIMIT,
-                    cx,
-                )
-            }),
-        };
+        let asked = self.store.as_ref().and_then(|store| {
+            store.read(cx).values(
+                &self.list_id,
+                &column,
+                self.scope.as_deref(),
+                VALUES_LIMIT,
+                cx,
+            )
+        });
         let Some(asked) = asked else {
+            rows.clear();
+            *loading = false;
             pick.update(cx, |pick, cx| {
                 pick.set_choices(Vec::new(), cx);
                 pick.set_loading(false, cx);
@@ -351,6 +372,8 @@ impl FilterBar {
         cx: &mut Context<Self>,
     ) {
         let Choosing::Values {
+            rows,
+            loading,
             pick,
             generation: current,
             ..
@@ -361,9 +384,11 @@ impl FilterBar {
         if *current != generation {
             return;
         }
+        *loading = false;
         match result {
             Ok(answer) => {
-                let choices = value_choices(kind, &answer.values, answer.more);
+                *rows = value_rows(kind, &answer.values, answer.more);
+                let choices = rows_to_choices(rows);
                 pick.update(cx, |pick, cx| {
                     pick.set_choices(choices, cx);
                     pick.set_loading(false, cx);
@@ -371,6 +396,7 @@ impl FilterBar {
             }
             Err(_) => {
                 tracing::warn!("the values for a filter could not be read");
+                rows.clear();
                 pick.update(cx, |pick, cx| pick.set_loading(false, cx));
             }
         }
@@ -653,10 +679,10 @@ impl FilterBar {
     }
 }
 
-/// The choices a values pick-list shows: each value with its count, an empty value as
-/// `Empty`, a flag as `Yes` or `No`, and a last row when there are more.
-fn value_choices(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<PickChoice> {
-    let mut choices: Vec<PickChoice> = values
+/// The rows a values menu shows: each value with its count, an empty value as `Empty`,
+/// a flag as `Yes` or `No`, and a last row when there are more.
+fn value_rows(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<ValueRow> {
+    let mut rows: Vec<ValueRow> = values
         .iter()
         .map(|entry| {
             let shown = if entry.value.is_empty() {
@@ -668,16 +694,34 @@ fn value_choices(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<Pic
             } else {
                 entry.value.clone()
             };
-            PickChoice::new(entry.value.clone(), format!("{shown}  {}", entry.count))
+            ValueRow {
+                key: entry.value.clone(),
+                words: shown,
+                count: entry.count.to_string(),
+            }
         })
         .collect();
     if more {
-        choices.push(PickChoice::new(
-            MORE_KEY,
-            "Search the list to narrow it down",
-        ));
+        rows.push(ValueRow {
+            key: MORE_KEY.to_string(),
+            words: "Search the list to narrow it down".to_string(),
+            count: String::new(),
+        });
     }
-    choices
+    rows
+}
+
+fn rows_to_choices(rows: &[ValueRow]) -> Vec<PickChoice> {
+    rows.iter()
+        .map(|row| {
+            let label = if row.count.is_empty() {
+                row.words.clone()
+            } else {
+                format!("{}  {}", row.words, row.count)
+            };
+            PickChoice::new(row.key.clone(), label)
+        })
+        .collect()
 }
 
 impl Render for FilterBar {
