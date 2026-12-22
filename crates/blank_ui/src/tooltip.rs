@@ -33,12 +33,12 @@ impl RenderOnce for Tooltip {
         let colors = cx.theme().colors;
 
         div()
-            .bg(colors.ink)
-            .text_color(colors.window)
+            .bg(colors.tag)
+            .text_color(colors.on_main)
             .text_meta()
             .py(px(4.0))
             .px(px(8.0))
-            .rounded(px(6.0))
+            .rounded(px(4.0))
             .max_w(px(280.0))
             .whitespace_normal()
             .child(self.words)

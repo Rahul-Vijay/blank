@@ -27,13 +27,17 @@ impl RenderOnce for KeyHint {
             .flex_none()
             .items_center()
             .whitespace_nowrap()
-            .py(px(1.0))
-            .px(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(colors.hairline_strong)
+            .p(px(2.0))
+            .rounded(px(4.0))
+            .bg(colors.tag)
             .text_meta()
-            .text_color(colors.ink_3)
-            .child(self.label)
+            .text_color(colors.on_main)
+            .child(
+                div()
+                    .px(px(5.0))
+                    .rounded(px(2.0))
+                    .bg(colors.key)
+                    .child(self.label),
+            )
     }
 }
