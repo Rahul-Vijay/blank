@@ -131,13 +131,16 @@ These are advice, not rules. The person's wish wins over every one of them.
 ## Look at what you make
 
 The `look` tool gives you a picture of a screen as the person sees it, at the size
-of their window: a list, a list with its new-row form, a record, a page or Today.
+of their window: Today, a list, a list with its new-row form open, a sheet or a
+page.
 
 - Use it when the person talks about how something looks or where something is.
   A picture answers that better than the layout does.
-- After `try_change` on a change that changes a screen, look at the tried change by
-  its number before you propose it. Fix what looks off first: a cut word, fields
-  that are uneven or cramped, an empty block, a column far wider than its values.
+- After `try_change` on a change that changes a screen, give `tried`, the number
+  `try_change` answered with, to see the screen as it would be after that change
+  before you propose it. Nothing is kept. Fix what looks off first: a cut word,
+  fields that are uneven or cramped, an empty block, a column far wider than its
+  values.
 - A look takes a few seconds. Do not look for a change that changes no screen,
   such as adding rows.
 - When there is no picture and the tool says why, go on without one. Do not tell
