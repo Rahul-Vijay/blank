@@ -326,6 +326,57 @@ impl Database {
         })
     }
 
+}
+
+/// Reads `limit` rows of a list, skipping the first `offset`, on `conn`. With a `scope`,
+/// only the rows of that process.
+pub(crate) async fn read_list_page(
+    conn: &mut PgConnection,
+    id: &str,
+    scope: Option<&str>,
+    limit: u32,
+    offset: u32,
+) -> anyhow::Result<ListPage> {
+    let limit = i32::try_from(limit).unwrap_or(i32::MAX);
+    let offset = i32::try_from(offset).unwrap_or(i32::MAX);
+    let read_columns = list_columns_and_edit(&mut *conn, id).await?;
+    let read: Vec<PageRow> = sqlx::query_as(
+        "SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)",
+    )
+    .bind(id)
+    .bind(limit)
+    .bind(offset)
+    .bind(scope)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut rows = Vec::with_capacity(read.len());
+    let mut keys = Vec::with_capacity(read.len());
+    let mut row_keys = Vec::with_capacity(read.len());
+    for (cells, cell_keys, key) in read {
+        rows.push(crate::looks::ordered_cells(&read_columns.places, &cells));
+        keys.push(crate::looks::ordered_cells(
+            &read_columns.places,
+            &cell_keys,
+        ));
+        if let Some(key) = crate::edits::parse_row_key(key.as_deref())? {
+            row_keys.push(key);
+        }
+    }
+    if row_keys.len() != rows.len() {
+        row_keys.clear();
+    }
+    Ok(ListPage {
+        columns: read_columns.columns,
+        rows,
+        keys,
+        edit: read_columns.edit,
+        row_keys,
+        matching: None,
+        look: read_columns.look,
+    })
+}
+
+impl Database {
     /// Reads `limit` rows of a list, skipping the first `offset`. With a `scope`, only the
     /// rows of that process.
     pub fn list_page(
@@ -336,46 +387,10 @@ impl Database {
         offset: u32,
     ) -> impl Future<Output = anyhow::Result<ListPage>> + Send + 'static {
         let id = id.into();
-        let limit = i32::try_from(limit).unwrap_or(i32::MAX);
-        let offset = i32::try_from(offset).unwrap_or(i32::MAX);
         let db = self.clone();
         self.run(async move {
             read_only(&db, async |conn| {
-                let read_columns = list_columns_and_edit(&mut *conn, &id).await?;
-                let read: Vec<PageRow> = sqlx::query_as(
-                    "SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)",
-                )
-                .bind(&id)
-                .bind(limit)
-                .bind(offset)
-                .bind(scope.as_deref())
-                .fetch_all(&mut *conn)
-                .await?;
-                let mut rows = Vec::with_capacity(read.len());
-                let mut keys = Vec::with_capacity(read.len());
-                let mut row_keys = Vec::with_capacity(read.len());
-                for (cells, cell_keys, key) in read {
-                    rows.push(crate::looks::ordered_cells(&read_columns.places, &cells));
-                    keys.push(crate::looks::ordered_cells(
-                        &read_columns.places,
-                        &cell_keys,
-                    ));
-                    if let Some(key) = crate::edits::parse_row_key(key.as_deref())? {
-                        row_keys.push(key);
-                    }
-                }
-                if row_keys.len() != rows.len() {
-                    row_keys.clear();
-                }
-                Ok(ListPage {
-                    columns: read_columns.columns,
-                    rows,
-                    keys,
-                    edit: read_columns.edit,
-                    row_keys,
-                    matching: None,
-                    look: read_columns.look,
-                })
+                read_list_page(&mut *conn, &id, scope.as_deref(), limit, offset).await
             })
             .await
             .context("read the list")
