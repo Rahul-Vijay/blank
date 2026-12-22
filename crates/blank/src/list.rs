@@ -16,7 +16,7 @@ use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
-    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
+    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, sizes,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -39,14 +39,20 @@ const ROW_HEIGHT: f32 = 40.0;
 
 /// The room between two columns of a list, and between the last column and the `Columns`
 /// action at the right end of the header line.
-const COLUMN_GAP: f32 = 16.0;
+const COLUMN_GAP: f32 = 14.0;
 
 /// The room the `Columns` action takes at the right end of the header line. Every row
 /// leaves the same room empty there, so each name stands over its own values.
 pub(super) const COLUMNS_ACTION_ROOM: f32 = 56.0;
 
-/// The left and right room a list's row and its header share at the edges.
-const ROW_EDGE: f32 = 24.0;
+/// The room the list keeps from the window's edges on both sides.
+const PAGE_EDGE: f32 = 16.0;
+
+/// The room inside a list's row, its column names and its filter line.
+const ROW_PAD: f32 = 10.0;
+
+/// The room between a list's content and the window's edge.
+const ROW_EDGE: f32 = PAGE_EDGE + ROW_PAD;
 
 /// How long after the last change to a list's search text its rows are read again.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -1570,7 +1576,7 @@ impl ListView {
                 .data(if descending { ARROW_DOWN } else { ARROW_UP })
                 .flex_none()
                 .size(px(8.0))
-                .text_color(colors.ink_3)
+                .text_color(colors.soft)
         });
         let mut name = div()
             .id(("list-sort", index))
@@ -1582,8 +1588,8 @@ impl ListView {
             .focusable()
             .tab_stop(true)
             .cursor_pointer()
-            .text_color(if sorted { colors.ink } else { colors.ink_3 })
-            .hover(move |style| style.text_color(colors.ink_2))
+            .text_color(if sorted { colors.ink } else { colors.soft })
+            .hover(move |style| style.text_color(colors.ink))
             .focus(move |style| style.text_color(colors.ink))
             .on_click(cx.listener({
                 let column = column.name.clone();
@@ -1730,10 +1736,12 @@ impl Render for ListView {
             .flex_none()
             .items_center()
             .gap(px(COLUMN_GAP))
-            .h(px(32.0))
+            .h(px(sizes::CONTROL_HEIGHT))
             .px(px(ROW_EDGE))
+            .border_b_1()
+            .border_color(colors.edge)
             .text_meta()
-            .text_color(colors.ink_3);
+            .text_color(colors.soft);
         for (index, column) in page.columns.iter().enumerate() {
             if !self.is_shown(index) {
                 continue;
