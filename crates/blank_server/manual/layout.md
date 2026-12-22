@@ -96,3 +96,55 @@ These are fixed by Blank, whatever layout you write:
 - Settings opens over what the window shows when the person clicks the gear at the
   far right of the top bar; its back link at the top left returns to what was
   under it.
+
+## Best principles
+
+These are advice, not rules. The person's wish wins over every one of them.
+
+- Size a field by what goes in it, and never so narrow that a usual value is cut.
+  A hidden name or phone number makes the person click just to read it.
+- Put related fields on one row and unrelated ones on another. A person reads a row
+  as one thought about one thing.
+- Put the field used most often first, and the one that identifies the thing before
+  the rest. The eye should land on it without searching.
+- Keep a row of a form to two or three fields. A row that runs the whole width is
+  slow to scan.
+- Give a text of several lines a row of its own, with enough `lines` to show a
+  usual answer. A note squeezed beside a short field hides its ends.
+- In a list, put the column that names the row first and make it the widest. Names
+  are what a person scans for, and a cut name is no help.
+- Keep numbers and money right-aligned and only as wide as their usual value, and
+  dates a fixed width. Figures lined up by their ends can be compared at a glance.
+- In a list, keep the few columns a person acts on next, and leave the rest to the
+  record. A table with too many columns hides the ones that matter.
+- On a record, put what identifies the thing and what the person acts on at the top
+  left: its name, its standing, its main action. Everything else is read after.
+- Put a record's fields in the order the person thinks about the thing. Do not
+  stretch one field across the row just to fill space.
+- On a page, put the few figures that matter at the top and give every chart and
+  board room to show its shape. A squeezed chart says nothing.
+- Group what belongs together and keep unlike things apart. A long row of
+  unrelated fields or figures is read slowly.
+- Keep a block to one idea. Two figures that answer different questions on one row
+  do not help the person compare them.
+
+## Look at what you make
+
+The `look` tool gives you a picture of a screen as the person sees it, at the size
+of their window: a list, a list with its new-row form, a record, a page or Today.
+
+- Use it when the person talks about how something looks or where something is.
+  A picture answers that better than the layout does.
+- After `try_change` on a change that changes a screen, look at the tried change by
+  its number before you propose it. Fix what looks off first: a cut word, fields
+  that are uneven or cramped, an empty block, a column far wider than its values.
+- A look takes a few seconds. Do not look for a change that changes no screen,
+  such as adding rows.
+- When there is no picture and the tool says why, go on without one. Do not tell
+  the person unless they asked about looks.
+
+## The first build
+
+When you build a workspace's first lists, records and pages, arrange each one as
+the best principles say. Look at the main ones, the lists the person will use every
+day and the Overview page, before you propose them.
