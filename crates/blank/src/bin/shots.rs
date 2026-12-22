@@ -7055,7 +7055,32 @@ mod macos {
 
     fn sheet_group_form(window: &mut Window, cx: &mut App) -> AnyView {
         action_sheet_scene(window, cx, sample_project_sheet(), |sheet, window, cx| {
-            sheet.preview_open_group_form(0, "tasks", sample_task_fields(), window, cx);
+            sheet.preview_open_group_form(0, "tasks", sample_task_fields(), None, window, cx);
+            sheet.preview_fill_group("title", "Send the launch emails", cx);
+            sheet.preview_fill_group("due_on", "2027-01-05", cx);
+            sheet.preview_fill_group("stage", "In progress", cx);
+            sheet.preview_fill_group("notes", "Two hundred invites, plain text.", cx);
+        })
+    }
+
+    fn sheet_group_layout_form(window: &mut Window, cx: &mut App) -> AnyView {
+        action_sheet_scene(window, cx, sample_project_sheet(), |sheet, window, cx| {
+            let layout = parse_json(
+                r#"[
+                    [{"column": "Title", "grow": 2}, {"column": "Due", "width": 150}],
+                    [{"column": "Stage", "width": 170},
+                     {"column": "Notes", "grow": 2, "lines": 3, "label": "Notes for the crew"}]
+                ]"#,
+            )
+            .expect("the sample form layout is JSON");
+            sheet.preview_open_group_form(
+                0,
+                "tasks",
+                sample_task_fields(),
+                Some(layout),
+                window,
+                cx,
+            );
             sheet.preview_fill_group("title", "Send the launch emails", cx);
             sheet.preview_fill_group("due_on", "2027-01-05", cx);
             sheet.preview_fill_group("stage", "In progress", cx);
@@ -8492,6 +8517,12 @@ mod macos {
                 name: "sheet-group-form",
                 size: (1440.0, 900.0),
                 build: sheet_group_form,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-group-layout-form",
+                size: (1440.0, 900.0),
+                build: sheet_group_layout_form,
                 hover: None,
             },
             Scene {

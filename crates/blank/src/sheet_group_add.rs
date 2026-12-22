@@ -168,6 +168,7 @@ impl SheetView {
         group_index: usize,
         table: &str,
         fields: Vec<(String, FieldSpec)>,
+        layout: Option<Json>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -178,8 +179,18 @@ impl SheetView {
             .map(|add| add.list.clone())
             .unwrap_or_default();
         let origin = Origin::List { list };
-        let form =
-            cx.new(|cx| NewRowForm::new(window, origin, table.to_string(), fields, None, cx));
+        let form = cx.new(|cx| match layout {
+            Some(layout) => NewRowForm::new_with_layout(
+                window,
+                origin,
+                table.to_string(),
+                fields,
+                layout,
+                None,
+                cx,
+            ),
+            None => NewRowForm::new(window, origin, table.to_string(), fields, None, cx),
+        });
         let events = cx.subscribe(&form, |_: &mut SheetView, _, _: &FormEvent, _| {});
         self.group_add.open = Some(OpenGroupForm {
             group: group_index,
