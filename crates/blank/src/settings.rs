@@ -2,10 +2,13 @@ use std::fmt;
 
 use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeMode};
-use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize, sizes};
+use blank_ui::{
+    BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles,
+    WorkingRing, WorkingRingSize, sizes,
+};
 use gpui::{
-    Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render, ScrollHandle,
-    SharedString, Window, div, prelude::*, px, transparent_black,
+    Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, transparent_black,
 };
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
@@ -165,6 +168,19 @@ pub struct AiDetails {
     pub setup_url: Option<String>,
 }
 
+/// The choices the AI control shows: the AI's own choice first, then each offered one.
+fn ai_choice_entries(ai_name: &str, offered: &[Named]) -> Vec<PickChoice> {
+    let mut entries = Vec::with_capacity(offered.len() + 1);
+    entries.push(PickChoice::new(
+        String::new(),
+        format!("Let {ai_name} choose"),
+    ));
+    for item in offered {
+        entries.push(PickChoice::new(item.id.clone(), item.name.clone()));
+    }
+    entries
+}
+
 /// The setup address, only when it begins with `https://`. Anything else counts as none.
 fn setup_address(address: Option<&str>) -> Option<&str> {
     address.filter(|raw| raw.starts_with("https://"))
@@ -228,6 +244,9 @@ pub struct SettingsView {
     loading: bool,
     /// Whether a failed read of the choices was already reported since one last worked.
     read_failure_warned: bool,
+    /// The choices of model.
+    model: Entity<Segmented>,
+    _model_event: Subscription,
     /// Tab stops of the model choices, the first being the AI's own choice.
     model_handles: Vec<FocusHandle>,
     /// Tab stops of the effort choices, the first being the AI's own choice.
@@ -246,6 +265,12 @@ impl SettingsView {
     /// A Settings view whose back link names `back`. Until it is given values it shows that
     /// Blank is not connected.
     pub fn new(back: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let model = cx.new(Segmented::new);
+        let model_event = cx.subscribe(&model, |this, _, event: &SegmentedEvent, cx| {
+            let SegmentedEvent::Picked(key) = event;
+            let value = (!key.is_empty()).then(|| key.to_string());
+            this.choose_model(value, cx);
+        });
         Self {
             back: back.into(),
             values: SettingsValues {
@@ -266,6 +291,8 @@ impl SettingsView {
             failed: None,
             loading: false,
             read_failure_warned: false,
+            model,
+            _model_event: model_event,
             model_handles: Vec::new(),
             effort_handles: Vec::new(),
             look_handles: Vec::new(),
@@ -277,6 +304,7 @@ impl SettingsView {
     /// Shows freshly given values.
     pub fn show(&mut self, values: SettingsValues, cx: &mut Context<Self>) {
         self.values = values;
+        self.sync_model_control(cx);
         cx.notify();
     }
 
@@ -292,6 +320,7 @@ impl SettingsView {
         self.failed = None;
         self.loading = false;
         self.read_failure_warned = false;
+        self.sync_model_control(cx);
         cx.notify();
     }
 
@@ -303,6 +332,7 @@ impl SettingsView {
         self.failed = None;
         self.loading = false;
         self.read_failure_warned = false;
+        self.sync_model_control(cx);
         cx.notify();
     }
 
@@ -352,6 +382,7 @@ impl SettingsView {
         if let Some(saving) = self.saving.take() {
             self.failed = Some(saving.row);
         }
+        self.sync_model_control(cx);
         cx.notify();
     }
 
@@ -359,6 +390,7 @@ impl SettingsView {
     pub fn refuse_choice(&mut self, row: ChoiceRow, cx: &mut Context<Self>) {
         self.saving = None;
         self.failed = Some(row);
+        self.sync_model_control(cx);
         cx.notify();
     }
 
@@ -377,6 +409,7 @@ impl SettingsView {
     /// Picks `model` and sends both choices to the server.
     fn choose_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
         if self.saving.is_some() {
+            self.sync_model_control(cx);
             return;
         }
         let Some(choices) = &self.choices else {
@@ -662,30 +695,36 @@ impl SettingsView {
         choices
     }
 
-    /// The `Model` row: the AI's own choice first, then each model it offers.
-    fn model_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// Shows the model choices and chosen one in the model control.
+    fn sync_model_control(&mut self, cx: &mut Context<Self>) {
         let Some(choices) = self.choices.clone() else {
-            return div();
+            return;
         };
-        let (shown_model, _) = self.shown_ai_choices();
         let ai_name = self
             .values
             .ai
             .as_ref()
-            .map(|ai| ai.name.clone())
-            .unwrap_or_else(|| "the AI".to_string());
-        let mut entries: Vec<(Option<String>, String)> =
-            Vec::with_capacity(choices.models.len() + 1);
-        entries.push((None, format!("Let {ai_name} choose")));
-        for model in &choices.models {
-            entries.push((Some(model.id.clone()), model.name.clone()));
+            .map(|ai| ai.name.as_str())
+            .unwrap_or("the AI");
+        let (shown, _) = self.shown_ai_choices();
+        let entries = ai_choice_entries(ai_name, &choices.models);
+        let chosen: SharedString = shown.unwrap_or_default().into();
+        self.model.update(cx, |model, cx| {
+            model.set_choices(entries, cx);
+            model.set_chosen(Some(chosen), cx);
+        });
+    }
+
+    /// The `Model` row: the AI's own choice first, then each model it offers.
+    fn model_row(&self, cx: &mut Context<Self>) -> Div {
+        if self.choices.is_none() {
+            return div();
         }
-        let handles: Vec<Option<FocusHandle>> = (0..entries.len())
-            .map(|index| self.model_handles.get(index).cloned())
-            .collect();
-        let choices_row =
-            self.ai_choices_row(entries, shown_model, ChoiceRow::Model, handles, window, cx);
-        let mut content = div().flex().flex_col().gap(px(4.0)).child(choices_row);
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(self.model.clone());
         if self.failed == Some(ChoiceRow::Model) {
             content = content.child(self.save_failed_line(cx));
         }
@@ -1333,7 +1372,7 @@ impl Render for SettingsView {
             .choices
             .as_ref()
             .is_some_and(|choices| !choices.models.is_empty())
-            .then(|| self.model_row(window, cx));
+            .then(|| self.model_row(cx));
         let effort_row = self
             .choices
             .as_ref()
