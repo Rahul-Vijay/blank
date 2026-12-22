@@ -4542,6 +4542,44 @@ mod macos {
         cx.new(|_| SettingsScene { settings: view }).into()
     }
 
+    fn settings_two_ais_picking(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_offered_view(
+            cx,
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
+            vec![claude_ready(), codex_standing(AiState::NotInstalled, None)],
+            "claude",
+            Some("codex"),
+            Some(settings_ai_choices(Some("opus"), Some("high"))),
+        );
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_two_ais_small(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_offered_view(
+            cx,
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
+            vec![claude_ready(), codex_standing(AiState::NotInstalled, None)],
+            "claude",
+            None,
+            Some(settings_ai_choices(Some("opus"), Some("high"))),
+        );
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
     mod controls {
         use super::*;
         use blank_ui::{DatePicker, FieldSize, LongTextInput, NumberField, TextStyles};
@@ -7888,6 +7926,18 @@ mod macos {
                 name: "settings-two-ais-codex",
                 size: (1440.0, 820.0),
                 build: settings_two_ais_codex,
+                hover: None,
+            },
+            Scene {
+                name: "settings-two-ais-picking",
+                size: (1440.0, 820.0),
+                build: settings_two_ais_picking,
+                hover: None,
+            },
+            Scene {
+                name: "settings-two-ais-small",
+                size: (640.0, 820.0),
+                build: settings_two_ais_small,
                 hover: None,
             },
             Scene {
