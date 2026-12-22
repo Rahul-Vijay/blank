@@ -4,7 +4,7 @@ use blank_core::{ColumnKind, Filter, ListColumn, ValueCount};
 use blank_protocol::Values;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, Chip, ChipTone, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent,
+    Button, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent,
     PickChoice, PickList, PickListEvent, TextStyles, TooltipExt, sizes,
 };
 use gpui::{
@@ -601,6 +601,10 @@ impl Render for FilterBar {
                 .map(|column| column.kind)
                 .unwrap_or(ColumnKind::Text);
             let words = filter_words(filter, kind);
+            let (column, value) = match words.split_once(": ") {
+                Some((column, value)) => (format!("{column}:"), value.to_string()),
+                None => (String::new(), words),
+            };
             let cross = div()
                 .id(("filter-remove", index))
                 .flex()
@@ -628,13 +632,23 @@ impl Render for FilterBar {
                         .size(px(8.0))
                         .text_color(colors.ink_3),
                 );
+            let mut chip = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(sizes::CONTROL_HEIGHT))
+                .pl(px(10.0))
+                .pr(px(3.0))
+                .border_1()
+                .border_color(colors.edge)
+                .rounded(px(sizes::CORNER_CONTROL))
+                .text_body();
+            if !column.is_empty() {
+                chip = chip.child(div().text_color(colors.soft).child(column));
+            }
             left = left.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(Chip::new(words, ChipTone::Plain))
+                chip.child(div().text_strong().text_color(colors.ink).child(value))
                     .child(cross),
             );
         }
