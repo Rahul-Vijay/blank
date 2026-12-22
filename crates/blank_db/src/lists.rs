@@ -127,6 +127,7 @@ pub(crate) async fn list_columns_and_edit(
                 name,
                 kind: column_kind(&kind)?,
                 sheet: sheet.filter(|sheet| kinds.contains(sheet)),
+                ..Default::default()
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;

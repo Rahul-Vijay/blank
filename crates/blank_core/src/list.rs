@@ -179,9 +179,10 @@ impl ListLook {
 }
 
 /// What a column holds, which decides how the window lays it out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColumnKind {
+    #[default]
     Text,
     Number,
     Date,
@@ -190,7 +191,7 @@ pub enum ColumnKind {
 }
 
 /// One column of a list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ListColumn {
     /// The column's own name, which is also what people see above it unless they gave it
     /// another name in their look.
@@ -201,10 +202,25 @@ pub struct ListColumn {
     pub kind: ColumnKind,
     /// The kind of sheet a cell in this column opens, if it opens one.
     pub sheet: Option<String>,
+    /// How wide the AI said this column is, in pixels. `None` when it said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    /// The share of what the fixed columns leave that the AI gave this column. `None`
+    /// when it said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grow: Option<f32>,
+    /// Where the AI said the column's content sits: `left`, `right` or `center`. `None`
+    /// when it said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    /// The AI's layout of the new-row form, as its comment wrote it. Carried on the
+    /// first column the person sees; `None` on the others and when the list has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<Json>,
 }
 
 /// Part of a list's rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ListPage {
     pub columns: Vec<ListColumn>,
     /// One entry per row, one cell per column. A cell is text ready to show, or `None` when it is empty.
@@ -435,48 +451,56 @@ mod tests {
                     label: "id".to_string(),
                     kind: ColumnKind::Number,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Customer".to_string(),
                     label: "Customer".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Stage".to_string(),
                     label: "Stage".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Last note".to_string(),
                     label: "Last note".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Value".to_string(),
                     label: "Value".to_string(),
                     kind: ColumnKind::Number,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Signed".to_string(),
                     label: "Signed".to_string(),
                     kind: ColumnKind::Flag,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Due".to_string(),
                     label: "Due".to_string(),
                     kind: ColumnKind::Date,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Seen".to_string(),
                     label: "Seen".to_string(),
                     kind: ColumnKind::Date,
                     sheet: None,
+                    ..Default::default()
                 },
             ],
             rows: vec![
@@ -550,6 +574,7 @@ mod tests {
             label: "Customer".to_string(),
             kind: ColumnKind::Text,
             sheet: Some("customer".to_string()),
+            ..Default::default()
         }];
         let row = |text: &str| vec![Some(text.to_string())];
         let mut page = ListPage {
@@ -586,6 +611,7 @@ mod tests {
             label: "Job".to_string(),
             kind: ColumnKind::Text,
             sheet: None,
+            ..Default::default()
         }];
         assert!(!page.append(ListPage {
             columns: other,
@@ -606,6 +632,7 @@ mod tests {
             label: "Customer".to_string(),
             kind: ColumnKind::Text,
             sheet: None,
+            ..Default::default()
         }];
         let row = |text: &str| vec![Some(text.to_string())];
         let mut page = ListPage {
@@ -643,6 +670,7 @@ mod tests {
                 label: "Customer".to_string(),
                 kind: ColumnKind::Text,
                 sheet: None,
+                ..Default::default()
             }],
             rows: vec![row("B")],
             keys: Vec::new(),

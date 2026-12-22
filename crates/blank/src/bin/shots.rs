@@ -445,36 +445,42 @@ mod macos {
                 label: "Customer".to_string(),
                 kind: ColumnKind::Text,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Stage".to_string(),
                 label: "Stage".to_string(),
                 kind: ColumnKind::Text,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Next step".to_string(),
                 label: "Next step".to_string(),
                 kind: ColumnKind::Text,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Last contact".to_string(),
                 label: "Last contact".to_string(),
                 kind: ColumnKind::Date,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Signed".to_string(),
                 label: "Signed".to_string(),
                 kind: ColumnKind::Flag,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Value".to_string(),
                 label: "Value".to_string(),
                 kind: ColumnKind::Number,
                 sheet: None,
+                ..Default::default()
             },
         ]
     }
@@ -760,30 +766,35 @@ mod macos {
                     label: "Job".to_string(),
                     kind: ColumnKind::Text,
                     sheet: Some("job".to_string()),
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Customer".to_string(),
                     label: "Customer".to_string(),
                     kind: ColumnKind::Text,
                     sheet: Some("customer".to_string()),
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Owner".to_string(),
                     label: "Owner".to_string(),
                     kind: ColumnKind::Text,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Starts".to_string(),
                     label: "Starts".to_string(),
                     kind: ColumnKind::Date,
                     sheet: None,
+                    ..Default::default()
                 },
                 ListColumn {
                     name: "Price".to_string(),
                     label: "Price".to_string(),
                     kind: ColumnKind::Number,
                     sheet: None,
+                    ..Default::default()
                 },
             ],
             keys: vec![
@@ -5629,12 +5640,14 @@ mod macos {
             label: name.to_string(),
             kind: ColumnKind::Text,
             sheet: None,
+            ..Default::default()
         };
         let number = |name: &str| ListColumn {
             name: name.to_string(),
             label: name.to_string(),
             kind: ColumnKind::Number,
             sheet: None,
+            ..Default::default()
         };
         vec![
             text("Order"),
@@ -5650,18 +5663,21 @@ mod macos {
                 label: "Due".to_string(),
                 kind: ColumnKind::Date,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Remind".to_string(),
                 label: "Remind".to_string(),
                 kind: ColumnKind::Date,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Rush".to_string(),
                 label: "Rush".to_string(),
                 kind: ColumnKind::Flag,
                 sheet: None,
+                ..Default::default()
             },
             text("Stage"),
             text("Account"),
@@ -6121,6 +6137,7 @@ mod macos {
             label: name.to_string(),
             kind: ColumnKind::Text,
             sheet: None,
+            ..Default::default()
         };
         vec![
             text("Ticket"),
@@ -6130,12 +6147,14 @@ mod macos {
                 label: "Due".to_string(),
                 kind: ColumnKind::Date,
                 sheet: None,
+                ..Default::default()
             },
             ListColumn {
                 name: "Amount".to_string(),
                 label: "Amount".to_string(),
                 kind: ColumnKind::Number,
                 sheet: None,
+                ..Default::default()
             },
         ]
     }
