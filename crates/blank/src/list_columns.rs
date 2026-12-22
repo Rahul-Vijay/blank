@@ -8,7 +8,7 @@ use blank_core::{ColumnKind, ListColumn, ListLook};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
-    TextInputEvent, TextStyles, ToastTone,
+    TextInputEvent, TextStyles, ToastTone, sizes,
 };
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Div, Entity, EventEmitter,
@@ -254,73 +254,59 @@ impl Render for ColumnsList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let list_id = cx.entity_id();
+        let item = |index: usize, active: bool, words: String| {
+            div()
+                .id(("columns-list-item", index))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(26.0))
+                .px(px(8.0))
+                .rounded(px(sizes::CORNER_SMALL))
+                .text_body()
+                .text_color(colors.ink)
+                .when(active, |this| this.bg(colors.pick))
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.pick))
+                .on_hover(cx.listener(move |this, hovered, _window, cx| {
+                    this.on_item_hover(index, hovered, cx)
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
+                .child(div().min_w_0().truncate().child(words))
+                .into_any_element()
+        };
         let entries = self
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| match item {
+            .map(|(index, entry)| match entry {
                 ColumnsItem::Hidden { column: _, label } => {
-                    let active = self.active == Some(index);
-                    div()
-                        .id(("columns-list-item", index))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .h(px(32.0))
-                        .px(px(12.0))
-                        .text_body()
-                        .text_color(colors.ink)
-                        .when(active, |this| this.bg(colors.raised))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(colors.raised))
-                        .on_hover(cx.listener(move |this, hovered, _window, cx| {
-                            this.on_item_hover(index, hovered, cx)
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
-                        .child(div().min_w_0().truncate().child(label.clone()))
-                        .into_any_element()
+                    item(index, self.active == Some(index), label.clone())
                 }
                 ColumnsItem::Quiet(words) => div()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(32.0))
-                    .px(px(12.0))
+                    .h(px(26.0))
+                    .px(px(8.0))
                     .text_body()
-                    .text_color(colors.ink_4)
+                    .text_color(colors.soft)
                     .child(*words)
                     .into_any_element(),
                 ColumnsItem::Separator => div()
                     .flex_none()
                     .h(px(1.0))
                     .my(px(4.0))
-                    .bg(colors.hairline)
+                    .mx(px(8.0))
+                    .bg(colors.line)
                     .into_any_element(),
                 ColumnsItem::Reset | ColumnsItem::Add => {
-                    let words = if matches!(item, ColumnsItem::Reset) {
+                    let words = if matches!(entry, ColumnsItem::Reset) {
                         "Reset columns"
                     } else {
                         "Add column"
                     };
-                    let active = self.active == Some(index);
-                    div()
-                        .id(("columns-list-item", index))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .h(px(32.0))
-                        .px(px(12.0))
-                        .text_body()
-                        .text_color(colors.ink)
-                        .when(active, |this| this.bg(colors.raised))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(colors.raised))
-                        .on_hover(cx.listener(move |this, hovered, _window, cx| {
-                            this.on_item_hover(index, hovered, cx)
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
-                        .child(div().min_w_0().truncate().child(words))
-                        .into_any_element()
+                    item(index, self.active == Some(index), words.to_string())
                 }
             })
             .collect::<Vec<_>>();
@@ -338,11 +324,14 @@ impl Render for ColumnsList {
             .flex_col()
             .min_w(px(160.0))
             .max_w(px(280.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .bg(colors.window)
+            .p(px(4.0))
+            .rounded(px(sizes::CORNER_CONTAINER))
+            .bg(colors.raise)
             .border_1()
-            .border_color(colors.hairline_strong)
+            .border_color(colors.edge)
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
             .children(entries)
     }
 }
@@ -794,26 +783,28 @@ impl AddColumnForm {
     }
 }
 
-/// The box a one-line field of the add-column form sits in, 32 high.
+/// The box a one-line field of the add-column form sits in, the quiet control height.
 fn text_box(cx: &App, focused: bool) -> Div {
     let colors = cx.theme().colors;
-    div()
+    let mut field = div()
         .flex()
         .items_center()
         .gap(px(10.0))
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .h(px(sizes::CONTROL_HEIGHT))
+        .px(px(9.0))
+        .rounded(px(sizes::CORNER_CONTROL))
         .border_1()
-        .border_color(if focused {
-            colors.ink_3
-        } else {
-            colors.hairline
-        })
-        .bg(colors.raised)
+        .border_color(if focused { colors.focus } else { colors.edge })
+        .bg(colors.field)
         .overflow_hidden()
         .text_body()
-        .text_color(colors.ink)
+        .text_color(colors.ink);
+    if focused {
+        field = field.shadow(vec![
+            gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+        ]);
+    }
+    field
 }
 
 impl AddColumnForm {
@@ -842,8 +833,8 @@ impl AddColumnForm {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_body()
-                                    .text_color(colors.ink_3)
+                                    .text_meta()
+                                    .text_color(colors.soft)
                                     .child(label.to_string()),
                             ),
                     )
@@ -852,9 +843,9 @@ impl AddColumnForm {
         if let Some(error) = error {
             column = column.child(
                 div()
-                    .pl(px(116.0))
+                    .pl(px(118.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child(error.to_string()),
             );
         }
@@ -947,7 +938,7 @@ impl Render for AddColumnForm {
                     .key_context("ListFormButton")
                     .child(
                         Button::new("list-add-column-cancel", "Cancel")
-                            .text()
+                            .quiet()
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
             );
@@ -957,7 +948,7 @@ impl Render for AddColumnForm {
                 div()
                     .mb(px(8.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child(refusal.clone()),
             );
         }
@@ -968,12 +959,15 @@ impl Render for AddColumnForm {
             .flex_none()
             .flex()
             .flex_col()
-            .pt(px(12.0))
-            .pb(px(12.0))
-            .px(px(24.0))
-            .border_t_1()
-            .border_color(colors.hairline)
-            .bg(colors.raised)
+            .py(px(10.0))
+            .px(px(15.0))
+            .mt(px(8.0))
+            .mb(px(7.0))
+            .mx(px(-6.0))
+            .rounded(px(sizes::CORNER_CONTAINER))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.band)
             .text_body()
             .text_color(colors.ink)
             .key_context("ListForm")
@@ -1082,14 +1076,17 @@ impl ListView {
         {
             let editor = div()
                 .w_full()
-                .h(px(28.0))
+                .h(px(sizes::CONTROL_HEIGHT))
                 .flex()
                 .items_center()
-                .px(px(8.0))
-                .rounded(px(6.0))
+                .px(px(9.0))
+                .rounded(px(sizes::CORNER_CONTROL))
                 .border_1()
-                .border_color(colors.ink_3)
-                .bg(colors.raised)
+                .border_color(colors.focus)
+                .bg(colors.field)
+                .shadow(vec![
+                    gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                ])
                 .overflow_hidden()
                 .text_body()
                 .text_color(colors.ink)
@@ -1524,9 +1521,13 @@ impl ListView {
             .id("list-columns-action")
             .track_focus(&focus)
             .cursor_pointer()
-            .text_meta()
-            .text_color(colors.ink_3)
-            .hover(move |style| style.text_color(colors.ink))
+            .text_strong()
+            .text_color(colors.ink)
+            .px(px(4.0))
+            .py(px(2.0))
+            .rounded(px(sizes::CORNER_SMALL))
+            .hover(move |style| style.bg(colors.fill))
+            .focus(move |style| style.bg(colors.fill))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_columns_list(window, cx)))
             .on_action(
                 cx.listener(|this, _: &OpenRow, window, cx| this.open_columns_list(window, cx)),
