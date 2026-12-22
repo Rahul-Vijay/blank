@@ -59,10 +59,10 @@ mod macos {
     const CANCEL_CLICK: (f32, f32) = (1394.0, 204.0);
 
     /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run choice.
-    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 569.0);
+    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 590.0);
 
     /// Where the first offered AI's row sits in the 1440 × 900 first-run choice.
-    const FIRST_RUN_FIRST_ROW_CLICK: (f32, f32) = (720.0, 477.0);
+    const FIRST_RUN_FIRST_ROW_CLICK: (f32, f32) = (720.0, 497.0);
 
     /// Where the button `Approve` sits in the 1440 × 900 first-run window with two prepared
     /// rows and one held row.
@@ -10661,11 +10661,13 @@ mod macos {
                 ),
                 Modifiers::default(),
             );
+            let chosen_file = output_dir.join(FIRST_RUN_WORKSPACE).join("ai.json");
             wait_for_setup(cx, "picking the stand-in AI that is not installed", |cx| {
                 let store = store.read(cx);
                 store.chosen_ai() == Some(LIVE_FRESH_AI)
                     && store.first_run() == Some(FirstRunStep::Connect)
                     && !store.is_picking_ai()
+                    && chosen_file.exists()
                     && store
                         .ai()
                         .is_some_and(|ai| ai.state == AiState::NotInstalled)
