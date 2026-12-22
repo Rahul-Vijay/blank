@@ -11,7 +11,7 @@ use blank_core::{
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles};
 use gpui::{
-    Context, Div, Entity, EntityId, FocusHandle, Stateful, Window, div, prelude::*, px,
+    Context, Div, Entity, EntityId, FocusHandle, FontWeight, Stateful, Window, div, prelude::*, px,
     transparent_black,
 };
 
@@ -283,8 +283,7 @@ fn snapshot(cx: &mut Context<SheetView>) -> Option<Section> {
     })
 }
 
-/// Draws the history section after the sheet's Memory, when the sheet has a row and its
-/// history has answered.
+/// Draws the history section under the record in a narrow sheet's one column.
 pub(crate) fn section(
     body: Stateful<Div>,
     sheet: &Sheet,
@@ -294,18 +293,30 @@ pub(crate) fn section(
     if sheet.row.is_none() {
         return body;
     }
-    let Some(snapshot) = snapshot(cx) else {
+    let Some(section) = snapshot(cx) else {
         return body;
     };
     let colors = cx.theme().colors;
     let inner = draw_entries(
         div().flex().flex_col().w_full().child(heading(colors)),
-        &snapshot,
+        &section,
         window,
         colors,
         cx,
     );
-    body.child(inner)
+    body.child(
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .w_full()
+            .border_t_1()
+            .border_color(colors.line)
+            .px(px(26.0))
+            .pt(px(16.0))
+            .pb(px(12.0))
+            .child(inner),
+    )
 }
 
 /// Draws the history entries and any message or `Show more` action.
@@ -319,24 +330,16 @@ fn draw_entries(
     match &section.load {
         SectionLoad::Failed => container.child(
             div()
-                .flex_none()
                 .py(px(10.0))
-                .px(px(24.0))
-                .border_t_1()
-                .border_color(colors.hairline)
                 .text_body()
-                .text_color(colors.ink_3)
+                .text_color(colors.soft)
                 .child("Blank could not read the history."),
         ),
         SectionLoad::Ready { entries, more } if entries.is_empty() && !*more => container.child(
             div()
-                .flex_none()
                 .py(px(10.0))
-                .px(px(24.0))
-                .border_t_1()
-                .border_color(colors.hairline)
                 .text_body()
-                .text_color(colors.ink_3)
+                .text_color(colors.soft)
                 .child("Nothing has changed yet."),
         ),
         SectionLoad::Ready { entries, more } => {
@@ -347,13 +350,9 @@ fn draw_entries(
             if section.more_failed {
                 container = container.child(
                     div()
-                        .flex_none()
                         .py(px(10.0))
-                        .px(px(24.0))
-                        .border_t_1()
-                        .border_color(colors.hairline)
                         .text_body()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child("Blank could not read the history."),
                 );
             }
@@ -413,19 +412,15 @@ fn show_more_row(
         )
 }
 
-/// The History heading, matching the Memory heading.
+/// The small History title above its entries.
 fn heading(colors: ThemeColors) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_baseline()
-        .gap(px(6.0))
-        .pt(px(16.0))
-        .px(px(24.0))
-        .pb(px(8.0))
-        .border_t_1()
-        .border_color(colors.hairline)
-        .child(div().text_strong().text_color(colors.ink).child("History"))
+    div().pb(px(6.0)).child(
+        div()
+            .text_meta()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colors.soft)
+            .child("History"),
+    )
 }
 
 /// One history entry: its date in a small column, then who did it and what changed.
