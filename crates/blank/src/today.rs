@@ -361,18 +361,31 @@ fn proof_view(proof: &Proof, approved: bool, cx: &App) -> Div {
 }
 
 impl Render for Today {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let groups = self.groups();
+        let total_rows: usize = groups.iter().map(|(_, items)| items.len()).sum();
+        let picked_index = self
+            .cursor_index()
+            .unwrap_or(0)
+            .min(total_rows.saturating_sub(1));
+        let wide = f32::from(window.viewport_size().width) >= 1000.0;
+        let side_width = if wide { 330.0 } else { 264.0 };
 
         let rows = self.ordered_items();
-        div()
-            .id("today-rows")
+        let side = div()
+            .id("today-list")
             .flex()
             .flex_col()
-            .flex_1()
+            .flex_none()
+            .w(px(side_width))
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .border_r_1()
+            .border_color(colors.line)
+            .px(px(8.0))
+            .pb(px(8.0))
             .children(rows.into_iter().enumerate().map(|(index, item)| {
                 let kind = match item.state {
                     ItemState::Waiting => MarkKind::Ring,
@@ -552,6 +565,74 @@ impl Render for Today {
                             ),
                     )
                     .when_some(drawer, |this, drawer| this.child(drawer))
-            }))
+            }));
+
+        let picked = groups
+            .iter()
+            .flat_map(|(_, items)| items.iter().copied())
+            .nth(picked_index);
+        let Some(picked) = picked else {
+            return div().flex().flex_1().min_h_0().child(side);
+        };
+        let picked_id = picked.id;
+        let mut title = div()
+            .id(("today-title", picked_index))
+            .text_title()
+            .text_color(colors.ink);
+        if picked.about.is_some() {
+            title = title
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(cx.listener(move |this, _, _, cx| this.open_sheet(picked_id, cx)));
+        }
+        let title = title.child(picked.name.clone());
+
+        let (plan_text, plan_color) = match picked.state {
+            ItemState::Waiting | ItemState::NeedsLook => (picked.plan.clone(), colors.wait),
+            ItemState::Approved => (
+                picked.done.clone().unwrap_or_else(|| picked.plan.clone()),
+                colors.ink,
+            ),
+            ItemState::Failed => (picked.plan.clone(), colors.bad),
+            ItemState::Held => (picked.plan.clone(), colors.soft_on),
+        };
+        let plan = div()
+            .mt(px(3.0))
+            .text_plan()
+            .text_color(plan_color)
+            .child(plan_text);
+
+        let content = div().flex().flex_col().child(title).child(plan).when_some(
+            picked.refused.clone(),
+            |this, refused| {
+                this.child(
+                    div()
+                        .mt(px(2.0))
+                        .text_meta()
+                        .text_color(colors.bad)
+                        .child(refused),
+                )
+            },
+        );
+
+        let pane = div()
+            .id("today-pane")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(26.0))
+            .py(px(20.0))
+            .child(content);
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(side)
+            .child(pane)
     }
 }
