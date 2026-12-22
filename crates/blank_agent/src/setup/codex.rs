@@ -1,6 +1,11 @@
 //! Setting up Codex: finding its program and saying how it stands on this computer.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 use blank_core::{AiStanding, AiState};
 
@@ -15,6 +20,18 @@ const SIGN_IN: &str = "codex login";
 /// The address of the web page that tells how to install Codex.
 const SETUP_PAGE: &str = "https://developers.openai.com/codex/cli/";
 
+/// How long a command that tells how Codex stands may take.
+const LOOK_WAIT: Duration = Duration::from_secs(10);
+
+/// How much of such a command's output is read at most, in bytes.
+const LOOK_OUTPUT: usize = 16 * 1024;
+
+/// How often the adapter checks whether such a command has ended.
+const LOOK_STEP: Duration = Duration::from_millis(5);
+
+/// How long the reader of such a command gets to see its end after the program was killed.
+const LOOK_GRACE: Duration = Duration::from_millis(500);
+
 /// Says how Codex stands on this computer, without opening a session or asking an AI model
 /// anything. `given` names the program to look at instead of the real one. Gives `None` when
 /// `stop` tells it to give up. Blocks.
@@ -22,13 +39,14 @@ pub(crate) fn standing(given: Option<&Path>, stop: &LookStop) -> Option<AiStandi
     if stop.stopped() {
         return None;
     }
-    let Some(_path) = super::codex_program(given) else {
+    let Some(path) = super::codex_program(given) else {
         return Some(standing_of(AiState::NotInstalled, None));
     };
+    let version = version_of(&path, stop);
     if stop.stopped() {
         return None;
     }
-    Some(standing_of(AiState::Unknown, None))
+    Some(standing_of(AiState::Unknown, version))
 }
 
 /// The standing of Codex with this state and version.
@@ -41,6 +59,130 @@ fn standing_of(state: AiState, version: Option<String>) -> AiStanding {
         sign_in: Some(SIGN_IN.to_string()),
         setup_page: Some(SETUP_PAGE.to_string()),
     }
+}
+
+/// The version Codex's program says, when it says one and ends cleanly.
+fn version_of(path: &Path, stop: &LookStop) -> Option<String> {
+    let answer = ask(path, &["--version"], LOOK_WAIT, stop)?;
+    if !answer.success {
+        return None;
+    }
+    let token = answer.output.split_whitespace().last()?;
+    let version = token.trim_start_matches('v');
+    version
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_digit())
+        .then(|| version.to_string())
+}
+
+/// What a command that tells how Codex stands said: whether it ended cleanly, and what it
+/// printed on standard output, read up to a small fixed amount.
+struct Answer {
+    success: bool,
+    output: String,
+}
+
+/// Runs one command that tells how Codex stands and gives what it said when it ended within
+/// `wait`. Kills and reaps the program when it takes too long, prints too much, or `stop`
+/// tells it to give up. Blocks.
+fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<Answer> {
+    if stop.stopped() {
+        return None;
+    }
+    let mut child = Command::new(path)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let (said, heard) = std::sync::mpsc::channel::<Option<String>>();
+    let reader = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 1024];
+        let read = loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break Some(String::from_utf8_lossy(&kept).into_owned()),
+                Ok(n) if kept.len() + n <= LOOK_OUTPUT => kept.extend_from_slice(&chunk[..n]),
+                Ok(_) | Err(_) => break None,
+            }
+        };
+        let _ = said.send(read);
+    });
+    let deadline = Instant::now() + wait;
+    let mut status = None;
+    let mut output: Option<Option<String>> = None;
+    loop {
+        if stop.stopped() {
+            if status.is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            // Leave the thread that reads the output to end by itself when the output
+            // closes. Joining it could wait forever if the program left a child behind.
+            return None;
+        }
+        if output.is_none() {
+            match heard.try_recv() {
+                Ok(read) => output = Some(read),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => output = Some(None),
+            }
+            if matches!(&output, Some(None)) {
+                if status.is_none() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                let _ = reader.join();
+                return None;
+            }
+        }
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(Some(done)) => status = Some(done),
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+        if status.is_some() && output.is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(LOOK_STEP);
+    }
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if stop.stopped() {
+        return None;
+    }
+    if output.is_none()
+        && let Ok(read) = heard.recv_timeout(LOOK_GRACE)
+    {
+        output = Some(read);
+    }
+    if output.is_some() {
+        let _ = reader.join();
+    }
+    let status = status?;
+    let output = output.flatten()?;
+    Some(Answer {
+        success: status.success(),
+        output,
+    })
 }
 
 /// The path of the `codex` program, or `None` when this computer has none. `given` names the
