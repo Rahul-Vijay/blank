@@ -37,11 +37,11 @@ impl RenderOnce for Mark {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let (bytes, colour) = match self.kind {
-            MarkKind::Ring => (RING, colors.pencil),
-            MarkKind::Check => (CHECK, colors.emerald),
-            MarkKind::Pause => (PAUSE, colors.ink_3),
-            MarkKind::Look => (LOOK, colors.amber),
-            MarkKind::Fail => (FAIL, colors.red),
+            MarkKind::Ring => (RING, colors.wait),
+            MarkKind::Check => (CHECK, colors.status_ok),
+            MarkKind::Pause => (PAUSE, colors.soft),
+            MarkKind::Look => (LOOK, colors.status_sent),
+            MarkKind::Fail => (FAIL, colors.bad),
         };
 
         svg()
