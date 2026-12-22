@@ -196,6 +196,58 @@ impl CodexWire {
         self.inner.send(message)
     }
 
+    /// Sends a request to Codex and awaits its answer for up to `wait`, without blocking a
+    /// runtime's thread. Gives the answer's `result`.
+    pub(crate) async fn request_async(
+        &self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Value, WireError> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let (answer_tx, mut answer_rx) = oneshot::channel();
+        {
+            let mut pending = lock(&self.inner.pending);
+            if self.inner.gone.load(Ordering::Acquire) {
+                return Err(WireError::Gone);
+            }
+            pending.insert(id, Waiter::Async(answer_tx));
+        }
+        if !self
+            .inner
+            .send(json!({"id": id, "method": method, "params": params}))
+        {
+            lock(&self.inner.pending).remove(&id);
+            return Err(WireError::Gone);
+        }
+        match tokio::time::timeout(wait, &mut answer_rx).await {
+            Ok(Ok(answer)) => answer.into_result(),
+            Ok(Err(_)) => Err(WireError::Gone),
+            Err(_) => {
+                // Take the request back. When the answer was sent just as the time ran out,
+                // it is already on its way and is taken here.
+                let taken = lock(&self.inner.pending).remove(&id);
+                if taken.is_none()
+                    && let Ok(answer) = answer_rx.try_recv()
+                {
+                    return answer.into_result();
+                }
+                Err(WireError::TookTooLong)
+            }
+        }
+    }
+
+    /// Whether Codex has gone away.
+    pub(crate) fn gone(&self) -> bool {
+        self.inner.gone.load(Ordering::Acquire)
+    }
+
+    /// Waits until Codex has gone away, without blocking a runtime's thread.
+    pub(crate) async fn until_gone(&self) {
+        let mut gone = self.inner.gone_tx.subscribe();
+        let _ = gone.wait_for(|gone| *gone).await;
+    }
+
     /// Greets Codex with `initialize` and then `initialized`, and gives the version Codex
     /// reports for itself in its answer, when its answer names one. Blocks up to `wait`.
     pub(crate) fn handshake(&self, wait: Duration) -> Result<Option<String>, WireError> {
