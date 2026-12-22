@@ -1479,11 +1479,19 @@ impl BlankWindow {
             Place::Today => self.workspace.day.clone(),
             Place::Page(_) => None,
             Place::List(id) => {
-                if self
+                // The filter row shows the count at its right when it is on, so the header
+                // does not say it a second time.
+                let filter_row_on = self
                     .chosen_finds
                     .borrow()
                     .get(&id)
-                    .is_some_and(ListChoices::is_finding)
+                    .is_some_and(|choices| choices.filters_open || !choices.filters.is_empty());
+                if !filter_row_on
+                    && self
+                        .chosen_finds
+                        .borrow()
+                        .get(&id)
+                        .is_some_and(ListChoices::is_finding)
                     && let Some(matching) = self.list_matching.get()
                 {
                     let list = self.workspace.lists.iter().find(|list| list.id == id)?;
