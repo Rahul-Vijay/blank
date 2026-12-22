@@ -2984,24 +2984,36 @@ impl Render for SheetView {
                     }
                 }
 
-                if !sheet.memory.is_empty() {
-                    let entries = self.memory_entries(sheet, colors);
-                    main = main.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .border_t_1()
-                            .border_color(colors.line)
-                            .pt(px(16.0))
-                            .pb(px(12.0))
-                            .child(section_title("Memory", Some(sheet.memory.len()), colors))
-                            .child(entries),
-                    );
-                }
-
-                if wide {
+                if !wide {
+                    let mut body = div()
+                        .id("sheet-body")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(main);
+                    body = crate::history::section(body, sheet, window, cx);
+                    if !sheet.memory.is_empty() {
+                        let entries = self.memory_entries(sheet, colors);
+                        body = body.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .border_t_1()
+                                .border_color(colors.line)
+                                .px(px(26.0))
+                                .pt(px(16.0))
+                                .pb(px(12.0))
+                                .child(section_title("Memory", Some(sheet.memory.len()), colors))
+                                .child(entries),
+                        );
+                    }
+                    root.child(body)
+                } else {
                     let main_scroll = div()
                         .id("sheet-body")
                         .flex()
@@ -3015,12 +3027,24 @@ impl Render for SheetView {
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
                         .child(main);
-                    let aside_inner =
-                        if let Some(history) = crate::history::aside(sheet, window, cx) {
-                            div().flex().flex_col().w_full().child(history)
-                        } else {
-                            div().flex().flex_col().w_full()
-                        };
+                    let mut aside_inner = div().flex().flex_col().w_full();
+                    let mut first = true;
+                    if let Some(history) = crate::history::aside(sheet, window, cx) {
+                        aside_inner = aside_inner.child(history);
+                        first = false;
+                    }
+                    if !sheet.memory.is_empty() {
+                        let entries = self.memory_entries(sheet, colors);
+                        let mut memory = div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .when(!first, |this| this.pt(px(18.0)));
+                        memory = memory
+                            .child(section_title("Memory", Some(sheet.memory.len()), colors))
+                            .child(entries);
+                        aside_inner = aside_inner.child(memory);
+                    }
                     let aside_scroll = div()
                         .id("sheet-aside")
                         .flex()
@@ -3049,18 +3073,6 @@ impl Render for SheetView {
                             .child(main_scroll)
                             .child(aside_scroll),
                     )
-                } else {
-                    let body = div()
-                        .id("sheet-body")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(main);
-                    let body = crate::history::section(body, sheet, window, cx);
-                    root.child(body)
                 }
             }
         }
