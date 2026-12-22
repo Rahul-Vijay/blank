@@ -15,6 +15,7 @@ use crate::{
 };
 
 const WAIT: Duration = Duration::from_secs(60);
+const INTERRUPT_WAIT: Duration = Duration::from_secs(5);
 const TURN_WAIT: Duration = Duration::from_secs(600);
 const NOT_INSTALLED: &str = "Codex is not installed on this computer.";
 const NOT_STARTED: &str = "Codex could not be started.";
@@ -255,9 +256,22 @@ async fn ask(
     let mut last_message: Option<String> = None;
     let mut written = String::new();
     let mut last_error: Option<Value> = None;
+    let mut stop_asked = false;
+    let mut started = false;
+    let mut interrupt_sent = false;
     loop {
         tokio::select! {
-            command = commands.recv() => { command.as_ref()?; },
+            command = commands.recv() => match command {
+                None => return None,
+                Some(Job::Interrupt) => {
+                    stop_asked = true;
+                    if started && !interrupt_sent {
+                        interrupt_sent = true;
+                        interrupt(program, turn).await;
+                    }
+                }
+                Some(Job::Turn(_)) => {}
+            },
             notice = program.seen.recv() => match notice {
                 None => return Some(failed_closed(TurnFailure::Agent, STOPPED)),
                 Some((method, params))
@@ -267,7 +281,7 @@ async fn ask(
                     let words = last_message
                         .take()
                         .or_else(|| (!written.is_empty()).then(|| written.clone()));
-                    return Some(turn_ending(&params, words, last_error.take()));
+                    return Some(turn_ending(&params, words, last_error.take(), stop_asked));
                 }
                 Some((method, params)) => {
                     if method == "error" {
@@ -275,6 +289,15 @@ async fn ask(
                             last_error = params.get("error").cloned();
                         }
                         continue;
+                    }
+                    if method == "turn/started"
+                        && params.pointer("/turn/id").and_then(Value::as_str) == Some(turn)
+                    {
+                        started = true;
+                        if stop_asked && !interrupt_sent {
+                            interrupt_sent = true;
+                            interrupt(program, turn).await;
+                        }
                     }
                     if method == "item/started" {
                         if params.pointer("/item/type").and_then(Value::as_str) == Some("agentMessage") {
@@ -351,7 +374,12 @@ fn tell_activity(events: &mpsc::UnboundedSender<Event>, last: &mut Option<String
     let _ = events.send(Event::Activity(code.to_string()));
 }
 
-fn turn_ending(params: &Value, said: Option<String>, last_error: Option<Value>) -> Ending {
+fn turn_ending(
+    params: &Value,
+    said: Option<String>,
+    last_error: Option<Value>,
+    stop_asked: bool,
+) -> Ending {
     match params.pointer("/turn/status").and_then(Value::as_str) {
         Some("completed") => {
             let text = said.unwrap_or_else(|| {
@@ -380,6 +408,11 @@ fn turn_ending(params: &Value, said: Option<String>, last_error: Option<Value>) 
             words: None,
             reusable: true,
         },
+        _ if stop_asked => Ending {
+            how: How::Stopped,
+            words: None,
+            reusable: true,
+        },
         _ => {
             let error = params
                 .pointer("/turn/error")
@@ -404,6 +437,15 @@ fn turn_ending(params: &Value, said: Option<String>, last_error: Option<Value>) 
             }
         }
     }
+}
+
+/// Asks Codex to stop the turn under way, after it has said the turn started.
+async fn interrupt(program: &Program, turn: &str) {
+    let params = json!({"threadId": program.thread, "turnId": turn});
+    let _ = program
+        .wire
+        .request_async("turn/interrupt", params, INTERRUPT_WAIT)
+        .await;
 }
 
 /// Which failure a turn error from Codex names.
