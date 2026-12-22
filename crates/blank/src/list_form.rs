@@ -1095,9 +1095,10 @@ fn make_control(
     cx: &mut Context<NewRowForm>,
 ) -> (FormControl, Vec<Subscription>, Vec<Subscription>) {
     let mut focus_links = Vec::new();
+    let label = spec.column.as_str();
     let mut control = match spec.kind {
         FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web => {
-            let input = cx.new(|cx| TextInput::new(window, cx));
+            let input = cx.new(|cx| TextInput::new(window, cx).with_placeholder(label));
             let tab = cx.focus_handle().tab_stop(!disabled);
             let focus_input = input.clone();
             focus_links.push(cx.on_focus(&tab, window, move |_this, window, cx| {
@@ -1108,6 +1109,7 @@ fn make_control(
         FieldKind::LongText => {
             let input = cx.new(|cx| {
                 LongTextInput::new(window, cx)
+                    .with_placeholder(label)
                     .with_max_lines(4)
                     .disabled(disabled)
             });
@@ -1124,7 +1126,7 @@ fn make_control(
                 } else if kind == FieldKind::Percent {
                     builder = builder.with_suffix("%");
                 }
-                builder
+                builder.with_placeholder(label)
             });
             FormControl::Number { input }
         }
@@ -1133,6 +1135,7 @@ fn make_control(
                 DatePicker::new(window, cx)
                     .with_size(FieldSize::Compact)
                     .with_today(today)
+                    .with_empty_label(label)
                     .disabled(disabled)
             });
             FormControl::Date { picker }
@@ -1142,6 +1145,7 @@ fn make_control(
                 DatePicker::new(window, cx)
                     .with_size(FieldSize::Compact)
                     .with_today(today)
+                    .with_empty_label(label)
                     .disabled(disabled)
             });
             let time = cx.new(|cx| TextInput::new(window, cx).with_placeholder("14:30"));
@@ -1170,6 +1174,7 @@ fn make_control(
             let pick = cx.new(|cx| {
                 let pick = PickList::new(window, cx)
                     .compact()
+                    .with_placeholder(label)
                     .with_choices(choices)
                     .with_disabled(disabled);
                 if required { pick.with_no_none() } else { pick }
@@ -1181,6 +1186,7 @@ fn make_control(
             let pick = cx.new(|cx| {
                 let pick = PickList::new(window, cx)
                     .compact()
+                    .with_placeholder(label)
                     .with_search(true)
                     .with_disabled(disabled);
                 if required { pick.with_no_none() } else { pick }
