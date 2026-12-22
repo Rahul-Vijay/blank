@@ -36,6 +36,25 @@ impl Method for Look {
     type Answer = crate::Status;
 }
 
+/// How every offered AI stands and which one is chosen.
+pub struct Ais;
+
+impl Method for Ais {
+    const NAME: &'static str = "ais";
+    type Params = Nothing;
+    type Answer = crate::Ais;
+}
+
+/// Picks the AI that what people ask for runs on, by the name of its adapter. Refused in
+/// plain words when this server does not offer it.
+pub struct PickAi;
+
+impl Method for PickAi {
+    const NAME: &'static str = "pick_ai";
+    type Params = crate::AiPick;
+    type Answer = crate::Status;
+}
+
 /// Hands the server the picture a window drew, or why it drew none.
 pub struct Picture;
 

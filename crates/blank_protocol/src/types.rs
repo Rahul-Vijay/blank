@@ -9,6 +9,22 @@ use std::fmt;
 pub use blank_core::History;
 pub use blank_core::{AiChoice, AiSettings, Named, Settings};
 
+/// Which AI is chosen and how every offered AI stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ais {
+    /// How each offered AI stands, in the order offered.
+    pub ais: Vec<AiStanding>,
+    /// The adapter's name of the chosen AI.
+    pub chosen: String,
+}
+
+/// Picks the AI that what people ask for runs on, by the name of its adapter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPick {
+    /// The adapter's name, such as `codex`.
+    pub adapter: String,
+}
+
 /// Asked with nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Nothing {}
