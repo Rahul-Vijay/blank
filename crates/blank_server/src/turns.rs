@@ -121,7 +121,7 @@ pub(crate) async fn say(shared: &Shared, db: &Database, ask: Ask) -> Result<Aske
     let new = NewTurn {
         request: ask.request,
         thread: ask.thread,
-        agent: shared.agent().to_string(),
+        agent: shared.agent(),
         said: ask.text,
         context,
     };

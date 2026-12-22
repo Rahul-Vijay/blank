@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, RwLock,
         atomic::{AtomicU64, Ordering},
@@ -111,7 +112,7 @@ pub(crate) struct Shared {
     /// What the app shows to be let in.
     secret: String,
     /// The AI that what people ask for runs on, by the name of its adapter.
-    agent: String,
+    chosen: Mutex<String>,
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
@@ -148,16 +149,34 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn new(
         secret: String,
-        agent: String,
+        agent: Option<String>,
+        offered: Option<Vec<String>>,
         nudges: mpsc::UnboundedSender<Nudge>,
         sign_in: Option<SignInService>,
-        folder: Option<std::path::PathBuf>,
+        folder: Option<PathBuf>,
     ) -> Shared {
+        let chosen = match agent {
+            Some(agent) => agent,
+            None => {
+                let offered: Vec<String> = offered
+                    .filter(|names| !names.is_empty())
+                    .unwrap_or_else(|| {
+                        blank_agent::OFFERED
+                            .iter()
+                            .map(|name| (*name).to_string())
+                            .collect()
+                    });
+                let saved = folder.as_deref().and_then(read_chosen);
+                saved
+                    .filter(|name| offered.iter().any(|known| known == name))
+                    .unwrap_or_else(|| offered[0].clone())
+            }
+        };
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         let (looks, _) = watch::channel(0);
         Shared {
             secret,
-            agent,
+            chosen: Mutex::new(chosen),
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
@@ -420,8 +439,8 @@ impl Shared {
     }
 
     /// The AI that what people ask for runs on, by the name of its adapter.
-    pub(crate) fn agent(&self) -> &str {
-        &self.agent
+    pub(crate) fn agent(&self) -> String {
+        self.chosen.lock().unwrap().clone()
     }
 
     /// Whether the last look found the AI ready. False before a look has said so.
@@ -540,7 +559,7 @@ impl Shared {
                 true,
             ),
         };
-        let offered = offers(&self.agent);
+        let offered = offers(&self.agent());
         let (step, failed) = {
             let setup = self.setup.lock().unwrap();
             (setup.step, setup.failed)
@@ -565,7 +584,7 @@ impl Shared {
     /// with where the server stands. The work itself runs on a thread of its own.
     pub(crate) fn set_up(self: &Arc<Self>) -> Status {
         let known = self.ai.lock().unwrap().clone();
-        let offered = offers(&self.agent);
+        let offered = offers(&self.agent());
         let mut setup = self.setup.lock().unwrap();
         if setup.underway {
             drop(setup);
@@ -677,7 +696,7 @@ impl Shared {
     /// program when it is not installed, starts its sign-in when nobody is signed in, and
     /// tells the app each change. `stop` tells it to give up.
     fn run_setup(&self, stop: LookStop) {
-        let agent = self.agent().to_string();
+        let agent = self.agent();
         let offered = offers(&agent);
         tracing::info!(agent = %agent, "setting the AI up started");
         let mut outcome = SetupOutcome::Through;
@@ -822,7 +841,7 @@ impl Shared {
         if !self.begin_look() {
             return;
         }
-        let found = probe(self.agent(), &self.look_stop);
+        let found = probe(&self.agent(), &self.look_stop);
         self.finished(found);
     }
 
@@ -850,7 +869,7 @@ impl Shared {
             looking = guard;
         }
         drop(looking);
-        let found = probe(self.agent(), stop);
+        let found = probe(&self.agent(), stop);
         let stopped = stop.stopped() || self.look_stop.stopped();
         self.finished(found);
         !stopped
@@ -883,7 +902,7 @@ impl Shared {
             }
             return;
         }
-        let agent = self.agent().to_string();
+        let agent = self.agent();
         let stop = self.look_stop.clone();
         let looked = {
             let agent = agent.clone();
@@ -1081,6 +1100,17 @@ impl Shared {
     }
 }
 
+/// The file the chosen AI is kept in, in the workspace's folder.
+const CHOSEN_FILE: &str = "ai.json";
+
+/// Reads the chosen AI kept in `folder`, if one is.
+fn read_chosen(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join(CHOSEN_FILE)).ok()?;
+    serde_json::from_str::<String>(&text)
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
 /// The failure for a sign-in call when this server asks for no sign-in.
 fn no_sign_in() -> Failure {
     Failure::new(code::FAILED, "This server asks for no sign-in.".to_string())
@@ -1157,7 +1187,8 @@ mod tests {
         let (nudges, _nudged) = mpsc::unbounded_channel();
         let shared = Shared::new(
             "the-apps-own-secret".to_string(),
-            "scripted".to_string(),
+            Some("scripted".to_string()),
+            None,
             nudges,
             None,
             None,
@@ -1189,7 +1220,8 @@ mod tests {
         let (nudges, _nudged) = mpsc::unbounded_channel();
         let shared = Shared::new(
             "the-apps-own-secret".to_string(),
-            blank_agent::SCRIPTED.to_string(),
+            Some(blank_agent::SCRIPTED.to_string()),
+            None,
             nudges,
             None,
             None,

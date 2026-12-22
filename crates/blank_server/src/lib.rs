@@ -43,9 +43,6 @@ const WIND_DOWN: Duration = Duration::from_secs(1);
 /// How often the server looks whether a new day has begun.
 const DAY_CHECK: Duration = Duration::from_secs(60);
 
-/// The AI that what people ask for runs on, unless the app names another.
-const DEFAULT_AGENT: &str = "claude";
-
 /// Runs the server when the program was started with `--server`, and says how it ended.
 /// `None` when it was not: the program goes on as itself.
 pub fn run_if_asked() -> Option<ExitCode> {
@@ -72,10 +69,6 @@ fn run() -> anyhow::Result<()> {
         .init();
 
     let boot = boot::read()?;
-    let agent = boot
-        .agent
-        .clone()
-        .unwrap_or_else(|| DEFAULT_AGENT.to_string());
     let config = boot::db_config(&boot);
     // The workspace's folder, as an absolute path, for sessions with an AI to start in.
     let folder = config
@@ -86,7 +79,8 @@ fn run() -> anyhow::Result<()> {
     let (nudges, nudged) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared::new(
         boot.secret.clone(),
-        agent,
+        boot.agent.clone(),
+        boot.offered.clone(),
         nudges,
         boot.sign_in.clone(),
         folder.clone(),
