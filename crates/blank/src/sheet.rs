@@ -2852,6 +2852,32 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// One group of linked rows under its heading, with its add footer.
+    fn group_part(
+        &self,
+        group_index: usize,
+        group: &SheetGroup,
+        row_number: &mut usize,
+        top_padding: bool,
+        colors: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut part = div().flex().flex_col().flex_none().min_w_0();
+        part = part.child(self.group_heading(group, top_padding, colors));
+        for row in &group.rows {
+            part = part.child(self.group_row(row, *row_number, colors, cx));
+            *row_number += 1;
+        }
+        if group.add.is_some()
+            && let Some(footer) = self.group_add.render_footer(group_index, cx)
+        {
+            part = part.child(footer);
+        }
+        part
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -3000,16 +3026,14 @@ impl Render for SheetView {
 
                 let mut row_number = 0usize;
                 for (group_index, group) in sheet.groups.iter().enumerate() {
-                    main = main.child(self.group_heading(group, true, colors));
-                    for row in &group.rows {
-                        main = main.child(self.group_row(row, row_number, colors, cx));
-                        row_number += 1;
-                    }
-                    if group.add.is_some()
-                        && let Some(footer) = self.group_add.render_footer(group_index, cx)
-                    {
-                        main = main.child(footer);
-                    }
+                    main = main.child(self.group_part(
+                        group_index,
+                        group,
+                        &mut row_number,
+                        true,
+                        colors,
+                        cx,
+                    ));
                 }
 
                 if !wide {
