@@ -4,8 +4,8 @@ use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeMode};
 use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Div, EventEmitter, FocusHandle, Hsla, IntoElement, Render, ScrollHandle, SharedString,
-    Window, div, prelude::*, px, transparent_black,
+    Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render, ScrollHandle,
+    SharedString, Window, div, prelude::*, px, transparent_black,
 };
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
@@ -472,8 +472,8 @@ impl SettingsView {
             .gap(px(24.0))
             .min_h(px(68.0))
             .py(px(17.5))
-            .px(px(24.0))
-            .border_t_1()
+            .px(px(26.0))
+            .border_b_1()
             .border_color(colors.line)
     }
 
@@ -500,14 +500,15 @@ impl SettingsView {
             .flex()
             .items_baseline()
             .pt(px(16.0))
-            .px(px(24.0))
+            .px(px(26.0))
             .pb(px(8.0))
-            .border_t_1()
+            .border_b_1()
             .border_color(colors.line)
             .child(
                 div()
-                    .text_strong()
-                    .text_color(colors.ink)
+                    .text_meta()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.soft)
                     .child(title.to_string()),
             )
     }
@@ -986,8 +987,8 @@ impl SettingsView {
                 .gap(px(12.0))
                 .min_h(px(68.0))
                 .py(px(14.0))
-                .px(px(24.0))
-                .border_t_1()
+                .px(px(26.0))
+                .border_b_1()
                 .border_color(colors.line)
         };
 
@@ -1310,7 +1311,7 @@ impl Render for SettingsView {
             window.focus(&self.focus_handle, cx);
         }
 
-        let back = div().flex().flex_none().pt(px(16.0)).px(px(24.0)).child(
+        let back = div().flex().flex_none().pt(px(16.0)).px(px(26.0)).child(
             BackLink::new("settings-back", self.back.clone())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back))),
         );
@@ -1319,7 +1320,7 @@ impl Render for SettingsView {
             .flex_col()
             .flex_none()
             .pt(px(6.0))
-            .px(px(24.0))
+            .px(px(26.0))
             .pb(px(16.0))
             .child(
                 div()
@@ -1338,6 +1339,7 @@ impl Render for SettingsView {
             .as_ref()
             .is_some_and(|choices| !choices.efforts.is_empty())
             .then(|| self.effort_row(window, cx));
+        let your_ai_heading = self.part_heading("Your AI", cx);
         let mut body = div()
             .id("settings-body")
             .flex()
@@ -1346,18 +1348,7 @@ impl Render for SettingsView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_baseline()
-                    .pt(px(16.0))
-                    .px(px(24.0))
-                    .pb(px(8.0))
-                    .border_t_1()
-                    .border_color(colors.line)
-                    .child(div().text_strong().text_color(colors.ink).child("Your AI")),
-            )
+            .child(your_ai_heading)
             .child(self.row(cx));
         if let Some(row) = model_row {
             body = body.child(row);
