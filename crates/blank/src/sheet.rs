@@ -3151,6 +3151,69 @@ impl SheetView {
         }
         arranged
     }
+
+    /// The arranged record inside its scrolling body, with the frame above it.
+    fn arranged_view(
+        &self,
+        sheet: &Sheet,
+        wide: bool,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(px(26.0))
+            .pt(px(14.0))
+            .pb(px(18.0));
+        let back = BackLink::new("sheet-back", self.back.clone())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back)));
+        column = column.child(div().mb(px(5.0)).child(back));
+        let mut header = div().flex().flex_col().pb(px(12.0)).child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_title()
+                .text_color(colors.ink)
+                .child(sheet.title.clone()),
+        );
+        if !sheet.sub.is_empty() {
+            header = header.child(
+                div()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(sheet.sub.clone()),
+            );
+        }
+        column = column.child(header);
+        let actions_in_layout = sheet.layout.as_ref().is_some_and(|layout| {
+            layout
+                .rows
+                .iter()
+                .flatten()
+                .any(|part| part.kind_name() == "actions")
+        });
+        if !sheet.actions.is_empty() && !actions_in_layout {
+            column = column.child(self.actions.render_row(window, cx));
+        }
+        if let Some(form) = self.actions.open_form() {
+            column = column.child(div().flex_none().pt(px(12.0)).child(form));
+        }
+        column = column.child(self.render_layout(sheet, wide, width, window, cx));
+        div()
+            .id("sheet-body")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(column)
+    }
 }
 
 impl Render for SheetView {
@@ -3233,17 +3296,7 @@ impl Render for SheetView {
             State::Shown(sheet) => {
                 let sheet = sheet.as_ref().clone();
                 if sheet.layout.is_some() {
-                    let body = div()
-                        .id("sheet-body")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(self.render_layout(&sheet, wide, width, window, cx));
-                    return root.child(body);
+                    return root.child(self.arranged_view(&sheet, wide, width, window, cx));
                 }
                 let sheet = &sheet;
                 let mut main = div()
