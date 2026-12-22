@@ -33,7 +33,6 @@ impl Group {
 /// The rows of Today.
 pub struct Today {
     items: Vec<TodayItem>,
-    open: Option<i64>,
     /// Where the rows are scrolled to. Held here so the place is kept while another view
     /// is on screen.
     scroll: ScrollHandle,
@@ -56,7 +55,6 @@ impl Today {
     pub fn new(items: Vec<TodayItem>) -> Self {
         Self {
             items,
-            open: None,
             scroll: ScrollHandle::new(),
             cursor: None,
         }
@@ -65,14 +63,6 @@ impl Today {
     /// Shows freshly read rows. A row already on screen keeps its place.
     pub fn set_items(&mut self, fresh: Vec<TodayItem>, cx: &mut Context<Self>) {
         self.items = keep_places(&self.items, fresh);
-        if let Some(open) = self.open
-            && !self
-                .items
-                .iter()
-                .any(|item| item.id == open && item.proof.is_some())
-        {
-            self.open = None;
-        }
         if let Some(cursor) = self.cursor
             && !self.items.iter().any(|item| item.id == cursor)
         {
@@ -91,20 +81,9 @@ impl Today {
         self.items.iter().filter(|item| item.asks()).count()
     }
 
-    /// Opens a row's proof, or closes it when it is already open. A row without proof stays closed.
+    /// Picks the row. Kept so the old drawer's callers keep working.
     pub fn toggle(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(item) = self.items.iter().find(|item| item.id == id) else {
-            return;
-        };
-        if item.proof.is_none() {
-            return;
-        }
-        self.open = if self.open == Some(id) {
-            None
-        } else {
-            Some(id)
-        };
-        cx.notify();
+        self.mark(id, cx);
     }
 
     /// The rows grouped under their titles, in the order they show.
@@ -184,10 +163,10 @@ impl Today {
         self.set_cursor(if last { usize::MAX } else { 0 }, cx);
     }
 
-    /// Opens or closes the proof of the row the keyboard is on.
+    /// Picks the row the keyboard is on.
     pub fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.cursor {
-            self.toggle(id, cx);
+            self.mark(id, cx);
         }
     }
 
@@ -411,26 +390,13 @@ impl Render for Today {
                     ItemState::Failed => colors.red,
                 };
                 let id = item.id;
-                let approved = item.state == ItemState::Approved;
-                let is_open = self.open == Some(id) && item.proof.is_some();
                 let is_cursor = self.cursor == Some(id);
-                let drawer = if is_open {
-                    item.proof.as_ref().map(|proof| {
-                        div()
-                            .pt(px(2.0))
-                            .pr(px(140.0))
-                            .pb(px(18.0))
-                            .pl(px(48.0))
-                            .child(proof_view(proof, approved, cx))
-                    })
-                } else {
-                    None
-                };
 
                 div()
                     .border_t_1()
                     .border_color(colors.hairline)
-                    .when(is_open, |this| this.bg(colors.raised))
+                    .flex()
+                    .flex_col()
                     .child(
                         div()
                             .id(("today-row", index))
@@ -440,6 +406,8 @@ impl Render for Today {
                             .min_h(px(68.0))
                             .py(px(14.0))
                             .px(px(24.0))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.mark(id, cx)))
                             .when(is_cursor, |this| {
                                 // The row the keyboard is on: pressed, with a line down its left edge.
                                 this.bg(colors.pressed).child(
@@ -451,14 +419,6 @@ impl Render for Today {
                                         .w(px(2.0))
                                         .bg(colors.ink),
                                 )
-                            })
-                            .when(item.proof.is_some(), |this| {
-                                this.cursor_pointer().on_click(
-                                    cx.listener(move |this, _, _, cx| this.toggle(id, cx)),
-                                )
-                            })
-                            .when(item.proof.is_some() && !is_cursor, |this| {
-                                this.hover(move |style| style.bg(colors.raised))
                             })
                             .child(
                                 div()
@@ -529,7 +489,6 @@ impl Render for Today {
                                     .child(item.amount.clone().unwrap_or_default()),
                             ),
                     )
-                    .when_some(drawer, |this, drawer| this.child(drawer))
             }));
 
         let picked = groups
@@ -621,6 +580,9 @@ impl Render for Today {
                     .child(action),
             )
         });
+        if let Some(proof) = picked.proof.as_ref() {
+            content = content.child(proof_view(proof, picked.state == ItemState::Approved, cx));
+        }
 
         let pane = div()
             .id("today-pane")
