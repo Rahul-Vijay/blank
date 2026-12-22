@@ -205,9 +205,15 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "look",
-        description: "Shows you a picture of Today as the person sees it. Use it when the \
-                      person talks about how something looks or where something is. A look \
-                      needs a window of Blank open, and each one costs a few seconds.",
+        description: "Shows you a picture of a screen as the person sees it: Today, a list, \
+                      a list with its new-row form open, a sheet or a page. Use it when the \
+                      person talks about how something looks or where something is, and \
+                      after a change that adds or changes a screen has passed try_change, \
+                      before you propose it. Give tried, the number try_change answered \
+                      with, to see the screen as it would be after that change; nothing is \
+                      kept. Without width and height the picture is the size of the \
+                      person's own window. A look needs a window of Blank open, and each \
+                      one costs a few seconds.",
         takes: look_takes,
     },
 ];
@@ -1385,7 +1391,7 @@ fn look_takes() -> Value {
     })
 }
 
-/// Shows the AI a picture of Today, or why there is no picture.
+/// Shows the AI a picture of one screen, or why there is no picture.
 async fn look(
     db: &Database,
     given: Value,
@@ -1558,7 +1564,7 @@ fn picture_shows(screen: &LookAt, content: &LookContent) -> String {
                 .unwrap_or_else(|| page.clone());
             format!("The picture shows the page \"{}\"", flat(&name))
         }
-        _ => "The picture shows Today".to_string(),
+        LookAt::Today => "The picture shows Today".to_string(),
     }
 }
 
