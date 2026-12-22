@@ -5,7 +5,7 @@ use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, FactOutcome, MOST_READ_ROWS,
     MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen, ScreenView,
 };
-use blank_protocol::{LookAt, LookContent, LookView, LookWorkspace};
+use blank_protocol::{LookAt, LookContent, LookSize, LookView, LookWorkspace};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -1327,6 +1327,10 @@ struct LookAsked {
     page: Option<String>,
     #[serde(default)]
     today: Option<bool>,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
 }
 
 fn look_takes() -> Value {
@@ -1358,6 +1362,16 @@ fn look_takes() -> Value {
             "today": {
                 "type": "boolean",
                 "description": "Set it to true to show Today.",
+            },
+            "width": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The picture's width in points. Give it with height. Left out, the person's own window width.",
+            },
+            "height": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The picture's height in points. Give it with width. Left out, the person's own window height.",
             },
         },
         "additionalProperties": false,
@@ -1399,6 +1413,16 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
     if asked.form.is_some() && list.is_none() {
         return Said::no("The form key goes with list, the id of a list.");
     }
+    let size = match (asked.width, asked.height) {
+        (None, None) => None,
+        (Some(width), Some(height)) if width > 0 && height > 0 => {
+            Some(LookSize { width, height })
+        }
+        (Some(_), Some(_)) => {
+            return Said::no("The picture size must be wider and taller than zero points.");
+        }
+        _ => return Said::no("Give both width and height, or neither."),
+    };
     let (screen, at) = match (list, page, sheet) {
         (Some(list), _, _) => (
             Screen::List {
@@ -1449,9 +1473,17 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         },
     };
     let shows = picture_shows(&at, &content);
-    match shared.ask_picture(at, content, None).await {
+    match shared.ask_picture(at, content, size).await {
         Ok(answer) => match (answer.png, answer.reason) {
-            (Some(png), _) => Said::pictured(format!("{shows}."), png),
+            (Some(png), _) => {
+                let text = match answer.size.or(size) {
+                    Some(shown) => {
+                        format!("{shows} at {} × {} points.", shown.width, shown.height)
+                    }
+                    None => format!("{shows}."),
+                };
+                Said::pictured(text, png)
+            }
             (None, Some(reason)) if !reason.trim().is_empty() => Said::no(reason),
             (None, _) => Said::no("No window of Blank gave a picture."),
         },
