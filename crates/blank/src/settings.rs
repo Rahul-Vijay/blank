@@ -1,7 +1,7 @@
 use std::fmt;
 
 use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
-use blank_theme::{ActiveTheme, ThemeMode};
+use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
     BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles,
     WorkingRing, WorkingRingSize, sizes,
@@ -63,6 +63,23 @@ pub enum SettingsEvent {
     SetAi(AiChoice),
     /// `Light` or `Dark` was chosen.
     ChooseLook(ThemeMode),
+}
+
+/// The small outlined `Early beta` label shown beside a version.
+fn early_beta_label(colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(sizes::CORNER_SMALL))
+        .border_1()
+        .border_color(colors.edge)
+        .text_meta()
+        .text_color(colors.soft)
+        .whitespace_nowrap()
+        .child("Early beta")
 }
 
 /// The choices an AI offers and the ones a person chose, as the server sent them.
@@ -639,10 +656,12 @@ impl SettingsView {
                 div()
                     .flex()
                     .items_center()
+                    .gap(px(8.0))
                     .min_h(px(32.0))
                     .text_body()
                     .text_color(colors.ink)
-                    .child(format!("Version {version}")),
+                    .child(format!("Version {version}"))
+                    .child(early_beta_label(colors)),
             )
     }
 
@@ -1077,14 +1096,16 @@ impl SettingsView {
                     .child(ai.name.clone()),
             );
         if let Some(version) = version {
-            line1 = line1.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_meta()
-                    .text_color(colors.soft)
-                    .child(format!("Version {version}")),
-            );
+            line1 = line1
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child(format!("Version {version}")),
+                )
+                .child(early_beta_label(colors));
         }
 
         let mut text = div()
