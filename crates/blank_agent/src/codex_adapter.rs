@@ -612,6 +612,9 @@ fn conversation_config(start: &Start, person: &Value, effort: Option<&str>) -> V
         "project_doc_fallback_filenames": [],
         "memories.use_memories": false,
         "memories.generate_memories": false,
+        "personality": "none",
+        "developer_instructions": "",
+        "compact_prompt": "",
         "notify": [],
         "include_apps_instructions": false,
         "browser_use.allow_history_access": false,
@@ -630,6 +633,12 @@ fn conversation_config(start: &Start, person: &Value, effort: Option<&str>) -> V
     }
     config["plugins"] = all_off(person, "plugins");
     config["apps"] = all_off(person, "apps");
+    if person
+        .pointer("/config/instructions")
+        .is_some_and(|value| !value.is_null())
+    {
+        config["instructions"] = json!("");
+    }
     if let Some(effort) = effort {
         config["model_reasoning_effort"] = json!(effort);
     }
