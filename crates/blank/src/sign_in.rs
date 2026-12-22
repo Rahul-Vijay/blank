@@ -4,7 +4,7 @@ use std::fmt;
 
 use blank_protocol::SignInFailure;
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, Logo, TextStyles};
+use blank_ui::{Button, Logo, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{Context, Div, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
 /// Why the last sign-in attempt did not get through, as the sign-in screen says it. It
@@ -144,15 +144,26 @@ impl SignInView {
         let open_again = Button::new("sign-in-open-browser", "Open the browser again")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::OpenBrowserAgain)));
         let cancel = Button::new("sign-in-cancel", "Cancel")
-            .text()
+            .quiet()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Cancel)));
         column()
             .child(logo())
             .child(title("Waiting for your browser", colors))
-            .child(sub(
-                "Finish signing in there. This window continues by itself.",
-                colors,
-            ))
+            .child(
+                div()
+                    .mt(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .child(WorkingRing::new(WorkingRingSize::Small))
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child("Finish signing in there. This window continues by itself."),
+                    ),
+            )
             .child(div().mt(px(22.0)).child(open_again))
             .child(div().mt(px(16.0)).child(cancel))
     }
