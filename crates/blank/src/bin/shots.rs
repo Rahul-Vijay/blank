@@ -58,8 +58,11 @@ mod macos {
     /// Where the link `Cancel` sits in the 1440 × 900 Settings window.
     const CANCEL_CLICK: (f32, f32) = (1394.0, 204.0);
 
-    /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run window.
-    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 528.0);
+    /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run choice.
+    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 569.0);
+
+    /// Where the first offered AI's row sits in the 1440 × 900 first-run choice.
+    const FIRST_RUN_FIRST_ROW_CLICK: (f32, f32) = (720.0, 477.0);
 
     /// Where the button `Approve` sits in the 1440 × 900 first-run window with two prepared
     /// rows and one held row.
@@ -10617,12 +10620,18 @@ mod macos {
             wait_for_live_workspace(cx, store)?;
             wait_for_setup(
                 cx,
-                "the first-run screen offering to connect Stand-in",
+                "the first-run screen offering both stand-ins to choose from",
                 |cx| {
                     let store = store.read(cx);
                     let ai = store.ai();
                     let setup = store.setup();
                     store.first_run() == Some(FirstRunStep::Connect)
+                        && store.chosen_ai() == Some(LIVE_FRESH_AI)
+                        && store.ais().len() == 2
+                        && store
+                            .ais()
+                            .iter()
+                            .all(|standing| standing.state != AiState::Unknown)
                         && ai.is_some_and(|ai| {
                             ai.name == "Stand-in" && ai.state == AiState::NotInstalled
                         })
@@ -10643,6 +10652,25 @@ mod macos {
                 "live-first-run-connect-light.png",
                 &mut saved,
             )?;
+
+            cx.simulate_click(
+                window,
+                point(
+                    px(FIRST_RUN_FIRST_ROW_CLICK.0),
+                    px(FIRST_RUN_FIRST_ROW_CLICK.1),
+                ),
+                Modifiers::default(),
+            );
+            wait_for_setup(cx, "picking the stand-in AI that is not installed", |cx| {
+                let store = store.read(cx);
+                store.chosen_ai() == Some(LIVE_FRESH_AI)
+                    && store.first_run() == Some(FirstRunStep::Connect)
+                    && !store.is_picking_ai()
+                    && store
+                        .ai()
+                        .is_some_and(|ai| ai.state == AiState::NotInstalled)
+            })?;
+            settle(cx);
 
             cx.simulate_click(
                 window,
@@ -10909,9 +10937,9 @@ mod macos {
         }
         std::fs::create_dir_all(&first_run_workspace)?;
         let store = cx.update(|cx| {
-            Store::open_with_agent(
+            Store::open_with_offered(
                 Some(first_run_workspace.clone()),
-                Some(LIVE_FRESH_AI.to_string()),
+                Some(vec![LIVE_FRESH_AI.to_string(), LIVE_AI.to_string()]),
                 cx,
             )
         });
