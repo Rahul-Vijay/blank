@@ -1318,6 +1318,10 @@ fn quote_text(quote: Option<Value>) -> Result<String, Said> {
 #[serde(deny_unknown_fields)]
 struct LookAsked {
     #[serde(default)]
+    list: Option<String>,
+    #[serde(default)]
+    form: Option<bool>,
+    #[serde(default)]
     today: Option<bool>,
 }
 
@@ -1325,6 +1329,14 @@ fn look_takes() -> Value {
     json!({
         "type": "object",
         "properties": {
+            "list": {
+                "type": "string",
+                "description": "The id of a list, as the map names it.",
+            },
+            "form": {
+                "type": "boolean",
+                "description": "With list: show the list with its new-row form open.",
+            },
             "today": {
                 "type": "boolean",
                 "description": "Set it to true to show Today.",
@@ -1340,10 +1352,30 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         Ok(asked) => asked,
         Err(said) => return said,
     };
-    if asked.today != Some(true) {
-        return Said::no("Say what to look at: today.");
+    let list = asked.list.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    let today = asked.today.unwrap_or(false);
+    if list.is_none() && !today {
+        return Said::no("Say what to look at: today or a list.");
     }
-    let loaded = match db.screen(Screen::Today).await {
+    if list.is_some() && today {
+        return Said::no("Look at one screen at a time.");
+    }
+    if asked.form.is_some() && list.is_none() {
+        return Said::no("The form key goes with list, the id of a list.");
+    }
+    let (screen, at) = match list {
+        Some(list) => (
+            Screen::List {
+                list: list.to_string(),
+            },
+            LookAt::List {
+                list: list.to_string(),
+                form: asked.form.unwrap_or(false),
+            },
+        ),
+        None => (Screen::Today, LookAt::Today),
+    };
+    let loaded = match db.screen(screen).await {
         Ok(Ok(loaded)) => loaded,
         Ok(Err(problem)) => return Said::no(problem.sentence()),
         Err(error) => return broke(error),
@@ -1357,16 +1389,40 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         },
         view: match loaded.view {
             ScreenView::Today(items) => LookView::Today { items },
+            ScreenView::List { summary, page } => LookView::List { summary, page },
             _ => return Said::no("The screen could not be shown."),
         },
     };
-    match shared.ask_picture(LookAt::Today, content, None).await {
+    let shows = picture_shows(&at, &content);
+    match shared.ask_picture(at, content, None).await {
         Ok(answer) => match (answer.png, answer.reason) {
-            (Some(png), _) => Said::pictured("The picture shows Today.", png),
+            (Some(png), _) => Said::pictured(format!("{shows}."), png),
             (None, Some(reason)) if !reason.trim().is_empty() => Said::no(reason),
             (None, _) => Said::no("No window of Blank gave a picture."),
         },
         Err(reason) => Said::no(reason),
+    }
+}
+
+/// What a picture shows, as the start of its one line of text.
+fn picture_shows(screen: &LookAt, content: &LookContent) -> String {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match screen {
+        LookAt::List { list, form } => {
+            let name = match &content.view {
+                LookView::List { summary, .. } => summary.name.clone(),
+                _ => list.clone(),
+            };
+            if *form {
+                format!(
+                    "The picture shows the list \"{}\" with its new-row form open",
+                    flat(&name)
+                )
+            } else {
+                format!("The picture shows the list \"{}\"", flat(&name))
+            }
+        }
+        _ => "The picture shows Today".to_string(),
     }
 }
 
