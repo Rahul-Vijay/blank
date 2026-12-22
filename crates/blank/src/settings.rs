@@ -3,8 +3,8 @@ use std::fmt;
 use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
-    BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles,
-    WorkingRing, WorkingRingSize, sizes,
+    BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, Toast,
+    ToastHolder, ToastTone, WorkingRing, WorkingRingSize, sizes,
 };
 use gpui::{
     Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
@@ -296,6 +296,12 @@ pub struct SettingsView {
     picking: bool,
     /// The adapter name of the AI being picked, while its pick is on its way.
     picking_adapter: Option<String>,
+    /// The name of the AI being picked, for the toast that says it is in use.
+    picking_name: Option<String>,
+    /// The toasts this view shows, such as the one that says the AI changed.
+    toasts: Entity<ToastHolder>,
+    /// The next id to give a toast.
+    next_toast: u64,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -329,6 +335,7 @@ impl SettingsView {
             };
             this.choose_look(mode, cx);
         });
+        let toasts = cx.new(ToastHolder::new);
         Self {
             back: back.into(),
             values: SettingsValues {
@@ -361,6 +368,9 @@ impl SettingsView {
             chosen: None,
             picking: false,
             picking_adapter: None,
+            picking_name: None,
+            toasts,
+            next_toast: 0,
         }
     }
 
@@ -388,8 +398,47 @@ impl SettingsView {
             )
         };
         self.offered = offered;
-        self.chosen = chosen;
         self.picking = picking;
+        if self.chosen != chosen {
+            self.note_chosen(chosen.clone());
+        }
+        if !picking && let Some(target) = self.picking_adapter.take() {
+            let name = self
+                .picking_name
+                .take()
+                .or_else(|| {
+                    self.offered
+                        .iter()
+                        .find(|ai| ai.adapter == target)
+                        .map(|ai| ai.name.clone())
+                })
+                .unwrap_or_default();
+            if chosen.as_deref() == Some(target.as_str()) && !name.is_empty() {
+                self.tell_now_using(name, cx);
+            }
+        }
+    }
+
+    /// Notes that the AI in use is now `chosen`, starting its choices fresh.
+    fn note_chosen(&mut self, chosen: Option<String>) {
+        self.chosen = chosen;
+        self.choices = None;
+        self.saving = None;
+        self.failed = None;
+        self.loading = false;
+        self.read_failure_warned = false;
+    }
+
+    /// Shows a toast that says Blank is now using the AI named `name`.
+    fn tell_now_using(&mut self, name: String, cx: &mut Context<Self>) {
+        let id = self.next_toast;
+        self.next_toast = self.next_toast.wrapping_add(1);
+        self.toasts.update(cx, |holder, cx| {
+            holder.push(
+                Toast::new(id, format!("Now using {name}.")).tone(ToastTone::Good),
+                cx,
+            );
+        });
     }
 
     /// Shows the AIs offered, which one is in use and, when a pick is on its way, the
@@ -402,9 +451,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.offered = ais;
-        self.chosen = Some(chosen.to_string());
+        let chosen = Some(chosen.to_string());
+        if self.chosen != chosen {
+            self.note_chosen(chosen);
+        }
         self.picking = picking.is_some();
         self.picking_adapter = picking.map(str::to_string);
+        self.picking_name = None;
         cx.notify();
     }
 
@@ -431,10 +484,16 @@ impl SettingsView {
         }
         self.picking = true;
         self.picking_adapter = Some(adapter.clone());
+        self.picking_name = self
+            .offered
+            .iter()
+            .find(|ai| ai.adapter == adapter)
+            .map(|ai| ai.name.clone());
         store.update(cx, |store, cx| store.pick_ai(&adapter, cx));
         if !store.read(cx).is_picking_ai() {
             self.picking = false;
             self.picking_adapter = None;
+            self.picking_name = None;
         }
         cx.notify();
     }
@@ -1433,6 +1492,7 @@ impl Render for SettingsView {
         }
 
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -1442,6 +1502,16 @@ impl Render for SettingsView {
             .child(back)
             .child(head)
             .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right(px(16.0))
+                    .bottom(px(4.0))
+                    .flex()
+                    .justify_end()
+                    .child(self.toasts.clone()),
+            )
     }
 }
 
