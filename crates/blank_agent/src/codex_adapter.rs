@@ -141,7 +141,9 @@ async fn start_program(
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": "read-only",
+        "config": conversation_config(start),
     });
+    place_briefing(&mut params, &start.briefing);
     if let Some(folder) = &start.folder {
         params["cwd"] = json!(folder);
     }
@@ -257,6 +259,72 @@ fn turn_ending(params: &Value) -> Ending {
 async fn stop(program: Option<Program>) {
     if let Some(program) = program {
         let _ = tokio::task::spawn_blocking(move || drop(program)).await;
+    }
+}
+
+/// The features of Codex's own tools that are switched off, so the AI works only through
+/// Blank's tools.
+const CODEX_TOOLS_OFF: &[&str] = &[
+    "features.shell_tool",
+    "features.unified_exec",
+    "features.view_image",
+    "features.image_generation",
+    "features.apps",
+    "features.connectors",
+    "features.plugins",
+    "features.hooks",
+    "features.codex_hooks",
+    "features.multi_agent",
+    "features.multi_agent_v2",
+    "features.memories",
+    "features.tool_suggest",
+    "features.js_repl",
+    "features.code_mode",
+    "features.web_search",
+    "features.web_search_cached",
+    "features.web_search_request",
+    "features.standalone_web_search",
+    "features.skill_search",
+    "features.skill_mcp_dependency_install",
+];
+
+/// The conversation settings that keep Codex to Blank's tools and reach Blank's server.
+fn conversation_config(start: &Start) -> Value {
+    let mut config = json!({
+        "web_search": "disabled",
+        "tools.web_search": false,
+        "tools.update_plan.enabled": false,
+        "tools.experimental_request_user_input.enabled": false,
+        "experimental_use_unified_exec_tool": false,
+        "apps._default.enabled": false,
+        "plugins._default.enabled": false,
+        "agents.enabled": false,
+        "skills.include_instructions": false,
+        "include_apps_instructions": false,
+        "browser_use.allow_history_access": false,
+        "browser_use.default_origin_policy.access": "deny",
+        "browser_use.default_origin_policy.uploads": "deny",
+        "browser_use.default_origin_policy.downloads": "deny",
+        "browser_use.default_origin_policy.full_cdp_access": "deny",
+        "computer_use.default_app_access": "deny",
+    });
+    for key in CODEX_TOOLS_OFF {
+        config[*key] = json!(false);
+    }
+    if let Some(tools) = &start.tools {
+        config["mcp_servers.blank"] = json!({
+            "url": tools.url,
+            "http_headers": {"Authorization": format!("Bearer {}", tools.secret)},
+            "tool_timeout_sec": 65 * 60,
+        });
+    }
+    config
+}
+
+/// Puts Blank's whole briefing where Codex reads a conversation's developer instructions.
+fn place_briefing(params: &mut Value, briefing: &str) {
+    if !briefing.is_empty() {
+        params["developerInstructions"] = json!(briefing);
     }
 }
 
