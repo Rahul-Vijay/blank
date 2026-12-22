@@ -17,6 +17,8 @@ pub enum TileTone {
     Good,
     /// A note about something that needs a look.
     Bad,
+    /// A note about something waiting for a yes.
+    Wait,
 }
 
 /// One figure with a label, and optionally a quiet note under it.
@@ -81,9 +83,9 @@ impl RenderOnce for NumberTile {
             on_click,
         } = self;
         let note_color = match tone {
-            TileTone::Plain => colors.ink_3,
-            TileTone::Good => colors.emerald,
-            TileTone::Bad => colors.red,
+            TileTone::Plain | TileTone::Good => colors.soft,
+            TileTone::Bad => colors.bad,
+            TileTone::Wait => colors.wait,
         };
 
         let tile = div()
@@ -91,35 +93,30 @@ impl RenderOnce for NumberTile {
             .flex_col()
             .w_full()
             .min_w_0()
-            .min_h(px(96.0))
-            .p(px(16.0))
-            .border_1()
-            .border_color(colors.hairline)
-            .rounded(px(6.0))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .line_height(px(17.0))
+                    .text_color(colors.soft)
                     .child(label),
             )
             .child(
                 div()
-                    .mt(px(4.0))
                     .min_w_0()
                     .truncate()
-                    .text_hello()
+                    .text_figure()
                     .text_color(colors.ink)
                     .child(value),
             )
             .when_some(note, |this, note| {
                 this.child(
                     div()
-                        .mt(px(4.0))
                         .min_w_0()
                         .truncate()
                         .text_meta()
+                        .line_height(px(17.0))
                         .text_color(note_color)
                         .child(note),
                 )
@@ -130,8 +127,9 @@ impl RenderOnce for NumberTile {
                 .focusable()
                 .tab_stop(true)
                 .cursor_pointer()
-                .hover(move |style| style.bg(colors.raised))
-                .focus(move |style| style.border_color(colors.ink_3).bg(colors.raised))
+                .rounded(px(6.0))
+                .hover(move |style| style.bg(colors.hover))
+                .focus(move |style| style.bg(colors.pick))
                 .on_click(move |event, window, cx| handler(event, window, cx))
                 .into_any_element()
         } else {
