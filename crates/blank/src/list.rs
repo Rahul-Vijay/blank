@@ -1423,6 +1423,17 @@ impl ListView {
         let show_menu = can_delete
             && (self.hovered_row == Some(row_index) || self.cursor == Some(row_index) || menu_open);
         let menu = show_menu.then(|| self.ensure_row_menu(row_index, cx));
+        let active = self.cursor == Some(row_index) || menu_open;
+        let ticked = self.row_selected(row_index);
+        let next_active = row_index + 1 < page.rows.len()
+            && (self.cursor == Some(row_index + 1)
+                || self
+                    .row_menus
+                    .borrow()
+                    .get(&(row_index + 1))
+                    .is_some_and(|entry| entry.menu.read(cx).is_open()));
+        let last = row_index + 1 >= page.rows.len();
+        let line = !last && !active && !next_active;
         let mut element = div()
             .id(("list-row", row_index))
             .relative()
@@ -1433,8 +1444,13 @@ impl ListView {
             .h(px(sizes::ROW_HEIGHT))
             .pl(px(ROW_EDGE))
             .pr(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
-            .border_t_1()
-            .border_color(colors.hairline)
+            .when(line, |this| {
+                this.border_b_1().border_color(if ticked {
+                    colors.pick_line
+                } else {
+                    colors.line
+                })
+            })
             .text_body()
             .text_color(colors.ink);
         element = if self.cursor == Some(row_index) {
@@ -1848,8 +1864,6 @@ impl Render for ListView {
             }
             body = body.child(form);
             let tracker = self.pointer_tracker(cx);
-            // The line under the column names is the first row's own top edge, and scrolls
-            // away with it. A line that stays is drawn over the same place.
             return root.child(header).child(
                 div()
                     .relative()
@@ -1858,16 +1872,7 @@ impl Render for ListView {
                     .flex_1()
                     .min_h_0()
                     .child(body)
-                    .child(tracker)
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(1.0))
-                            .bg(colors.hairline),
-                    ),
+                    .child(tracker),
             );
         }
         let row_count = page.rows.len() + usize::from(can_add);
@@ -1924,8 +1929,6 @@ impl Render for ListView {
         .min_h_0();
 
         let tracker = self.pointer_tracker(cx);
-        // The line under the column names is the first row's own top edge, and scrolls away
-        // with it. A line that stays is drawn over the same place.
         root.child(header).child(
             div()
                 .relative()
@@ -1934,16 +1937,7 @@ impl Render for ListView {
                 .flex_1()
                 .min_h_0()
                 .child(rows)
-                .child(tracker)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(1.0))
-                        .bg(colors.hairline),
-                ),
+                .child(tracker),
         )
     }
 }
