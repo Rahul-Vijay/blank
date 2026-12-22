@@ -436,7 +436,7 @@ impl Store {
             Notice::Status(status) => self.status(status, cx),
             // While a decision of this store's own is carried out, `read` waits for it.
             Notice::Changed => self.read(cx),
-            Notice::Picture(asked) => self.draw_picture(asked, cx),
+            Notice::Picture(asked) => self.draw_picture(*asked, cx),
         }
     }
 
@@ -1719,8 +1719,7 @@ fn non_empty_var(name: &str) -> Option<std::ffi::OsString> {
 
 /// `bytes` written as base64, for a picture's PNG sent to the server.
 fn png_base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let first = chunk[0];

@@ -309,7 +309,7 @@ pub enum Notice {
     /// The server's own state changed. This is the new one.
     Status(Status),
     /// The server asks a window to draw a picture of a screen.
-    Picture(crate::PictureAsked),
+    Picture(Box<crate::PictureAsked>),
 }
 
 impl Notice {
@@ -336,7 +336,9 @@ impl Notice {
         match name {
             "changed" => Some(Notice::Changed),
             "status" => serde_json::from_value(params).ok().map(Notice::Status),
-            "picture" => serde_json::from_value(params).ok().map(Notice::Picture),
+            "picture" => serde_json::from_value(params)
+                .ok()
+                .map(|asked| Notice::Picture(Box::new(asked))),
             _ => None,
         }
     }

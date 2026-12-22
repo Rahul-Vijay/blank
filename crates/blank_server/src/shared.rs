@@ -199,7 +199,7 @@ impl Shared {
             content,
             size,
         };
-        if self.notices.send(Notice::Picture(asked)).is_err() {
+        if self.notices.send(Notice::Picture(Box::new(asked))).is_err() {
             self.pictures.lock().unwrap().remove(&id);
             return Err(NO_WINDOW.to_string());
         }

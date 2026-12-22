@@ -53,10 +53,19 @@ pub struct LookWorkspace {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case")]
 pub enum LookView {
-    Today { items: Vec<TodayItem> },
-    List { summary: ListSummary, page: ListPage },
-    Sheet { sheet: Sheet },
-    Page { page: Page },
+    Today {
+        items: Vec<TodayItem>,
+    },
+    List {
+        summary: ListSummary,
+        page: ListPage,
+    },
+    Sheet {
+        sheet: Sheet,
+    },
+    Page {
+        page: Page,
+    },
 }
 
 /// Everything a window needs to draw one screen: what surrounds it and what it holds.
