@@ -69,7 +69,7 @@ pub struct ThemeColors {
     pub hairline: Hsla,
     /// Stronger line: quote bar, key outline.
     pub hairline_strong: Hsla,
-    /// Main text, anything a person has approved, the button fill.
+    /// Main text.
     pub ink: Hsla,
     /// The button under the pointer.
     pub ink_hover: Hsla,
@@ -137,6 +137,38 @@ pub struct ThemeColors {
     pub edge_over: Hsla,
     /// The shadow under floating things.
     pub shade: Hsla,
+    /// Quiet text: labels, column names, second lines.
+    pub soft: Hsla,
+    /// Quiet text on a `fill` block.
+    pub soft_on: Hsla,
+    /// Placeholder text in a field.
+    pub hint: Hsla,
+    /// Text on `now` or `ink` blocks.
+    pub on: Hsla,
+    /// Text of a switched-off control.
+    pub off: Hsla,
+    /// Line of a switched-off plain button.
+    pub off_line: Hsla,
+    /// Fill of a switched-off main button.
+    pub off_fill: Hsla,
+    /// Text of a switched-off main button.
+    pub off_ink: Hsla,
+    /// The main button, a ticked box, a switch that is on, the chosen day, the send arrow.
+    pub main: Hsla,
+    /// Text and icons on `main`.
+    pub on_main: Hsla,
+    /// Main button under the pointer.
+    pub over: Hsla,
+    /// Main button pressed.
+    pub down: Hsla,
+    /// The selected row, the chosen segment, a menu row under the pointer.
+    pub pick: Hsla,
+    /// Line between ticked rows.
+    pub pick_line: Hsla,
+    /// Line of the field or button that holds the keyboard.
+    pub focus: Hsla,
+    /// 3 px ring around the field that holds the keyboard.
+    pub halo: Hsla,
 }
 
 impl ThemeColors {
@@ -148,7 +180,7 @@ impl ThemeColors {
             pressed: rgb(0x1b1f1d).into(),
             hairline: rgb(0x222725).into(),
             hairline_strong: rgb(0x383f3c).into(),
-            ink: rgb(0xeef1f0).into(),
+            ink: rgb(0xe6e8eb).into(),
             ink_hover: rgb(0xffffff).into(),
             ink_2: rgb(0xb1b9b6).into(),
             ink_3: rgb(0x7f8985).into(),
@@ -182,6 +214,22 @@ impl ThemeColors {
             mark: rgb(0x70757c).into(),
             edge_over: rgb(0x70757c).into(),
             shade: rgba(0x0000006b).into(),
+            soft: rgb(0xa0a6ae).into(),
+            soft_on: rgb(0xaab0b8).into(),
+            hint: rgb(0x949aa3).into(),
+            on: rgb(0x1b1d20).into(),
+            off: rgb(0x676c73).into(),
+            off_line: rgb(0x323942).into(),
+            off_fill: rgb(0x2b333c).into(),
+            off_ink: rgb(0x757a80).into(),
+            main: rgb(0x4371a6).into(),
+            on_main: rgb(0xffffff).into(),
+            over: rgb(0x4978ae).into(),
+            down: rgb(0x38618f).into(),
+            pick: rgb(0x29394d).into(),
+            pick_line: rgb(0x334a65).into(),
+            focus: rgb(0x7ba3d3).into(),
+            halo: rgba(0x6ba1e03d).into(),
         }
     }
 
@@ -193,7 +241,7 @@ impl ThemeColors {
             pressed: rgb(0xe6ebe9).into(),
             hairline: rgb(0xdce1df).into(),
             hairline_strong: rgb(0xbec4c2).into(),
-            ink: rgb(0x141a18).into(),
+            ink: rgb(0x222a34).into(),
             ink_hover: rgb(0x2b322f).into(),
             ink_2: rgb(0x474f4c).into(),
             ink_3: rgb(0x626b68).into(),
@@ -227,6 +275,22 @@ impl ThemeColors {
             mark: rgb(0xacb4be).into(),
             edge_over: rgb(0x929ba6).into(),
             shade: rgba(0x1e2a3a1f).into(),
+            soft: rgb(0x5c6674).into(),
+            soft_on: rgb(0x55606d).into(),
+            hint: rgb(0x646e7b).into(),
+            on: rgb(0xf8fafb).into(),
+            off: rgb(0xa2aab4).into(),
+            off_line: rgb(0xe5e9ee).into(),
+            off_fill: rgb(0xebeff3).into(),
+            off_ink: rgb(0x8e97a2).into(),
+            main: rgb(0x4674a9).into(),
+            on_main: rgb(0xffffff).into(),
+            over: rgb(0x3b6595).into(),
+            down: rgb(0x30557f).into(),
+            pick: rgb(0xe3ebf5).into(),
+            pick_line: rgb(0xcfdbea).into(),
+            focus: rgb(0x6590c2).into(),
+            halo: rgba(0x4674a92e).into(),
         }
     }
 
