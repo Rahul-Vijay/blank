@@ -251,7 +251,7 @@ pub(crate) async fn call(
         "propose_change" => propose_change(db, actor, given, tried).await,
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
-        "look" => look(db, given, shared).await,
+        "look" => look(db, given, tried, shared).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -1328,6 +1328,8 @@ struct LookAsked {
     #[serde(default)]
     today: Option<bool>,
     #[serde(default)]
+    tried: Option<i64>,
+    #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
@@ -1363,6 +1365,11 @@ fn look_takes() -> Value {
                 "type": "boolean",
                 "description": "Set it to true to show Today.",
             },
+            "tried": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number try_change answered with. The picture shows the screen as it would be after that change, and nothing is kept.",
+            },
             "width": {
                 "type": "integer",
                 "minimum": 1,
@@ -1379,7 +1386,12 @@ fn look_takes() -> Value {
 }
 
 /// Shows the AI a picture of Today, or why there is no picture.
-async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
+async fn look(
+    db: &Database,
+    given: Value,
+    tried: &TriedChanges,
+    shared: &Shared,
+) -> Said {
     let asked: LookAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -1453,7 +1465,19 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         ),
         _ => (Screen::Today, LookAt::Today),
     };
-    let loaded = match db.screen(screen).await {
+    let loaded = match asked.tried {
+        Some(number) => {
+            let Some(kept) = tried.get(number) else {
+                return Said::no(format!(
+                    "Blank no longer keeps the change tried as {number}, so there is no picture."
+                ));
+            };
+            db.screen_in_trial(kept.up.clone(), kept.rows.clone(), screen)
+                .await
+        }
+        None => db.screen(screen).await,
+    };
+    let loaded = match loaded {
         Ok(Ok(loaded)) => loaded,
         Ok(Err(problem)) => return Said::no(problem.sentence()),
         Err(error) => return broke(error),
