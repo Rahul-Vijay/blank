@@ -16,17 +16,17 @@ pub trait TextStyles: Styled + Sized {
             .font_weight(FontWeight::SEMIBOLD)
     }
 
-    /// Names, top-bar names, amounts: 14 px, 20 px line height, medium.
+    /// Names, top-bar names, amounts: 13 px, 18 px line height, medium.
     fn text_strong(self) -> Self {
-        self.text_size(px(14.0))
-            .line_height(px(20.0))
+        self.text_size(px(13.0))
+            .line_height(px(18.0))
             .font_weight(FontWeight::MEDIUM)
     }
 
-    /// Body text and quoted words: 14 px, 20 px line height, regular.
+    /// Body text and quoted words: 13 px, 18 px line height, regular.
     fn text_body(self) -> Self {
-        self.text_size(px(14.0))
-            .line_height(px(20.0))
+        self.text_size(px(13.0))
+            .line_height(px(18.0))
             .font_weight(FontWeight::NORMAL)
     }
 
