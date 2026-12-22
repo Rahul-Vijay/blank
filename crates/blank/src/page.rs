@@ -38,11 +38,23 @@ const MIN_BLOCK_WIDTH: f32 = 240.0;
 /// How far the Up and Down keys scroll a page.
 const SCROLL_STEP: f32 = 40.0;
 
-/// How many blocks of a row fit side by side in `available` pixels without any being
-/// narrower than [`MIN_BLOCK_WIDTH`].
-fn blocks_per_line(available: f32, count: usize) -> usize {
-    let fit = ((available + GAP) / (MIN_BLOCK_WIDTH + GAP)).floor() as usize;
-    fit.clamp(1, count.max(1))
+/// Splits a row's blocks into the lines they fit on in `available` pixels, keeping their
+/// order. Each width is a block's fixed width, or the narrowest a growing block may be.
+/// Every line holds at least one block.
+fn lines_of_widths(widths: &[f32], available: f32) -> Vec<(usize, usize)> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < widths.len() {
+        let mut end = start + 1;
+        let mut used = widths[start];
+        while end < widths.len() && used + GAP + widths[end] <= available {
+            used += GAP + widths[end];
+            end += 1;
+        }
+        lines.push((start, end));
+        start = end;
+    }
+    lines
 }
 
 /// What the open page holds right now.
@@ -750,21 +762,30 @@ impl Render for PageView {
                     );
                 }
                 let available = f32::from(window.viewport_size().width).max(0.0);
-                let total_lines: usize = page
+                let row_lines: Vec<Vec<(usize, usize)>> = page
                     .rows
                     .iter()
-                    .filter(|row| !row.is_empty())
-                    .map(|row| row.len().div_ceil(blocks_per_line(available, row.len())))
-                    .sum();
+                    .enumerate()
+                    .map(|(row_index, row)| {
+                        let widths: Vec<f32> = (0..row.len())
+                            .map(|block_index| {
+                                page.layout_of(row_index, block_index)
+                                    .and_then(|layout| layout.width_px())
+                                    .unwrap_or(MIN_BLOCK_WIDTH)
+                            })
+                            .collect();
+                        lines_of_widths(&widths, available)
+                    })
+                    .collect();
+                let total_lines: usize = row_lines.iter().map(Vec::len).sum();
                 let mut rows = Vec::new();
                 let mut index = 0usize;
                 let mut line_index = 0usize;
                 let mut board_index = 0usize;
                 let mut calendar_index = 0usize;
-                for row in &page.rows {
-                    let per_line = blocks_per_line(available, row.len());
+                for (row_index, row) in page.rows.iter().enumerate() {
                     let mut lines = Vec::new();
-                    for chunk in row.chunks(per_line) {
+                    for &(start, end) in &row_lines[row_index] {
                         let mut line = div()
                             .flex()
                             .flex_row()
@@ -774,7 +795,12 @@ impl Render for PageView {
                             .when(line_index + 1 < total_lines, |this| {
                                 this.border_b_1().border_color(colors.line)
                             });
-                        for (position, block) in chunk.iter().enumerate() {
+                        for (offset, block) in row[start..end].iter().enumerate() {
+                            let block_index = start + offset;
+                            let layout = page
+                                .layout_of(row_index, block_index)
+                                .cloned()
+                                .unwrap_or_default();
                             let board = if matches!(block, Block::Board { .. }) {
                                 let board = self.boards.get(board_index);
                                 board_index += 1;
@@ -790,27 +816,32 @@ impl Render for PageView {
                                 None
                             };
                             let action_running = self.running_actions.contains(&index);
-                            let cell = div()
+                            let mut cell = div()
                                 .flex()
                                 .flex_row()
-                                .flex_1()
                                 .min_w_0()
                                 .pt(px(BLOCK_PAD_TOP))
                                 .pb(px(BLOCK_PAD_BOTTOM))
                                 .px(px(BLOCK_PAD_SIDE))
-                                .when(position > 0, |this| {
+                                .when(offset > 0, |this| {
                                     this.border_l_1().border_color(colors.line)
-                                })
-                                .child(block_cell(
-                                    block,
-                                    index,
-                                    board,
-                                    calendar,
-                                    action_running,
-                                    colors,
-                                    cx,
-                                ));
-                            line = line.child(cell);
+                                });
+                            cell = match layout.width_px() {
+                                Some(width) => cell.flex_none().w(px(width)),
+                                None => cell
+                                    .flex_grow(layout.grow_share())
+                                    .flex_shrink(1.0)
+                                    .flex_basis(relative(0.0)),
+                            };
+                            line = line.child(cell.child(block_cell(
+                                block,
+                                index,
+                                board,
+                                calendar,
+                                action_running,
+                                colors,
+                                cx,
+                            )));
                             index += 1;
                         }
                         lines.push(line);
@@ -826,15 +857,28 @@ impl Render for PageView {
 
 #[cfg(test)]
 mod tests {
-    use super::blocks_per_line;
+    use super::lines_of_widths;
 
     /// A row wraps onto more lines when a block would be narrower than 240.
     #[test]
     fn a_row_wraps_when_its_blocks_would_be_narrow() {
-        assert_eq!(blocks_per_line(1440.0 - 48.0, 4), 4);
-        assert_eq!(blocks_per_line(640.0 - 48.0, 4), 2);
-        assert_eq!(blocks_per_line(640.0 - 48.0, 3), 2);
-        assert_eq!(blocks_per_line(512.0, 2), 2);
-        assert_eq!(blocks_per_line(495.0, 2), 1);
+        let even = |count: usize| vec![240.0; count];
+        assert_eq!(lines_of_widths(&even(4), 1440.0 - 48.0), vec![(0, 4)]);
+        assert_eq!(
+            lines_of_widths(&even(4), 640.0 - 48.0),
+            vec![(0, 2), (2, 4)]
+        );
+        assert_eq!(
+            lines_of_widths(&even(3), 640.0 - 48.0),
+            vec![(0, 2), (2, 3)]
+        );
+        assert_eq!(lines_of_widths(&even(2), 512.0), vec![(0, 2)]);
+        assert_eq!(lines_of_widths(&even(2), 495.0), vec![(0, 1), (1, 2)]);
+        // A narrow fixed block leaves room for a wider neighbour beside it.
+        assert_eq!(lines_of_widths(&[200.0, 400.0], 620.0), vec![(0, 2)]);
+        assert_eq!(
+            lines_of_widths(&[200.0, 400.0], 615.0),
+            vec![(0, 1), (1, 2)]
+        );
     }
 }
