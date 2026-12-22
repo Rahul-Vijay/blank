@@ -12,6 +12,7 @@ pub mod long_text;
 pub mod mark;
 pub mod number_field;
 pub mod pick_list;
+pub mod sizes;
 pub mod text;
 pub mod text_input;
 pub mod tick_box;
