@@ -36,6 +36,9 @@ const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12
 /// The small chevron at the right of a filter's picker.
 const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
+/// The tick in a ticked filter value.
+const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
 /// One value a filter for a column can keep, with its count.
 #[derive(Clone)]
 struct ValueRow {
@@ -371,32 +374,47 @@ impl FilterBar {
         cx.notify();
     }
 
-    /// Adds one value from the open column to its filter.
-    fn value_picked(&mut self, value: &str, cx: &mut Context<Self>) {
+    /// Ticks or unticks one value of the column being chosen.
+    fn value_toggled(&mut self, key: &str, cx: &mut Context<Self>) {
+        if key == MORE_KEY {
+            return;
+        }
         let Choosing::Values { column, .. } = &self.choosing else {
             return;
         };
         let column = column.clone();
-        if let Some(filter) = self
+        if let Some(position) = self
             .filters
-            .iter_mut()
-            .find(|filter| filter.column == column)
+            .iter()
+            .position(|filter| filter.column == column)
         {
-            filter.from = None;
-            filter.to = None;
-            if !filter.keep.iter().any(|kept| kept == value) {
-                filter.keep.push(value.to_string());
+            let filter = &mut self.filters[position];
+            if let Some(index) = filter.keep.iter().position(|kept| kept == key) {
+                filter.keep.remove(index);
+            } else {
+                filter.keep.push(key.to_string());
+            }
+            if filter.keep.is_empty() && filter.from.is_none() && filter.to.is_none() {
+                self.filters.remove(position);
             }
         } else {
             self.filters.push(Filter {
                 column,
-                keep: vec![value.to_string()],
+                keep: vec![key.to_string()],
                 from: None,
                 to: None,
             });
         }
         cx.emit(FilterBarEvent::Filters(self.filters.clone()));
         cx.notify();
+    }
+
+    /// Whether the value `key` of `column` is ticked.
+    fn value_kept(&self, column: &str, key: &str) -> bool {
+        self.filters
+            .iter()
+            .find(|filter| filter.column == column)
+            .is_some_and(|filter| filter.keep.iter().any(|kept| kept == key))
     }
 
     /// Opens or closes the values menu under the picker.
@@ -958,21 +976,53 @@ impl Render for FilterBar {
                         );
                     } else {
                         for (index, row) in rows.iter().enumerate() {
+                            let kept = self.value_kept(column, &row.key);
                             let key = row.key.clone();
+                            let marker = div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .w(px(15.0))
+                                .h(px(15.0))
+                                .rounded(px(sizes::CORNER_SMALL))
+                                .border_1()
+                                .border_color(if kept { colors.main } else { colors.mark })
+                                .bg(if kept { colors.main } else { colors.field })
+                                .when(kept, |this| {
+                                    this.child(
+                                        gpui::svg()
+                                            .data(CHECK)
+                                            .flex_none()
+                                            .size(px(13.0))
+                                            .text_color(colors.on_main),
+                                    )
+                                });
                             items.push(
                                 div()
                                     .id(("filter-value-row", index))
                                     .flex()
                                     .flex_none()
                                     .items_center()
+                                    .gap(px(8.0))
                                     .h(px(26.0))
                                     .px(px(8.0))
+                                    .rounded(px(sizes::CORNER_SMALL))
+                                    .text_body()
+                                    .text_color(colors.ink)
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(colors.pick))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if key != MORE_KEY {
-                                            this.value_picked(&key, cx);
-                                        }
+                                        this.value_toggled(&key, cx);
                                     }))
-                                    .child(row.words.clone())
+                                    .child(marker)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(row.words.clone()),
+                                    )
                                     .when(!row.count.is_empty(), |this| {
                                         this.child(
                                             div()
