@@ -164,7 +164,7 @@ impl FirstRunView {
             "first-run-approve",
             if approving { "Approving" } else { "Approve" },
         )
-        .disabled(approving)
+        .working(approving)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
         column()
             .child(title("Your workspace is ready.", colors, logo))
@@ -216,7 +216,7 @@ impl FirstRunView {
             }
             ConnectState::Installing { name } => {
                 let cancel = Button::new("first-run-cancel", "Cancel")
-                    .text()
+                    .quiet()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Cancel)));
                 column()
                     .child(heading)
@@ -226,7 +226,7 @@ impl FirstRunView {
             }
             ConnectState::SigningIn { .. } => {
                 let cancel = Button::new("first-run-cancel", "Cancel")
-                    .text()
+                    .quiet()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Cancel)));
                 column()
                     .child(heading)
@@ -243,7 +243,7 @@ impl FirstRunView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Connect)));
                 column()
                     .child(heading)
-                    .child(sentence(words, colors))
+                    .child(sentence(words, colors.bad))
                     .child(div().mt(px(22.0)).child(button))
             }
             ConnectState::Other { sentence: words } => {
@@ -251,7 +251,7 @@ impl FirstRunView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::OpenSettings)));
                 column()
                     .child(heading)
-                    .child(sentence(words, colors))
+                    .child(sentence(words, colors.soft))
                     .child(div().mt(px(22.0)).child(button))
             }
         }
@@ -327,7 +327,7 @@ fn ring_group(line: &str, colour: Hsla) -> Div {
         .flex()
         .items_center()
         .gap(px(8.0))
-        .child(WorkingRing::new(WorkingRingSize::Large))
+        .child(WorkingRing::new(WorkingRingSize::Small))
         .child(div().text_body().text_color(colour).child(line.to_string()))
 }
 
@@ -342,12 +342,12 @@ fn hint(text: &str, top: f32, colors: ThemeColors) -> Div {
 }
 
 /// A sentence under the title, at most 416 px wide and wrapped.
-fn sentence(text: &str, colors: ThemeColors) -> Div {
+fn sentence(text: &str, colour: Hsla) -> Div {
     div()
         .mt(px(22.0))
         .max_w(px(416.0))
         .text_body()
-        .text_color(colors.soft)
+        .text_color(colour)
         .text_center()
         .child(text.to_string())
 }
