@@ -822,6 +822,82 @@ impl Database {
     }
 }
 
+/// How many rows of a list a picture reads at first.
+const SCREEN_ROWS: u32 = 500;
+
+/// Loads one screen on `conn`, as the person the workspace is open as sees it.
+async fn load_screen(
+    db: &Database,
+    conn: &mut PgConnection,
+    screen: &Screen,
+) -> anyhow::Result<Result<ScreenContent, ScreenProblem>> {
+    let lists = crate::lists::read_lists(&mut *conn).await?;
+    let pages = crate::pages::read_pages(&mut *conn).await?;
+    let (day, date) = match db.day_and_date().await {
+        Ok((day, date)) => (Some(day), Some(date)),
+        Err(error) => {
+            tracing::warn!(reason = %format!("{error:#}"), "the day could not be read for a look");
+            (None, None)
+        }
+    };
+    let workspace = ScreenWorkspace {
+        lists,
+        pages,
+        day,
+        date,
+    };
+    let view = match screen {
+        Screen::Today => ScreenView::Today(db.today().await?),
+        Screen::List { list } => {
+            let Some(summary) = workspace
+                .lists
+                .iter()
+                .find(|known| &known.id == list)
+                .cloned()
+            else {
+                return Ok(Err(ScreenProblem::UnknownList(list.clone())));
+            };
+            let page =
+                crate::lists::read_list_page(&mut *conn, list, None, SCREEN_ROWS, 0).await?;
+            ScreenView::List { summary, page }
+        }
+        Screen::Sheet { kind, key } => {
+            let Some(mut sheet) = crate::sheets::read_sheet(&mut *conn, kind, key).await? else {
+                return Ok(Err(ScreenProblem::UnknownSheet {
+                    kind: kind.clone(),
+                    key: key.clone(),
+                }));
+            };
+            crate::sheets::add_memory(db, &mut sheet, kind, key).await?;
+            ScreenView::Sheet(sheet)
+        }
+        Screen::Page { page } => {
+            let Some(found) = crate::pages::read_page(&mut *conn, page).await? else {
+                return Ok(Err(ScreenProblem::UnknownPage(page.clone())));
+            };
+            ScreenView::Page(found)
+        }
+    };
+    Ok(Ok(ScreenContent { workspace, view }))
+}
+
+impl Database {
+    /// Loads what one screen shows, as the person the workspace is open as sees it.
+    pub fn screen(
+        &self,
+        screen: Screen,
+    ) -> impl Future<Output = anyhow::Result<Result<ScreenContent, ScreenProblem>>> + Send + 'static
+    {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| {
+                load_screen(&db, &mut *conn, &screen).await
+            })
+            .await
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
