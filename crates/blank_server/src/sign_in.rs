@@ -115,6 +115,7 @@ impl SignIn {
         !matches!(
             method,
             call::Status::NAME
+                | call::Ais::NAME
                 | call::Look::NAME
                 | call::SignInBegin::NAME
                 | call::SignInFinish::NAME

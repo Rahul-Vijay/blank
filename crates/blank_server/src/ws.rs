@@ -73,7 +73,7 @@ async fn talk(mut socket: WebSocket, shared: Arc<Shared>) {
                 // The app fell behind and missed some. It is told where the server stands
                 // and to read everything again.
                 Err(RecvError::Lagged(_)) => vec![
-                    Frame::notice(&Notice::Status(shared.status())),
+                    Frame::notice(&Notice::Status(Box::new(shared.status()))),
                     Frame::notice(&Notice::Changed),
                 ],
                 Err(RecvError::Closed) => break,

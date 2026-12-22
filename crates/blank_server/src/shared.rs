@@ -17,8 +17,8 @@ use blank_core::{
 };
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
-    AccountStanding, Failure, LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked,
-    SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
+    AccountStanding, Ais, Failure, LookAt, LookContent, LookSize, Notice, PictureAnswer,
+    PictureAsked, SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -448,6 +448,23 @@ impl Shared {
         self.chosen.lock().unwrap().clone()
     }
 
+    /// Which AI is chosen and how every offered AI stands, in the order offered.
+    pub(crate) fn ais(&self) -> Ais {
+        let chosen = self.agent();
+        let standings = self.ais.lock().unwrap();
+        let ais = self
+            .offered
+            .iter()
+            .map(|agent| {
+                standings
+                    .get(agent)
+                    .cloned()
+                    .unwrap_or_else(|| unknown_standing(agent))
+            })
+            .collect();
+        Ais { ais, chosen }
+    }
+
     /// How the AI named `agent` stands, as the last look found it.
     pub(crate) fn standing_of(&self, agent: &str) -> Option<AiStanding> {
         self.ais.lock().unwrap().get(agent).cloned()
@@ -573,6 +590,7 @@ impl Shared {
         };
         let agent = self.agent();
         let offered = offers(&agent);
+        let view = self.ais();
         let (step, failed) = {
             let setup = self.setup.lock().unwrap();
             (setup.step, setup.failed)
@@ -581,6 +599,8 @@ impl Shared {
             workspace,
             turns: self.turns.lock().unwrap().clone(),
             ai: self.standing_of(&agent),
+            ais: view.ais,
+            chosen: Some(view.chosen),
             setup: AiSetup {
                 can_install: offered.install,
                 can_sign_in: offered.sign_in,
@@ -1032,7 +1052,7 @@ impl Shared {
 
     /// Tells the app where the server stands now.
     pub(crate) fn tell_status(&self) {
-        self.tell(Notice::Status(self.status()));
+        self.tell(Notice::Status(Box::new(self.status())));
     }
 
     /// Tells the worker that runs the turns something. Once it is gone, nobody hears it.

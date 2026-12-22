@@ -40,6 +40,12 @@ pub struct Status {
     /// How the AI stands. `None` until Blank's first look is over: it is still looking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<AiStanding>,
+    /// How every offered AI stands, in the order offered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ais: Vec<AiStanding>,
+    /// The adapter's name of the chosen AI. `None` when a status does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<String>,
     /// How setting the AI up stands.
     #[serde(default)]
     pub setup: AiSetup,
@@ -323,7 +329,7 @@ pub enum Notice {
     /// What the workspace holds may have changed: read again what is shown.
     Changed,
     /// The server's own state changed. This is the new one.
-    Status(Status),
+    Status(Box<Status>),
     /// The server asks a window to draw a picture of a screen.
     Picture(Box<crate::PictureAsked>),
 }
@@ -351,7 +357,9 @@ impl Notice {
     pub fn read(name: &str, params: Value) -> Option<Notice> {
         match name {
             "changed" => Some(Notice::Changed),
-            "status" => serde_json::from_value(params).ok().map(Notice::Status),
+            "status" => serde_json::from_value(params)
+                .ok()
+                .map(|status| Notice::Status(Box::new(status))),
             "picture" => serde_json::from_value(params)
                 .ok()
                 .map(|asked| Notice::Picture(Box::new(asked))),

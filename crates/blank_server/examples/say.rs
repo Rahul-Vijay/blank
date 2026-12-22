@@ -249,7 +249,7 @@ async fn follow(notices: &mut Notices, turn: i64, shown: &mut Shown) -> anyhow::
     loop {
         match notices.recv().await {
             Some(Notice::Status(status)) => {
-                let Some(now) = status.turns.into_iter().find(|known| known.id == turn) else {
+                let Some(now) = status.turns.iter().find(|known| known.id == turn).cloned() else {
                     continue;
                 };
                 if now.state.is_over() {
@@ -268,7 +268,7 @@ async fn opened(link: &Connection, notices: &mut Notices) -> anyhow::Result<Stat
     let mut status = link.call::<call::Status>(Nothing {}).await?;
     while status.workspace == WorkspacePhase::Opening {
         match notices.recv().await {
-            Some(Notice::Status(next)) => status = next,
+            Some(Notice::Status(next)) => status = *next,
             Some(Notice::Changed | Notice::Picture(_)) => {}
             None => anyhow::bail!("the connection closed while the workspace was opening"),
         }

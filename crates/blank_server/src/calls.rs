@@ -35,6 +35,9 @@ pub(crate) async fn answer(
             reply::<call::Status, _, _>(params, |_: Nothing| async move { Ok(shared.status()) })
                 .await
         }
+        name if name == call::Ais::NAME => {
+            reply::<call::Ais, _, _>(params, |_: Nothing| async move { Ok(shared.ais()) }).await
+        }
         name if name == call::Look::NAME => {
             reply::<call::Look, _, _>(params, |_: Nothing| async move {
                 shared.look_again().await;

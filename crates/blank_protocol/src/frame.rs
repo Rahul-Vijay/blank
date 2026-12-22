@@ -239,17 +239,19 @@ mod tests {
             })
         );
 
-        let failed = Notice::Status(Status {
+        let failed = Notice::Status(Box::new(Status {
             workspace: WorkspacePhase::Failed {
                 reason: "no room".to_string(),
             },
             turns: Vec::new(),
             ai: None,
+            ais: Vec::new(),
+            chosen: None,
             setup: AiSetup::default(),
             ai_allowed: true,
             admin: true,
             account: Box::new(AccountStanding::NotAsked),
-        });
+        }));
         let notice = Frame::notice(&failed);
         assert_eq!(
             written(&notice),
@@ -283,15 +285,17 @@ mod tests {
                 "status",
                 json!({"workspace": {"phase": "open"}, "turns": []})
             ),
-            Some(Notice::Status(Status {
+            Some(Notice::Status(Box::new(Status {
                 workspace: WorkspacePhase::Open,
                 turns: Vec::new(),
                 ai: None,
+                ais: Vec::new(),
+                chosen: None,
                 setup: AiSetup::default(),
                 ai_allowed: true,
                 admin: true,
                 account: Box::new(AccountStanding::NotAsked),
-            }))
+            })))
         );
 
         // What a person asks, with what they were looking at.

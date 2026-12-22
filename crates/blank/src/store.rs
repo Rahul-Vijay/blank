@@ -163,6 +163,10 @@ pub struct Store {
     date: Option<String>,
     /// How the AI stands, as the server last said. `None` until the server has said.
     ai: Option<AiStanding>,
+    /// Every offered AI with how it stands, as the server last said.
+    ais: Vec<AiStanding>,
+    /// The chosen AI's adapter name, as the server last said.
+    chosen: Option<String>,
     /// How setting the AI up stands, as the server last said.
     setup: AiSetup,
     /// Whether the person using Blank may ask the AI, as the server last said. True until
@@ -295,6 +299,8 @@ impl Store {
             day: None,
             date: None,
             ai: None,
+            ais: Vec::new(),
+            chosen: None,
             setup: AiSetup::default(),
             ai_allowed: true,
             admin: true,
@@ -380,6 +386,8 @@ impl Store {
             workspace,
             turns,
             ai,
+            ais,
+            chosen,
             setup,
             ai_allowed,
             admin,
@@ -391,6 +399,14 @@ impl Store {
         }
         if self.ai != ai {
             self.ai = ai;
+            cx.notify();
+        }
+        if self.ais != ais {
+            self.ais = ais;
+            cx.notify();
+        }
+        if self.chosen != chosen {
+            self.chosen = chosen;
             cx.notify();
         }
         if self.setup != setup {
@@ -433,7 +449,7 @@ impl Store {
     /// Takes what the server says unasked.
     fn heard(&mut self, notice: Notice, cx: &mut Context<Self>) {
         match notice {
-            Notice::Status(status) => self.status(status, cx),
+            Notice::Status(status) => self.status(*status, cx),
             // While a decision of this store's own is carried out, `read` waits for it.
             Notice::Changed => self.read(cx),
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
@@ -765,6 +781,16 @@ impl Store {
     /// How the AI stands, as the server last said. `None` until the server has said.
     pub fn ai(&self) -> Option<&AiStanding> {
         self.ai.as_ref()
+    }
+
+    /// Every offered AI with how it stands, in the order offered.
+    pub fn ais(&self) -> &[AiStanding] {
+        &self.ais
+    }
+
+    /// The adapter name of the chosen AI, as the server last said.
+    pub fn chosen_ai(&self) -> Option<&str> {
+        self.chosen.as_deref()
     }
 
     /// How setting the AI up stands, as the server last said. The default until the server
@@ -1199,7 +1225,10 @@ impl Store {
         let Some(link) = self.link.clone() else {
             return Err(NOT_CONNECTED.to_string());
         };
-        let agent = self.ai.as_ref().map(|standing| standing.adapter.clone());
+        let agent = self
+            .chosen_ai()
+            .map(str::to_string)
+            .or_else(|| self.ai.as_ref().map(|standing| standing.adapter.clone()));
         let thread =
             thread_to_continue(self.conversation.as_ref(), agent.as_deref(), Instant::now());
         let request = new_request();
