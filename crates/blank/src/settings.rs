@@ -1,6 +1,6 @@
 use std::fmt;
 
-use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
+use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
     BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles,
@@ -10,6 +10,8 @@ use gpui::{
     Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
     Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
+
+use crate::store::Store;
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
 /// label Settings has.
@@ -286,6 +288,10 @@ pub struct SettingsView {
     focus_handle: FocusHandle,
     /// Whether the view has taken the keyboard for itself when it opened.
     focus_placed: bool,
+    /// The AIs offered, in the order offered, when more than one is to be shown.
+    offered: Vec<AiStanding>,
+    /// The adapter name of the AI in use.
+    chosen: Option<String>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -347,15 +353,52 @@ impl SettingsView {
             _look_event: look_event,
             focus_handle: cx.focus_handle(),
             focus_placed: false,
+            offered: Vec::new(),
+            chosen: None,
         }
     }
 
     /// Shows freshly given values.
     pub fn show(&mut self, values: SettingsValues, cx: &mut Context<Self>) {
         self.values = values;
+        self.sync_store(cx);
         self.sync_model_control(cx);
         self.sync_effort_control(cx);
         cx.notify();
+    }
+
+    /// Shows the AIs offered and which one is in use from the shared store, when there is
+    /// one.
+    fn sync_store(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = Store::shared(cx) else {
+            return;
+        };
+        let (offered, chosen) = {
+            let store = store.read(cx);
+            (store.ais().to_vec(), store.chosen_ai().map(str::to_string))
+        };
+        self.offered = offered;
+        self.chosen = chosen;
+    }
+
+    /// Shows the AIs offered and which one is in use, for a picture or a view without a
+    /// store.
+    pub fn show_offered(&mut self, ais: Vec<AiStanding>, chosen: &str, cx: &mut Context<Self>) {
+        self.offered = ais;
+        self.chosen = Some(chosen.to_string());
+        cx.notify();
+    }
+
+    /// Whether more than one AI is offered and shown.
+    fn shows_several(&self) -> bool {
+        self.values.connected && self.offered.len() > 1
+    }
+
+    /// The adapter name of the AI in use.
+    fn in_use_adapter(&self) -> Option<&str> {
+        self.chosen
+            .as_deref()
+            .or_else(|| self.offered.first().map(|ai| ai.adapter.as_str()))
     }
 
     /// The values the view holds, as last shown.
@@ -1140,6 +1183,71 @@ impl SettingsView {
         row
     }
 
+    /// One row for each offered AI other than the one in use: its name and how it stands.
+    fn other_ai_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let colors = cx.theme().colors;
+        let Some(chosen) = self.in_use_adapter() else {
+            return Vec::new();
+        };
+        self.offered
+            .iter()
+            .filter(|ai| ai.adapter != chosen)
+            .map(|ai| {
+                let name = ai.name.clone();
+                let line_colour = if ai.state == AiState::Unknown {
+                    colors.bad
+                } else {
+                    colors.ink
+                };
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.0))
+                    .min_h(px(68.0))
+                    .py(px(14.0))
+                    .px(px(26.0))
+                    .border_b_1()
+                    .border_color(colors.line)
+                    .child(div().flex_none().self_start().mt(px(4.0)).size(px(12.0)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_strong()
+                                    .text_color(colors.ink)
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_body()
+                                    .text_color(line_colour)
+                                    .child(state_line(&name, ai.state)),
+                            ),
+                    )
+            })
+            .collect()
+    }
+
+    /// The small soft line under the offered AIs that says what switching does.
+    fn switching_note(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .flex_none()
+            .px(px(26.0))
+            .pt(px(10.0))
+            .pb(px(12.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .text_meta()
+            .text_color(colors.soft)
+            .child("Switching starts a new conversation with the other AI.")
+    }
+
     /// Handles keys while the Settings view itself holds the keyboard. Tab moves to the first
     /// choice on the screen, and Space and Enter change nothing.
     fn key_down(
@@ -1212,6 +1320,11 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .child(your_ai_heading)
             .child(self.row(cx));
+        if self.shows_several() {
+            body = body
+                .children(self.other_ai_rows(cx))
+                .child(self.switching_note(cx));
+        }
         if let Some(row) = model_row {
             body = body.child(row);
         }
