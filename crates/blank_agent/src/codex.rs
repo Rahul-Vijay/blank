@@ -74,7 +74,6 @@ pub(crate) fn choices() -> Choices {
 
 /// Whether the model Codex would choose accepts `effort`. `model` names the chosen model,
 /// or `None` for Codex's default. False until Codex's model list has been read.
-#[expect(dead_code, reason = "the adapter checks the chosen model's effort")]
 pub(crate) fn accepts_effort(model: Option<&str>, effort: &str) -> bool {
     let Some(catalog) = LEARNED.get() else {
         return false;

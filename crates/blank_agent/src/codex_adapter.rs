@@ -149,11 +149,12 @@ async fn start_program(
     let off = user_mcp_servers(&wire, start)
         .await
         .ok_or_else(|| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
+    let effort = chosen_effort(start);
     let mut params = json!({
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "config": conversation_config(start, &off),
+        "config": conversation_config(start, &off, effort),
     });
     place_briefing(&mut params, &start.briefing);
     if let Some(folder) = &start.folder {
@@ -237,6 +238,9 @@ async fn ask(
     }
     if let Some(model) = &start.model {
         params["model"] = json!(model);
+    }
+    if let Some(effort) = chosen_effort(start) {
+        params["effort"] = json!(effort);
     }
     let answer = match program.wire.request_async("turn/start", params, WAIT).await {
         Ok(answer) => answer,
@@ -341,7 +345,7 @@ const CODEX_TOOLS_OFF: &[&str] = &[
 ];
 
 /// The conversation settings that keep Codex to Blank's tools and reach Blank's server.
-fn conversation_config(start: &Start, off: &[String]) -> Value {
+fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> Value {
     let mut config = json!({
         "web_search": "disabled",
         "tools.web_search": false,
@@ -365,6 +369,9 @@ fn conversation_config(start: &Start, off: &[String]) -> Value {
     }
     for name in off {
         config[format!("mcp_servers.{name}.enabled")] = json!(false);
+    }
+    if let Some(effort) = effort {
+        config["model_reasoning_effort"] = json!(effort);
     }
     if let Some(tools) = &start.tools {
         config["mcp_servers.blank"] = json!({
@@ -413,6 +420,15 @@ async fn user_mcp_servers(wire: &CodexWire, start: &Start) -> Option<Vec<String>
             .map(|(name, _)| name.clone())
             .collect(),
     )
+}
+
+/// The effort to ask for, when the chosen model accepts it. Codex fixes effort when the
+/// conversation is loaded, and one it does not support is left out rather than sent.
+fn chosen_effort(start: &Start) -> Option<&str> {
+    start
+        .effort
+        .as_deref()
+        .filter(|effort| crate::codex::accepts_effort(start.model.as_deref(), effort))
 }
 
 /// Puts Blank's whole briefing where Codex reads a conversation's developer instructions.
