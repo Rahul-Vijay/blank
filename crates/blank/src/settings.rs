@@ -247,6 +247,9 @@ pub struct SettingsView {
     /// The choices of model.
     model: Entity<Segmented>,
     _model_event: Subscription,
+    /// The choices of effort.
+    effort: Entity<Segmented>,
+    _effort_event: Subscription,
     /// Tab stops of the model choices, the first being the AI's own choice.
     model_handles: Vec<FocusHandle>,
     /// Tab stops of the effort choices, the first being the AI's own choice.
@@ -271,6 +274,12 @@ impl SettingsView {
             let value = (!key.is_empty()).then(|| key.to_string());
             this.choose_model(value, cx);
         });
+        let effort = cx.new(Segmented::new);
+        let effort_event = cx.subscribe(&effort, |this, _, event: &SegmentedEvent, cx| {
+            let SegmentedEvent::Picked(key) = event;
+            let value = (!key.is_empty()).then(|| key.to_string());
+            this.choose_effort(value, cx);
+        });
         Self {
             back: back.into(),
             values: SettingsValues {
@@ -293,6 +302,8 @@ impl SettingsView {
             read_failure_warned: false,
             model,
             _model_event: model_event,
+            effort,
+            _effort_event: effort_event,
             model_handles: Vec::new(),
             effort_handles: Vec::new(),
             look_handles: Vec::new(),
@@ -305,6 +316,7 @@ impl SettingsView {
     pub fn show(&mut self, values: SettingsValues, cx: &mut Context<Self>) {
         self.values = values;
         self.sync_model_control(cx);
+        self.sync_effort_control(cx);
         cx.notify();
     }
 
@@ -321,6 +333,7 @@ impl SettingsView {
         self.loading = false;
         self.read_failure_warned = false;
         self.sync_model_control(cx);
+        self.sync_effort_control(cx);
         cx.notify();
     }
 
@@ -333,6 +346,7 @@ impl SettingsView {
         self.loading = false;
         self.read_failure_warned = false;
         self.sync_model_control(cx);
+        self.sync_effort_control(cx);
         cx.notify();
     }
 
@@ -383,6 +397,7 @@ impl SettingsView {
             self.failed = Some(saving.row);
         }
         self.sync_model_control(cx);
+        self.sync_effort_control(cx);
         cx.notify();
     }
 
@@ -391,6 +406,7 @@ impl SettingsView {
         self.saving = None;
         self.failed = Some(row);
         self.sync_model_control(cx);
+        self.sync_effort_control(cx);
         cx.notify();
     }
 
@@ -442,6 +458,7 @@ impl SettingsView {
     /// Picks `effort` and sends both choices to the server.
     fn choose_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
         if self.saving.is_some() {
+            self.sync_effort_control(cx);
             return;
         }
         let Some(choices) = &self.choices else {
@@ -712,6 +729,26 @@ impl SettingsView {
         self.model.update(cx, |model, cx| {
             model.set_choices(entries, cx);
             model.set_chosen(Some(chosen), cx);
+        });
+    }
+
+    /// Shows the effort choices and chosen one in the effort control.
+    fn sync_effort_control(&mut self, cx: &mut Context<Self>) {
+        let Some(choices) = self.choices.clone() else {
+            return;
+        };
+        let ai_name = self
+            .values
+            .ai
+            .as_ref()
+            .map(|ai| ai.name.as_str())
+            .unwrap_or("the AI");
+        let (_, shown) = self.shown_ai_choices();
+        let entries = ai_choice_entries(ai_name, &choices.efforts);
+        let chosen: SharedString = shown.unwrap_or_default().into();
+        self.effort.update(cx, |effort, cx| {
+            effort.set_choices(entries, cx);
+            effort.set_chosen(Some(chosen), cx);
         });
     }
 
