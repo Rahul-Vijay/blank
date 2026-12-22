@@ -48,8 +48,87 @@ pub struct Sheet {
     /// Buttons for the steps a person takes with this thing.
     #[serde(default)]
     pub actions: Vec<ActionButton>,
+    /// How the record's parts are arranged, when the workspace says.
+    #[serde(default)]
+    pub layout: Option<SheetLayout>,
     /// The words captured about it, newest first. Whatever reads the workspace adds them.
     pub memory: Vec<Memory>,
+}
+
+/// A size on a record's layout: pixels wide, or a share of what a row leaves over.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SheetSpan(f32);
+
+impl SheetSpan {
+    /// The number as written.
+    pub fn value(self) -> f32 {
+        self.0
+    }
+}
+
+impl PartialEq for SheetSpan {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for SheetSpan {}
+
+/// How one part of a record is arranged in its rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetLayout {
+    /// Rows of parts, drawn top to bottom; each row's parts sit side by side.
+    pub rows: Vec<Vec<SheetPart>>,
+}
+
+/// What a part of a record's layout holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetPartKind {
+    /// One block of fields.
+    Fields,
+    /// One group of linked rows, named by its heading.
+    Group,
+    /// The record's action buttons.
+    Actions,
+    /// What happened to the thing.
+    History,
+    /// The words captured about it.
+    Memory,
+}
+
+/// One part in a row of a record's layout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetPart {
+    /// Which part of the record it is.
+    #[serde(rename = "part")]
+    pub kind: SheetPartKind,
+    /// A block of fields' heading, or a group's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Fixed width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<SheetSpan>,
+    /// Share of what fixed widths leave over. One when neither is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grow: Option<SheetSpan>,
+    /// Rows of fields inside a block of fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Vec<SheetFieldPlace>>,
+}
+
+/// One field placed in a block of fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetFieldPlace {
+    /// The field's label, as the record's `fields` names it.
+    pub label: String,
+    /// Fixed width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<SheetSpan>,
+    /// Share of what the other fields of its row leave over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grow: Option<SheetSpan>,
 }
 
 /// Words captured about a thing.
@@ -256,6 +335,7 @@ impl Sheet {
             groups,
             blocks,
             actions,
+            layout: None,
             memory: Vec::new(),
         })
     }
@@ -367,6 +447,7 @@ mod tests {
                 ],
                 blocks: Vec::new(),
                 actions: Vec::new(),
+                layout: None,
                 memory: Vec::new(),
             })
         );
