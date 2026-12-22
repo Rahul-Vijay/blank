@@ -135,6 +135,9 @@ async fn start_program(
     {
         return Err(failed_closed(TurnFailure::Agent, NOT_STARTED));
     }
+    if start.effort.is_some() {
+        let _ = tokio::task::spawn_blocking(crate::codex::choices).await;
+    }
     let (seen_tx, seen) = mpsc::unbounded_channel();
     let wire = CodexWire::start(&path, start.folder.as_deref(), Box::new(Relay(seen_tx)))
         .map_err(|_| failed_closed(TurnFailure::Agent, NOT_STARTED))?;
