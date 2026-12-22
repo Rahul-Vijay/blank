@@ -616,15 +616,17 @@ impl Database {
         })
     }
 
-    /// The day as Today's title says it: `Friday, December 18`. It is the database's own
+    /// The day as Today's title says it: `Friday, December 18, 2026`. It is the database's own
     /// day, the one that decides what `today` counts as today.
     pub fn day(&self) -> impl Future<Output = anyhow::Result<String>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            sqlx::query_scalar::<_, String>("SELECT to_char(current_date, 'FMDay, FMMonth FMDD')")
-                .fetch_one(db.core())
-                .await
-                .context("read the day")
+            sqlx::query_scalar::<_, String>(
+                "SELECT to_char(current_date, 'FMDay, FMMonth FMDD, YYYY')",
+            )
+            .fetch_one(db.core())
+            .await
+            .context("read the day")
         })
     }
 
@@ -636,7 +638,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             sqlx::query_as::<_, (String, String)>(
-                "SELECT to_char(current_date, 'FMDay, FMMonth FMDD'), \
+                "SELECT to_char(current_date, 'FMDay, FMMonth FMDD, YYYY'), \
                         to_char(current_date, 'YYYY-MM-DD')",
             )
             .fetch_one(db.core())

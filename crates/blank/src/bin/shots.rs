@@ -1036,7 +1036,7 @@ mod macos {
 
     fn blank_window_day(window: &mut Window, cx: &mut App) -> AnyView {
         let mut workspace = sample_workspace();
-        workspace.day = Some("Friday, December 18".to_string());
+        workspace.day = Some("Friday, December 18, 2026".to_string());
         cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx))
             .into()
     }
@@ -2848,7 +2848,7 @@ mod macos {
                 .font_features(ui_font_features())
                 .flex()
                 .flex_col()
-                .child(ViewHeader::new("Today").aside("Friday, December 18"))
+                .child(ViewHeader::new("Today").aside("Friday, December 18, 2026"))
                 .child(
                     ViewHeader::new("Leads")
                         .scope(HeaderScope::new("c-all", "All").count("84").chosen(true))
