@@ -610,6 +610,7 @@ impl SettingsView {
     }
 
     /// One row of the AI's plain text choices, with `shown` marked.
+    #[allow(dead_code)]
     fn ai_choices_row(
         &self,
         entries: Vec<(Option<String>, String)>,
@@ -898,40 +899,16 @@ impl SettingsView {
 
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
     /// quiet line that says what effort costs.
-    fn effort_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let Some(choices) = self.choices.clone() else {
+    fn effort_row(&self, cx: &mut Context<Self>) -> Div {
+        if self.choices.is_none() {
             return div();
-        };
-        let colors = cx.theme().colors;
-        let (_, shown_effort) = self.shown_ai_choices();
-        let ai_name = self
-            .values
-            .ai
-            .as_ref()
-            .map(|ai| ai.name.clone())
-            .unwrap_or_else(|| "the AI".to_string());
-        let mut entries: Vec<(Option<String>, String)> =
-            Vec::with_capacity(choices.efforts.len() + 1);
-        entries.push((None, format!("Let {ai_name} choose")));
-        for effort in &choices.efforts {
-            entries.push((Some(effort.id.clone()), effort.name.clone()));
         }
-        let handles: Vec<Option<FocusHandle>> = (0..entries.len())
-            .map(|index| self.effort_handles.get(index).cloned())
-            .collect();
-        let choices_row = self.ai_choices_row(
-            entries,
-            shown_effort,
-            ChoiceRow::Effort,
-            handles,
-            window,
-            cx,
-        );
+        let colors = cx.theme().colors;
         let mut content = div()
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(choices_row)
+            .child(self.effort.clone())
             .child(
                 div()
                     .text_meta()
@@ -1414,7 +1391,7 @@ impl Render for SettingsView {
             .choices
             .as_ref()
             .is_some_and(|choices| !choices.efforts.is_empty())
-            .then(|| self.effort_row(window, cx));
+            .then(|| self.effort_row(cx));
         let your_ai_heading = self.part_heading("Your AI", cx);
         let mut body = div()
             .id("settings-body")
