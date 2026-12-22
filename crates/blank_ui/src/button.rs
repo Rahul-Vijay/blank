@@ -1,6 +1,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    svg,
 };
 
 use crate::TextStyles;
@@ -30,6 +31,7 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     variant: ButtonVariant,
+    icon: Option<Vec<u8>>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -41,6 +43,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             variant: ButtonVariant::default(),
+            icon: None,
             disabled: false,
             on_click: None,
         }
@@ -72,6 +75,12 @@ impl Button {
         self.variant(ButtonVariant::Danger)
     }
 
+    /// Places a 14 px icon, given as SVG bytes, before the label.
+    pub fn icon(mut self, icon: impl Into<Vec<u8>>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
     /// Disables pointer interaction and applies the disabled style.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -95,6 +104,7 @@ impl RenderOnce for Button {
             id,
             label,
             variant,
+            icon,
             disabled,
             on_click,
         } = self;
@@ -171,12 +181,13 @@ impl RenderOnce for Button {
                 }
             };
 
-        div()
+        let mut button = div()
             .id(id)
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
+            .gap(px(7.0))
             .h(px(CONTROL_HEIGHT))
             .px(px(12.0))
             .rounded(px(CORNER_CONTROL))
@@ -193,8 +204,18 @@ impl RenderOnce for Button {
                     .when_some(on_click, |this, handler| {
                         this.on_click(move |event, window, cx| handler(event, window, cx))
                     })
-            })
-            .child(label)
-            .into_any_element()
+            });
+
+        if let Some(icon) = icon {
+            button = button.child(
+                svg()
+                    .data(&icon)
+                    .flex_none()
+                    .size(px(14.0))
+                    .text_color(text_color),
+            );
+        }
+
+        button.child(label).into_any_element()
     }
 }
