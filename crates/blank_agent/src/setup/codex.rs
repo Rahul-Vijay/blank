@@ -32,6 +32,9 @@ const LOOK_STEP: Duration = Duration::from_millis(5);
 /// How long the reader of such a command gets to see its end after the program was killed.
 const LOOK_GRACE: Duration = Duration::from_millis(500);
 
+/// The oldest version of Codex this copy of Blank can talk to.
+const OLDEST: (u32, u32, u32) = (0, 156, 0);
+
 /// Says how Codex stands on this computer, without opening a session or asking an AI model
 /// anything. `given` names the program to look at instead of the real one. Gives `None` when
 /// `stop` tells it to give up. Blocks.
@@ -46,7 +49,24 @@ pub(crate) fn standing(given: Option<&Path>, stop: &LookStop) -> Option<AiStandi
     if stop.stopped() {
         return None;
     }
-    Some(standing_of(AiState::Unknown, version))
+    let state = match version.as_deref().and_then(parsed_version) {
+        Some(parsed) if parsed < OLDEST => AiState::NotInstalled,
+        _ => AiState::Unknown,
+    };
+    Some(standing_of(state, version))
+}
+
+/// The major, minor and patch numbers of `version`, when it has them.
+fn parsed_version(version: &str) -> Option<(u32, u32, u32)> {
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
 }
 
 /// The standing of Codex with this state and version.
