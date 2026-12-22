@@ -3,8 +3,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
-    App, Context, Div, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, prelude::*,
-    px, relative, transparent_black,
+    App, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
+    prelude::*, px, relative, transparent_black,
 };
 
 use crate::quote::quoted;
@@ -27,6 +27,15 @@ impl Group {
             ItemState::Failed => Group::Failed,
             ItemState::Held => Group::Held,
             ItemState::Approved => Group::Done,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Group::Waiting => "Waiting for you",
+            Group::Failed => "Could not be done",
+            Group::Held => "On hold",
+            Group::Done => "Done today",
         }
     }
 }
@@ -342,6 +351,9 @@ fn proof_view(proof: &Proof, approved: bool, cx: &App) -> Div {
 
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.items.is_empty() {
+            return div().flex().flex_1().min_h_0();
+        }
         let colors = cx.theme().colors;
         let groups = self.groups();
         let total_rows: usize = groups.iter().map(|(_, items)| items.len()).sum();
@@ -352,22 +364,25 @@ impl Render for Today {
         let wide = f32::from(window.viewport_size().width) >= 1000.0;
         let side_width = if wide { 330.0 } else { 264.0 };
 
-        let rows = self.ordered_items();
-        let side = div()
-            .id("today-list")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(side_width))
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .border_r_1()
-            .border_color(colors.line)
-            .px(px(8.0))
-            .pb(px(8.0))
-            .children(rows.into_iter().enumerate().map(|(index, item)| {
+        let mut list_children = Vec::new();
+        let mut row_index = 0usize;
+        for (group, items) in &groups {
+            list_children.push(
+                div()
+                    .pt(px(14.0))
+                    .pb(px(5.0))
+                    .pl(px(10.0))
+                    .text_meta()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.soft)
+                    .child(group.title())
+                    .into_any_element(),
+            );
+            for (in_group, item) in items.iter().enumerate() {
+                let index = row_index;
                 let is_picked = picked_index == index;
+                let next_picked = in_group + 1 < items.len() && picked_index == index + 1;
+                let last_in_group = in_group + 1 == items.len();
                 let meta = match (item.state, &item.approved) {
                     (ItemState::Approved, Some(approved)) => format!("Approved {approved}"),
                     (ItemState::Approved, None) => "Approved".to_string(),
@@ -427,13 +442,33 @@ impl Render for Today {
                             .text_color(colors.soft)
                             .child(meta),
                     );
+                if !last_in_group && !is_picked && !next_picked {
+                    row = row.border_b_1().border_color(colors.line);
+                }
                 if is_picked {
                     row = row.bg(colors.pick).rounded(px(CORNER_CONTROL));
                 } else {
                     row = row.hover(move |style| style.bg(colors.hover));
                 }
-                row
-            }));
+                list_children.push(row.into_any_element());
+                row_index += 1;
+            }
+        }
+
+        let side = div()
+            .id("today-list")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(side_width))
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .border_r_1()
+            .border_color(colors.line)
+            .px(px(8.0))
+            .pb(px(8.0))
+            .children(list_children);
 
         let picked = groups
             .iter()
