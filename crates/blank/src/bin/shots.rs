@@ -8,7 +8,8 @@ mod macos {
     use blank::app::BlankWindow;
     use blank::bar::Bar;
     use blank::first_run::{
-        ConnectState, DESCRIBE_HINT, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
+        ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
+        FirstRunRowState, FirstRunScreen, FirstRunView,
     };
     use blank::settings::{
         AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -1962,6 +1963,9 @@ mod macos {
     /// The AI name used in the first-run pictures.
     const FIRST_RUN_AI: &str = "Stand-in";
 
+    /// The other AI name used in the first-run choice pictures.
+    const SECOND_RUN_AI: &str = "Claude Code";
+
     /// A FirstRunView holding `screen`.
     fn first_run_view(cx: &mut App, screen: FirstRunScreen) -> Entity<FirstRunView> {
         let view = cx.new(|_| FirstRunView::new());
@@ -2194,6 +2198,66 @@ mod macos {
                     "{FIRST_RUN_AI} needs a setting that only you can change. Open Settings to check it."
                 ),
             }),
+        )
+    }
+
+    /// One row of the first-run choice between offered AIs.
+    fn first_run_choice(adapter: &str, name: &str, status: &str) -> ChoiceRow {
+        ChoiceRow {
+            adapter: adapter.to_string(),
+            name: name.to_string(),
+            status: status.to_string(),
+        }
+    }
+
+    /// The first-run choice with one AI ready and one not installed, the ready one picked.
+    fn first_run_choose_ready(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Choose(ChooseState {
+                ais: vec![
+                    first_run_choice("stand-in", FIRST_RUN_AI, "Ready"),
+                    first_run_choice("claude", SECOND_RUN_AI, "Not installed"),
+                ],
+                chosen: "stand-in".to_string(),
+                name: FIRST_RUN_AI.to_string(),
+                action: ChooseAction::Continue,
+                picking: false,
+            })),
+        )
+    }
+
+    /// The first-run choice with neither AI ready, the not-signed-in one picked.
+    fn first_run_choose_neither(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Choose(ChooseState {
+                ais: vec![
+                    first_run_choice("stand-in", FIRST_RUN_AI, "Not signed in"),
+                    first_run_choice("claude", SECOND_RUN_AI, "Not installed"),
+                ],
+                chosen: "stand-in".to_string(),
+                name: FIRST_RUN_AI.to_string(),
+                action: ChooseAction::SignIn,
+                picking: false,
+            })),
+        )
+    }
+
+    /// The first-run choice with the second AI picked.
+    fn first_run_choose_second(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Connect(ConnectState::Choose(ChooseState {
+                ais: vec![
+                    first_run_choice("stand-in", FIRST_RUN_AI, "Ready"),
+                    first_run_choice("claude", SECOND_RUN_AI, "Not installed"),
+                ],
+                chosen: "claude".to_string(),
+                name: SECOND_RUN_AI.to_string(),
+                action: ChooseAction::Connect,
+                picking: false,
+            })),
         )
     }
 
@@ -7842,6 +7906,30 @@ mod macos {
                 name: "first-run-connect-other",
                 size: (1440.0, 900.0),
                 build: first_run_connect_other,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-choose-ready",
+                size: (1440.0, 900.0),
+                build: first_run_choose_ready,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-choose-neither",
+                size: (1440.0, 900.0),
+                build: first_run_choose_neither,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-choose-second",
+                size: (1440.0, 900.0),
+                build: first_run_choose_second,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-choose-small",
+                size: (640.0, 420.0),
+                build: first_run_choose_ready,
                 hover: None,
             },
             Scene {
