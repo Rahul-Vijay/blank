@@ -65,13 +65,28 @@ fn ask_codex() -> Choices {
     let Some(program) = find_program() else {
         return Choices::default();
     };
+    let spawned_at = now_millis();
     let Ok(wire) = CodexWire::start(&program, None, Box::new(Quiet)) else {
         return Choices::default();
     };
     if wire.handshake(HANDSHAKE_WAIT).is_err() {
         return Choices::default();
     }
-    list_all(&wire).unwrap_or_default()
+    let Some(first) = list_all(&wire) else {
+        return Choices::default();
+    };
+    if first.models.is_empty() {
+        return first;
+    }
+    // Codex refreshes its shared model catalog in the background when it starts, so the
+    // first list can still be the older catalog. Wait until Codex writes its catalog anew
+    // since this start, and ask once more when it has.
+    if wait_for_refresh(spawned_at, REFRESH_WAIT)
+        && let Some(second) = list_all(&wire)
+    {
+        return second;
+    }
+    first
 }
 
 /// Finds the program to start. For now this looks for plain `codex` on the search path;
