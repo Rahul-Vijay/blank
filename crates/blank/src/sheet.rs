@@ -2566,7 +2566,7 @@ impl Render for SheetView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .min_h(px(32.0))
+                                    .min_h(px(CONTROL_HEIGHT))
                                     .min_w_0()
                                     .w_full();
                                 if editing.phase == Phase::Saving {
@@ -2576,7 +2576,7 @@ impl Render for SheetView {
                                             div()
                                                 .flex_none()
                                                 .text_meta()
-                                                .text_color(colors.ink_3)
+                                                .text_color(colors.soft)
                                                 .child("Saving"),
                                         );
                                 } else {
@@ -2588,7 +2588,7 @@ impl Render for SheetView {
                                         div()
                                             .mt(px(2.0))
                                             .text_meta()
-                                            .text_color(colors.red)
+                                            .text_color(colors.bad)
                                             .child(message.clone()),
                                     );
                                 }
@@ -2599,31 +2599,26 @@ impl Render for SheetView {
                             {
                                 if let Some(flag) = self.flags.get(&index) {
                                     let ticked = flag.tick.read(cx).is_ticked();
-                                    let color = if flag.busy { colors.ink_4 } else { colors.ink };
-                                    let mut row = div()
-                                        .flex()
-                                        .items_center()
-                                        .min_h(px(32.0))
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(8.0))
-                                                .child(flag.tick.clone())
-                                                .child(
-                                                    div()
-                                                        .text_body()
-                                                        .text_color(color)
-                                                        .child(if ticked { "Yes" } else { "No" }),
-                                                ),
-                                        );
+                                    let color = if flag.busy { colors.off } else { colors.ink };
+                                    let mut row = div().flex().items_center().min_w_0().child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(flag.tick.clone())
+                                            .child(
+                                                div()
+                                                    .text_body()
+                                                    .text_color(color)
+                                                    .child(if ticked { "Yes" } else { "No" }),
+                                            ),
+                                    );
                                     if flag.busy {
                                         row = row.child(
                                             div()
                                                 .ml(px(8.0))
                                                 .text_meta()
-                                                .text_color(colors.ink_3)
+                                                .text_color(colors.soft)
                                                 .child("Saving"),
                                         );
                                     }
@@ -2633,14 +2628,13 @@ impl Render for SheetView {
                                             div()
                                                 .mt(px(2.0))
                                                 .text_meta()
-                                                .text_color(colors.red)
+                                                .text_color(colors.bad)
                                                 .child(message.clone()),
                                         );
                                     }
                                 }
                             } else {
-                                let mut value_row =
-                                    div().flex().items_center().min_h(px(32.0)).min_w_0();
+                                let mut value_row = div().flex().items_center().min_w_0();
                                 if field.edit.is_some() {
                                     let handles = &self.field_handles[index];
                                     let focused = handles.value.is_focused(window);
@@ -2775,7 +2769,7 @@ impl Render for SheetView {
                                     div()
                                         .mt(px(2.0))
                                         .text_meta()
-                                        .text_color(colors.red)
+                                        .text_color(colors.bad)
                                         .child(message.clone()),
                                 );
                             }
