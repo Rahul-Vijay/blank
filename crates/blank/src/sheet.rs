@@ -2420,6 +2420,31 @@ impl SheetView {
     }
 }
 
+/// A small section title in the sheet's side column or under the record.
+fn section_title(words: &str, count: Option<usize>, colors: ThemeColors) -> Div {
+    let mut row = div()
+        .flex()
+        .items_baseline()
+        .gap(px(6.0))
+        .pb(px(6.0))
+        .child(
+            div()
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.soft)
+                .child(words.to_string()),
+        );
+    if let Some(count) = count {
+        row = row.child(
+            div()
+                .text_meta()
+                .text_color(colors.soft)
+                .child(count.to_string()),
+        );
+    }
+    row
+}
+
 impl SheetView {
     /// The captured words as a list of entries, each under its day.
     fn memory_entries(&self, sheet: &Sheet, cx: &App, colors: ThemeColors) -> Div {
@@ -2932,26 +2957,20 @@ impl Render for SheetView {
                 }
 
                 if !sheet.memory.is_empty() {
+                    let entries = self.memory_entries(sheet, cx, colors);
                     main = main.child(
                         div()
                             .flex_none()
                             .flex()
-                            .items_baseline()
-                            .gap(px(6.0))
-                            .pt(px(16.0))
-                            .px(px(24.0))
-                            .pb(px(8.0))
+                            .flex_col()
+                            .w_full()
                             .border_t_1()
-                            .border_color(colors.hairline)
-                            .child(div().text_strong().text_color(colors.ink).child("Memory"))
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .text_color(colors.ink_3)
-                                    .child(sheet.memory.len().to_string()),
-                            ),
+                            .border_color(colors.line)
+                            .pt(px(16.0))
+                            .pb(px(12.0))
+                            .child(section_title("Memory", Some(sheet.memory.len()), colors))
+                            .child(entries),
                     );
-                    main = main.child(self.memory_entries(sheet, cx, colors));
                 }
 
                 let body = div()
