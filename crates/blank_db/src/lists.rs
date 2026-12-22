@@ -1,7 +1,9 @@
 use crate::Database;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
-use blank_core::{ColumnKind, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary};
+use blank_core::{
+    ColumnKind, Json, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary, parse_json,
+};
 use sqlx::PgConnection;
 
 type PageRow = (Vec<Option<String>>, Vec<Option<String>>, Option<String>);
@@ -91,6 +93,68 @@ pub(crate) async fn read_only<T>(
     result
 }
 
+/// Reads a list's settings as its comment wrote them, when it is a list.
+async fn list_settings(conn: &mut PgConnection, id: &str) -> anyhow::Result<Option<Json>> {
+    let settings: Option<String> = sqlx::query_scalar(
+        "SELECT blank.list_settings(obj_description(c.oid, 'pg_class'))::text \
+           FROM pg_class c \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p', 'v', 'm') \
+          LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the list's settings")?
+    .flatten();
+    Ok(settings.as_deref().and_then(parse_json))
+}
+
+/// A positive number the AI wrote, or `None` when the value is not one.
+fn positive(value: Option<&Json>) -> Option<f32> {
+    match value? {
+        Json::Number(number) => number
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite() && *value > 0.0),
+        _ => None,
+    }
+}
+
+/// Where the AI said a column's content sits, when it is one of the three places.
+fn valid_align(value: Option<&Json>) -> Option<String> {
+    match value? {
+        Json::String(align) if matches!(align.as_str(), "left" | "right" | "center") => {
+            Some(align.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The width, share and alignment the AI gave one column in the list's layout.
+fn column_layout(
+    settings: Option<&Json>,
+    name: &str,
+) -> (Option<f32>, Option<f32>, Option<String>) {
+    let Some(Json::Object(settings)) = settings else {
+        return (None, None, None);
+    };
+    let Some(Json::Object(layout)) = settings.get("layout") else {
+        return (None, None, None);
+    };
+    let Some(Json::Object(columns)) = layout.get("columns") else {
+        return (None, None, None);
+    };
+    let Some(Json::Object(column)) = columns.get(name) else {
+        return (None, None, None);
+    };
+    (
+        positive(column.get("width")),
+        positive(column.get("grow")),
+        valid_align(column.get("align")),
+    )
+}
+
 /// A list's columns and what its window is told about changing rows by hand, as the person
 /// arranged them.
 pub(crate) struct ListColumns {
@@ -110,6 +174,7 @@ pub(crate) async fn list_columns_and_edit(
     id: &str,
 ) -> anyhow::Result<ListColumns> {
     let kinds = sheet_kinds(&mut *conn).await?;
+    let settings = list_settings(&mut *conn, id).await?;
     let shape: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
             .bind(id)
@@ -122,11 +187,15 @@ pub(crate) async fn list_columns_and_edit(
     let all_columns = shape
         .into_iter()
         .map(|(name, kind, sheet)| {
+            let (width, grow, align) = column_layout(settings.as_ref(), &name);
             Ok(ListColumn {
                 label: name.clone(),
                 name,
                 kind: column_kind(&kind)?,
                 sheet: sheet.filter(|sheet| kinds.contains(sheet)),
+                width,
+                grow,
+                align,
                 ..Default::default()
             })
         })
