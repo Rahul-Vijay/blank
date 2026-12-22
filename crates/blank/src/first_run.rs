@@ -1,5 +1,8 @@
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, Logo, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{
+    Button, Logo, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize,
+    sizes::{CORNER_CONTAINER, ROW_HEIGHT},
+};
 use gpui::{
     Context, Div, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px,
     svg,
@@ -362,7 +365,7 @@ fn list(rows: &[FirstRunRow], colors: ThemeColors) -> Div {
         .mt(px(22.0))
         .border_1()
         .border_color(colors.line)
-        .rounded(px(8.0))
+        .rounded(px(CORNER_CONTAINER))
         .overflow_hidden();
     for (index, row) in shown.iter().enumerate() {
         list = list.child(list_row(row, index, colors));
@@ -418,7 +421,7 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .h(px(36.0))
+        .h(px(ROW_HEIGHT))
         .px(px(14.0))
         .gap(px(12.0))
         .when(row.state == FirstRunRowState::Working, |this| {
