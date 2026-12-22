@@ -128,8 +128,10 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
     };
     let started = Instant::now();
     let turn = shared.turn_of_tools(shown);
-    // The audit log names the AI by what it is.
-    let actor = format!("ai:{}", shared.agent());
+    // The audit log names the AI by what it is, as the session's own AI.
+    let actor = shared
+        .actor_of_tools(shown)
+        .unwrap_or_else(|| format!("ai:{}", shared.agent()));
     let said = match begin(shared, turn, name).await {
         Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared).await,
         Err(why) => Said::no(why),

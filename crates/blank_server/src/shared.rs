@@ -76,6 +76,8 @@ enum Workspace {
 struct ToolPass {
     /// What the session shows to be let in.
     secret: String,
+    /// The AI the session runs on, by the name of its adapter.
+    agent: String,
     /// The turn the session works on. The tools can be used only while there is one.
     turn: Option<i64>,
 }
@@ -1119,9 +1121,9 @@ impl Shared {
         let _ = self.nudges.send(nudge);
     }
 
-    /// Makes a pass to Blank's tools for one session with an AI, and gives the secret the
-    /// session shows. The pass stands for no turn yet.
-    pub(crate) fn open_tools(&self) -> String {
+    /// Makes a pass to Blank's tools for one session with the AI named `agent`, and gives
+    /// the secret the session shows. The pass stands for no turn yet.
+    pub(crate) fn open_tools_for(&self, agent: &str) -> String {
         let secret: String = rand::rng()
             .sample_iter(&Alphanumeric)
             .take(32)
@@ -1129,9 +1131,20 @@ impl Shared {
             .collect();
         self.tool_passes.lock().unwrap().push(ToolPass {
             secret: secret.clone(),
+            agent: agent.to_string(),
             turn: None,
         });
         secret
+    }
+
+    /// The audit log's name for the AI that holds this pass to Blank's tools.
+    pub(crate) fn actor_of_tools(&self, shown: &str) -> Option<String> {
+        self.tool_passes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))
+            .map(|pass| format!("ai:{}", pass.agent))
     }
 
     /// Takes a session's pass away.
@@ -1319,8 +1332,8 @@ mod tests {
             None,
             None,
         );
-        let first = shared.open_tools();
-        let second = shared.open_tools();
+        let first = shared.open_tools_for(blank_agent::SCRIPTED);
+        let second = shared.open_tools_for(blank_agent::SCRIPTED);
         assert!(first != second && first.len() == 32);
         // The app's secret is no pass, and a pass does not let in as the app.
         assert!(!shared.opens_tools("the-apps-own-secret") && !shared.lets_in(&first));
