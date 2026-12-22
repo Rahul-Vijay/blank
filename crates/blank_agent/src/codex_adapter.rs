@@ -251,6 +251,7 @@ async fn ask(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let deadline = tokio::time::Instant::now() + TURN_WAIT;
+    let mut last_activity = Some("think".to_string());
     loop {
         tokio::select! {
             command = commands.recv() => { command.as_ref()?; },
@@ -262,13 +263,62 @@ async fn ask(
                 {
                     return Some(turn_ending(&params));
                 }
-                Some(_) => {}
+                Some((method, params)) => {
+                    if method == "item/started" {
+                        if let Some(code) = params.get("item").and_then(activity_for_item) {
+                            tell_activity(events, &mut last_activity, code);
+                        }
+                    } else if method == "item/agentMessage/delta" {
+                        tell_activity(events, &mut last_activity, "write");
+                    }
+                }
             },
             _ = tokio::time::sleep_until(deadline) => {
                 return Some(failed_closed(TurnFailure::Agent, NO_ANSWER));
             }
         }
     }
+}
+
+/// The codes the window knows for what Blank's tools are doing.
+const TOOL_ACTIVITIES: &[&str] = &[
+    "guide",
+    "workspace",
+    "read",
+    "today",
+    "try_change",
+    "propose_change",
+    "propose_rows",
+    "fact",
+];
+
+/// What Codex is doing from one of its items, when the item is one the window knows.
+fn activity_for_item(item: &Value) -> Option<&'static str> {
+    match item.get("type").and_then(Value::as_str)? {
+        "agentMessage" => Some("write"),
+        "reasoning" => Some("think"),
+        "mcpToolCall" => {
+            let blank = item.get("server").and_then(Value::as_str) == Some("blank");
+            let tool = item.get("tool").and_then(Value::as_str).unwrap_or_default();
+            if blank
+                && let Some(code) = TOOL_ACTIVITIES.iter().copied().find(|known| *known == tool)
+            {
+                Some(code)
+            } else {
+                Some("think")
+            }
+        }
+        _ => Some("think"),
+    }
+}
+
+/// Tells the session what Codex is doing when it changed.
+fn tell_activity(events: &mpsc::UnboundedSender<Event>, last: &mut Option<String>, code: &str) {
+    if last.as_deref() == Some(code) {
+        return;
+    }
+    *last = Some(code.to_string());
+    let _ = events.send(Event::Activity(code.to_string()));
 }
 
 fn turn_ending(params: &Value) -> Ending {
