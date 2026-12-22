@@ -4449,6 +4449,40 @@ mod macos {
         cx.new(|_| SettingsScene { settings: view }).into()
     }
 
+    /// The models and effort lists Codex offers in the Settings pictures.
+    fn settings_codex_choices(
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> blank::settings::SettingsChoices {
+        use blank_core::Named;
+
+        let named = |pairs: &[(&str, &str)]| -> Vec<Named> {
+            pairs
+                .iter()
+                .map(|(id, name)| Named {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                })
+                .collect()
+        };
+        blank::settings::SettingsChoices {
+            models: named(&[
+                ("gpt-6-luna", "GPT-6-Luna"),
+                ("gpt-5.6-luna", "GPT-5.6-Luna"),
+            ]),
+            efforts: named(&[
+                ("low", "Low"),
+                ("medium", "Medium"),
+                ("high", "High"),
+                ("xhigh", "Extra high"),
+                ("max", "Max"),
+            ]),
+            model: model.map(str::to_string),
+            effort: effort.map(str::to_string),
+            version: Some("0.1.0".to_string()),
+        }
+    }
+
     /// A Settings view connected to a server that offers both AIs, with `chosen` in use,
     /// `picking` on its way when given, and `choices` for the AI in use.
     fn settings_offered_view(
@@ -4484,6 +4518,26 @@ mod macos {
             "claude",
             None,
             Some(settings_ai_choices(Some("opus"), Some("high"))),
+        );
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_two_ais_codex(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_offered_view(
+            cx,
+            setup_ai(
+                AiState::NotSignedIn,
+                "Codex",
+                Some("0.164.0"),
+                Some("codex login"),
+            ),
+            vec![
+                claude_ready(),
+                codex_standing(AiState::NotSignedIn, Some("0.164.0")),
+            ],
+            "codex",
+            None,
+            Some(settings_codex_choices(Some("gpt-5.6-luna"), Some("high"))),
         );
         cx.new(|_| SettingsScene { settings: view }).into()
     }
@@ -7828,6 +7882,12 @@ mod macos {
                 name: "settings-two-ais",
                 size: (1440.0, 820.0),
                 build: settings_two_ais,
+                hover: None,
+            },
+            Scene {
+                name: "settings-two-ais-codex",
+                size: (1440.0, 820.0),
+                build: settings_two_ais_codex,
                 hover: None,
             },
             Scene {
