@@ -5,7 +5,7 @@ use blank_protocol::Values;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, Chip, ChipTone, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent,
-    PickChoice, PickList, PickListEvent, TextStyles, TooltipExt,
+    PickChoice, PickList, PickListEvent, TextStyles, TooltipExt, sizes,
 };
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, Focusable, IntoElement, Render, Subscription,
@@ -660,29 +660,28 @@ impl Render for FilterBar {
             ],
         };
         left = left.children(cells);
-        div()
+        let mut root = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(8.0))
-            .min_h(px(40.0))
+            .min_h(px(sizes::CONTROL_HEIGHT))
             .w_full()
-            .px(px(24.0))
-            .py(px(6.0))
-            .border_t_1()
-            .border_color(colors.hairline)
+            .px(px(26.0))
+            .pb(px(14.0))
             .text_body()
             .key_context("ListFilters")
             .on_action(cx.listener(Self::on_escape))
-            .child(left)
-            .when(!self.filters.is_empty(), |this| {
-                this.child(
-                    div().flex_none().child(
-                        Button::new("filter-clear-all", "Clear all")
-                            .text()
-                            .on_click(cx.listener(|this, _, _, cx| this.clear_all(cx))),
-                    ),
-                )
-            })
+            .child(left);
+        if !self.filters.is_empty() {
+            root = root.child(
+                div().flex_none().child(
+                    Button::new("filter-clear-all", "Clear all")
+                        .text()
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_all(cx))),
+                ),
+            );
+        }
+        root
     }
 }
