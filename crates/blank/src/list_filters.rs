@@ -83,6 +83,8 @@ pub struct FilterBar {
     scope: Option<String>,
     /// The filters chosen so far.
     filters: Vec<Filter>,
+    /// The words at the far right of the row that say how many rows match.
+    count: Option<String>,
     /// What the row is asking right now.
     choosing: Choosing,
     /// The field that lists the columns to filter by.
@@ -134,6 +136,7 @@ impl FilterBar {
             list_id,
             scope,
             filters,
+            count: None,
             choosing: Choosing::Add,
             add_pick,
             _add_events: add_events,
@@ -487,6 +490,14 @@ impl FilterBar {
         }
     }
 
+    /// Places the words at the far right of the row that say how many rows match.
+    pub fn set_count_words(&mut self, words: Option<String>, cx: &mut Context<Self>) {
+        if self.count != words {
+            self.count = words;
+            cx.notify();
+        }
+    }
+
     /// Opens the list of columns to filter by, for pictures.
     pub fn open_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choosing = Choosing::Add;
@@ -694,6 +705,16 @@ impl Render for FilterBar {
                         .text()
                         .on_click(cx.listener(|this, _, _, cx| this.clear_all(cx))),
                 ),
+            );
+        }
+        if let Some(count) = &self.count {
+            root = root.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(count.clone()),
             );
         }
         root
