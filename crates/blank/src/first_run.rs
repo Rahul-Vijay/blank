@@ -148,7 +148,7 @@ impl FirstRunView {
         column()
             .child(title("Building your workspace.", colors, logo))
             .child(sub("Add your own rules below while you wait.", colors))
-            .child(list(rows, colors))
+            .child(list(rows, ListLook::Progress, colors))
     }
 
     /// The screen for approving the workspace once it is ready.
@@ -160,6 +160,11 @@ impl FirstRunView {
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
+        let look = if approving {
+            ListLook::Approved
+        } else {
+            ListLook::Waiting
+        };
         let button = Button::new(
             "first-run-approve",
             if approving { "Approving" } else { "Approve" },
@@ -168,7 +173,7 @@ impl FirstRunView {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
         column()
             .child(title("Your workspace is ready.", colors, logo))
-            .child(list(rows, colors))
+            .child(list(rows, look, colors))
             .child(div().mt(px(22.0)).child(button))
     }
 
@@ -352,23 +357,41 @@ fn sentence(text: &str, colour: Hsla) -> Div {
         .child(text.to_string())
 }
 
+/// How a first-run list is shown: while work goes on, waiting for a yes, or after a yes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListLook {
+    /// Work is under way.
+    Progress,
+    /// The AI prepared the rows and they wait for a yes.
+    Waiting,
+    /// The rows were approved.
+    Approved,
+}
+
 /// The list of rows, at most 416 px wide and 22 px under what is above it.
-fn list(rows: &[FirstRunRow], colors: ThemeColors) -> Div {
+fn list(rows: &[FirstRunRow], look: ListLook, colors: ThemeColors) -> Div {
     let (shown, more) = if rows.len() > 6 {
         (&rows[..5], Some(rows.len() - 5))
     } else {
         (rows, None)
+    };
+    let waiting = look == ListLook::Waiting;
+    let line = if waiting {
+        colors.wait_line
+    } else {
+        colors.line
     };
     let mut list = div()
         .w_full()
         .max_w(px(416.0))
         .mt(px(22.0))
         .border_1()
-        .border_color(colors.line)
+        .border_color(line)
+        .when(waiting, |this| this.bg(colors.wait_fill))
         .rounded(px(CORNER_CONTAINER))
         .overflow_hidden();
     for (index, row) in shown.iter().enumerate() {
-        list = list.child(list_row(row, index, colors));
+        list = list.child(list_row(row, index, look, line, colors));
     }
     if let Some(more) = more {
         list = list.child(
@@ -378,7 +401,7 @@ fn list(rows: &[FirstRunRow], colors: ThemeColors) -> Div {
                 .h(px(24.0))
                 .px(px(14.0))
                 .border_t_1()
-                .border_color(colors.line)
+                .border_color(line)
                 .text_meta()
                 .text_color(colors.soft)
                 .child(format!("and {more} more")),
@@ -387,9 +410,16 @@ fn list(rows: &[FirstRunRow], colors: ThemeColors) -> Div {
     list
 }
 
-/// One row of a list, 36 px high.
-fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
-    let (mark, words_colour, words_weight) = match row.state {
+/// One row of a list, 34 px high.
+fn list_row(
+    row: &FirstRunRow,
+    index: usize,
+    look: ListLook,
+    line: Hsla,
+    colors: ThemeColors,
+) -> Div {
+    let approved = look == ListLook::Approved;
+    let (mark, words_colour, words_weight, beside_colour) = match row.state {
         FirstRunRowState::Later => (
             svg()
                 .data(LATER_RING)
@@ -399,21 +429,34 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
                 .into_any_element(),
             colors.soft,
             FontWeight::NORMAL,
+            colors.soft,
         ),
         FirstRunRowState::Working => (
             WorkingRing::new(WorkingRingSize::Small).into_any_element(),
             colors.ink,
             FontWeight::MEDIUM,
+            colors.soft,
         ),
-        FirstRunRowState::Prepared => (
-            Mark::new(MarkKind::Ring).into_any_element(),
-            colors.wait,
-            FontWeight::NORMAL,
-        ),
+        FirstRunRowState::Prepared => {
+            let mark = if approved {
+                svg()
+                    .data(LATER_RING)
+                    .flex_none()
+                    .size(px(12.0))
+                    .text_color(colors.ink)
+                    .into_any_element()
+            } else {
+                Mark::new(MarkKind::Ring).into_any_element()
+            };
+            let colour = if approved { colors.ink } else { colors.wait };
+            let beside = if approved { colors.soft } else { colors.wait };
+            (mark, colour, FontWeight::NORMAL, beside)
+        }
         FirstRunRowState::Failed => (
             Mark::new(MarkKind::Fail).into_any_element(),
             colors.ink,
             FontWeight::NORMAL,
+            colors.soft,
         ),
     };
 
@@ -427,9 +470,11 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
         .when(row.state == FirstRunRowState::Working, |this| {
             this.bg(colors.band)
         })
-        .when(index > 0, |this| {
-            this.border_t_1().border_color(colors.line)
-        })
+        .when(
+            row.state == FirstRunRowState::Prepared && look == ListLook::Progress,
+            |this| this.bg(colors.wait_fill),
+        )
+        .when(index > 0, |this| this.border_t_1().border_color(line))
         .child(div().flex_none().size(px(12.0)).child(mark))
         .child(
             div()
@@ -446,7 +491,7 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
                 .flex_none()
                 .whitespace_nowrap()
                 .text_meta()
-                .text_color(colors.soft)
+                .text_color(beside_colour)
                 .child(row.beside.clone()),
         )
 }
