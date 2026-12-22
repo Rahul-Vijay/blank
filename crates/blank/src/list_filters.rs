@@ -611,15 +611,15 @@ impl Render for FilterBar {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .w(px(16.0))
-                .h(px(20.0))
-                .rounded(px(3.0))
+                .w(px(22.0))
+                .h(px(22.0))
+                .rounded(px(sizes::CORNER_SMALL))
                 .focusable()
                 .tab_stop(true)
                 .cursor_pointer()
-                .text_color(colors.ink_3)
-                .hover(move |style| style.text_color(colors.ink))
-                .focus(move |style| style.text_color(colors.ink))
+                .text_color(colors.soft)
+                .hover(move |style| style.bg(colors.fill).text_color(colors.ink))
+                .focus(move |style| style.bg(colors.fill).text_color(colors.ink))
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_filter(index, cx)))
                 .on_action(
                     cx.listener(move |this, _: &OpenRow, _, cx| this.remove_filter(index, cx)),
@@ -629,8 +629,8 @@ impl Render for FilterBar {
                     gpui::svg()
                         .data(CROSS)
                         .flex_none()
-                        .size(px(8.0))
-                        .text_color(colors.ink_3),
+                        .size(px(9.0))
+                        .text_color(colors.soft),
                 );
             let mut chip = div()
                 .flex()
