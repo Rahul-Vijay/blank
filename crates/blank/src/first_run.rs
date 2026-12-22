@@ -21,7 +21,7 @@ const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const LOGO_MIN_HEIGHT: f32 = 520.0;
 
 /// What the first-run view tells the window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FirstRunEvent {
     /// Connect, Sign in or Try again was clicked.
     Connect,
@@ -31,6 +31,48 @@ pub enum FirstRunEvent {
     Approve,
     /// Open Settings was clicked.
     OpenSettings,
+    /// A row of offered AIs was clicked or picked with the keyboard. Carries its adapter name.
+    Pick(String),
+    /// Continue was clicked for the picked AI.
+    Continue,
+}
+
+/// How one offered AI stands, as a choice row on the Connect step shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChoiceRow {
+    /// The adapter's name, as the server calls it.
+    pub adapter: String,
+    /// The AI's own name as the server gives it.
+    pub name: String,
+    /// How the AI stands, in the short words at the end of the row.
+    pub status: String,
+}
+
+/// What the one main button on the Connect step's choice does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChooseAction {
+    /// Confirms the picked AI and goes on.
+    Continue,
+    /// Installs the picked AI.
+    Connect,
+    /// Signs in to the picked AI.
+    SignIn,
+}
+
+/// The Connect step when more than one AI is offered: the AIs to choose from and the one
+/// main button for the picked one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChooseState {
+    /// Every offered AI, in the order offered.
+    pub ais: Vec<ChoiceRow>,
+    /// The adapter's name of the picked AI.
+    pub chosen: String,
+    /// The picked AI's own name as the server gives it.
+    pub name: String,
+    /// What the main button does.
+    pub action: ChooseAction,
+    /// Whether a pick is on its way to the server.
+    pub picking: bool,
 }
 
 /// How connecting the AI stands.

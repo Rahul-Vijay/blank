@@ -763,6 +763,23 @@ impl BlankWindow {
                     store.update(cx, |store, cx| store.approve_all(cx));
                 }
             }
+            FirstRunEvent::Pick(adapter) => {
+                tracing::info!(agent = %adapter, "picking an AI from the first run");
+                if let Some(store) = self.store.clone() {
+                    let adapter = adapter.clone();
+                    store.update(cx, |store, cx| store.pick_ai(&adapter, cx));
+                }
+            }
+            FirstRunEvent::Continue => {
+                tracing::info!("continuing with the picked AI from the first run");
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| {
+                        if let Some(adapter) = store.chosen_ai().map(str::to_string) {
+                            store.pick_ai(&adapter, cx);
+                        }
+                    });
+                }
+            }
         }
         self.refresh_first_run(window, cx);
     }
