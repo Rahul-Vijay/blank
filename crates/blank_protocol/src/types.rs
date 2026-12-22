@@ -302,7 +302,7 @@ pub struct Halt {
 }
 
 /// Something the server says without being asked.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     /// What the workspace holds may have changed: read again what is shown.
     Changed,

@@ -50,7 +50,7 @@ pub struct LookWorkspace {
 }
 
 /// What the screen itself holds, as the views take it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case")]
 pub enum LookView {
     Today {
@@ -69,14 +69,14 @@ pub enum LookView {
 }
 
 /// Everything a window needs to draw one screen: what surrounds it and what it holds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LookContent {
     pub workspace: LookWorkspace,
     pub view: LookView,
 }
 
 /// A picture the server asks a window to draw.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PictureAsked {
     /// The number the server knows this request by.
     pub id: u64,

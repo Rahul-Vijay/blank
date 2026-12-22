@@ -34,7 +34,7 @@ pub struct ScreenWorkspace {
 }
 
 /// What the screen itself holds, as the views take it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ScreenView {
     Today(Vec<TodayItem>),
     List {
@@ -46,7 +46,7 @@ pub enum ScreenView {
 }
 
 /// One screen as it is shown, with what the top bar shows around it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScreenContent {
     pub workspace: ScreenWorkspace,
     pub view: ScreenView,
