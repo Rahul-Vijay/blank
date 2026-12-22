@@ -1,6 +1,8 @@
 use std::{collections::HashMap, time::Duration};
 
-use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, parse_json};
+use blank_core::{
+    FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetRef, parse_json,
+};
 use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
@@ -11,12 +13,11 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, IntoElement, Render, ScrollHandle, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, relative, transparent_black,
+    FontWeight, HighlightStyle, IntoElement, Render, ScrollHandle, SharedString, StyledText,
+    Subscription, Task, UnderlineStyle, Window, div, prelude::*, px, relative, transparent_black,
 };
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
-use crate::quote::quoted;
 use crate::sheet_edit::{
     cleared_text, key_text, money_sign, normalize_time, read_moment, shown_number, stored_text,
     value_equal,
@@ -2420,6 +2421,30 @@ impl SheetView {
     }
 }
 
+/// The captured words with the phrases Blank picked out underlined.
+fn captured_words(pieces: &[QuotePiece], colors: ThemeColors) -> StyledText {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for piece in pieces {
+        let start = text.len();
+        text.push_str(&piece.text);
+        if piece.marked {
+            highlights.push((
+                start..text.len(),
+                HighlightStyle {
+                    underline: Some(UnderlineStyle {
+                        thickness: px(1.0),
+                        color: Some(colors.wait_line),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    StyledText::new(text).with_highlights(highlights)
+}
+
 /// A small section title in the sheet's side column or under the record.
 fn section_title(words: &str, count: Option<usize>, colors: ThemeColors) -> Div {
     let mut row = div()
@@ -2447,7 +2472,7 @@ fn section_title(words: &str, count: Option<usize>, colors: ThemeColors) -> Div 
 
 impl SheetView {
     /// The captured words as a list of entries, each under its day.
-    fn memory_entries(&self, sheet: &Sheet, cx: &App, colors: ThemeColors) -> Div {
+    fn memory_entries(&self, sheet: &Sheet, colors: ThemeColors) -> Div {
         let mut list = div().flex().flex_col();
         let last = sheet.memory.len().saturating_sub(1);
         for (index, memory) in sheet.memory.iter().enumerate() {
@@ -2480,7 +2505,7 @@ impl SheetView {
                             div()
                                 .text_body()
                                 .text_color(colors.soft)
-                                .child(quoted(&memory.quote, cx)),
+                                .child(captured_words(&memory.quote, colors)),
                         ),
                 );
             if index < last {
@@ -2957,7 +2982,7 @@ impl Render for SheetView {
                 }
 
                 if !sheet.memory.is_empty() {
-                    let entries = self.memory_entries(sheet, cx, colors);
+                    let entries = self.memory_entries(sheet, colors);
                     main = main.child(
                         div()
                             .flex_none()
