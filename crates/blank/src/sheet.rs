@@ -2784,6 +2784,66 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// One labelled field with its value, its open editor or its tick box.
+    fn field_cell(
+        &self,
+        index: usize,
+        field: &SheetField,
+        line_group: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let mut value_col = div().flex().flex_col().flex_1().min_w_0();
+        if let Some(children) = self.field_editing(index, window, cx) {
+            for child in children {
+                value_col = value_col.child(child);
+            }
+        } else if let Some(children) = self.field_flag(index, field, cx) {
+            for child in children {
+                value_col = value_col.child(child);
+            }
+        } else {
+            let mut value_row = div().flex().items_center().min_w_0();
+            if field.edit.is_some() {
+                value_row = value_row.child(self.field_input(index, field, colors, window, cx));
+                if let Some(word) =
+                    self.field_word(index, field, line_group.clone(), colors, window, cx)
+                {
+                    value_row = value_row.child(word);
+                }
+            } else {
+                value_row = value_row.child(self.field_plain(index, field, colors, cx));
+            }
+            value_col = value_col.child(value_row);
+        }
+        if let Some(message) = self.field_errors.get(&index) {
+            value_col = value_col.child(
+                div()
+                    .mt(px(2.0))
+                    .text_meta()
+                    .text_color(colors.bad)
+                    .child(message.clone()),
+            );
+        }
+        div()
+            .flex()
+            .items_start()
+            .gap(px(18.0))
+            .min_w_0()
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(104.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(field.label.clone()),
+            )
+            .child(value_col)
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -2917,61 +2977,9 @@ impl Render for SheetView {
                             .gap(px(18.0));
                         for (offset, field) in line.iter().enumerate() {
                             let index = line_index * columns + offset;
-                            let mut value_col = div().flex().flex_col().flex_1().min_w_0();
-                            if let Some(children) = self.field_editing(index, window, cx) {
-                                for child in children {
-                                    value_col = value_col.child(child);
-                                }
-                            } else if let Some(children) = self.field_flag(index, field, cx) {
-                                for child in children {
-                                    value_col = value_col.child(child);
-                                }
-                            } else {
-                                let mut value_row = div().flex().items_center().min_w_0();
-                                if field.edit.is_some() {
-                                    value_row = value_row
-                                        .child(self.field_input(index, field, colors, window, cx));
-                                    if let Some(word) = self.field_word(
-                                        index,
-                                        field,
-                                        line_group.clone(),
-                                        colors,
-                                        window,
-                                        cx,
-                                    ) {
-                                        value_row = value_row.child(word);
-                                    }
-                                } else {
-                                    value_row =
-                                        value_row.child(self.field_plain(index, field, colors, cx));
-                                }
-                                value_col = value_col.child(value_row);
-                            }
-                            if let Some(message) = self.field_errors.get(&index) {
-                                value_col = value_col.child(
-                                    div()
-                                        .mt(px(2.0))
-                                        .text_meta()
-                                        .text_color(colors.bad)
-                                        .child(message.clone()),
-                                );
-                            }
                             field_line = field_line.child(
-                                div()
-                                    .flex()
-                                    .items_start()
-                                    .gap(px(18.0))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .w(px(104.0))
-                                            .text_body()
-                                            .text_color(colors.soft)
-                                            .child(field.label.clone()),
-                                    )
-                                    .child(value_col),
+                                self.field_cell(index, field, line_group.clone(), window, cx)
+                                    .flex_1(),
                             );
                         }
                         if line.len() < columns {
