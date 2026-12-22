@@ -8,6 +8,28 @@ use gpui::{
 
 use crate::quote::quoted;
 
+/// Which group on Today's list a row belongs to, in the order the groups show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    Waiting,
+    Failed,
+    Held,
+    Done,
+}
+
+const GROUPS: [Group; 4] = [Group::Waiting, Group::Failed, Group::Held, Group::Done];
+
+impl Group {
+    fn of(state: ItemState) -> Self {
+        match state {
+            ItemState::Waiting | ItemState::NeedsLook => Group::Waiting,
+            ItemState::Failed => Group::Failed,
+            ItemState::Held => Group::Held,
+            ItemState::Approved => Group::Done,
+        }
+    }
+}
+
 /// The rows of Today.
 pub struct Today {
     items: Vec<TodayItem>,
@@ -85,20 +107,44 @@ impl Today {
         cx.notify();
     }
 
-    /// Where the keyboard's row is among the rows.
+    /// The rows grouped under their titles, in the order they show.
+    fn groups(&self) -> Vec<(Group, Vec<&TodayItem>)> {
+        GROUPS
+            .iter()
+            .filter_map(|&group| {
+                let items: Vec<&TodayItem> = self
+                    .items
+                    .iter()
+                    .filter(|item| Group::of(item.state) == group)
+                    .collect();
+                (!items.is_empty()).then_some((group, items))
+            })
+            .collect()
+    }
+
+    /// The rows in the order they show, group by group.
+    fn ordered_items(&self) -> Vec<&TodayItem> {
+        self.groups()
+            .into_iter()
+            .flat_map(|(_, items)| items)
+            .collect()
+    }
+
+    /// Where the keyboard's row is among the rows in the order they show.
     fn cursor_index(&self) -> Option<usize> {
         self.cursor
-            .and_then(|id| self.items.iter().position(|item| item.id == id))
+            .and_then(|id| self.ordered_items().iter().position(|item| item.id == id))
     }
 
     /// Puts the keyboard on the row at `index`, or on the last row when there are fewer,
     /// and keeps that row in view.
     fn set_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.items.is_empty() {
+        let items = self.ordered_items();
+        if items.is_empty() {
             return;
         }
-        let index = index.min(self.items.len() - 1);
-        self.cursor = Some(self.items[index].id);
+        let index = index.min(items.len() - 1);
+        self.cursor = Some(items[index].id);
         self.scroll.scroll_to_item(index);
         cx.notify();
     }
@@ -153,7 +199,7 @@ impl Today {
     /// Marks the row with `id` for the keyboard and keeps it in view. Does nothing when
     /// there is no such row.
     pub fn mark(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(index) = self.items.iter().position(|item| item.id == id) {
+        if let Some(index) = self.ordered_items().iter().position(|item| item.id == id) {
             self.set_cursor(index, cx);
         }
     }
@@ -211,6 +257,7 @@ impl Render for Today {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
 
+        let rows = self.ordered_items();
         div()
             .id("today-rows")
             .flex()
@@ -219,7 +266,7 @@ impl Render for Today {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .children(self.items.iter().enumerate().map(|(index, item)| {
+            .children(rows.into_iter().enumerate().map(|(index, item)| {
                 let kind = match item.state {
                     ItemState::Waiting => MarkKind::Ring,
                     ItemState::NeedsLook => MarkKind::Look,
