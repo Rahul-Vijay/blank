@@ -2488,7 +2488,7 @@ impl Render for SheetView {
             ),
             State::Shown(sheet) => {
                 let sheet = sheet.as_ref();
-                let mut head = div()
+                let mut main = div()
                     .flex()
                     .flex_col()
                     .flex_none()
@@ -2503,7 +2503,7 @@ impl Render for SheetView {
                             .child(sheet.title.clone()),
                     );
                 if !sheet.sub.is_empty() {
-                    head = head.child(
+                    main = main.child(
                         div()
                             .mt(px(2.0))
                             .text_body()
@@ -2512,20 +2512,11 @@ impl Render for SheetView {
                     );
                 }
                 if !sheet.actions.is_empty() {
-                    head = head.child(self.actions.render_row(window, cx));
+                    main = main.child(self.actions.render_row(window, cx));
                 }
 
-                let mut body = div()
-                    .id("sheet-body")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll);
-
                 if let Some(form) = self.actions.open_form() {
-                    body = body.child(div().flex_none().px(px(24.0)).pt(px(12.0)).child(form));
+                    main = main.child(div().flex_none().px(px(24.0)).pt(px(12.0)).child(form));
                 }
 
                 if !sheet.fields.is_empty() {
@@ -2782,12 +2773,12 @@ impl Render for SheetView {
                         }
                         block = block.child(field_line);
                     }
-                    body = body.child(block);
+                    main = main.child(block);
                 }
 
                 let mut row_number = 0usize;
                 for (group_index, group) in sheet.groups.iter().enumerate() {
-                    body = body.child(
+                    main = main.child(
                         div()
                             .flex_none()
                             .flex()
@@ -2832,7 +2823,7 @@ impl Render for SheetView {
                                     cx.emit(SheetEvent::Opened(opens.clone()))
                                 }));
                         }
-                        body = body.child(
+                        main = main.child(
                             line.child(
                                 div()
                                     .min_w_0()
@@ -2869,12 +2860,12 @@ impl Render for SheetView {
                     if group.add.is_some()
                         && let Some(footer) = self.group_add.render_footer(group_index, cx)
                     {
-                        body = body.child(footer);
+                        main = main.child(footer);
                     }
                 }
 
                 if !sheet.memory.is_empty() {
-                    body = body.child(
+                    main = main.child(
                         div()
                             .flex_none()
                             .flex()
@@ -2894,7 +2885,7 @@ impl Render for SheetView {
                             ),
                     );
                     for memory in &sheet.memory {
-                        body = body.child(
+                        main = main.child(
                             div()
                                 .flex_none()
                                 .flex()
@@ -2919,9 +2910,18 @@ impl Render for SheetView {
                     }
                 }
 
-                body = crate::history::section(body, sheet, window, cx);
+                let body = div()
+                    .id("sheet-body")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(main);
+                let body = crate::history::section(body, sheet, window, cx);
 
-                root.child(head).child(body)
+                root.child(body)
             }
         }
     }
