@@ -410,32 +410,6 @@ impl Render for Today {
                     ItemState::Approved => colors.ink,
                     ItemState::Failed => colors.red,
                 };
-                let slot = match item.state {
-                    ItemState::Waiting | ItemState::NeedsLook => {
-                        let id = item.id;
-                        let label = match item.count {
-                            Some(count) if count > 1 => format!("Approve {count}"),
-                            _ => "Approve".to_string(),
-                        };
-                        Button::new(("today-approve", index), label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.approve(id, cx);
-                            }))
-                            .into_any_element()
-                    }
-                    ItemState::Approved => {
-                        let id = item.id;
-                        Button::new(("today-undo", index), "Undo")
-                            .text()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.undo(id, cx);
-                            }))
-                            .into_any_element()
-                    }
-                    ItemState::Held | ItemState::Failed => div().into_any_element(),
-                };
                 let id = item.id;
                 let approved = item.state == ItemState::Approved;
                 let is_open = self.open == Some(id) && item.proof.is_some();
@@ -553,15 +527,6 @@ impl Render for Today {
                                     .text_strong()
                                     .text_color(colors.ink)
                                     .child(item.amount.clone().unwrap_or_default()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .w(px(104.0))
-                                    .justify_end()
-                                    .items_center()
-                                    .child(slot),
                             ),
                     )
                     .when_some(drawer, |this, drawer| this.child(drawer))
@@ -602,7 +567,7 @@ impl Render for Today {
             .text_color(plan_color)
             .child(plan_text);
 
-        let content = div().flex().flex_col().child(title).child(plan).when_some(
+        let mut content = div().flex().flex_col().child(title).child(plan).when_some(
             picked.refused.clone(),
             |this, refused| {
                 this.child(
@@ -614,6 +579,48 @@ impl Render for Today {
                 )
             },
         );
+
+        let action = match picked.state {
+            ItemState::Waiting | ItemState::NeedsLook => {
+                let id = picked.id;
+                let label = match picked.count {
+                    Some(count) if count > 1 => format!("Approve {count}"),
+                    _ => "Approve".to_string(),
+                };
+                Some(
+                    Button::new(("today-approve", picked_index), label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.approve(id, cx);
+                        }))
+                        .into_any_element(),
+                )
+            }
+            ItemState::Approved => {
+                let id = picked.id;
+                Some(
+                    Button::new(("today-undo", picked_index), "Undo")
+                        .quiet()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.undo(id, cx);
+                        }))
+                        .into_any_element(),
+                )
+            }
+            ItemState::Held | ItemState::Failed => None,
+        };
+        content = content.when_some(action, |this, action| {
+            this.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .mt(px(14.0))
+                    .mb(px(18.0))
+                    .child(action),
+            )
+        });
 
         let pane = div()
             .id("today-pane")
