@@ -46,6 +46,10 @@ pub struct Setup {
     pub install_dir: Option<PathBuf>,
     /// The AI that what people ask for runs on, by the name of its adapter.
     pub agent: Option<String>,
+    /// The AIs a person can choose from, by the names of their adapters, in the order
+    /// offered. `None` is the normal ones. A single AI in `agent` is the only one offered
+    /// instead.
+    pub offered: Option<Vec<String>>,
     /// The sign-in service the server asks people to sign in with. `None` asks for no
     /// sign-in.
     pub sign_in: Option<SignInService>,
@@ -112,6 +116,7 @@ impl LocalServer {
             state_dir: self.setup.state_dir.clone(),
             install_dir: self.setup.install_dir.clone(),
             agent: self.setup.agent.clone(),
+            offered: self.setup.offered.clone(),
             sign_in: self.setup.sign_in.clone(),
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;

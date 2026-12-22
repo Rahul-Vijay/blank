@@ -29,9 +29,14 @@ pub struct Boot {
     #[serde(default)]
     pub install_dir: Option<PathBuf>,
     /// The AI that what people ask for runs on, by the name of its adapter. `None` is the
-    /// normal one.
+    /// normal one. When given, it is the only one offered.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The AIs a person can choose from, by the names of their adapters, in the order
+    /// offered. `None` is the normal ones. A single AI in `agent` is the only one offered
+    /// instead.
+    #[serde(default)]
+    pub offered: Option<Vec<String>>,
     /// The sign-in service the server asks people to sign in with. `None` asks for no
     /// sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
