@@ -2635,6 +2635,56 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// The clickable value of an editable field.
+    fn field_input(
+        &self,
+        index: usize,
+        field: &SheetField,
+        colors: ThemeColors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let handles = &self.field_handles[index];
+        let focused = handles.value.is_focused(window);
+        let empty = field.value.is_empty();
+        let text = if empty {
+            "Add".to_string()
+        } else {
+            field.value.clone()
+        };
+        div()
+            .id(("sheet-field", index))
+            .key_context("SheetField")
+            .track_focus(&handles.value)
+            .cursor_pointer()
+            .min_w_0()
+            .ml(px(-4.0))
+            .px(px(4.0))
+            .py(px(1.0))
+            .my(px(-2.0))
+            .rounded(px(CORNER_SMALL))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                transparent_black()
+            })
+            .text_body()
+            .text_color(if empty { colors.hint } else { colors.ink })
+            .when(focused, move |this| {
+                this.bg(colors.hover).shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                ])
+            })
+            .when(!focused, move |this| {
+                this.hover(move |style| style.bg(colors.hover))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.begin_edit(index, window, cx)))
+            .child(text)
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -2780,47 +2830,10 @@ impl Render for SheetView {
                             } else {
                                 let mut value_row = div().flex().items_center().min_w_0();
                                 if field.edit.is_some() {
+                                    value_row = value_row
+                                        .child(self.field_input(index, field, colors, window, cx));
                                     let handles = &self.field_handles[index];
-                                    let focused = handles.value.is_focused(window);
                                     let empty = field.value.is_empty();
-                                    let text = if empty {
-                                        "Add".to_string()
-                                    } else {
-                                        field.value.clone()
-                                    };
-                                    let value = div()
-                                        .id(("sheet-field", index))
-                                        .key_context("SheetField")
-                                        .track_focus(&handles.value)
-                                        .cursor_pointer()
-                                        .min_w_0()
-                                        .ml(px(-4.0))
-                                        .px(px(4.0))
-                                        .py(px(1.0))
-                                        .my(px(-2.0))
-                                        .rounded(px(CORNER_SMALL))
-                                        .border_1()
-                                        .border_color(if focused {
-                                            colors.focus
-                                        } else {
-                                            transparent_black()
-                                        })
-                                        .text_body()
-                                        .text_color(if empty { colors.hint } else { colors.ink })
-                                        .when(focused, move |this| {
-                                            this.bg(colors.hover).shadow(vec![
-                                                BoxShadow::new(px(0.0), px(0.0), colors.halo)
-                                                    .spread_radius(px(3.0)),
-                                            ])
-                                        })
-                                        .when(!focused, move |this| {
-                                            this.hover(move |style| style.bg(colors.hover))
-                                        })
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.begin_edit(index, window, cx)
-                                        }))
-                                        .child(text);
-                                    value_row = value_row.child(value);
 
                                     let quiet = if let Some(opens) = field.opens.clone() {
                                         Some(("Open", Some(opens)))
