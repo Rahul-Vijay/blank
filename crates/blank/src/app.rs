@@ -1522,7 +1522,8 @@ impl BlankWindow {
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
         self.sheets.clear();
-        self.list.update(cx, |list, cx| list.set_picked_row(None, cx));
+        self.list
+            .update(cx, |list, cx| list.set_picked_row(None, cx));
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
             self.page.update(cx, |page, cx| page.clear(cx));
@@ -2120,7 +2121,8 @@ impl BlankWindow {
             return;
         }
         if !self.sheets.last().is_some_and(|open| open.from_list) {
-            self.list.update(cx, |list, cx| list.set_picked_row(None, cx));
+            self.list
+                .update(cx, |list, cx| list.set_picked_row(None, cx));
         }
         // What is now on top may have changed while it was covered.
         self.load_sheet(cx);
@@ -2348,12 +2350,7 @@ impl BlankWindow {
         self.move_cursor(-1, window, cx);
     }
 
-    fn move_page_down(
-        &mut self,
-        _: &MovePageDown,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn move_page_down(&mut self, _: &MovePageDown, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_page(true, cx));
@@ -2362,12 +2359,7 @@ impl BlankWindow {
         self.move_cursor_page(true, window, cx);
     }
 
-    fn move_page_up(
-        &mut self,
-        _: &MovePageUp,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn move_page_up(&mut self, _: &MovePageUp, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_page(false, cx));

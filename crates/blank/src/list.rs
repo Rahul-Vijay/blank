@@ -807,9 +807,7 @@ impl ListView {
         self.figure_column = page.figure_column();
         // The keyboard's row stays where it is while that row still exists.
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
-        self.picked_row = self
-            .picked_row
-            .filter(|&row| row < page.rows.len());
+        self.picked_row = self.picked_row.filter(|&row| row < page.rows.len());
         self.matching.set(page.matching);
         self.page = Some(page);
         self.problem = None;
