@@ -1,7 +1,7 @@
 //! Runs a request on Codex: starts `codex app-server`, keeps one conversation, and tells
 //! the session how each turn goes.
 
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use blank_core::TurnFailure;
 use serde_json::{Value, json};
@@ -550,6 +550,71 @@ fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> V
         });
     }
     config
+}
+
+/// Waits for one request while the session may be let go of or told to stop.
+#[expect(
+    dead_code,
+    reason = "the adapter waits on Codex's start-up in a later step"
+)]
+enum Waited<T> {
+    Done(T),
+    Stopped,
+    Gone,
+}
+
+#[expect(
+    dead_code,
+    reason = "the adapter waits on Codex's start-up in a later step"
+)]
+async fn wait<T>(
+    future: impl Future<Output = T>,
+    commands: &mut mpsc::UnboundedReceiver<Job>,
+) -> Waited<T> {
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            value = &mut future => return Waited::Done(value),
+            command = commands.recv() => match command {
+                None => return Waited::Gone,
+                Some(Job::Interrupt) => return Waited::Stopped,
+                Some(Job::Turn(_)) => {}
+            }
+        }
+    }
+}
+
+/// Keeps the Codex process on a good answer, and stops it when the request was interrupted
+/// or the session let go of.
+#[expect(
+    dead_code,
+    reason = "the adapter waits on Codex's start-up in a later step"
+)]
+async fn settle<T>(waited: Waited<T>, wire: CodexWire) -> Result<(T, CodexWire), Ending> {
+    match waited {
+        Waited::Done(value) => Ok((value, wire)),
+        Waited::Stopped => {
+            stop_wire(wire).await;
+            Err(Ending {
+                how: How::Stopped,
+                words: None,
+                reusable: false,
+            })
+        }
+        Waited::Gone => {
+            stop_wire(wire).await;
+            Err(failed_closed(TurnFailure::Agent, STOPPED))
+        }
+    }
+}
+
+/// Ends a Codex process before its conversation was ready.
+#[expect(
+    dead_code,
+    reason = "the adapter waits on Codex's start-up in a later step"
+)]
+async fn stop_wire(wire: CodexWire) {
+    let _ = tokio::task::spawn_blocking(move || drop(wire)).await;
 }
 
 /// Whether Codex says somebody is signed in, or `None` when it gives no answer.
