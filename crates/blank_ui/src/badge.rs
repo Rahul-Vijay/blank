@@ -1,7 +1,7 @@
 //! Count badges: a small number beside a name.
 
 use blank_theme::ActiveTheme;
-use gpui::{App, Empty, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*, px};
+use gpui::{App, Empty, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*};
 
 use crate::{TextStyles, ui_font_features};
 
@@ -15,7 +15,7 @@ pub enum BadgeTone {
     Prepared,
 }
 
-/// A small pill that shows a count beside a name.
+/// A bare count shown beside a name.
 #[derive(IntoElement)]
 pub struct Badge {
     count: u64,
@@ -50,9 +50,9 @@ impl RenderOnce for Badge {
         }
 
         let colors = cx.theme().colors;
-        let (background, figures) = match self.tone {
-            BadgeTone::Plain => (colors.pressed, colors.ink_2),
-            BadgeTone::Prepared => (colors.pencil_wash, colors.pencil),
+        let (figures, weight) = match self.tone {
+            BadgeTone::Plain => (colors.soft, FontWeight::NORMAL),
+            BadgeTone::Prepared => (colors.wait, FontWeight::SEMIBOLD),
         };
         let words = if self.count > 99 {
             "99+".to_string()
@@ -64,14 +64,8 @@ impl RenderOnce for Badge {
             .flex()
             .flex_none()
             .items_center()
-            .justify_center()
-            .h(px(16.0))
-            .min_w(px(16.0))
-            .px(px(5.0))
-            .rounded(px(8.0))
-            .bg(background)
             .text_meta()
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(weight)
             .font_features(ui_font_features())
             .text_color(figures)
             .whitespace_nowrap()
