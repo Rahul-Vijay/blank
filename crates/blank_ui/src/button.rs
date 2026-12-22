@@ -32,6 +32,7 @@ pub struct Button {
     label: SharedString,
     variant: ButtonVariant,
     icon: Option<Vec<u8>>,
+    icon_only: bool,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -44,6 +45,7 @@ impl Button {
             label: label.into(),
             variant: ButtonVariant::default(),
             icon: None,
+            icon_only: false,
             disabled: false,
             on_click: None,
         }
@@ -81,6 +83,13 @@ impl Button {
         self
     }
 
+    /// Shows only a 16 px icon, given as SVG bytes, in a 28 px square with no label.
+    pub fn icon_only(mut self, icon: impl Into<Vec<u8>>) -> Self {
+        self.icon = Some(icon.into());
+        self.icon_only = true;
+        self
+    }
+
     /// Disables pointer interaction and applies the disabled style.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -105,6 +114,7 @@ impl RenderOnce for Button {
             label,
             variant,
             icon,
+            icon_only,
             disabled,
             on_click,
         } = self;
@@ -189,7 +199,8 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(7.0))
             .h(px(CONTROL_HEIGHT))
-            .px(px(12.0))
+            .when(icon_only, |this| this.w(px(CONTROL_HEIGHT)).px(px(0.0)))
+            .when(!icon_only, |this| this.px(px(12.0)))
             .rounded(px(CORNER_CONTROL))
             .border_1()
             .border_color(rest_border)
@@ -211,11 +222,15 @@ impl RenderOnce for Button {
                 svg()
                     .data(&icon)
                     .flex_none()
-                    .size(px(14.0))
+                    .size(px(if icon_only { 16.0 } else { 14.0 }))
                     .text_color(text_color),
             );
         }
 
-        button.child(label).into_any_element()
+        if !icon_only {
+            button = button.child(label);
+        }
+
+        button.into_any_element()
     }
 }
