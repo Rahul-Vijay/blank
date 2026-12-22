@@ -231,7 +231,7 @@ impl Store {
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one, and
     /// returns at once.
     pub fn open(state_dir: Option<PathBuf>, cx: &mut App) -> Entity<Store> {
-        Store::open_with(state_dir, None, None, cx)
+        Store::open_with(state_dir, None, None, None, cx)
     }
 
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
@@ -241,15 +241,28 @@ impl Store {
         agent: Option<String>,
         cx: &mut App,
     ) -> Entity<Store> {
-        Store::open_with(state_dir, agent, None, cx)
+        Store::open_with(state_dir, agent, None, None, cx)
     }
 
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
-    /// with the AI named `agent` and the sign-in service `sign_in`, or no sign-in when
-    /// `None`, and returns at once.
+    /// with the AIs named `offered` to choose from, or the normal ones when `None`, and
+    /// returns at once.
+    pub fn open_with_offered(
+        state_dir: Option<PathBuf>,
+        offered: Option<Vec<String>>,
+        cx: &mut App,
+    ) -> Entity<Store> {
+        Store::open_with(state_dir, None, offered, None, cx)
+    }
+
+    /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
+    /// with the AIs named `offered` to choose from, or the normal ones when `None`, the AI
+    /// named `agent` as the only one offered when `Some`, and the sign-in service `sign_in`,
+    /// or no sign-in when `None`, and returns at once.
     fn open_with(
         state_dir: Option<PathBuf>,
         agent: Option<String>,
+        offered: Option<Vec<String>>,
         sign_in: Option<SignInService>,
         cx: &mut App,
     ) -> Entity<Store> {
@@ -260,7 +273,9 @@ impl Store {
             let (started, starting) = mpsc::channel();
             let start = cx.background_spawn(async move {
                 // With nobody left to take it, the server is dropped here and stops itself.
-                started.send(start_server(state_dir, agent, sign_in)).ok();
+                started
+                    .send(start_server(state_dir, agent, offered, sign_in))
+                    .ok();
             });
             cx.spawn(async move |this, cx| {
                 start.await;
@@ -1835,6 +1850,7 @@ fn new_request() -> String {
 fn start_server(
     state_dir: Option<PathBuf>,
     agent: Option<String>,
+    offered: Option<Vec<String>>,
     sign_in: Option<SignInService>,
 ) -> anyhow::Result<Started> {
     // The server is this same program, started with another argument.
@@ -1842,6 +1858,7 @@ fn start_server(
     let setup = Setup {
         state_dir,
         agent,
+        offered,
         sign_in,
         ..Setup::default()
     };
@@ -1860,7 +1877,7 @@ pub fn open_shared(cx: &mut App, sign_in: Option<SignInService>) {
     let state_dir = std::env::var_os("BLANK_STATE_DIR")
         .filter(|state_dir| !state_dir.is_empty())
         .map(PathBuf::from);
-    let store = Store::open_with(state_dir, None, sign_in, cx);
+    let store = Store::open_with(state_dir, None, None, sign_in, cx);
     cx.set_global(SharedStore(store.clone()));
     cx.on_app_quit(move |cx| {
         store.update(cx, |store, _| store.close());
