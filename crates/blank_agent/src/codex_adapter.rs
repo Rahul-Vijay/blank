@@ -8,15 +8,20 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::{
+    claude::prompt_text,
     codex::find_program,
     codex_wire::{CodexWire, Listener},
-    session::{Ending, Event, How, Start},
+    session::{Command as Job, Ending, Event, How, Start, TurnInput},
 };
 
 const WAIT: Duration = Duration::from_secs(60);
+const TURN_WAIT: Duration = Duration::from_secs(600);
 const NOT_INSTALLED: &str = "Codex is not installed on this computer.";
 const NOT_STARTED: &str = "Codex could not be started.";
 const DID_NOT_START: &str = "Codex did not start.";
+const NO_ANSWER: &str = "Codex did not answer.";
+const STOPPED: &str = "Codex stopped before it finished.";
+const COULD_NOT_DO: &str = "Codex could not do this.";
 
 struct Relay(mpsc::UnboundedSender<(String, Value)>);
 
@@ -79,6 +84,96 @@ async fn start_program(
     };
     let _ = events.send(Event::Named(thread.clone()));
     Ok(Program { wire, seen, thread })
+}
+
+async fn ask(
+    events: &mpsc::UnboundedSender<Event>,
+    program: &mut Program,
+    start: &Start,
+    input: &TurnInput,
+    commands: &mut mpsc::UnboundedReceiver<Job>,
+) -> Option<Ending> {
+    let _ = events.send(Event::Activity("think".to_string()));
+    let mut params = json!({
+        "threadId": program.thread,
+        "input": [{"type": "text", "text": prompt_text(input)}],
+        "approvalPolicy": "on-request",
+        "sandboxPolicy": {"type": "readOnly", "networkAccess": false},
+    });
+    if let Some(folder) = &start.folder {
+        params["cwd"] = json!(folder);
+    }
+    if let Some(model) = &start.model {
+        params["model"] = json!(model);
+    }
+    let answer = match program.wire.request_async("turn/start", params, WAIT).await {
+        Ok(answer) => answer,
+        Err(_) => return Some(failed_closed(TurnFailure::Agent, NO_ANSWER)),
+    };
+    let turn = answer
+        .pointer("/turn/id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let deadline = tokio::time::Instant::now() + TURN_WAIT;
+    loop {
+        tokio::select! {
+            command = commands.recv() => { command.as_ref()?; },
+            notice = program.seen.recv() => match notice {
+                None => return Some(failed_closed(TurnFailure::Agent, STOPPED)),
+                Some((method, params))
+                    if method == "turn/completed"
+                        && params.pointer("/turn/id").and_then(Value::as_str) == Some(turn) =>
+                {
+                    return Some(turn_ending(&params));
+                }
+                Some(_) => {}
+            },
+            _ = tokio::time::sleep_until(deadline) => {
+                return Some(failed_closed(TurnFailure::Agent, NO_ANSWER));
+            }
+        }
+    }
+}
+
+fn turn_ending(params: &Value) -> Ending {
+    match params.pointer("/turn/status").and_then(Value::as_str) {
+        Some("completed") => {
+            let text = params
+                .pointer("/turn/items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .rev()
+                .find_map(|item| {
+                    (item.get("type").and_then(Value::as_str) == Some("agentMessage"))
+                        .then(|| item.get("text").and_then(Value::as_str))
+                        .flatten()
+                })
+                .unwrap_or_default();
+            Ending {
+                how: How::Completed,
+                words: Some(text.to_string()),
+                reusable: true,
+            }
+        }
+        Some("interrupted") => Ending {
+            how: How::Stopped,
+            words: None,
+            reusable: true,
+        },
+        _ => {
+            let words = params
+                .pointer("/turn/error/message")
+                .and_then(Value::as_str)
+                .filter(|words| !words.is_empty())
+                .unwrap_or(COULD_NOT_DO);
+            Ending {
+                how: How::Failed(TurnFailure::Agent),
+                words: Some(words.to_string()),
+                reusable: true,
+            }
+        }
+    }
 }
 
 async fn stop(program: Option<Program>) {
