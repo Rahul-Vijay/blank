@@ -97,6 +97,84 @@ pub(crate) fn key_text(key: &Json) -> String {
     }
 }
 
+/// One field in a row of the new-row form's layout.
+#[derive(Clone, Debug, PartialEq)]
+struct PlannedField {
+    column: String,
+    label: Option<String>,
+    width: Option<f32>,
+    grow: Option<f32>,
+    lines: Option<u32>,
+}
+
+/// The AI's layout of the new-row form: rows of fields, top to bottom.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct FormLayout {
+    rows: Vec<Vec<PlannedField>>,
+}
+
+fn positive(value: Option<&Json>) -> Option<f32> {
+    match value? {
+        Json::Number(number) => number
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite() && *value > 0.0),
+        _ => None,
+    }
+}
+
+fn line_count(value: Option<&Json>) -> Option<u32> {
+    match value? {
+        Json::Number(number) => number
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 1.0)
+            .map(|value| (value.round() as u32).min(20)),
+        _ => None,
+    }
+}
+
+/// Reads the form layout leniently: a bad item or row is left out and the rest is drawn.
+fn read_form_layout(value: &Json) -> Option<FormLayout> {
+    let Json::Array(rows) = value else {
+        return None;
+    };
+    let mut planned = Vec::new();
+    for row in rows {
+        let Json::Array(items) = row else {
+            continue;
+        };
+        let mut fields = Vec::new();
+        for item in items {
+            let Json::Object(item) = item else {
+                continue;
+            };
+            let Some(Json::String(column)) = item.get("column") else {
+                continue;
+            };
+            if column.is_empty() {
+                continue;
+            }
+            let label = match item.get("label") {
+                Some(Json::String(label)) if !label.trim().is_empty() => {
+                    Some(label.trim().to_string())
+                }
+                _ => None,
+            };
+            fields.push(PlannedField {
+                column: column.clone(),
+                label,
+                width: positive(item.get("width")),
+                grow: positive(item.get("grow")),
+                lines: line_count(item.get("lines")),
+            });
+        }
+        if !fields.is_empty() {
+            planned.push(fields);
+        }
+    }
+    Some(FormLayout { rows: planned })
+}
+
 /// One control in the new-row form.
 enum FormControl {
     /// A one-line text field, with its wrapper's tab stop.
@@ -148,12 +226,14 @@ enum FieldSnapshot {
 
 /// One field of the new-row form.
 struct FormField {
-    /// The list's own name for the column.
+    /// The words above the field.
     label: String,
     /// What the form writes for it.
     spec: FieldSpec,
     /// The control a person uses.
     control: FormControl,
+    /// How many lines a field of several lines has, when the AI gave it.
+    lines: Option<u32>,
     /// Whether a needed value was left empty when Add was pressed.
     missing: bool,
 }
@@ -222,10 +302,57 @@ impl NewRowForm {
         store: Option<Entity<Store>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(window, origin, table, fields, None, store, cx)
+    }
+
+    /// Builds a form whose fields sit in the AI's rows of the list's comment.
+    pub fn new_with_layout(
+        window: &mut Window,
+        origin: Origin,
+        table: String,
+        fields: Vec<(String, FieldSpec)>,
+        layout: Json,
+        store: Option<Entity<Store>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(window, origin, table, fields, Some(layout), store, cx)
+    }
+
+    /// Builds a form for one row, with the AI's layout when the comment gave one.
+    fn build(
+        window: &mut Window,
+        origin: Origin,
+        table: String,
+        fields: Vec<(String, FieldSpec)>,
+        layout: Option<Json>,
+        store: Option<Entity<Store>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let today = store
             .as_ref()
             .and_then(|store| store.read(cx).date().map(str::to_string))
             .unwrap_or_default();
+        let layout = layout.as_ref().and_then(read_form_layout);
+        let keys: Vec<String> = fields.iter().map(|(label, _)| label.clone()).collect();
+        let mut labels = keys.clone();
+        let mut line_counts = vec![None; fields.len()];
+        if let Some(layout) = &layout {
+            let mut planned = vec![false; fields.len()];
+            for item in layout.rows.iter().flatten() {
+                let Some(index) = keys
+                    .iter()
+                    .enumerate()
+                    .position(|(index, key)| !planned[index] && key == &item.column)
+                else {
+                    continue;
+                };
+                planned[index] = true;
+                if let Some(label) = &item.label {
+                    labels[index] = label.clone();
+                }
+                line_counts[index] = item.lines;
+            }
+        }
         let mut form = Self {
             table,
             origin,
@@ -244,15 +371,18 @@ impl NewRowForm {
             _subscriptions: Vec::new(),
             _focus_links: Vec::new(),
         };
-        for (index, (label, spec)) in fields.into_iter().enumerate() {
+        for (index, (_key, spec)) in fields.into_iter().enumerate() {
+            let label = labels[index].clone();
+            let lines = line_counts[index];
             let (control, mut subscriptions, mut focus_links) =
-                make_control(index, &spec, &today, false, None, window, cx);
+                make_control(index, &spec, &today, false, None, lines, window, cx);
             form._subscriptions.append(&mut subscriptions);
             form._focus_links.append(&mut focus_links);
             form.fields.push(FormField {
                 label,
                 spec,
                 control,
+                lines,
                 missing: false,
             });
         }
@@ -418,6 +548,7 @@ impl NewRowForm {
                 &today,
                 disabled,
                 Some(snapshot),
+                field.lines,
                 window,
                 cx,
             );
@@ -1145,12 +1276,14 @@ fn field_value(field: &FormField, cx: &App) -> Option<Json> {
 }
 
 /// Builds one field's control and its event subscriptions.
+#[allow(clippy::too_many_arguments)]
 fn make_control(
     index: usize,
     spec: &FieldSpec,
     today: &str,
     disabled: bool,
     snapshot: Option<FieldSnapshot>,
+    lines: Option<u32>,
     window: &mut Window,
     cx: &mut Context<NewRowForm>,
 ) -> (FormControl, Vec<Subscription>, Vec<Subscription>) {
@@ -1167,10 +1300,11 @@ fn make_control(
             FormControl::Text { input, tab }
         }
         FieldKind::LongText => {
+            let max_lines = lines.map(|lines| lines as usize).unwrap_or(4);
             let input = cx.new(|cx| {
                 LongTextInput::new(window, cx)
                     .with_placeholder(label)
-                    .with_max_lines(4)
+                    .with_max_lines(max_lines)
                     .disabled(disabled)
             });
             FormControl::LongText { input }
