@@ -14,6 +14,7 @@ use blank_core::{AiStanding, AiState, Named};
 mod claude;
 #[cfg(unix)]
 mod claude_setup;
+mod codex_wire;
 mod http;
 mod scripted;
 mod session;
