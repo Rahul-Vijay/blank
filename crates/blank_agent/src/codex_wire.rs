@@ -24,6 +24,9 @@ use tokio::sync::{oneshot, watch};
 /// know which program is driving it.
 const ORIGINATOR: &str = "Blank";
 
+/// The version Blank tells Codex it is.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// How long Codex gets to stop by itself after its input is closed, before it is killed.
 const END_WAIT: Duration = Duration::from_secs(2);
 
@@ -192,6 +195,37 @@ impl CodexWire {
         }
         self.inner.send(message)
     }
+
+    /// Greets Codex with `initialize` and then `initialized`, and gives the version Codex
+    /// reports for itself in its answer, when its answer names one. Blocks up to `wait`.
+    pub(crate) fn handshake(&self, wait: Duration) -> Result<Option<String>, WireError> {
+        let answer = self.request(
+            "initialize",
+            json!({
+                "clientInfo": {
+                    "name": ORIGINATOR,
+                    "title": ORIGINATOR,
+                    "version": VERSION,
+                },
+                "capabilities": {"experimentalApi": true},
+            }),
+            wait,
+        )?;
+        let user_agent = answer
+            .get("userAgent")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.notify("initialized", Value::Null);
+        Ok(version_from_agent(user_agent))
+    }
+}
+
+/// The version a `userAgent` names after its first slash, such as `0.164.0` in
+/// `Blank/0.164.0 (Mac OS 15.6.1; arm64)`.
+fn version_from_agent(user_agent: &str) -> Option<String> {
+    let (_, rest) = user_agent.split_once('/')?;
+    let version = rest.split_whitespace().next()?;
+    (!version.is_empty()).then(|| version.to_string())
 }
 
 /// What the threads of the line share.
