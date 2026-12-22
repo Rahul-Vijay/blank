@@ -116,6 +116,7 @@ impl SignIn {
             method,
             call::Status::NAME
                 | call::Ais::NAME
+                | call::PickAi::NAME
                 | call::Look::NAME
                 | call::SignInBegin::NAME
                 | call::SignInFinish::NAME

@@ -85,6 +85,8 @@ struct ToolPass {
 struct Setup {
     /// Whether a set-up is under way.
     underway: bool,
+    /// The AI the set-up is for, or that the last one was for.
+    agent: Option<String>,
     /// The part of the set-up that is under way now, when one is known.
     step: Option<SetupStep>,
     /// What the last set-up did not get through.
@@ -115,6 +117,8 @@ pub(crate) struct Shared {
     offered: Vec<String>,
     /// The AI that what people ask for runs on, by the name of its adapter.
     chosen: Mutex<String>,
+    /// The workspace's folder, where the chosen AI is kept.
+    folder: Option<PathBuf>,
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
@@ -182,6 +186,7 @@ impl Shared {
             secret,
             offered,
             chosen: Mutex::new(chosen),
+            folder: folder.clone(),
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
@@ -448,6 +453,47 @@ impl Shared {
         self.chosen.lock().unwrap().clone()
     }
 
+    /// Picks the AI named `adapter` as the chosen one, when this server offers it. Keeps
+    /// the pick in the workspace's folder and tells the app.
+    pub(crate) fn pick(&self, adapter: &str) -> Result<Status, Failure> {
+        if !self.offered.iter().any(|known| known == adapter) {
+            return Err(Failure::new(
+                code::INVALID_PARAMS,
+                format!("This copy of Blank does not offer an AI named {adapter}."),
+            ));
+        }
+        let changed = {
+            let mut chosen = self.chosen.lock().unwrap();
+            if *chosen == adapter {
+                false
+            } else {
+                *chosen = adapter.to_string();
+                true
+            }
+        };
+        if changed {
+            if let Some(folder) = &self.folder
+                && let Err(error) = write_chosen(folder, adapter)
+            {
+                tracing::warn!(
+                    agent = adapter,
+                    reason = %format!("{error}"),
+                    "the chosen AI could not be kept"
+                );
+            }
+            {
+                let mut setup = self.setup.lock().unwrap();
+                if setup.underway {
+                    setup.stop.stop();
+                }
+                setup.failed = None;
+            }
+            tracing::info!(agent = adapter, "the AI was chosen");
+            self.tell_status();
+        }
+        Ok(self.status())
+    }
+
     /// Which AI is chosen and how every offered AI stands, in the order offered.
     pub(crate) fn ais(&self) -> Ais {
         let chosen = self.agent();
@@ -593,7 +639,15 @@ impl Shared {
         let view = self.ais();
         let (step, failed) = {
             let setup = self.setup.lock().unwrap();
-            (setup.step, setup.failed)
+            if setup
+                .agent
+                .as_deref()
+                .is_none_or(|for_agent| for_agent == agent)
+            {
+                (setup.step, setup.failed)
+            } else {
+                (None, None)
+            }
         };
         Status {
             workspace,
@@ -616,8 +670,9 @@ impl Shared {
     /// Sets the AI up when Blank knows what is needed and can do it, and answers at once
     /// with where the server stands. The work itself runs on a thread of its own.
     pub(crate) fn set_up(self: &Arc<Self>) -> Status {
-        let known = self.standing_of(&self.agent());
-        let offered = offers(&self.agent());
+        let agent = self.agent();
+        let known = self.standing_of(&agent);
+        let offered = offers(&agent);
         let mut setup = self.setup.lock().unwrap();
         if setup.underway {
             drop(setup);
@@ -641,6 +696,7 @@ impl Shared {
         let stop = LookStop::new();
         let done = Arc::new((Mutex::new(false), Condvar::new()));
         setup.underway = true;
+        setup.agent = Some(agent.clone());
         setup.step = step;
         setup.failed = None;
         setup.stop = stop.clone();
@@ -656,7 +712,7 @@ impl Shared {
             match std::thread::Builder::new()
                 .name("blank-ai-setup".to_string())
                 .spawn(move || {
-                    shared.run_setup(stop);
+                    shared.run_setup(agent, stop);
                     let (lock, cond) = &*thread_done;
                     *lock.lock().unwrap() = true;
                     cond.notify_all();
@@ -728,8 +784,7 @@ impl Shared {
     /// Runs one set-up on a thread of its own: looks how the AI stands now, installs its
     /// program when it is not installed, starts its sign-in when nobody is signed in, and
     /// tells the app each change. `stop` tells it to give up.
-    fn run_setup(&self, stop: LookStop) {
-        let agent = self.agent();
+    fn run_setup(&self, agent: String, stop: LookStop) {
         let offered = offers(&agent);
         tracing::info!(agent = %agent, "setting the AI up started");
         let mut outcome = SetupOutcome::Through;
@@ -809,7 +864,7 @@ impl Shared {
             SetupOutcome::Failed(failed) => Some(*failed),
             SetupOutcome::Through | SetupOutcome::Stopped => None,
         };
-        self.finish_setup(failed);
+        self.finish_setup(&agent, failed);
         match outcome {
             SetupOutcome::Through => {
                 tracing::info!(agent = %agent, how = "through", "setting the AI up ended")
@@ -853,8 +908,12 @@ impl Shared {
     }
 
     /// Ends the set-up with `failed` as what did not get through, and tells the app.
-    fn finish_setup(&self, failed: Option<FailedSetup>) {
-        let failed = if self.ai_ready() { None } else { failed };
+    fn finish_setup(&self, agent: &str, failed: Option<FailedSetup>) {
+        let failed = if self.standing_ready(agent) {
+            None
+        } else {
+            failed
+        };
         {
             let mut setup = self.setup.lock().unwrap();
             setup.step = None;
@@ -1160,6 +1219,17 @@ fn read_chosen(folder: &Path) -> Option<String> {
     serde_json::from_str::<String>(&text)
         .ok()
         .filter(|name| !name.is_empty())
+}
+
+/// Keeps `adapter` as the chosen AI in `folder`, replacing any earlier one whole.
+fn write_chosen(folder: &Path, adapter: &str) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(adapter).map_err(std::io::Error::other)?;
+    std::fs::create_dir_all(folder)?;
+    let path = folder.join(CHOSEN_FILE);
+    let temp = folder.join(format!(".{CHOSEN_FILE}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    std::fs::write(&temp, &bytes)?;
+    std::fs::rename(&temp, &path)
 }
 
 /// The failure for a sign-in call when this server asks for no sign-in.

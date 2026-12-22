@@ -38,6 +38,12 @@ pub(crate) async fn answer(
         name if name == call::Ais::NAME => {
             reply::<call::Ais, _, _>(params, |_: Nothing| async move { Ok(shared.ais()) }).await
         }
+        name if name == call::PickAi::NAME => {
+            reply::<call::PickAi, _, _>(params, |asked: blank_protocol::AiPick| async move {
+                shared.pick(&asked.adapter)
+            })
+            .await
+        }
         name if name == call::Look::NAME => {
             reply::<call::Look, _, _>(params, |_: Nothing| async move {
                 shared.look_again().await;
