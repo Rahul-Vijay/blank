@@ -27,7 +27,7 @@ use gpui::{
 
 use crate::{
     actions::{ListSearchDown, ListSearchEscape, OpenRow},
-    list_choices::{FindBook, ListChoices, MatchingCell},
+    list_choices::{FindBook, ListChoices, MatchingCell, matching_words},
     list_filters::{FilterBar, FilterBarEvent},
     list_form::{FormEvent, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
@@ -505,6 +505,33 @@ impl ListView {
         self.matching.clone()
     }
 
+    /// The words that say how many rows match, for the filter row's right end.
+    fn matching_text(&self, cx: &gpui::App) -> Option<String> {
+        let matching = self.matching.get()?;
+        let id = self.list_id.as_ref()?;
+        let total = self.store.as_ref().and_then(|store| {
+            let store = store.read(cx);
+            let list = store.lists().iter().find(|list| &list.id == id)?;
+            match &self.scope {
+                Some(scope) => list
+                    .scopes
+                    .iter()
+                    .find(|scope_item| &scope_item.name == scope)
+                    .map(|scope_item| scope_item.count),
+                None => list.count,
+            }
+        });
+        Some(matching_words(matching, total))
+    }
+
+    /// Gives the filter row the count at its right end.
+    fn refresh_filter_count(&self, cx: &mut Context<Self>) {
+        let words = self.matching_text(cx);
+        if let Some(bar) = self.filter_bar.clone() {
+            bar.update(cx, |bar, cx| bar.set_count_words(words, cx));
+        }
+    }
+
     /// What the person chose in the list this view shows, or the empty choice.
     pub(crate) fn current_choices(&self) -> ListChoices {
         self.list_id
@@ -612,6 +639,8 @@ impl ListView {
                 this.filter_bar_event(event, cx);
             },
         );
+        let count = self.matching_text(cx);
+        bar.update(cx, |bar, cx| bar.set_count_words(count, cx));
         self.filter_bar = Some(bar.clone());
         self.filter_events = Some(events);
         bar
@@ -729,6 +758,7 @@ impl ListView {
         self.matching.set(None);
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
+        self.refresh_filter_count(cx);
         cx.notify();
     }
 
@@ -777,6 +807,7 @@ impl ListView {
         self.problem = None;
         self.more = false;
         self.asked = false;
+        self.refresh_filter_count(cx);
         cx.notify();
     }
 
