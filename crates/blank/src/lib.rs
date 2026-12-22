@@ -17,6 +17,7 @@ pub mod list_form;
 pub mod list_select;
 pub mod list_tiles;
 pub mod page;
+pub mod picture;
 pub mod quote;
 pub mod settings;
 pub mod sheet;
