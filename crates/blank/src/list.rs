@@ -52,6 +52,9 @@ const ROW_PAD: f32 = 10.0;
 /// The room between a list's content and the window's edge.
 const ROW_EDGE: f32 = PAGE_EDGE + ROW_PAD;
 
+/// The small mark in front of the list's search words.
+const MAGNIFIER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="#000" stroke-width="1.5"/><path d="M10.4 10.4L14 14" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
 /// How long after the last change to a list's search text its rows are read again.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -374,8 +377,9 @@ impl ListView {
             input
         };
         let colors = cx.theme().colors;
+        let focused = input.focus_handle(cx).is_focused(window);
         div()
-            .w(px(220.0))
+            .w(px(160.0))
             .flex_none()
             .key_context("ListSearch")
             .on_action(cx.listener(Self::on_search_down))
@@ -384,17 +388,30 @@ impl ListView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
-                    .h(px(32.0))
+                    .gap(px(6.0))
+                    .h(px(sizes::CONTROL_HEIGHT))
                     .w_full()
-                    .px(px(12.0))
-                    .rounded(px(6.0))
+                    .px(px(8.0))
+                    .rounded(px(sizes::CORNER_CONTROL))
                     .border_1()
-                    .border_color(colors.hairline)
-                    .bg(colors.raised)
+                    .border_color(if focused { colors.focus } else { colors.edge })
+                    .when(focused, move |this| {
+                        this.shadow(vec![
+                            gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo)
+                                .spread_radius(px(3.0)),
+                        ])
+                    })
+                    .bg(colors.field)
                     .overflow_hidden()
                     .text_body()
                     .text_color(colors.ink)
+                    .child(
+                        gpui::svg()
+                            .data(MAGNIFIER)
+                            .flex_none()
+                            .size(px(14.0))
+                            .text_color(colors.soft),
+                    )
                     .child(input),
             )
             .into_any_element()
