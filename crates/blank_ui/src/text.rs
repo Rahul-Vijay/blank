@@ -30,11 +30,11 @@ pub trait TextStyles: Styled + Sized {
             .font_weight(FontWeight::NORMAL)
     }
 
-    /// Button labels: 14 px, 20 px line height, semibold.
+    /// Button labels: 13 px, 18 px line height, medium.
     fn text_button(self) -> Self {
-        self.text_size(px(14.0))
-            .line_height(px(20.0))
-            .font_weight(FontWeight::SEMIBOLD)
+        self.text_size(px(13.0))
+            .line_height(px(18.0))
+            .font_weight(FontWeight::MEDIUM)
     }
 
     /// Meta lines, column names, counts: 12 px, 16 px line height, regular.
