@@ -447,7 +447,7 @@ fn entry_row(entry: &HistoryEntry, line: bool, colors: ThemeColors) -> Div {
                 .min_w_0()
                 .child(
                     div()
-                        .text_strong()
+                        .text_name()
                         .text_color(colors.ink)
                         .child(who_words(entry)),
                 )

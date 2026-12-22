@@ -16,6 +16,13 @@ pub trait TextStyles: Styled + Sized {
             .font_weight(FontWeight::SEMIBOLD)
     }
 
+    /// Names: 13 px, 18 px line height, weight 550, to stand out from the text beside them.
+    fn text_name(self) -> Self {
+        self.text_size(px(13.0))
+            .line_height(px(18.0))
+            .font_weight(FontWeight(550.0))
+    }
+
     /// Names, top-bar names, amounts: 13 px, 18 px line height, medium.
     fn text_strong(self) -> Self {
         self.text_size(px(13.0))

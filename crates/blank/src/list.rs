@@ -1569,7 +1569,7 @@ impl ListView {
             let text = shown_text(column.kind, value);
             let mut row_cell = cell(room, is_name);
             if is_name {
-                row_cell = row_cell.text_strong().text_color(colors.ink);
+                row_cell = row_cell.text_name().text_color(colors.ink);
             } else if column.kind == ColumnKind::Number {
                 row_cell = row_cell.text_right().text_color(colors.ink);
             } else if matches!(column.kind, ColumnKind::Date | ColumnKind::Flag) {

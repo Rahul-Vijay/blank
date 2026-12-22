@@ -2510,7 +2510,7 @@ impl SheetView {
                         .min_w_0()
                         .child(
                             div()
-                                .text_strong()
+                                .text_name()
                                 .text_color(colors.ink)
                                 .child(memory.source.clone()),
                         )
@@ -2959,7 +2959,7 @@ impl Render for SheetView {
                                     .flex_grow(1.1)
                                     .flex_shrink(1.0)
                                     .flex_basis(relative(0.0))
-                                    .text_strong()
+                                    .text_name()
                                     .text_color(colors.ink)
                                     .child(row.name.clone()),
                             )

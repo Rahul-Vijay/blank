@@ -463,7 +463,7 @@ impl Render for Today {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_strong()
+                                    .text_name()
                                     .text_color(colors.ink)
                                     .child(item.name.clone()),
                             ),
