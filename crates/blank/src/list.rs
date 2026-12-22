@@ -1829,7 +1829,7 @@ impl Render for ListView {
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if page.rows.is_empty() {
             if finding {
-                let mut body = div().flex().flex_col().flex_1().min_h_0().child(
+                let body = div().flex().flex_col().flex_1().min_h_0().child(
                     div()
                         .flex()
                         .items_center()
@@ -1843,17 +1843,18 @@ impl Render for ListView {
                         )),
                 );
                 if let Some(form) = self.form.clone() {
-                    body = body.child(
-                        div()
-                            .id("list-nothing-form")
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.form_scroll)
-                            .child(form),
-                    );
+                    return root
+                        .child(header)
+                        .child(
+                            div()
+                                .id("list-nothing-form")
+                                .flex_none()
+                                .mx(px(PAGE_EDGE - 6.0))
+                                .mt(px(8.0))
+                                .mb(px(7.0))
+                                .child(form),
+                        )
+                        .child(body);
                 }
                 return root.child(header).child(body);
             }
@@ -1861,12 +1862,10 @@ impl Render for ListView {
                 return root.child(header).child(
                     div()
                         .id("list-empty-form")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.form_scroll)
+                        .flex_none()
+                        .mx(px(PAGE_EDGE - 6.0))
+                        .mt(px(8.0))
+                        .mb(px(7.0))
                         .child(form),
                 );
             }
@@ -1906,9 +1905,14 @@ impl Render for ListView {
             for row_index in 0..count {
                 body = body.child(self.render_row(row_index, window, cx));
             }
-            body = body.child(form);
             let tracker = self.pointer_tracker(cx);
-            return root.child(header).child(
+            let form_block = div()
+                .flex_none()
+                .mx(px(PAGE_EDGE - 6.0))
+                .mt(px(8.0))
+                .mb(px(7.0))
+                .child(form);
+            return root.child(header).child(form_block).child(
                 div()
                     .relative()
                     .flex()
