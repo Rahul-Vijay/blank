@@ -4,9 +4,11 @@ use blank_ui::{
     sizes::{CORNER_CONTAINER, ROW_HEIGHT},
 };
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px,
-    svg,
+    Context, Div, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
+    prelude::*, px, svg,
 };
+
+use crate::bar::Bar;
 
 /// The ring mark for a row waiting its turn: the shape of `MarkKind::Ring`.
 const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.25" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
@@ -113,6 +115,8 @@ pub enum FirstRunScreen {
 /// The first-run screen: connect the AI, describe the business, then approve what was built.
 pub struct FirstRunView {
     screen: FirstRunScreen,
+    /// The window's bar, shown inside the Describe screen so the field sits under the words.
+    bar: Option<Entity<Bar>>,
 }
 
 impl EventEmitter<FirstRunEvent> for FirstRunView {}
@@ -128,7 +132,14 @@ impl FirstRunView {
     pub fn new() -> Self {
         Self {
             screen: FirstRunScreen::Connect(ConnectState::Checking),
+            bar: None,
         }
+    }
+
+    /// Gives the view the window's bar, which the Describe screen places under its words.
+    pub fn set_bar(&mut self, bar: Entity<Bar>, cx: &mut Context<Self>) {
+        self.bar = Some(bar);
+        cx.notify();
     }
 
     /// Shows `screen`.
@@ -180,20 +191,28 @@ impl FirstRunView {
     /// The screen for describing the business.
     fn describe(&self, note: &Option<String>, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
-        let mut page = column()
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .w_full()
+            .max_w(px(640.0))
             .child(title("Describe your business.", colors, true))
             .child(sub("What you do, and the apps you pay for today.", colors));
         if let Some(note) = note {
             page = page.child(
                 div()
                     .mt(px(16.0))
-                    .max_w(px(416.0))
+                    .w_full()
                     .line_clamp(3)
                     .text_body()
                     .text_color(colors.ink)
                     .text_center()
                     .child(note.clone()),
             );
+        }
+        if let Some(bar) = &self.bar {
+            page = page.child(div().mt(px(24.0)).w_full().child(bar.clone()));
         }
         page
     }

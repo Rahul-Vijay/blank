@@ -265,6 +265,7 @@ impl BlankWindow {
             PageEvent::Act { index, act } => this.run_page_action(*index, act.clone(), cx),
         });
         let first_run = cx.new(|_| FirstRunView::new());
+        first_run.update(cx, |view, cx| view.set_bar(bar.clone(), cx));
         let first_run_events = cx.subscribe_in(
             &first_run,
             window,
@@ -567,11 +568,26 @@ impl BlankWindow {
         &mut self,
         step: FirstRunStep,
         screen: FirstRunScreen,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.first_run_preview = Some(step);
         self.first_run.update(cx, |view, cx| view.show(screen, cx));
+        self.bar.update(cx, |bar, cx| {
+            bar.set_frameless(step == FirstRunStep::Describe, cx)
+        });
+        if step == FirstRunStep::Describe {
+            self.focus_bar_field(window, cx);
+        }
         cx.notify();
+    }
+
+    /// Moves the keyboard to the bar's field once the frame settles.
+    fn focus_bar_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let bar = self.bar.clone();
+        window.defer(cx, move |window, cx| {
+            bar.update(cx, |bar, cx| bar.focus_field(window, cx));
+        });
     }
 
     /// Puts a window without a store on `screen` of signing in. The picture tool uses this.
@@ -637,6 +653,7 @@ impl BlankWindow {
     /// when nothing keeps it back.
     fn refresh_first_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let step = self.first_run_step(cx);
+        let previous = self.shown_step;
         let fell_back = matches!(
             self.shown_step,
             Some(FirstRunStep::Build | FirstRunStep::Ready)
@@ -647,6 +664,9 @@ impl BlankWindow {
             tracing::info!(count, "forgot held asks after the first-run work ended");
         }
         self.shown_step = step;
+        if step == Some(FirstRunStep::Describe) && previous != Some(FirstRunStep::Describe) {
+            self.focus_bar_field(window, cx);
+        }
         if let Some(step) = step
             && let Some(screen) = self.first_run_screen(step, cx)
         {
@@ -655,6 +675,9 @@ impl BlankWindow {
                 self.first_run.update(cx, |view, cx| view.show(screen, cx));
             }
         }
+        self.bar.update(cx, |bar, cx| {
+            bar.set_frameless(step == Some(FirstRunStep::Describe), cx)
+        });
         self.pump_held(window, cx);
     }
 
@@ -3068,7 +3091,10 @@ impl Render for BlankWindow {
                     }),
             )
             .when(
-                first_run_step != Some(FirstRunStep::Connect) && ai_allowed,
+                !matches!(
+                    first_run_step,
+                    Some(FirstRunStep::Connect | FirstRunStep::Describe)
+                ) && ai_allowed,
                 |this| this.child(self.bar.clone()),
             );
         root.into_any_element()

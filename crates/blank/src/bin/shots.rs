@@ -2167,7 +2167,9 @@ mod macos {
         cx: &mut App,
     ) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
-        view.update(cx, |view, cx| view.set_first_run(step, screen, cx));
+        view.update(cx, |view, cx| {
+            view.set_first_run(step, screen, window, cx);
+        });
         view.into()
     }
 
