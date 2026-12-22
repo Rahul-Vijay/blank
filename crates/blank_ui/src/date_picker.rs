@@ -1,11 +1,12 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, App, Bounds, ClickEvent, Context, CursorStyle, ElementId,
-    EntityId, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseDownEvent, Pixels,
-    SharedString, Subscription, Window, actions, anchored, canvas, deferred, div, point,
-    prelude::*, px, size, svg,
+    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle,
+    ElementId, EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
+    MouseDownEvent, Pixels, SharedString, Subscription, Window, actions, anchored, canvas,
+    deferred, div, point, prelude::*, px, size, svg,
 };
 
+use crate::sizes::{CORNER_CONTAINER, CORNER_SMALL};
 use crate::{
     Button, TextStyles,
     field::{FieldSize, field_frame},
@@ -34,11 +35,12 @@ const CALENDAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
-const POPUP_WIDTH: f32 = 248.0;
-const POPUP_PAD: f32 = 12.0;
-const DAY_CELL: f32 = 32.0;
-const WEEKDAY_ROW: f32 = 24.0;
-const HEADER_ROW: f32 = 32.0;
+const POPUP_WIDTH: f32 = 242.0;
+const POPUP_PAD: f32 = 8.0;
+const DAY_CELL_WIDTH: f32 = 32.0;
+const DAY_CELL_HEIGHT: f32 = 24.0;
+const WEEKDAY_ROW: f32 = 20.0;
+const HEADER_ROW: f32 = 28.0;
 const FOOTER_ROW: f32 = 32.0;
 
 const MONTHS: [&str; 12] = [
@@ -586,16 +588,14 @@ impl DatePicker {
         } else {
             WEEKDAYS_MONDAY
         };
-        let prev_group: SharedString = format!("date-prev-{}", entity.as_u64()).into();
-        let next_group: SharedString = format!("date-next-{}", entity.as_u64()).into();
-        let first_row_group = prev_group.clone();
-        let second_row_group = next_group.clone();
 
         let header = div()
             .flex()
             .items_center()
             .justify_between()
-            .h(px(HEADER_ROW))
+            .h(px(HEADER_ROW + 4.0))
+            .pl(px(6.0))
+            .pb(px(4.0))
             .child(
                 div()
                     .text_strong()
@@ -607,50 +607,16 @@ impl DatePicker {
                     .flex()
                     .items_center()
                     .child(
-                        div()
-                            .id(("date-prev", entity))
-                            .group(first_row_group.clone())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(24.0))
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(colors.raised))
-                            .on_click(cx.listener(Self::click_prev))
-                            .child(
-                                svg()
-                                    .data(CHEVRON_LEFT)
-                                    .flex_none()
-                                    .size(px(12.0))
-                                    .text_color(colors.ink_3)
-                                    .group_hover(first_row_group, move |style| {
-                                        style.text_color(colors.ink)
-                                    }),
-                            ),
+                        Button::new(("date-prev", entity), "Earlier")
+                            .quiet()
+                            .icon_only(CHEVRON_LEFT)
+                            .on_click(cx.listener(Self::click_prev)),
                     )
                     .child(
-                        div()
-                            .id(("date-next", entity))
-                            .group(second_row_group.clone())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(24.0))
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(colors.raised))
-                            .on_click(cx.listener(Self::click_next))
-                            .child(
-                                svg()
-                                    .data(CHEVRON_RIGHT)
-                                    .flex_none()
-                                    .size(px(12.0))
-                                    .text_color(colors.ink_3)
-                                    .group_hover(second_row_group, move |style| {
-                                        style.text_color(colors.ink)
-                                    }),
-                            ),
+                        Button::new(("date-next", entity), "Later")
+                            .quiet()
+                            .icon_only(CHEVRON_RIGHT)
+                            .on_click(cx.listener(Self::click_next)),
                     ),
             );
 
@@ -660,24 +626,57 @@ impl DatePicker {
             .children(weekdays.iter().map(|label| {
                 div()
                     .flex_none()
-                    .w(px(DAY_CELL))
+                    .w(px(DAY_CELL_WIDTH))
                     .h(px(WEEKDAY_ROW))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(*label)
             }));
 
+        let prev_month_days = if cursor.month == 1 {
+            days_in_month(cursor.year - 1, 12)
+        } else {
+            days_in_month(cursor.year, cursor.month - 1)
+        };
         let mut grid = div().flex().flex_col();
         for row in 0..rows {
             let mut cells = div().flex();
             for col in 0..7 {
                 let index = row * 7 + col;
                 let day_number = index as isize - offset as isize + 1;
-                if day_number < 1 || day_number > days as isize {
-                    cells = cells.child(div().flex_none().size(px(DAY_CELL)));
+                if day_number < 1 {
+                    let shown = prev_month_days as isize + day_number;
+                    cells = cells.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(DAY_CELL_WIDTH))
+                            .h(px(DAY_CELL_HEIGHT))
+                            .text_meta()
+                            .text_color(colors.off)
+                            .child(shown.to_string()),
+                    );
+                    continue;
+                }
+                if day_number > days as isize {
+                    let shown = day_number - days as isize;
+                    cells = cells.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(DAY_CELL_WIDTH))
+                            .h(px(DAY_CELL_HEIGHT))
+                            .text_meta()
+                            .text_color(colors.off)
+                            .child(shown.to_string()),
+                    );
                     continue;
                 }
                 let date = Day {
@@ -698,21 +697,30 @@ impl DatePicker {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(DAY_CELL))
-                    .rounded(px(6.0))
-                    .text_body()
+                    .w(px(DAY_CELL_WIDTH))
+                    .h(px(DAY_CELL_HEIGHT))
+                    .rounded(px(CORNER_SMALL))
+                    .text_meta()
                     .cursor_pointer();
                 if is_today && !is_chosen {
-                    cell = cell.border_1().border_color(colors.hairline_strong);
+                    cell = cell.border_1().border_color(colors.now);
                 }
                 if is_chosen {
-                    cell = cell.bg(colors.ink).text_color(colors.window);
-                } else if is_cursor {
-                    cell = cell.bg(colors.pressed).text_color(colors.ink);
-                } else {
                     cell = cell
-                        .text_color(if is_today { colors.ink } else { colors.ink_2 })
-                        .hover(move |style| style.bg(colors.raised));
+                        .bg(colors.main)
+                        .text_color(colors.on_main)
+                        .font_weight(FontWeight::SEMIBOLD);
+                } else {
+                    if is_cursor {
+                        cell = cell.bg(colors.pick);
+                    }
+                    cell = cell.text_color(colors.ink).hover(move |style| {
+                        if is_cursor {
+                            style
+                        } else {
+                            style.bg(colors.pick)
+                        }
+                    });
                 }
                 cells = cells.child(
                     cell.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -749,11 +757,14 @@ impl DatePicker {
             .flex()
             .flex_col()
             .w(px(POPUP_WIDTH))
-            .p(px(POPUP_PAD - 1.0))
-            .rounded(px(6.0))
+            .p(px(POPUP_PAD))
+            .rounded(px(CORNER_CONTAINER))
             .border_1()
-            .border_color(colors.hairline_strong)
-            .bg(colors.window)
+            .border_color(colors.edge)
+            .bg(colors.raise)
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
             .child(header)
             .child(weekday_row)
             .child(grid)
@@ -881,7 +892,7 @@ impl Render for DatePicker {
         root = root.child(measure);
 
         if self.open {
-            let panel_height = HEADER_ROW + WEEKDAY_ROW + FOOTER_ROW + 24.0;
+            let panel_height = HEADER_ROW + 4.0 + WEEKDAY_ROW + FOOTER_ROW + 18.0;
             let cursor = self.cursor.unwrap_or(Day {
                 year: 2000,
                 month: 1,
@@ -890,7 +901,7 @@ impl Render for DatePicker {
             let days = days_in_month(cursor.year, cursor.month) as usize;
             let offset = first_column(cursor.year, cursor.month, self.sunday_first);
             let rows = (offset + days).div_ceil(7) as f32;
-            let popup_height = panel_height + rows * DAY_CELL;
+            let popup_height = panel_height + rows * DAY_CELL_HEIGHT;
 
             let (x_rel, y_rel) = if let Some(field_bounds) = self.field_bounds {
                 let viewport = window.viewport_size();
