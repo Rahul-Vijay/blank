@@ -61,12 +61,6 @@ pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
 pub struct ThemeColors {
     /// Main text.
     pub ink: Hsla,
-    /// Anything the AI prepared that nobody has approved yet. On its way out; use `wait`.
-    pub pencil: Hsla,
-    /// Dashed line under an AI-prepared value. On its way out; use `wait_line`.
-    pub pencil_line: Hsla,
-    /// Background behind an AI-prepared summary line. On its way out; use `wait_fill`.
-    pub pencil_wash: Hsla,
     /// The approved mark. On its way out; use `status_ok`.
     pub emerald: Hsla,
     /// Needs a look. On its way out; use `status_sent`.
@@ -202,9 +196,6 @@ impl ThemeColors {
     pub fn dark() -> Self {
         Self {
             ink: rgb(0xe6e8eb).into(),
-            pencil: rgb(0x8fb9e8).into(),
-            pencil_line: rgb(0x3a5473).into(),
-            pencil_wash: rgb(0x222f3f).into(),
             emerald: rgb(0x3fb374).into(),
             amber: rgb(0xe3a233).into(),
             red: rgb(0xf2938a).into(),
@@ -276,9 +267,6 @@ impl ThemeColors {
     pub fn light() -> Self {
         Self {
             ink: rgb(0x222a34).into(),
-            pencil: rgb(0x2e6199).into(),
-            pencil_line: rgb(0xb7cbe2).into(),
-            pencil_wash: rgb(0xeef4fa).into(),
             emerald: rgb(0x1d9753).into(),
             amber: rgb(0xdc8e00).into(),
             red: rgb(0xb5291d).into(),
