@@ -19,6 +19,7 @@ const TURN_WAIT: Duration = Duration::from_secs(600);
 const NOT_INSTALLED: &str = "Codex is not installed on this computer.";
 const NOT_STARTED: &str = "Codex could not be started.";
 const DID_NOT_START: &str = "Codex did not start.";
+const NOT_SIGNED_IN: &str = "Codex is not signed in on this computer.";
 const NO_ANSWER: &str = "Codex did not answer.";
 const STOPPED: &str = "Codex stopped before it finished.";
 const COULD_NOT_DO: &str = "Codex could not do this.";
@@ -137,6 +138,13 @@ async fn start_program(
     wire.handshake_async(WAIT)
         .await
         .map_err(|_| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
+    match signed_in(&wire).await {
+        Some(true) => {}
+        Some(false) => {
+            return Err(failed_closed(TurnFailure::NotSignedIn, NOT_SIGNED_IN));
+        }
+        None => return Err(failed_closed(TurnFailure::Agent, DID_NOT_START)),
+    }
     let off = user_mcp_servers(&wire, start)
         .await
         .ok_or_else(|| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
@@ -325,6 +333,20 @@ fn conversation_config(start: &Start, off: &[String]) -> Value {
         });
     }
     config
+}
+
+/// Whether Codex says somebody is signed in, or `None` when it gives no answer.
+async fn signed_in(wire: &CodexWire) -> Option<bool> {
+    let answer = wire
+        .request_async("account/read", json!({}), WAIT)
+        .await
+        .ok()?;
+    Some(
+        answer
+            .get("account")
+            .and_then(Value::as_object)
+            .is_some_and(|account| !account.is_empty()),
+    )
 }
 
 /// Reads the names of the person's own MCP servers from Codex's config. Names with a dot
