@@ -47,10 +47,10 @@ pub(crate) enum WireError {
 /// A running `codex app-server` and the pipes that talk to it. Dropping it stops Codex,
 /// politely at first and then firmly.
 pub(crate) struct CodexWire {
+    /// What the threads of the line share.
+    inner: Arc<Inner>,
     /// The child, shared so it can be killed while the watcher watches it.
     child: Arc<Mutex<Child>>,
-    /// Where lines for Codex's standard input go. `None` once its input is closed.
-    to_codex: Option<mpsc::Sender<String>>,
     /// Told once when Codex has ended and been collected.
     exited: Option<mpsc::Receiver<()>>,
     /// The threads that write to Codex, read from it and wait for it.
@@ -81,13 +81,22 @@ impl CodexWire {
             return Err(std::io::Error::other("Codex's pipes could not be opened."));
         };
         let (to_codex, from_codex) = mpsc::channel::<String>();
+        let (gone_tx, _) = watch::channel(false);
+        let inner = Arc::new(Inner {
+            to_codex: Mutex::new(Some(to_codex)),
+            next_id: AtomicU64::new(1),
+            pending: Mutex::new(HashMap::new()),
+            gone: AtomicBool::new(false),
+            gone_tx,
+        });
         let writer = std::thread::spawn(move || write_loop(stdin, from_codex));
         drop(std::thread::spawn(move || stderr_loop(stderr)));
         let child = Arc::new(Mutex::new(child));
         let (exit_tx, exited) = mpsc::channel::<()>();
         let waiter = {
             let child = Arc::clone(&child);
-            std::thread::spawn(move || watch_loop(child, exit_tx))
+            let inner = Arc::clone(&inner);
+            std::thread::spawn(move || watch_loop(child, exit_tx, inner))
         };
         // Read Codex's answers to their end so that a full pipe never stops it.
         let reader = std::thread::spawn(move || {
@@ -102,8 +111,8 @@ impl CodexWire {
             }
         });
         Ok(CodexWire {
+            inner,
             child,
-            to_codex: Some(to_codex),
             exited: Some(exited),
             threads: vec![writer, reader, waiter],
         })
@@ -232,7 +241,7 @@ fn shortened(line: &str, most: usize) -> String {
 }
 
 /// Waits for Codex to end and tells `exited` once it has.
-fn watch_loop(child: Arc<Mutex<Child>>, exited: mpsc::Sender<()>) {
+fn watch_loop(child: Arc<Mutex<Child>>, exited: mpsc::Sender<()>, inner: Arc<Inner>) {
     loop {
         let status = lock(&child).try_wait();
         match status {
@@ -244,6 +253,7 @@ fn watch_loop(child: Arc<Mutex<Child>>, exited: mpsc::Sender<()>) {
             Err(_) => break,
         }
     }
+    inner.mark_gone();
 }
 
 /// Locks `mutex`, even when a thread that held it broke down.
@@ -257,7 +267,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Drop for CodexWire {
     fn drop(&mut self) {
         // Close Codex's input so it can stop by itself.
-        self.to_codex.take();
+        lock(&self.inner.to_codex).take();
         let ended = self
             .exited
             .take()
@@ -269,6 +279,7 @@ impl Drop for CodexWire {
             }
             let _ = child.wait();
         }
+        self.inner.mark_gone();
         for handle in self.threads.drain(..) {
             let _ = handle.join();
         }
