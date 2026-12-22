@@ -6,10 +6,10 @@ use serde_json::Value;
 use crate::Block;
 use crate::block::BlockLayout;
 
-/// The most rows a page keeps.
-const MOST_ROWS: usize = 12;
-/// The most blocks a row of a page keeps.
-const MOST_BLOCKS: usize = 4;
+/// The most rows a page keeps, a guard against a runaway page.
+const MOST_ROWS: usize = 40;
+/// The most blocks a row of a page keeps, a guard against a runaway page.
+const MOST_BLOCKS: usize = 12;
 
 /// One page as the top bar shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,7 +23,7 @@ pub struct PageSummary {
 /// One page, as rows of blocks side by side.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
-    /// One to twelve rows of one to four blocks each. May be empty when every block
+    /// Up to forty rows of up to twelve blocks each. May be empty when every block
     /// could not be read.
     #[serde(default)]
     pub rows: Vec<Vec<Block>>,
