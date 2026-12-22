@@ -474,7 +474,7 @@ impl SettingsView {
             .py(px(17.5))
             .px(px(24.0))
             .border_t_1()
-            .border_color(colors.hairline)
+            .border_color(colors.line)
     }
 
     /// The strong label at the left of a Settings row, filling one fixed column so every
@@ -503,7 +503,7 @@ impl SettingsView {
             .px(px(24.0))
             .pb(px(8.0))
             .border_t_1()
-            .border_color(colors.hairline)
+            .border_color(colors.line)
             .child(
                 div()
                     .text_strong()
@@ -517,7 +517,7 @@ impl SettingsView {
         let colors = cx.theme().colors;
         div()
             .text_body()
-            .text_color(colors.red)
+            .text_color(colors.bad)
             .child("Blank could not save that. Try again.")
     }
 
@@ -549,13 +549,13 @@ impl SettingsView {
             .rounded(px(6.0))
             .border_1()
             .border_color(if focused {
-                colors.ink_3
+                colors.focus
             } else {
                 transparent_black()
             })
-            .when(focused, |this| this.bg(colors.raised))
+            .when(focused, |this| this.bg(colors.field))
             .text_body()
-            .text_color(if chosen { colors.ink } else { colors.ink_3 })
+            .text_color(if chosen { colors.ink } else { colors.soft })
     }
 
     /// One row of the AI's plain text choices, with `shown` marked.
@@ -770,7 +770,7 @@ impl SettingsView {
                     .items_center()
                     .min_h(px(32.0))
                     .text_body()
-                    .text_color(colors.ink_2)
+                    .text_color(colors.ink)
                     .child(format!("Version {version}")),
             )
     }
@@ -795,7 +795,7 @@ impl SettingsView {
                         div()
                             .mt(px(2.0))
                             .text_meta()
-                            .text_color(colors.ink_3)
+                            .text_color(colors.soft)
                             .child(name.clone()),
                     );
                 }
@@ -807,7 +807,7 @@ impl SettingsView {
                 words = words.child(
                     div()
                         .text_body()
-                        .text_color(colors.ink_2)
+                        .text_color(colors.soft)
                         .child("Signed in."),
                 );
             }
@@ -858,7 +858,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child("More effort gives better work and takes longer."),
             );
         if self.failed == Some(ChoiceRow::Effort) {
@@ -943,7 +943,7 @@ impl SettingsView {
             .mt(px(8.0))
             .max_w(px(560.0))
             .text_body()
-            .text_color(colors.ink_2)
+            .text_color(colors.soft)
             .child(sentence.to_string());
         if let Some(line) = line {
             help = help.child(
@@ -954,8 +954,8 @@ impl SettingsView {
                     .px(px(10.0))
                     .rounded(px(6.0))
                     .border_1()
-                    .border_color(colors.hairline)
-                    .bg(colors.raised)
+                    .border_color(colors.line)
+                    .bg(colors.field)
                     .whitespace_nowrap()
                     .text_strong()
                     .text_color(colors.ink)
@@ -967,7 +967,7 @@ impl SettingsView {
                 div()
                     .mt(px(8.0))
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(note.to_string()),
             );
         }
@@ -988,7 +988,7 @@ impl SettingsView {
                 .py(px(14.0))
                 .px(px(24.0))
                 .border_t_1()
-                .border_color(colors.hairline)
+                .border_color(colors.line)
         };
 
         if !self.values.connected {
@@ -996,7 +996,7 @@ impl SettingsView {
                 div()
                     .pl(px(24.0))
                     .text_body()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child("Blank is not connected to its workspace, so it cannot check your AI."),
             );
         }
@@ -1013,7 +1013,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_body()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child("Checking your AI."),
                 );
         };
@@ -1085,7 +1085,7 @@ impl SettingsView {
                                 RowMark::Still(MarkKind::Look),
                                 known_version,
                                 line,
-                                colors.amber,
+                                colors.bad,
                                 Some(help),
                                 Some(self.set_up("Sign in", cx)),
                             )
@@ -1102,7 +1102,7 @@ impl SettingsView {
                                 RowMark::Still(MarkKind::Look),
                                 known_version,
                                 state_line(name, AiState::NotSignedIn),
-                                colors.amber,
+                                colors.bad,
                                 Some(help),
                                 Some(self.set_up("Sign in", cx)),
                             )
@@ -1126,7 +1126,7 @@ impl SettingsView {
                             RowMark::Still(MarkKind::Look),
                             known_version,
                             state_line(name, AiState::NotSignedIn),
-                            colors.amber,
+                            colors.ink,
                             Some(help),
                             Some(self.check_again(false, cx)),
                         )
@@ -1151,7 +1151,7 @@ impl SettingsView {
                                 RowMark::Still(MarkKind::Look),
                                 None,
                                 line,
-                                colors.amber,
+                                colors.bad,
                                 Some(help),
                                 Some(self.set_up("Set up", cx)),
                             )
@@ -1168,7 +1168,7 @@ impl SettingsView {
                                 RowMark::Still(MarkKind::Look),
                                 None,
                                 state_line(name, AiState::NotInstalled),
-                                colors.amber,
+                                colors.ink,
                                 Some(help),
                                 Some(self.set_up("Set up", cx)),
                             )
@@ -1201,7 +1201,7 @@ impl SettingsView {
                             RowMark::Still(MarkKind::Look),
                             None,
                             state_line(name, AiState::NotInstalled),
-                            colors.amber,
+                            colors.ink,
                             Some(help),
                             Some(button),
                         )
@@ -1211,7 +1211,7 @@ impl SettingsView {
                     RowMark::Still(MarkKind::Look),
                     known_version,
                     state_line(name, AiState::Unknown),
-                    colors.amber,
+                    colors.bad,
                     None,
                     Some(self.check_again(false, cx)),
                 ),
@@ -1237,7 +1237,7 @@ impl SettingsView {
                     .min_w_0()
                     .truncate()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(format!("Version {version}")),
             );
         }
@@ -1355,7 +1355,7 @@ impl Render for SettingsView {
                     .px(px(24.0))
                     .pb(px(8.0))
                     .border_t_1()
-                    .border_color(colors.hairline)
+                    .border_color(colors.line)
                     .child(div().text_strong().text_color(colors.ink).child("Your AI")),
             )
             .child(self.row(cx));
