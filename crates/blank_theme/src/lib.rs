@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path};
 
-use gpui::{App, Global, Hsla, WindowAppearance, rgb};
+use gpui::{App, Global, Hsla, WindowAppearance, rgb, rgba};
 
 /// The name of the file in the workspace's state folder that keeps the look of the window.
 pub const LOOK_FILE: &str = "look";
@@ -127,6 +127,16 @@ pub struct ThemeColors {
     pub fill: Hsla,
     /// The grey bars shown while something opens.
     pub bone: Hsla,
+    /// Thin lines between rows and areas.
+    pub line: Hsla,
+    /// The line around buttons, fields, menus; the line under column names.
+    pub edge: Hsla,
+    /// The line around a tick box, dashed drop area.
+    pub mark: Hsla,
+    /// A card's line under the pointer.
+    pub edge_over: Hsla,
+    /// The shadow under floating things.
+    pub shade: Hsla,
 }
 
 impl ThemeColors {
@@ -167,6 +177,11 @@ impl ThemeColors {
             shut: rgb(0x141a22).into(),
             fill: rgb(0x2e353e).into(),
             bone: rgb(0x2e353e).into(),
+            line: rgb(0x303740).into(),
+            edge: rgb(0x474d55).into(),
+            mark: rgb(0x70757c).into(),
+            edge_over: rgb(0x70757c).into(),
+            shade: rgba(0x0000006b).into(),
         }
     }
 
@@ -207,6 +222,11 @@ impl ThemeColors {
             shut: rgb(0xf3f5f8).into(),
             fill: rgb(0xebeff3).into(),
             bone: rgb(0xe9edf1).into(),
+            line: rgb(0xe1e5ea).into(),
+            edge: rgb(0xcad0d8).into(),
+            mark: rgb(0xacb4be).into(),
+            edge_over: rgb(0x929ba6).into(),
+            shade: rgba(0x1e2a3a1f).into(),
         }
     }
 
