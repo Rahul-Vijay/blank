@@ -253,18 +253,7 @@ impl CodexWire {
     /// Greets Codex with `initialize` and then `initialized`, and gives the version Codex
     /// reports for itself in its answer, when its answer names one. Blocks up to `wait`.
     pub(crate) fn handshake(&self, wait: Duration) -> Result<Option<String>, WireError> {
-        let answer = self.request(
-            "initialize",
-            json!({
-                "clientInfo": {
-                    "name": ORIGINATOR,
-                    "title": ORIGINATOR,
-                    "version": VERSION,
-                },
-                "capabilities": {"experimentalApi": true},
-            }),
-            wait,
-        )?;
+        let answer = self.request("initialize", initialize_params(), wait)?;
         let user_agent = answer
             .get("userAgent")
             .and_then(Value::as_str)
@@ -272,6 +261,38 @@ impl CodexWire {
         self.notify("initialized", Value::Null);
         Ok(version_from_agent(user_agent))
     }
+
+    /// Greets Codex like [`CodexWire::handshake`], without blocking a runtime's thread.
+    #[expect(
+        dead_code,
+        reason = "the adapter greets Codex without blocking a runtime"
+    )]
+    pub(crate) async fn handshake_async(
+        &self,
+        wait: Duration,
+    ) -> Result<Option<String>, WireError> {
+        let answer = self
+            .request_async("initialize", initialize_params(), wait)
+            .await?;
+        let user_agent = answer
+            .get("userAgent")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.notify("initialized", Value::Null);
+        Ok(version_from_agent(user_agent))
+    }
+}
+
+/// The parameters of the request that starts a conversation with `codex app-server`.
+fn initialize_params() -> Value {
+    json!({
+        "clientInfo": {
+            "name": ORIGINATOR,
+            "title": ORIGINATOR,
+            "version": VERSION,
+        },
+        "capabilities": {"experimentalApi": true},
+    })
 }
 
 /// The version a `userAgent` names after its first slash, such as `0.164.0` in
