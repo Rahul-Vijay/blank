@@ -1,6 +1,6 @@
 //! Draws a screen of the app into a PNG picture without showing a window.
 
-use blank_core::{History, ListPage, Sheet, SheetRef, TodayItem, Workspace};
+use blank_core::{History, ListPage, Page, Sheet, SheetRef, TodayItem, Workspace};
 use blank_theme::ThemeMode;
 
 /// Which screen the picture shows, with the content the screen is given.
@@ -23,6 +23,15 @@ pub enum Screen {
         sheet: Sheet,
         /// The record's history when it has been read.
         history: Option<History>,
+    },
+    /// One of the workspace's pages.
+    Page {
+        /// The id of the page in the workspace.
+        id: String,
+        /// The blocks the page shows.
+        page: Page,
+        /// Today's date as `YYYY-MM-DD`, for calendars. `None` when it is not known.
+        day: Option<String>,
     },
 }
 
@@ -80,6 +89,11 @@ mod macos {
                 .any(|known| &known.id == list)
         {
             return Err(format!("The workspace has no list named {list}."));
+        }
+        if let Screen::Page { id, .. } = &request.screen
+            && !request.workspace.pages.iter().any(|known| &known.id == id)
+        {
+            return Err(format!("The workspace has no page named {id}."));
         }
 
         let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(()), || {
@@ -179,6 +193,14 @@ mod macos {
                             }
                         });
                     }
+                });
+            }
+            Screen::Page { id, page, day } => {
+                root.update(cx, |root, cx| {
+                    root.go_to(Place::Page(id), cx);
+                    root.page().clone().update(cx, |page_view, cx| {
+                        page_view.show_on_day(page, day.as_deref(), cx)
+                    });
                 });
             }
         }
