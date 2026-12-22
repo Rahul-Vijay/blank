@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
 /// The name Blank gives Codex in its environment, so Codex's own logs and its model catalog
@@ -108,6 +108,57 @@ impl CodexWire {
             exited: Some(exited),
             threads: vec![writer, reader, waiter],
         })
+    }
+
+    /// Sends a request to Codex and waits up to `wait` for its answer. Gives the answer's
+    /// `result`. Blocks, so it is not for a runtime's own threads.
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Value, WireError> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let (answer_tx, answer_rx) = mpsc::sync_channel(1);
+        {
+            let mut pending = lock(&self.inner.pending);
+            if self.inner.gone.load(Ordering::Acquire) {
+                return Err(WireError::Gone);
+            }
+            pending.insert(id, Waiter::Blocking(answer_tx));
+        }
+        if !self
+            .inner
+            .send(json!({"id": id, "method": method, "params": params}))
+        {
+            lock(&self.inner.pending).remove(&id);
+            return Err(WireError::Gone);
+        }
+        match answer_rx.recv_timeout(wait) {
+            Ok(answer) => answer.into_result(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(WireError::Gone),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Take the request back. When the answer was sent just as the time ran out,
+                // it is already on its way and is taken here.
+                let taken = lock(&self.inner.pending).remove(&id);
+                if taken.is_none()
+                    && let Ok(answer) = answer_rx.try_recv()
+                {
+                    return answer.into_result();
+                }
+                Err(WireError::TookTooLong)
+            }
+        }
+    }
+
+    /// Sends a notification to Codex. There is no answer. A `params` of `Value::Null` is
+    /// left out of the line. False when the line is closed.
+    pub(crate) fn notify(&self, method: &str, params: Value) -> bool {
+        let mut message = json!({"method": method});
+        if !params.is_null() {
+            message["params"] = params;
+        }
+        self.inner.send(message)
     }
 }
 
