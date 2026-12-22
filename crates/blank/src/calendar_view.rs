@@ -59,7 +59,7 @@ const MONTH_NAMES: [&str; 12] = [
 /// The least height of one week's row of cells.
 const MIN_WEEK_HEIGHT: f32 = 96.0;
 /// The height of one row of a day's items.
-const ITEM_HEIGHT: f32 = 20.0;
+const ITEM_HEIGHT: f32 = 36.0;
 /// The gap between rows of a day's items.
 const ITEM_GAP: f32 = 2.0;
 /// The height of one row of an opened day.
@@ -759,7 +759,8 @@ impl Render for CalendarView {
                             .min_w_0()
                             .min_h_0();
                         for (slot, entry) in day_entries.iter().take(shown).enumerate() {
-                            let mut line = div()
+                            let sheet = item_sheet(&entry.item);
+                            let mut block = div()
                                 .id((
                                     gpui::ElementId::from(("calendar-item", index)),
                                     slot.to_string(),
@@ -768,21 +769,43 @@ impl Render for CalendarView {
                                 .h(px(ITEM_HEIGHT))
                                 .min_w_0()
                                 .flex()
-                                .items_center()
-                                .text_meta()
-                                .text_color(colors.ink)
-                                .child(div().min_w_0().truncate().child(entry.item.name.clone()));
-                            if let Some(sheet) = item_sheet(&entry.item) {
-                                line = line
-                                    .cursor_pointer()
-                                    .rounded(px(4.0))
-                                    .hover(move |style| style.bg(colors.raised))
-                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                .flex_col()
+                                .justify_center()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(colors.fill)
+                                .bg(colors.fill)
+                                .hover(move |style| style.border_color(colors.edge))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_meta()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.ink)
+                                        .child(entry.item.name.clone()),
+                                );
+                            if !entry.item.detail.is_empty() {
+                                block = block.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_meta()
+                                        .text_color(colors.soft_on)
+                                        .child(entry.item.detail.clone()),
+                                );
+                            }
+                            if let Some(sheet) = sheet {
+                                block = block.cursor_pointer().on_click(cx.listener(
+                                    move |_, _, _, cx| {
                                         cx.stop_propagation();
                                         cx.emit(CalendarEvent::Opened(sheet.clone()));
-                                    }));
+                                    },
+                                ));
                             }
-                            list = list.child(line);
+                            list = list.child(block);
                         }
                         if total > shown {
                             list = list.child(
@@ -792,7 +815,7 @@ impl Render for CalendarView {
                                     .flex()
                                     .items_center()
                                     .text_meta()
-                                    .text_color(colors.ink_3)
+                                    .text_color(colors.soft)
                                     .child(format!("{} more", total - shown)),
                             );
                         }
