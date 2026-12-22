@@ -141,13 +141,14 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     if stop.stopped() {
         return None;
     }
-    let mut child = Command::new(path)
+    let mut command = Command::new(path);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::piped());
+    super::add_program_folder(&mut command, path);
+    let mut child = command.spawn().ok()?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();

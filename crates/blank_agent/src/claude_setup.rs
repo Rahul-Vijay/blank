@@ -123,6 +123,7 @@ pub(crate) fn run(
     }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     command.process_group(0);
+    crate::setup::add_program_folder(&mut command, program);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => return SetupEnd::NotStarted,

@@ -3,6 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    process::Command,
     sync::atomic::{AtomicU8, Ordering},
     time::{Duration, Instant},
 };
@@ -12,6 +13,22 @@ use blank_core::{AiStanding, AiState};
 use crate::{LookStop, SCRIPTED_FRESH};
 
 pub(crate) mod codex;
+
+/// Puts the folder that holds `program` at the front of `command`'s search path, so a
+/// program that starts its interpreter or another program by name finds it even when Blank
+/// was opened with a short search path.
+pub(crate) fn add_program_folder(command: &mut Command, program: &Path) {
+    let Some(folder) = program.parent() else {
+        return;
+    };
+    let mut folders = vec![folder.to_path_buf()];
+    if let Some(path) = std::env::var_os("PATH") {
+        folders.extend(std::env::split_paths(&path));
+    }
+    if let Ok(path) = std::env::join_paths(folders) {
+        command.env("PATH", path);
+    }
+}
 
 /// The path of the `codex` program on this computer, or `None` when there is none. `program`
 /// names the program to look at instead of the real one. Usable from the whole crate.
