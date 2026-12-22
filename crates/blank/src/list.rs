@@ -1709,10 +1709,10 @@ impl Render for ListView {
                     .flex()
                     .gap(px(12.0))
                     .pt(px(14.0))
-                    .px(px(24.0))
+                    .px(px(ROW_EDGE))
                     .pb(px(18.0))
                     .border_t_1()
-                    .border_color(colors.hairline)
+                    .border_color(colors.line)
                     .child(
                         div()
                             .flex_none()
@@ -1727,14 +1727,14 @@ impl Render for ListView {
                             .child(
                                 div()
                                     .text_body()
-                                    .text_color(colors.red)
+                                    .text_color(colors.bad)
                                     .child("Blank could not read this list. Nothing was changed."),
                             )
                             .child(
                                 div()
                                     .mt(px(2.0))
                                     .text_meta()
-                                    .text_color(colors.ink_3)
+                                    .text_color(colors.soft)
                                     .child(problem.clone()),
                             ),
                     ),
@@ -1829,26 +1829,19 @@ impl Render for ListView {
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if page.rows.is_empty() {
             if finding {
-                let mut body = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .border_t_1()
-                    .border_color(colors.hairline)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .pt(px(14.0))
-                            .px(px(24.0))
-                            .text_body()
-                            .child(div().text_color(colors.ink_3).child("Nothing matches."))
-                            .child(Button::new("list-nothing-clear", "Clear").text().on_click(
-                                cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
-                            )),
-                    );
+                let mut body = div().flex().flex_col().flex_1().min_h_0().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .pt(px(14.0))
+                        .px(px(ROW_EDGE))
+                        .text_body()
+                        .child(div().text_color(colors.soft).child("Nothing matches."))
+                        .child(Button::new("list-nothing-clear", "Clear").text().on_click(
+                            cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
+                        )),
+                );
                 if let Some(form) = self.form.clone() {
                     body = body.child(
                         div()
@@ -1880,31 +1873,22 @@ impl Render for ListView {
             if can_add {
                 let list = cx.entity();
                 return root.child(header).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .border_t_1()
-                        .border_color(colors.hairline)
-                        .child(
-                            EmptyState::new("list-empty", "This list is empty.")
-                                .hint("Add the first row by hand, or ask for it in the bar below.")
-                                .action("New row", move |_, window, cx| {
-                                    list.update(cx, |list, cx| list.open_new_row(window, cx));
-                                }),
-                        ),
+                    div().flex().flex_col().flex_1().min_h_0().child(
+                        EmptyState::new("list-empty", "This list is empty.")
+                            .hint("Add the first row by hand, or ask for it in the bar below.")
+                            .action("New row", move |_, window, cx| {
+                                list.update(cx, |list, cx| list.open_new_row(window, cx));
+                            }),
+                    ),
                 );
             }
             return root.child(header).child(
                 div()
                     .pt(px(14.0))
-                    .px(px(24.0))
+                    .px(px(ROW_EDGE))
                     .pb(px(18.0))
-                    .border_t_1()
-                    .border_color(colors.hairline)
                     .text_body()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child("This list is empty."),
             );
         }
@@ -1960,14 +1944,12 @@ impl Render for ListView {
                                 .flex()
                                 .items_center()
                                 .h(px(sizes::ROW_HEIGHT))
-                                .px(px(24.0))
-                                .border_t_1()
-                                .border_color(colors.hairline)
+                                .px(px(ROW_EDGE))
                                 .text_body()
-                                .text_color(colors.ink_3)
+                                .text_color(colors.soft)
                                 .cursor_pointer()
                                 .track_focus(&focus)
-                                .hover(move |style| style.bg(colors.raised).text_color(colors.ink))
+                                .hover(move |style| style.bg(colors.hover).text_color(colors.ink))
                                 .on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.open_new_row(window, cx)
