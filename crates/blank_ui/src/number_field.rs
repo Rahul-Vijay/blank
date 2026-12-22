@@ -973,13 +973,24 @@ impl Render for NumberField {
             );
         }
 
-        let shown = format_value(self.content.as_str(), self.money.as_deref(), self.places());
+        let raw = self.content.as_str();
+        let places = self.places();
+        let (sign_text, shown) = match &self.money {
+            Some(sign) => {
+                let formatted = format_money(raw, "", places);
+                match formatted.strip_prefix('-') {
+                    Some(rest) => (Some(format!("-{sign}")), rest.to_string()),
+                    None => (Some(sign.to_string()), formatted),
+                }
+            }
+            None => (None, format_grouped(raw)),
+        };
         let text_color = if self.disabled {
             colors.off
         } else {
             colors.ink
         };
-        let suffix_color = if self.disabled {
+        let quiet_color = if self.disabled {
             colors.off
         } else {
             colors.soft
@@ -990,18 +1001,21 @@ impl Render for NumberField {
             .min_w_0()
             .items_center()
             .justify_end()
-            .gap(px(5.0))
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .text_color(text_color)
-                    .child(shown),
-            );
+            .gap(px(5.0));
+        if let Some(sign) = sign_text {
+            row = row.child(div().flex_none().text_color(quiet_color).child(sign));
+        }
+        row = row.child(
+            div()
+                .whitespace_nowrap()
+                .text_color(text_color)
+                .child(shown),
+        );
         if let Some(suffix) = &self.suffix {
             row = row.child(
                 div()
                     .flex_none()
-                    .text_color(suffix_color)
+                    .text_color(quiet_color)
                     .child(suffix.clone()),
             );
         }
@@ -1236,13 +1250,6 @@ pub(crate) fn format_money(raw: &str, sign: &str, decimals: usize) -> String {
         out.push_str(&digits);
     }
     out
-}
-
-fn format_value(raw: &str, money: Option<&str>, decimals: usize) -> String {
-    match money {
-        Some(sign) => format_money(raw, sign, decimals),
-        None => format_grouped(raw),
-    }
 }
 
 /// Registers the number field's key bindings (key context "NumberField"). Call once at
