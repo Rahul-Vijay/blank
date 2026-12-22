@@ -3610,6 +3610,55 @@ mod macos {
         cx.new(|_| ControlsPickListSingle { list }).into()
     }
 
+    fn segmented_repeat_choices() -> Vec<blank_ui::PickChoice> {
+        vec![
+            blank_ui::PickChoice::new("never", "Never"),
+            blank_ui::PickChoice::new("monthly", "Monthly"),
+            blank_ui::PickChoice::new("yearly", "Yearly"),
+        ]
+    }
+
+    struct ControlsSegmentedGallery {
+        monthly: Entity<blank_ui::Segmented>,
+        never: Entity<blank_ui::Segmented>,
+    }
+
+    impl Render for ControlsSegmentedGallery {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.window)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .p(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(div().w(px(260.0)).child(self.monthly.clone()))
+                .child(self.never.clone())
+        }
+    }
+
+    fn controls_segmented(_window: &mut Window, cx: &mut App) -> AnyView {
+        let monthly = cx.new(|cx| {
+            blank_ui::Segmented::new(cx)
+                .with_choices(segmented_repeat_choices())
+                .with_chosen("monthly")
+        });
+        let never = cx.new(|cx| {
+            blank_ui::Segmented::new(cx)
+                .with_choices(segmented_repeat_choices())
+                .with_chosen("never")
+        });
+        cx.new(|_| ControlsSegmentedGallery { monthly, never })
+            .into()
+    }
+
     use blank_ui::{
         BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, ShareChart,
         TileTone,
@@ -7311,6 +7360,12 @@ mod macos {
                 name: "controls-pick-list-nothing",
                 size: (640.0, 420.0),
                 build: controls_pick_list_nothing,
+                hover: None,
+            },
+            Scene {
+                name: "controls-segmented",
+                size: (640.0, 200.0),
+                build: controls_segmented,
                 hover: None,
             },
             Scene {

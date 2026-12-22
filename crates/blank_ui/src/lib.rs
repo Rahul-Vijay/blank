@@ -25,6 +25,7 @@ pub mod badge;
 pub mod empty_state;
 
 pub mod row_menu;
+pub mod segmented;
 
 pub mod toast;
 
@@ -60,6 +61,8 @@ pub use badge::{Badge, BadgeTone};
 pub use empty_state::EmptyState;
 
 pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
+
+pub use segmented::{Segmented, SegmentedEvent};
 
 pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTone};
 
