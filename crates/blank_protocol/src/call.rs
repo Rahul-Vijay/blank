@@ -137,6 +137,15 @@ impl Method for Undo {
     type Answer = Decided;
 }
 
+/// Takes a row that waits, needs a look or failed off Today for good.
+pub struct Withdraw;
+
+impl Method for Withdraw {
+    const NAME: &'static str = "withdraw";
+    type Params = Decision;
+    type Answer = Decided;
+}
+
 /// Reads one row's stored values for the columns an origin declares.
 pub struct Row;
 
