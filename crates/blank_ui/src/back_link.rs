@@ -8,7 +8,7 @@ use crate::TextStyles;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-const ARROW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M10.5 6h-9M5 2.2L1.2 6 5 9.8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const ARROW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M8.5 2.5L4 7l4.5 4.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// The link at the top of a sheet: an arrow and the name of the place it returns to.
 #[derive(IntoElement)]
@@ -51,8 +51,8 @@ impl RenderOnce for BackLink {
             .group("back-link")
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .text_color(colors.ink_3)
+            .gap(px(3.0))
+            .text_color(colors.soft)
             .cursor_pointer()
             .hover(move |style| style.text_color(colors.ink))
             .when_some(on_click, |this, handler| {
@@ -62,8 +62,8 @@ impl RenderOnce for BackLink {
                 svg()
                     .data(ARROW)
                     .flex_none()
-                    .size(px(12.0))
-                    .text_color(colors.ink_3)
+                    .size(px(14.0))
+                    .text_color(colors.soft)
                     .group_hover("back-link", move |style| style.text_color(colors.ink)),
             )
             .child(div().min_w_0().truncate().text_body().child(label))
