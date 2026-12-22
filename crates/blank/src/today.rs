@@ -1,5 +1,6 @@
 use blank_core::{ItemState, Proof, SheetRef, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
+use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
     App, Context, Div, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, prelude::*,
@@ -366,103 +367,72 @@ impl Render for Today {
             .px(px(8.0))
             .pb(px(8.0))
             .children(rows.into_iter().enumerate().map(|(index, item)| {
-                let kind = match item.state {
-                    ItemState::Waiting => MarkKind::Ring,
-                    ItemState::NeedsLook => MarkKind::Look,
-                    ItemState::Held => MarkKind::Pause,
-                    ItemState::Approved => MarkKind::Check,
-                    ItemState::Failed => MarkKind::Fail,
-                };
+                let is_picked = picked_index == index;
                 let meta = match (item.state, &item.approved) {
                     (ItemState::Approved, Some(approved)) => format!("Approved {approved}"),
                     (ItemState::Approved, None) => "Approved".to_string(),
                     _ => item.meta.clone(),
                 };
+                let mark = match item.state {
+                    ItemState::NeedsLook => Some(MarkKind::Look),
+                    ItemState::Failed => Some(MarkKind::Fail),
+                    _ => None,
+                };
                 let id = item.id;
-                let is_cursor = self.cursor == Some(id);
-
-                div()
-                    .border_t_1()
-                    .border_color(colors.hairline)
+                let amount = item.amount.clone().unwrap_or_default();
+                let first_line = div()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .id(("today-row", index))
                             .flex()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
-                            .gap(px(12.0))
-                            .min_h(px(68.0))
-                            .py(px(14.0))
-                            .px(px(24.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.mark(id, cx)))
-                            .when(is_cursor, |this| {
-                                // The row the keyboard is on: pressed, with a line down its left edge.
-                                this.bg(colors.pressed).child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left_0()
-                                        .w(px(2.0))
-                                        .bg(colors.ink),
-                                )
-                            })
+                            .gap(px(6.0))
+                            .when_some(mark, |this, kind| this.child(Mark::new(kind)))
                             .child(
                                 div()
-                                    .flex_none()
-                                    .self_start()
-                                    .mt(px(4.0))
-                                    .child(Mark::new(kind)),
-                            )
-                            .child(
-                                div().flex().flex_col().flex_1().min_w_0().child(
-                                    div()
-                                        .flex()
-                                        .items_baseline()
-                                        .gap(px(8.0))
-                                        .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .id(("today-name", index))
-                                                .flex_none()
-                                                .whitespace_nowrap()
-                                                .text_strong()
-                                                .text_color(colors.ink)
-                                                .when(item.about.is_some(), |this| {
-                                                    this.cursor_pointer()
-                                                        .hover(|style| style.underline())
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.open_sheet(id, cx);
-                                                            },
-                                                        ))
-                                                })
-                                                .child(item.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_meta()
-                                                .text_color(colors.ink_3)
-                                                .child(meta),
-                                        ),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(96.0))
-                                    .text_right()
-                                    .whitespace_nowrap()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_strong()
                                     .text_color(colors.ink)
-                                    .child(item.amount.clone().unwrap_or_default()),
+                                    .child(item.name.clone()),
                             ),
                     )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(amount),
+                    );
+                let mut row = div()
+                    .id(("today-row", index))
+                    .flex()
+                    .flex_col()
+                    .pt(px(7.0))
+                    .pb(px(8.0))
+                    .px(px(10.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.mark(id, cx)))
+                    .child(first_line)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(meta),
+                    );
+                if is_picked {
+                    row = row.bg(colors.pick).rounded(px(CORNER_CONTROL));
+                } else {
+                    row = row.hover(move |style| style.bg(colors.hover));
+                }
+                row
             }));
 
         let picked = groups
