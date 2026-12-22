@@ -2922,8 +2922,10 @@ impl SheetView {
             .any(|part| part.is_fields() && part.rows.is_empty());
         let columns = if wide && width >= 1100.0 { 2 } else { 1 };
         let mut used = vec![false; sheet.fields.len()];
+        let mut seen_groups: Vec<String> = Vec::new();
         let mut first_fields_block = true;
         let mut line_seq = 0usize;
+        let mut row_number = 0usize;
         let mut arranged = div().flex().flex_col().gap(px(12.0)).pt(px(16.0)).w_full();
         for row in &layout.rows {
             let mut row_div = div()
@@ -3058,6 +3060,29 @@ impl SheetView {
                                 );
                             }
                             Some(block.child(content))
+                        } else {
+                            None
+                        }
+                    }
+                    "group" => {
+                        let name = part.name.clone().unwrap_or_default();
+                        if seen_groups.iter().any(|seen| seen == &name) {
+                            None
+                        } else if let Some((group_index, group)) = sheet
+                            .groups
+                            .iter()
+                            .enumerate()
+                            .find(|(_, group)| group.name == name)
+                        {
+                            seen_groups.push(name);
+                            Some(self.group_part(
+                                group_index,
+                                group,
+                                &mut row_number,
+                                false,
+                                colors,
+                                cx,
+                            ))
                         } else {
                             None
                         }
