@@ -554,12 +554,12 @@ impl Render for Bar {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(px(6.0))
                                     .w_full()
                                     .min_w_0()
-                                    .text_body()
-                                    .text_color(colors.ink)
-                                    .child(WorkingRing::new(WorkingRingSize::Large))
+                                    .text_meta()
+                                    .text_color(colors.soft)
+                                    .child(WorkingRing::new(WorkingRingSize::Small))
                                     .child(div().flex_1().min_w_0().truncate().child(status)),
                             ),
                     )
