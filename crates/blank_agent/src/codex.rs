@@ -6,7 +6,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use blank_core::Named;
@@ -22,6 +22,12 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// How long Codex may take to answer one page of its model list.
 const LIST_WAIT: Duration = Duration::from_secs(15);
+
+/// How long the model list waits for Codex to write its catalog anew after a start.
+const REFRESH_WAIT: Duration = Duration::from_secs(3);
+
+/// How often the model list looks whether Codex has written its catalog anew.
+const REFRESH_STEP: Duration = Duration::from_millis(100);
 
 /// The models and efforts Codex offered the first time it answered, kept for as long as
 /// this process lives.
@@ -139,6 +145,25 @@ fn list_all(wire: &CodexWire) -> Option<Choices> {
     Some(Choices { models, efforts })
 }
 
+/// Whether Codex wrote its shared model catalog at or after `since_ms`, waiting up to
+/// `wait` for it. Looks every `REFRESH_STEP`.
+fn wait_for_refresh(since_ms: u128, wait: Duration) -> bool {
+    let Some(path) = cache_path() else {
+        return false;
+    };
+    let deadline = Instant::now() + wait;
+    loop {
+        if cache_stamp(&path).is_some_and(|written| written >= since_ms) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(REFRESH_STEP.min(deadline.saturating_duration_since(now)));
+    }
+}
+
 /// The file Codex keeps its model catalog in, when its home can be told.
 fn cache_path() -> Option<PathBuf> {
     codex_home().map(|home| home.join("models_cache.json"))
@@ -216,6 +241,14 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
+}
+
+/// Milliseconds since the Unix epoch now, or 0 when the clock is before it.
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0)
 }
 
 /// The name a person reads for one of Codex's efforts. Codex gives no display name for an
