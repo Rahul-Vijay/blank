@@ -111,6 +111,8 @@ enum SetupOutcome {
 pub(crate) struct Shared {
     /// What the app shows to be let in.
     secret: String,
+    /// The AIs this server offers, by the names of their adapters, in the order offered.
+    offered: Vec<String>,
     /// The AI that what people ask for runs on, by the name of its adapter.
     chosen: Mutex<String>,
     workspace: RwLock<Workspace>,
@@ -156,8 +158,8 @@ impl Shared {
         sign_in: Option<SignInService>,
         folder: Option<PathBuf>,
     ) -> Shared {
-        let chosen = match agent {
-            Some(agent) => agent,
+        let (offered, chosen) = match agent {
+            Some(agent) => (vec![agent.clone()], agent),
             None => {
                 let offered: Vec<String> = offered
                     .filter(|names| !names.is_empty())
@@ -168,15 +170,17 @@ impl Shared {
                             .collect()
                     });
                 let saved = folder.as_deref().and_then(read_chosen);
-                saved
+                let chosen = saved
                     .filter(|name| offered.iter().any(|known| known == name))
-                    .unwrap_or_else(|| offered[0].clone())
+                    .unwrap_or_else(|| offered[0].clone());
+                (offered, chosen)
             }
         };
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         let (looks, _) = watch::channel(0);
         Shared {
             secret,
+            offered,
             chosen: Mutex::new(chosen),
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
@@ -711,7 +715,7 @@ impl Shared {
         let mut outcome = SetupOutcome::Through;
 
         'setup: {
-            let Some(mut state) = self.look_for_setup(&stop) else {
+            let Some(mut state) = self.look_for_setup(&agent, &stop) else {
                 outcome = SetupOutcome::Stopped;
                 break 'setup;
             };
@@ -733,7 +737,7 @@ impl Shared {
                     outcome = SetupOutcome::Stopped;
                     break 'setup;
                 }
-                let Some(found) = self.look_for_setup(&stop) else {
+                let Some(found) = self.look_for_setup(&agent, &stop) else {
                     outcome = SetupOutcome::Stopped;
                     break 'setup;
                 };
@@ -764,7 +768,7 @@ impl Shared {
                     outcome = SetupOutcome::Stopped;
                     break 'setup;
                 }
-                let Some(found) = self.look_for_setup(&stop) else {
+                let Some(found) = self.look_for_setup(&agent, &stop) else {
                     outcome = SetupOutcome::Stopped;
                     break 'setup;
                 };
@@ -803,17 +807,16 @@ impl Shared {
         }
     }
 
-    /// Looks how the AI stands with a look that begins now, and gives its state. `None`
+    /// Looks how `agent` stands with a look that begins now, and gives its state. `None`
     /// when `stop` says to give up or the look under way did not end in time.
-    fn look_for_setup(&self, stop: &LookStop) -> Option<AiState> {
-        if !self.look_fresh(stop) {
+    fn look_for_setup(&self, agent: &str, stop: &LookStop) -> Option<AiState> {
+        if !self.look_fresh(agent, stop) {
             return None;
         }
         if stop.stopped() || self.look_stop.stopped() {
             return None;
         }
-        self.standing_of(&self.agent())
-            .map(|standing| standing.state)
+        self.standing_of(agent).map(|standing| standing.state)
     }
 
     /// Says which part of the set-up is under way, and tells the app when it changed.
@@ -841,20 +844,41 @@ impl Shared {
         self.tell_status();
     }
 
-    /// Looks how the AI stands and keeps what it finds. Blocks, so it is not for a runtime's
-    /// own threads. While a look is under way, this starts no second one.
+    /// Looks how every offered AI stands and keeps what it finds, chosen one first. Blocks,
+    /// so it is not for a runtime's own threads. While a look is under way, this starts no
+    /// second one.
     pub(crate) fn look(&self) {
         if !self.begin_look() {
             return;
         }
-        let found = probe(&self.agent(), &self.look_stop);
-        self.finished(found);
+        for agent in self.look_order() {
+            if self.look_stop.stopped() {
+                break;
+            }
+            if let Some(found) = probe(&agent, &self.look_stop) {
+                self.found(found);
+            }
+        }
+        self.finish_look();
     }
 
-    /// Looks how the AI stands with a look that begins after any look under way has
+    /// The offered AIs in the order to look at them: the chosen one first.
+    fn look_order(&self) -> Vec<String> {
+        let chosen = self.agent();
+        let mut order = Vec::with_capacity(self.offered.len().max(1));
+        order.push(chosen.clone());
+        for agent in &self.offered {
+            if agent != &chosen {
+                order.push(agent.clone());
+            }
+        }
+        order
+    }
+
+    /// Looks how `agent` stands with a look that begins after any look under way has
     /// ended, so that what it finds was read later. Gives false when `stop` says to give
     /// up, or when the look under way did not end in time. Blocks.
-    fn look_fresh(&self, stop: &LookStop) -> bool {
+    fn look_fresh(&self, agent: &str, stop: &LookStop) -> bool {
         let deadline = Instant::now() + LOOK_FRESH_WAIT;
         let mut looking = self.looking.lock().unwrap();
         loop {
@@ -875,9 +899,12 @@ impl Shared {
             looking = guard;
         }
         drop(looking);
-        let found = probe(&self.agent(), stop);
+        let found = probe(agent, stop);
         let stopped = stop.stopped() || self.look_stop.stopped();
-        self.finished(found);
+        if let Some(found) = found {
+            self.found(found);
+        }
+        self.finish_look();
         !stopped
     }
 
@@ -891,9 +918,9 @@ impl Shared {
         true
     }
 
-    /// Looks again how the AI stands when the app asks. While a look is under way, waits
-    /// for that one instead of starting another. Blocks on a thread of its own, not a
-    /// runtime's.
+    /// Looks again how the offered AIs stand when the app asks, chosen one first. While a
+    /// look is under way, waits for that one instead of starting another. Blocks on a
+    /// thread of its own, not a runtime's.
     pub(crate) async fn look_again(&self) {
         if !self.begin_look() {
             let mut finished = self.looks.subscribe();
@@ -908,33 +935,27 @@ impl Shared {
             }
             return;
         }
-        let agent = self.agent();
         let stop = self.look_stop.clone();
-        let looked = {
-            let agent = agent.clone();
-            tokio::task::spawn_blocking(move || probe(&agent, &stop)).await
-        };
-        let found = match looked {
-            Ok(found) => found,
-            Err(_) if self.look_stop.stopped() => None,
-            Err(_) => Some(AiStanding {
-                adapter: agent.clone(),
-                name: agent,
-                state: AiState::Unknown,
-                version: None,
-                sign_in: None,
-                setup_page: None,
-            }),
-        };
-        self.finished(found);
+        for agent in self.look_order() {
+            if stop.stopped() {
+                break;
+            }
+            let probe_agent = agent.clone();
+            let probe_stop = stop.clone();
+            let looked =
+                tokio::task::spawn_blocking(move || probe(&probe_agent, &probe_stop)).await;
+            match looked {
+                Ok(Some(found)) => self.found(found),
+                Ok(None) => {}
+                Err(_) if self.look_stop.stopped() => {}
+                Err(_) => self.found(unknown_standing(&agent)),
+            }
+        }
+        self.finish_look();
     }
 
-    /// Keeps what a look found, when it found something, and lets anyone waiting for it
-    /// know it is over.
-    fn finished(&self, found: Option<AiStanding>) {
-        if let Some(found) = found {
-            self.found(found);
-        }
+    /// Lets anyone waiting for the look under way know it is over.
+    fn finish_look(&self) {
         {
             let mut looking = self.looking.lock().unwrap();
             *looking = false;
