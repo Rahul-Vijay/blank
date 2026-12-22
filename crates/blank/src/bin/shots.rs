@@ -5863,6 +5863,50 @@ mod macos {
         }
     }
 
+    /// The print orders list with the AI's column layout and new-row form layout.
+    fn layout_print_orders() -> ListPage {
+        let sample = sample_print_orders();
+        let picks = [0usize, 11, 3, 2, 1, 5];
+        let mut columns: Vec<ListColumn> = picks
+            .iter()
+            .map(|&index| sample.columns[index].clone())
+            .collect();
+        columns[0].grow = Some(2.0);
+        columns[1].width = Some(110.0);
+        columns[2].width = Some(130.0);
+        columns[3].width = Some(190.0);
+        columns[4].grow = Some(3.0);
+        columns[5].width = Some(100.0);
+        columns[5].align = Some("right".to_string());
+        columns[0].form = Some(
+            blank_core::parse_json(
+                r#"[
+                    [{"column": "Order", "grow": 2}, {"column": "Phone", "width": 150}],
+                    [{"column": "Email", "grow": 1},
+                     {"column": "Notes", "grow": 2, "lines": 3, "label": "Notes for the shop"}]
+                ]"#,
+            )
+            .expect("the sample form layout is JSON"),
+        );
+        let rows = sample
+            .rows
+            .into_iter()
+            .map(|row| picks.iter().map(|&index| row[index].clone()).collect())
+            .collect();
+        let mut edit = sample.edit.expect("the sample print orders are editable");
+        let fields = picks
+            .iter()
+            .map(|&index| edit.fields[index].clone())
+            .collect();
+        edit.fields = fields;
+        ListPage {
+            columns,
+            rows,
+            edit: Some(edit),
+            ..Default::default()
+        }
+    }
+
     /// Opens the sample print orders list in a window without a store.
     fn print_orders_window(
         page: ListPage,
@@ -5905,6 +5949,27 @@ mod macos {
 
     fn print_orders_rest(window: &mut Window, cx: &mut App) -> AnyView {
         print_orders_window(sample_print_orders(), window, cx).into()
+    }
+
+    fn layout_list_rest(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_window(layout_print_orders(), window, cx).into()
+    }
+
+    fn layout_list_form(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_form(layout_print_orders(), window, cx, |form, cx| {
+            form.update(cx, |form, cx| {
+                form.fill_for_scene("order", "Business cards for Marlow Bakery", cx);
+                form.fill_for_scene("stage", "Proof", cx);
+                form.fill_for_scene("phone", "555-0142", cx);
+                form.fill_for_scene("email", "hello@marlowbakery.test", cx);
+                form.fill_for_scene(
+                    "notes",
+                    "Two colours, matte finish.\nCollect Thursday before noon.\nAsk for Priya at the counter.",
+                    cx,
+                );
+                form.fill_for_scene("deposit", "120.00", cx);
+            });
+        })
     }
 
     fn print_orders_form_open(window: &mut Window, cx: &mut App) -> AnyView {
@@ -8139,6 +8204,30 @@ mod macos {
                 name: "list-hand-form-900",
                 size: (900.0, 900.0),
                 build: print_orders_form_open,
+                hover: None,
+            },
+            Scene {
+                name: "list-layout",
+                size: (1440.0, 900.0),
+                build: layout_list_rest,
+                hover: None,
+            },
+            Scene {
+                name: "list-layout-form",
+                size: (1440.0, 900.0),
+                build: layout_list_form,
+                hover: None,
+            },
+            Scene {
+                name: "list-layout-760",
+                size: (760.0, 900.0),
+                build: layout_list_rest,
+                hover: None,
+            },
+            Scene {
+                name: "list-layout-form-760",
+                size: (760.0, 900.0),
+                build: layout_list_form,
                 hover: None,
             },
             Scene {
