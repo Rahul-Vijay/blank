@@ -81,6 +81,50 @@ and from a row on Today whose card says what it is about (the guide on `cards`).
 Under what the function returns, Blank shows by itself what was captured about the
 thing: the source and the words of every row on Today whose card is about it.
 
+## Arranging the record
+
+You decide where the parts of a record sit. Add `"layout"` to what the sheet
+function returns: a list of rows, each a list of parts side by side. A part is
+`"fields"` (a block of fields), `"group"` (a group of linked rows, with its
+`"name"`), `"actions"` (the action buttons), `"history"` or `"memory"`. Give a
+part `"width"` in pixels or `"grow"` for its share of what the fixed widths
+leave over. With neither it takes one share. When fixed widths do not fit, the
+parts wrap onto the next line in order. A part of the body you leave out is not
+shown; the action buttons stay above the body unless you name `"actions"` in
+the layout. The title, the line under it and the back link always stay at the
+top. Without `"layout"` the record is drawn the plain way: fields in columns,
+then groups, and history and memory beside or under them.
+
+A block of fields can have a `"name"` for its heading and `"rows"` of fields.
+Each row is a list of field labels, or objects with `"label"` and `"width"` or
+`"grow"`. Fields you leave out of the rows are added under the first block of
+fields, or under a block with no rows when there is one, in their own order. A
+block of fields with no `"rows"` shows its fields in the plain columns.
+
+```json
+{"title": "Northstar Co.",
+ "fields": [
+   {"label": "Phone", "value": "(512) 555-0142"},
+   {"label": "Contact", "value": "Mike Alvarez"},
+   {"label": "Open balance", "value": "$8,400"}],
+ "groups": [
+   {"name": "Jobs", "rows": [{"name": "December retainer", "detail": "3 of 4 milestones done", "amount": "Due Dec 22"}]},
+   {"name": "Invoices", "rows": [{"name": "1041", "detail": "14 days overdue", "amount": "$8,400"}]}],
+ "layout": [
+   [{"part": "fields", "name": "Contact details", "grow": 2,
+     "rows": [[{"label": "Contact", "grow": 2}, {"label": "Phone", "grow": 1}]]},
+    {"part": "group", "name": "Jobs", "grow": 3},
+    {"part": "group", "name": "Invoices", "grow": 3}],
+   [{"part": "history"}],
+   [{"part": "memory"}]
+ ]}
+```
+
+Here the contact fields take two shares at the left, the two groups take three
+shares each beside them, and history and memory run full width under
+everything. `Open balance` is left out of the field rows, so it sits under the
+contact fields.
+
 ## Adding to a group by hand
 
 A group can let a person add to it without asking you. Give the group `"add"`: the list
