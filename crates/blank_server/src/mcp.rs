@@ -146,8 +146,13 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
         ms = started.elapsed().as_millis() as u64,
         "the AI used a tool"
     );
+    let mut content = Vec::with_capacity(2);
+    if let Some(image) = &said.image {
+        content.push(json!({ "type": "image", "data": image, "mimeType": "image/png" }));
+    }
+    content.push(json!({ "type": "text", "text": said.text }));
     Ok(json!({
-        "content": [{ "type": "text", "text": said.text }],
+        "content": content,
         "isError": said.refused,
     }))
 }

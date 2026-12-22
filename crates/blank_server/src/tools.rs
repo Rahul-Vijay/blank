@@ -48,6 +48,8 @@ pub(crate) struct Said {
     pub(crate) refused: bool,
     /// Whether the tool put something on Today. The app is told to read it again.
     pub(crate) changed: bool,
+    /// A picture to show with what the tool says, as base64 PNG.
+    pub(crate) image: Option<String>,
 }
 
 impl Said {
@@ -57,6 +59,7 @@ impl Said {
             text: clip(text.into()),
             refused: false,
             changed: false,
+            image: None,
         }
     }
 
@@ -66,6 +69,7 @@ impl Said {
             text: clip(text.into()),
             refused: false,
             changed: true,
+            image: None,
         }
     }
 
@@ -75,6 +79,7 @@ impl Said {
             text: clip(why.into()),
             refused: true,
             changed: false,
+            image: None,
         }
     }
 }
