@@ -1453,19 +1453,10 @@ impl ListView {
             })
             .text_body()
             .text_color(colors.ink);
-        element = if self.cursor == Some(row_index) {
-            // The row the keyboard is on: pressed, with a line down its left edge.
-            element.bg(colors.pressed).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(2.0))
-                    .bg(colors.ink),
-            )
+        element = if active {
+            element.bg(colors.pick).rounded(px(sizes::CORNER_CONTROL))
         } else {
-            element.hover(move |style| style.bg(colors.raised))
+            element.hover(move |style| style.bg(colors.hover))
         };
         if self
             .name_column
