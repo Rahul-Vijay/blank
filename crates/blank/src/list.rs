@@ -1656,6 +1656,7 @@ fn cell(room: ColumnRoom, is_name: bool) -> Div {
             .flex_grow(0.0)
             .flex_shrink(1.0)
             .flex_basis(px(chars as f32 * 8.0 + 8.0)),
+        ColumnRoom::Pixels(width) => cell.flex_grow(0.0).flex_shrink(1.0).flex_basis(px(width)),
         ColumnRoom::Share(share) => cell
             .flex_grow(share)
             .flex_shrink(1.0)

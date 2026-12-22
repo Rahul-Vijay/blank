@@ -250,6 +250,8 @@ pub struct ListPage {
 pub enum ColumnRoom {
     /// Room for about this many characters.
     Fixed(u32),
+    /// A width in pixels.
+    Pixels(f32),
     /// A share of whatever the fixed columns leave over.
     Share(f32),
 }
@@ -267,6 +269,7 @@ impl ColumnRoom {
     fn least(self) -> u32 {
         match self {
             ColumnRoom::Fixed(chars) => chars,
+            ColumnRoom::Pixels(width) => (width / 8.0).ceil().max(1.0) as u32,
             ColumnRoom::Share(share) => (share * 14.0).round().clamp(15.0, 24.0) as u32,
         }
     }
@@ -353,6 +356,16 @@ impl ListPage {
             .iter()
             .enumerate()
             .map(|(i, column)| {
+                if let Some(width) = column.width
+                    && width > 0.0
+                {
+                    return ColumnRoom::Pixels(width);
+                }
+                if let Some(grow) = column.grow
+                    && grow > 0.0
+                {
+                    return ColumnRoom::Share(grow);
+                }
                 let name_len = column.label.chars().count();
                 let longest = self
                     .rows
