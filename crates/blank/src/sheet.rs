@@ -322,6 +322,8 @@ pub struct SheetView {
     back: SharedString,
     state: State,
     scroll: ScrollHandle,
+    /// Where the right column of a wide sheet scrolls to.
+    aside_scroll: ScrollHandle,
     /// The focus stops of each field.
     field_handles: Vec<FieldHandles>,
     /// The store changes are asked of, when there is one.
@@ -354,6 +356,7 @@ impl SheetView {
             back: back.into(),
             state: State::Reading,
             scroll: ScrollHandle::new(),
+            aside_scroll: ScrollHandle::new(),
             field_handles: Vec::new(),
             store: None,
             origin: None,
@@ -2998,18 +3001,67 @@ impl Render for SheetView {
                     );
                 }
 
-                let body = div()
-                    .id("sheet-body")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(main);
-                let body = crate::history::section(body, sheet, window, cx);
-
-                root.child(body)
+                if wide {
+                    let main_scroll = div()
+                        .id("sheet-body")
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.42)
+                        .flex_shrink(1.0)
+                        .flex_basis(relative(0.0))
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(main);
+                    let aside_inner =
+                        if let Some(history) = crate::history::aside(sheet, window, cx) {
+                            div().flex().flex_col().w_full().child(history)
+                        } else {
+                            div().flex().flex_col().w_full()
+                        };
+                    let aside_scroll = div()
+                        .id("sheet-aside")
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(relative(0.0))
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.aside_scroll)
+                        .border_l_1()
+                        .border_color(colors.line)
+                        .px(px(22.0))
+                        .pt(px(16.0))
+                        .pb(px(16.0))
+                        .child(aside_inner);
+                    root.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .child(main_scroll)
+                            .child(aside_scroll),
+                    )
+                } else {
+                    let body = div()
+                        .id("sheet-body")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(main);
+                    let body = crate::history::section(body, sheet, window, cx);
+                    root.child(body)
+                }
             }
         }
     }

@@ -283,6 +283,15 @@ fn snapshot(cx: &mut Context<SheetView>) -> Option<Section> {
     })
 }
 
+/// Draws the history section at the right of a wide sheet, under a small title.
+pub(crate) fn aside(sheet: &Sheet, window: &Window, cx: &mut Context<SheetView>) -> Option<Div> {
+    sheet.row.as_ref()?;
+    let section = snapshot(cx)?;
+    let colors = cx.theme().colors;
+    let container = div().flex().flex_col().w_full().child(heading(colors));
+    Some(draw_entries(container, &section, window, colors, cx))
+}
+
 /// Draws the history section under the record in a narrow sheet's one column.
 pub(crate) fn section(
     body: Stateful<Div>,
@@ -426,7 +435,8 @@ fn entry_row(entry: &HistoryEntry, line: bool, colors: ThemeColors) -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(44.0))
+                .min_w(px(44.0))
+                .whitespace_nowrap()
                 .text_body()
                 .text_color(colors.soft)
                 .child(entry.at.clone()),
