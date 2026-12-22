@@ -135,11 +135,30 @@ impl Today {
 
     /// Shows freshly read rows. A row already on screen keeps its place.
     pub fn set_items(&mut self, fresh: Vec<TodayItem>, cx: &mut Context<Self>) {
+        let was_at = self.cursor_index();
         self.items = keep_places(&self.items, fresh);
+        let mut moved = false;
         if let Some(cursor) = self.cursor
             && !self.items.iter().any(|item| item.id == cursor)
         {
             self.cursor = None;
+            if let Some(at) = was_at {
+                let next = {
+                    let ordered = self.ordered_items();
+                    (!ordered.is_empty()).then(|| {
+                        let index = at.min(ordered.len() - 1);
+                        ordered[index].id
+                    })
+                };
+                self.cursor = next;
+                moved = next.is_some();
+            }
+        }
+        if moved
+            && let Some(index) = self.cursor_index()
+            && let Some(child) = self.row_child_indices().get(index)
+        {
+            self.scroll.scroll_to_item(*child);
         }
         cx.notify();
     }

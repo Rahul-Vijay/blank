@@ -2225,14 +2225,55 @@ impl BlankWindow {
             }
             TodayEvent::Deleted(id) => {
                 let Some(store) = self.store.clone() else {
+                    self.show_toast(
+                        "Blank could not delete this. Nothing was changed.",
+                        ToastTone::Bad,
+                        None,
+                        cx,
+                    );
                     return;
                 };
                 let id = *id;
-                store.update(cx, |store, cx| {
-                    if let Some(asked) = store.withdraw(id, cx) {
-                        asked.detach();
-                    }
-                });
+                let asked = store.update(cx, |store, cx| store.withdraw(id, cx));
+                let Some(asked) = asked else {
+                    self.show_toast(
+                        "Blank could not delete this. Nothing was changed.",
+                        ToastTone::Bad,
+                        None,
+                        cx,
+                    );
+                    return;
+                };
+                cx.spawn(async move |this, cx| {
+                    let result = asked.await;
+                    this.update(cx, |this, cx| match result {
+                        Ok(decided) if decided.done => {
+                            tracing::info!(id, "a row was taken off Today");
+                            this.show_toast(attention::DELETED, ToastTone::Good, None, cx);
+                        }
+                        Ok(decided) => {
+                            tracing::info!(id, "the workspace refused to take a row off Today");
+                            let words = decided
+                                .refusal
+                                .filter(|words| !words.trim().is_empty())
+                                .unwrap_or_else(|| {
+                                    "This could not be deleted. Nothing was changed.".to_string()
+                                });
+                            this.show_toast(words, ToastTone::Bad, None, cx);
+                        }
+                        Err(_) => {
+                            tracing::warn!(id, "a row on Today could not be deleted");
+                            this.show_toast(
+                                "Blank could not delete this. Nothing was changed.",
+                                ToastTone::Bad,
+                                None,
+                                cx,
+                            );
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
             }
         }
     }
