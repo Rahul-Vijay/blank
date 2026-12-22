@@ -32,6 +32,12 @@ pub const SCRIPTED_FRESH: &str = "scripted_fresh";
 /// The name of Claude Code, run as an AI on this computer.
 pub const CLAUDE: &str = "claude";
 
+/// The name of Codex, OpenAI's program, run as an AI on this computer.
+pub const CODEX: &str = "codex";
+
+/// The AIs a person can choose from, by the names of their adapters, in the order offered.
+pub const OFFERED: [&str; 2] = [CLAUDE, CODEX];
+
 /// The models and efforts an AI lets a person choose for a request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choices {
