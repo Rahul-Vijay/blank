@@ -2420,69 +2420,73 @@ impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
 
-        let back = div().flex().flex_none().pt(px(16.0)).px(px(24.0)).child(
-            BackLink::new("sheet-back", self.back.clone())
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back))),
-        );
+        let back = BackLink::new("sheet-back", self.back.clone())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back)));
+
         let root = div()
             .id("sheet-root")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .on_action(cx.listener(Self::edit_field_action))
             .on_action(cx.listener(Self::cancel_edit_action))
             .on_action(cx.listener(Self::sheet_tab_next))
-            .on_action(cx.listener(Self::sheet_tab_prev))
-            .child(back);
+            .on_action(cx.listener(Self::sheet_tab_prev));
 
         match &self.state {
-            State::Reading => root,
+            State::Reading => root.child(div().px(px(26.0)).pt(px(14.0)).child(back)),
             State::Missing => root.child(
                 div()
-                    .mt(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .px(px(26.0))
                     .pt(px(14.0))
-                    .px(px(24.0))
                     .pb(px(18.0))
-                    .border_t_1()
-                    .border_color(colors.hairline)
-                    .text_body()
-                    .text_color(colors.ink_3)
-                    .child("There is nothing to show here. It may have been removed."),
+                    .child(div().mb(px(5.0)).child(back))
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child("There is nothing to show here. It may have been removed."),
+                    ),
             ),
             State::Failed(reason) => root.child(
                 div()
+                    .flex_none()
                     .flex()
-                    .gap(px(12.0))
-                    .mt(px(16.0))
+                    .flex_col()
+                    .px(px(26.0))
                     .pt(px(14.0))
-                    .px(px(24.0))
                     .pb(px(18.0))
-                    .border_t_1()
-                    .border_color(colors.hairline)
-                    .child(
-                        div()
-                            .flex_none()
-                            .mt(px(4.0))
-                            .child(Mark::new(MarkKind::Fail)),
-                    )
+                    .child(div().mb(px(5.0)).child(back))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .min_w_0()
+                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_body()
-                                    .text_color(colors.red)
-                                    .child("Blank could not read this sheet. Nothing was changed."),
+                                    .flex_none()
+                                    .mt(px(3.0))
+                                    .child(Mark::new(MarkKind::Fail)),
                             )
                             .child(
                                 div()
-                                    .mt(px(2.0))
-                                    .text_meta()
-                                    .text_color(colors.ink_3)
-                                    .child(reason.clone()),
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(div().text_body().text_color(colors.bad).child(
+                                        "Blank could not read this sheet. Nothing was changed.",
+                                    ))
+                                    .child(
+                                        div()
+                                            .mt(px(2.0))
+                                            .text_meta()
+                                            .text_color(colors.soft)
+                                            .child(reason.clone()),
+                                    ),
                             ),
                     ),
             ),
@@ -2492,31 +2496,35 @@ impl Render for SheetView {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .pt(px(6.0))
-                    .px(px(24.0))
-                    .pb(px(16.0))
-                    .child(
-                        div()
-                            .text_title()
-                            .text_color(colors.ink)
-                            .truncate()
-                            .child(sheet.title.clone()),
-                    );
+                    .px(px(26.0))
+                    .pt(px(14.0))
+                    .pb(px(18.0))
+                    .child(div().mb(px(5.0)).child(back));
+
+                let mut header = div().flex().flex_col().pb(px(12.0)).child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_title()
+                        .text_color(colors.ink)
+                        .child(sheet.title.clone()),
+                );
                 if !sheet.sub.is_empty() {
-                    main = main.child(
+                    header = header.child(
                         div()
-                            .mt(px(2.0))
                             .text_body()
-                            .text_color(colors.ink_2)
+                            .text_color(colors.soft)
                             .child(sheet.sub.clone()),
                     );
                 }
+                main = main.child(header);
+
                 if !sheet.actions.is_empty() {
                     main = main.child(self.actions.render_row(window, cx));
                 }
 
                 if let Some(form) = self.actions.open_form() {
-                    main = main.child(div().flex_none().px(px(24.0)).pt(px(12.0)).child(form));
+                    main = main.child(div().flex_none().pt(px(12.0)).child(form));
                 }
 
                 if !sheet.fields.is_empty() {
