@@ -9,17 +9,17 @@ use crate::TextStyles;
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 // Boxes line up by their edges, not by the text inside them, so smaller text beside
-// larger text needs a lift to share its baseline. In Archivo a baseline sits
-// (line height / 2 - 0.334 x size) above the bottom of its line.
+// larger text needs a lift to share its baseline. In the system UI font a baseline sits
+// (line height / 2 - 0.369 x size) above the bottom of its line.
 
-/// Lifts 14 px text in a 20 px line onto the baseline of the 21 px title in its 28 px line.
-const SCOPE_LIFT: f32 = 1.66;
+/// Lifts 13 px text in an 18 px line onto the baseline of the 20 px title in its 26 px line.
+const SCOPE_LIFT: f32 = 1.42;
 
-/// Lifts 12 px text in a 16 px line onto the baseline of 14 px text in a 20 px line.
-const COUNT_LIFT: f32 = 1.33;
+/// Lifts 12 px text in a 16 px line onto the baseline of 13 px text in an 18 px line.
+const COUNT_LIFT: f32 = 0.63;
 
-/// The header at the top of a view: its title in large type, beside it the processes the
-/// view is split into, and at the far end one line of context, optionally a field and an
+/// The header at the top of a view: its title in large type, beside it one line of context,
+/// the processes the view is split into in the tab look, and at the far end a field and an
 /// action.
 #[derive(IntoElement)]
 pub struct ViewHeader {
@@ -56,7 +56,7 @@ impl ViewHeader {
         self
     }
 
-    /// One line of context at the far end of the header: the day, or what a list adds up to.
+    /// One line of context beside the title: the day, or what a list adds up to.
     pub fn aside(mut self, aside: impl Into<SharedString>) -> Self {
         self.aside = Some(aside.into());
         self
@@ -89,24 +89,41 @@ impl RenderOnce for ViewHeader {
         let has_scopes = !scopes.is_empty();
         let has_views = !views.is_empty();
         let has_end = field.is_some() || action.is_some();
-        let aside_at_end = aside.clone();
 
         div()
             .flex()
             .flex_row()
             .items_end()
             .gap(px(20.0))
-            .pt(px(20.0))
-            .pl(px(24.0))
-            .pr(px(24.0))
+            .pt(px(16.0))
+            .pl(px(26.0))
+            .pr(px(16.0))
             .pb(px(12.0))
             .child(
                 div()
-                    .flex_none()
-                    .text_title()
-                    .text_color(colors.ink)
-                    .whitespace_nowrap()
-                    .child(title),
+                    .flex()
+                    .items_end()
+                    .gap(px(12.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_title()
+                            .text_color(colors.ink)
+                            .whitespace_nowrap()
+                            .child(title),
+                    )
+                    .when_some(aside, |this, aside| {
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .pb(px(SCOPE_LIFT))
+                                .text_body()
+                                .text_color(colors.soft)
+                                .truncate()
+                                .child(aside),
+                        )
+                    }),
             )
             .when(has_scopes || has_views, |this| {
                 this.child(
@@ -114,7 +131,7 @@ impl RenderOnce for ViewHeader {
                         .flex()
                         .flex_row()
                         .items_end()
-                        .gap(px(16.0))
+                        .gap(px(22.0))
                         .min_w_0()
                         .overflow_hidden()
                         .pb(px(SCOPE_LIFT))
@@ -125,57 +142,24 @@ impl RenderOnce for ViewHeader {
                                     .flex()
                                     .flex_none()
                                     .items_center()
-                                    .h(px(20.0))
-                                    .child(div().w(px(1.0)).h(px(16.0)).bg(colors.hairline_strong)),
+                                    .h(px(18.0))
+                                    .child(div().w(px(1.0)).h(px(16.0)).bg(colors.line)),
                             )
                         })
                         .children(views),
                 )
-            })
-            .when(!has_end, |this| {
-                this.when_some(aside, |this, aside| {
-                    this.child(
-                        div()
-                            .ml_auto()
-                            .min_w_0()
-                            .pb(px(SCOPE_LIFT))
-                            .text_body()
-                            .text_color(colors.ink_3)
-                            .truncate()
-                            .child(aside),
-                    )
-                })
             })
             .when(has_end, |this| {
                 this.child(
                     div()
                         .ml_auto()
                         .flex()
+                        .flex_none()
                         .flex_row()
                         .items_end()
-                        .gap(px(20.0))
-                        .min_w_0()
-                        .when_some(aside_at_end, |this, aside| {
-                            this.child(
-                                div()
-                                    .min_w_0()
-                                    .pb(px(SCOPE_LIFT))
-                                    .text_body()
-                                    .text_color(colors.ink_3)
-                                    .truncate()
-                                    .child(aside),
-                            )
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .flex_row()
-                                .items_end()
-                                .gap(px(12.0))
-                                .when_some(field, |this, field| this.child(field))
-                                .when_some(action, |this, action| this.child(action)),
-                        ),
+                        .gap(px(12.0))
+                        .when_some(field, |this, field| this.child(field))
+                        .when_some(action, |this, action| this.child(action)),
                 )
             })
     }
@@ -244,33 +228,29 @@ impl RenderOnce for HeaderScope {
             chosen,
             on_click,
         } = self;
-        let name = div().child(label);
-        let name = if chosen {
-            name.text_strong().text_color(colors.ink)
-        } else {
-            name.text_body()
-        };
+        let text_color = if chosen { colors.ink } else { colors.soft };
 
         div()
             .id(id)
+            .relative()
             .flex()
             .flex_none()
             .items_end()
             .gap(px(4.0))
             .whitespace_nowrap()
-            .text_color(colors.ink_3)
+            .text_color(text_color)
             .cursor_pointer()
             .hover(move |style| style.text_color(colors.ink))
             .when_some(on_click, |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
-            .child(name)
+            .child(div().text_strong().child(label))
             .when_some(note, |this, note| {
                 this.child(
                     div()
                         .pb(px(COUNT_LIFT))
                         .text_meta()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(note),
                 )
             })
@@ -279,8 +259,19 @@ impl RenderOnce for HeaderScope {
                     div()
                         .pb(px(COUNT_LIFT))
                         .text_meta()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(count),
+                )
+            })
+            .when(chosen, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(-4.0))
+                        .h(px(2.0))
+                        .bg(colors.ink),
                 )
             })
     }
