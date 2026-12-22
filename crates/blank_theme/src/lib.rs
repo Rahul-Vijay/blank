@@ -59,37 +59,37 @@ pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
 /// Semantic color tokens used across all `blank` UI surfaces and components.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeColors {
-    /// Window background.
+    /// Window background. On its way out; use `bg`.
     pub window: Hsla,
-    /// Hovered or opened row, input field.
+    /// Hovered or opened row, input field. On its way out; use `hover`.
     pub raised: Hsla,
-    /// Pressed or selected row, disabled button.
+    /// Pressed or selected row, disabled button. On its way out; use `fill`.
     pub pressed: Hsla,
-    /// 1 px lines between rows.
+    /// 1 px lines between rows. On its way out; use `line`.
     pub hairline: Hsla,
-    /// Stronger line: quote bar, key outline.
+    /// Stronger line: quote bar, key outline. On its way out; use `edge`.
     pub hairline_strong: Hsla,
     /// Main text.
     pub ink: Hsla,
-    /// The button under the pointer.
+    /// The button under the pointer. On its way out; use `now`.
     pub ink_hover: Hsla,
-    /// Secondary text, the button while pressed.
+    /// Secondary text, the button while pressed. On its way out; use `soft_on`.
     pub ink_2: Hsla,
-    /// Quiet text: labels, meta, column names.
+    /// Quiet text: labels, meta, column names. On its way out; use `soft`.
     pub ink_3: Hsla,
-    /// Disabled text only.
+    /// Disabled text only. On its way out; use `off`.
     pub ink_4: Hsla,
-    /// Anything the AI prepared that nobody has approved yet.
+    /// Anything the AI prepared that nobody has approved yet. On its way out; use `wait`.
     pub pencil: Hsla,
-    /// Dashed line under an AI-prepared value.
+    /// Dashed line under an AI-prepared value. On its way out; use `wait_line`.
     pub pencil_line: Hsla,
-    /// Background behind an AI-prepared summary line.
+    /// Background behind an AI-prepared summary line. On its way out; use `wait_fill`.
     pub pencil_wash: Hsla,
-    /// The approved mark.
+    /// The approved mark. On its way out; use `status_ok`.
     pub emerald: Hsla,
-    /// Needs a look.
+    /// Needs a look. On its way out; use `status_sent`.
     pub amber: Hsla,
-    /// Failed.
+    /// Failed. On its way out; use `bad`.
     pub red: Hsla,
     /// First chart series colour.
     pub chart_1: Hsla,
@@ -219,22 +219,22 @@ impl ThemeColors {
     /// Dark theme semantic palette.
     pub fn dark() -> Self {
         Self {
-            window: rgb(0x090c0b).into(),
-            raised: rgb(0x121614).into(),
-            pressed: rgb(0x1b1f1d).into(),
-            hairline: rgb(0x222725).into(),
-            hairline_strong: rgb(0x383f3c).into(),
+            window: rgb(0x19212b).into(),
+            raised: rgb(0x222a33).into(),
+            pressed: rgb(0x2e353e).into(),
+            hairline: rgb(0x303740).into(),
+            hairline_strong: rgb(0x474d55).into(),
             ink: rgb(0xe6e8eb).into(),
-            ink_hover: rgb(0xffffff).into(),
-            ink_2: rgb(0xb1b9b6).into(),
-            ink_3: rgb(0x7f8985).into(),
-            ink_4: rgb(0x555d5a).into(),
-            pencil: rgb(0x8dd0e7).into(),
-            pencil_line: rgb(0x4b6e79).into(),
-            pencil_wash: rgb(0x162021).into(),
-            emerald: rgb(0x59d9a2).into(),
-            amber: rgb(0xeec066).into(),
-            red: rgb(0xf47b74).into(),
+            ink_hover: rgb(0xb9bfc7).into(),
+            ink_2: rgb(0xaab0b8).into(),
+            ink_3: rgb(0xa0a6ae).into(),
+            ink_4: rgb(0x676c73).into(),
+            pencil: rgb(0x8fb9e8).into(),
+            pencil_line: rgb(0x3a5473).into(),
+            pencil_wash: rgb(0x222f3f).into(),
+            emerald: rgb(0x3fb374).into(),
+            amber: rgb(0xe3a233).into(),
+            red: rgb(0xf2938a).into(),
             chart_1: rgb(0x8fa2e8).into(),
             chart_2: rgb(0x4fc4c4).into(),
             chart_3: rgb(0xe0b54a).into(),
@@ -302,22 +302,22 @@ impl ThemeColors {
     /// Light theme semantic palette.
     pub fn light() -> Self {
         Self {
-            window: rgb(0xffffff).into(),
-            raised: rgb(0xf2f5f4).into(),
-            pressed: rgb(0xe6ebe9).into(),
-            hairline: rgb(0xdce1df).into(),
-            hairline_strong: rgb(0xbec4c2).into(),
+            window: rgb(0xfafbfc).into(),
+            raised: rgb(0xf3f5f8).into(),
+            pressed: rgb(0xebeff3).into(),
+            hairline: rgb(0xe1e5ea).into(),
+            hairline_strong: rgb(0xcad0d8).into(),
             ink: rgb(0x222a34).into(),
-            ink_hover: rgb(0x2b322f).into(),
-            ink_2: rgb(0x474f4c).into(),
-            ink_3: rgb(0x626b68).into(),
-            ink_4: rgb(0x9fa7a3).into(),
-            pencil: rgb(0x106ba5).into(),
-            pencil_line: rgb(0x6095bf).into(),
-            pencil_wash: rgb(0xeaf5ff).into(),
-            emerald: rgb(0x007f51).into(),
-            amber: rgb(0x9a6500).into(),
-            red: rgb(0xc52c2a).into(),
+            ink_hover: rgb(0x2c3541).into(),
+            ink_2: rgb(0x55606d).into(),
+            ink_3: rgb(0x5c6674).into(),
+            ink_4: rgb(0xa2aab4).into(),
+            pencil: rgb(0x2e6199).into(),
+            pencil_line: rgb(0xb7cbe2).into(),
+            pencil_wash: rgb(0xeef4fa).into(),
+            emerald: rgb(0x1d9753).into(),
+            amber: rgb(0xdc8e00).into(),
+            red: rgb(0xb5291d).into(),
             chart_1: rgb(0x3f4f8c).into(),
             chart_2: rgb(0x1f8a8a).into(),
             chart_3: rgb(0xb8860b).into(),
