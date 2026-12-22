@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use blank_core::{
     FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetGroup,
-    SheetRef, parse_json,
+    SheetRef, SheetRow, parse_json,
 };
 use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -2791,6 +2791,67 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// One linked row of a group.
+    fn group_row(
+        &self,
+        row: &SheetRow,
+        row_number: usize,
+        colors: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut line = div()
+            .id(("sheet-row", row_number))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(14.0))
+            .h(px(31.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .text_body()
+            .text_color(colors.ink);
+        if let Some(opens) = row.opens.clone() {
+            line = line
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.hover))
+                .on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(SheetEvent::Opened(opens.clone()))),
+                );
+        }
+        line.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .flex_grow(1.1)
+                .flex_shrink(1.0)
+                .flex_basis(relative(0.0))
+                .text_name()
+                .text_color(colors.ink)
+                .child(row.name.clone()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .flex_basis(relative(0.0))
+                .text_color(colors.soft)
+                .child(row.detail.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(72.0))
+                .text_right()
+                .whitespace_nowrap()
+                .text_color(colors.ink)
+                .child(row.amount.clone()),
+        )
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -2941,57 +3002,7 @@ impl Render for SheetView {
                 for (group_index, group) in sheet.groups.iter().enumerate() {
                     main = main.child(self.group_heading(group, true, colors));
                     for row in &group.rows {
-                        let mut line = div()
-                            .id(("sheet-row", row_number))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(14.0))
-                            .h(px(31.0))
-                            .border_b_1()
-                            .border_color(colors.line)
-                            .text_body()
-                            .text_color(colors.ink);
-                        if let Some(opens) = row.opens.clone() {
-                            line = line
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(colors.hover))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.emit(SheetEvent::Opened(opens.clone()))
-                                }));
-                        }
-                        main = main.child(
-                            line.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .flex_grow(1.1)
-                                    .flex_shrink(1.0)
-                                    .flex_basis(relative(0.0))
-                                    .text_name()
-                                    .text_color(colors.ink)
-                                    .child(row.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .flex_grow(1.0)
-                                    .flex_shrink(1.0)
-                                    .flex_basis(relative(0.0))
-                                    .text_color(colors.soft)
-                                    .child(row.detail.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(72.0))
-                                    .text_right()
-                                    .whitespace_nowrap()
-                                    .text_color(colors.ink)
-                                    .child(row.amount.clone()),
-                            ),
-                        );
+                        main = main.child(self.group_row(row, row_number, colors, cx));
                         row_number += 1;
                     }
                     if group.add.is_some()
