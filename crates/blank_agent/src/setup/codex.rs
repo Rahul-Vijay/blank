@@ -50,10 +50,33 @@ pub(crate) fn standing(given: Option<&Path>, stop: &LookStop) -> Option<AiStandi
         return None;
     }
     let state = match version.as_deref().and_then(parsed_version) {
+        None => AiState::Unknown,
         Some(parsed) if parsed < OLDEST => AiState::NotInstalled,
-        _ => AiState::Unknown,
+        Some(_) => sign_in_of(&path, stop),
     };
+    if stop.stopped() {
+        return None;
+    }
     Some(standing_of(state, version))
+}
+
+/// How the sign-in stands from what Codex prints for `login status` and how it ends. A
+/// ChatGPT sign-in and an API key both count as signed in.
+fn sign_in_of(path: &Path, stop: &LookStop) -> AiState {
+    let Some(answer) = ask(path, &["login", "status"], LOOK_WAIT, stop) else {
+        return AiState::Unknown;
+    };
+    let said = answer.output.to_ascii_lowercase();
+    if answer.success
+        && !said.contains("not logged in")
+        && (said.contains("logged in") || said.contains("api key configured"))
+    {
+        AiState::Ready
+    } else if !answer.success && said.contains("not logged in") {
+        AiState::NotSignedIn
+    } else {
+        AiState::Unknown
+    }
 }
 
 /// The major, minor and patch numbers of `version`, when it has them.
