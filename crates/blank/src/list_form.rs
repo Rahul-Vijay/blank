@@ -8,7 +8,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, NumberField,
     NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput, TextInputEvent, TextStyles,
-    TickBox, TickBoxEvent,
+    TickBox, TickBoxEvent, sizes,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
@@ -1346,12 +1346,12 @@ impl Render for NewRowForm {
             .flex_none()
             .flex()
             .flex_col()
-            .pt(px(12.0))
-            .pb(px(12.0))
-            .px(px(24.0))
-            .border_t_1()
-            .border_color(colors.hairline)
-            .bg(colors.raised)
+            .py(px(10.0))
+            .px(px(15.0))
+            .rounded(px(sizes::CORNER_CONTAINER))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.band)
             .text_body()
             .text_color(colors.ink)
             .key_context("ListForm")
