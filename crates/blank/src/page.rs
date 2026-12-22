@@ -482,6 +482,8 @@ struct BlockPlace<'a> {
     action_running: bool,
     /// The height the block's layout gives it, when it gives one.
     height: Option<f32>,
+    /// The most rows a short list draws, when the block's layout gives one.
+    max_rows: Option<usize>,
 }
 
 /// One block, as wide as the others of its row and as tall as the tallest of them.
@@ -497,6 +499,7 @@ fn block_cell(
         calendar,
         action_running,
         height,
+        max_rows,
     } = place;
     match block {
         Block::Number {
@@ -610,7 +613,8 @@ fn block_cell(
                 );
             } else {
                 let mut list = div().flex().flex_col().w_full().min_w_0().mt(px(8.0));
-                for (row_number, row) in rows.iter().enumerate() {
+                let shown = max_rows.map_or(rows.len(), |most| rows.len().min(most));
+                for (row_number, row) in rows.iter().take(shown).enumerate() {
                     let open = match (&row.sheet, &row.key) {
                         (Some(sheet), Some(key)) => Some(Open::Sheet {
                             sheet: sheet.clone(),
@@ -890,6 +894,7 @@ impl Render for PageView {
                                     calendar,
                                     action_running,
                                     height: layout.height_px(),
+                                    max_rows: layout.max_rows(),
                                 },
                                 colors,
                                 cx,
