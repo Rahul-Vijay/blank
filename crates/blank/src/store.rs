@@ -20,9 +20,9 @@ use blank_core::{
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, LookSize,
-    Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode, SignInRedirect, Status,
-    TodayRows, WorkspacePhase, call, code,
+    AccountStanding, AiPick, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists,
+    LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode, SignInRedirect,
+    Status, TodayRows, WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -190,6 +190,8 @@ pub struct Store {
     /// The look at how the AI stands that is under way. Dropping it stops waiting for its
     /// answer.
     looking: Option<Task<()>>,
+    /// The ask to pick an AI that is under way. Dropping it stops waiting for its answer.
+    picking_ai: Option<Task<()>>,
     /// The ask to set the AI up that is under way. Dropping it stops waiting for its answer.
     setting_up: Option<Task<()>>,
     /// The ask to stop setting the AI up that is under way. Dropping it stops waiting for
@@ -311,6 +313,7 @@ impl Store {
             signing_out: None,
             reading: None,
             looking: None,
+            picking_ai: None,
             setting_up: None,
             stopping_set_up: None,
             writes: 0,
@@ -515,6 +518,7 @@ impl Store {
         self.ready = false;
         self.reading = None;
         self.looking = None;
+        self.picking_ai = None;
         self.setting_up = None;
         self.stopping_set_up = None;
         self.approving_all = None;
@@ -634,6 +638,53 @@ impl Store {
             }
         }
         cx.notify();
+    }
+
+    /// Asks the server to pick the AI named `adapter`. Does nothing while a pick is
+    /// already under way or while there is no connection to the server.
+    pub fn pick_ai(&mut self, adapter: &str, cx: &mut Context<Self>) {
+        if self.picking_ai.is_some() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let asked = link.call::<call::PickAi>(AiPick {
+            adapter: adapter.to_string(),
+        });
+        let named = adapter.to_string();
+        self.picking_ai = Some(cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store: &mut Store, cx| {
+                store.picked_ai(named, result, cx)
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Takes the server's answer to picking an AI.
+    fn picked_ai(
+        &mut self,
+        adapter: String,
+        result: anyhow::Result<Status>,
+        cx: &mut Context<Self>,
+    ) {
+        self.picking_ai = None;
+        match result {
+            Ok(status) => self.status(status, cx),
+            Err(error) => tracing::warn!(
+                agent = %adapter,
+                reason = %format!("{error:#}"),
+                "an AI could not be picked"
+            ),
+        }
+        cx.notify();
+    }
+
+    /// Whether the server was asked to pick an AI and has not answered yet.
+    pub fn is_picking_ai(&self) -> bool {
+        self.picking_ai.is_some()
     }
 
     /// Asks the server to look again at how the AI stands. Does nothing while a look is
@@ -1548,6 +1599,7 @@ impl Store {
     pub fn close(&mut self) {
         self.reading = None;
         self.looking = None;
+        self.picking_ai = None;
         self.setting_up = None;
         self.stopping_set_up = None;
         self.approving_all = None;
