@@ -79,6 +79,8 @@ All are optional, inside `{"list": {...}}`.
 
 - `"name"`: what the top bar calls the list. Without it, the view's own name.
 - `"order"`: a number. Lists stand in the top bar lowest first.
+- `"layout"`: how you arrange the list's columns (above) and its new-row form
+  (the guide on `editing`).
 - `"formats"`: a `to_char` pattern for a number or date column, by column name:
   `"FM$999,999,990"` writes whole dollars, `"FM$999,999,990.00"` writes the cents too.
 - `"links"`: the cells that open a sheet. `{"Customer": {"sheet": "customer", "key":
