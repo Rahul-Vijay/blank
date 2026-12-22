@@ -29,6 +29,9 @@ const LINK_LIMIT: u32 = 50;
 /// The room between two columns the form's fields sit under.
 const COLUMN_GAP: f32 = 14.0;
 
+/// The room between fields and between rows of the AI's form layout.
+const FORM_GAP: f32 = 12.0;
+
 /// What the new-row form tells the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormEvent {
@@ -226,6 +229,8 @@ enum FieldSnapshot {
 
 /// One field of the new-row form.
 struct FormField {
+    /// The column's name in the list's view, which a layout names it by.
+    key: String,
     /// The words above the field.
     label: String,
     /// What the form writes for it.
@@ -270,6 +275,8 @@ pub struct NewRowForm {
     store: Option<Entity<Store>>,
     /// The fields, in the order the list shows their columns.
     fields: Vec<FormField>,
+    /// The AI's layout of the fields, when the list's comment gave one.
+    layout: Option<FormLayout>,
     /// The shown columns the fields stand under, when the form sits in a list.
     slots: Option<Vec<FormSlot>>,
     /// The tab stop of the filled button.
@@ -360,6 +367,7 @@ impl NewRowForm {
             fixed: JsonMap::new(),
             store,
             fields: Vec::with_capacity(fields.len()),
+            layout,
             slots: None,
             add_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
@@ -371,7 +379,7 @@ impl NewRowForm {
             _subscriptions: Vec::new(),
             _focus_links: Vec::new(),
         };
-        for (index, (_key, spec)) in fields.into_iter().enumerate() {
+        for (index, (key, spec)) in fields.into_iter().enumerate() {
             let label = labels[index].clone();
             let lines = line_counts[index];
             let (control, mut subscriptions, mut focus_links) =
@@ -379,6 +387,7 @@ impl NewRowForm {
             form._subscriptions.append(&mut subscriptions);
             form._focus_links.append(&mut focus_links);
             form.fields.push(FormField {
+                key,
                 label,
                 spec,
                 control,
@@ -955,6 +964,105 @@ impl NewRowForm {
         column
     }
 
+    /// Draws a layout field's label above its control in the small quiet text.
+    fn label_stack(&self, field: &FormField, window: &Window, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let mut label = div().flex().items_center().gap(px(4.0)).min_w_0().child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_meta()
+                .text_color(colors.soft)
+                .child(field.label.clone()),
+        );
+        if field.spec.required {
+            label = label.child(
+                div()
+                    .flex_none()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child("Needed"),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .w_full()
+            .min_w_0()
+            .child(label)
+            .child(self.field_stack(field, window, cx))
+    }
+
+    /// Draws the form in the AI's rows, with fields it left out after them evenly.
+    fn layout_body(&self, buttons: Div, window: &Window, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let Some(layout) = &self.layout else {
+            return div();
+        };
+        let mut placed = vec![false; self.fields.len()];
+        let mut body = div().flex().flex_col().gap(px(FORM_GAP)).w_full();
+        for row in &layout.rows {
+            let mut line = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(FORM_GAP))
+                .w_full();
+            let mut any = false;
+            for item in row {
+                let Some(index) = (0..self.fields.len())
+                    .find(|&index| !placed[index] && self.fields[index].key == item.column)
+                else {
+                    continue;
+                };
+                placed[index] = true;
+                any = true;
+                line = line.child(layout_cell(item).child(self.label_stack(
+                    &self.fields[index],
+                    window,
+                    cx,
+                )));
+            }
+            if any {
+                body = body.child(line);
+            }
+        }
+        let extras: Vec<usize> = (0..self.fields.len())
+            .filter(|&index| !placed[index])
+            .collect();
+        if !extras.is_empty() {
+            let mut line = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(FORM_GAP))
+                .w_full();
+            for index in extras {
+                line = line.child(
+                    div()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(relative(0.0))
+                        .min_w(px(120.0))
+                        .child(self.label_stack(&self.fields[index], window, cx)),
+                );
+            }
+            body = body.child(line);
+        }
+        if let Some(refusal) = &self.refusal {
+            body = body.child(
+                div()
+                    .text_meta()
+                    .text_color(colors.bad)
+                    .child(refusal.clone()),
+            );
+        }
+        body.child(div().flex().justify_end().w_full().child(buttons))
+    }
+
     /// Draws one field's label and control, for a form without columns.
     fn render_field(&self, field: &FormField, window: &Window, cx: &App) -> Div {
         let colors = cx.theme().colors;
@@ -1015,6 +1123,18 @@ impl NewRowForm {
     /// Puts the keyboard on the Add button, for the picture tool.
     pub fn focus_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.add_focus, cx);
+    }
+}
+
+/// Gives a field in the AI's layout row the room the layout gave it.
+fn layout_cell(item: &PlannedField) -> Div {
+    let cell = div().min_w_0();
+    if let Some(width) = item.width {
+        cell.flex_grow(0.0).flex_shrink(1.0).flex_basis(px(width))
+    } else {
+        cell.flex_grow(item.grow.unwrap_or(1.0))
+            .flex_shrink(1.0)
+            .flex_basis(relative(0.0))
     }
 }
 
@@ -1555,7 +1675,9 @@ impl Render for NewRowForm {
             );
 
         let mut body = div().flex().flex_col().gap(px(8.0));
-        if let Some(slots) = &self.slots {
+        if self.layout.is_some() {
+            body = self.layout_body(buttons, window, cx);
+        } else if let Some(slots) = &self.slots {
             let mut used = vec![false; count];
             let mut lead = div().flex().flex_row().items_start().gap(px(COLUMN_GAP));
             for slot in slots {
@@ -1638,7 +1760,7 @@ impl Render for NewRowForm {
             body = body.child(div().mt(px(12.0)).flex().justify_end().child(buttons));
         }
 
-        div()
+        let root = div()
             .id("list-new-row-form")
             .flex_none()
             .flex()
@@ -1658,6 +1780,11 @@ impl Render for NewRowForm {
             .on_action(cx.listener(Self::on_text_enter))
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_closed_pick_escape))
-            .child(body)
+            .child(body);
+        if self.layout.is_some() {
+            root.w_full()
+        } else {
+            root
+        }
     }
 }
