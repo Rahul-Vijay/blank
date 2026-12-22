@@ -1358,8 +1358,8 @@ impl Store {
             for id in ids {
                 let asked = link.call::<call::Approve>(Decision { proposal: id });
                 match asked.await {
-                    Ok(Decided { done: true }) => {}
-                    Ok(Decided { done: false }) => {
+                    Ok(Decided { done: true, .. }) => {}
+                    Ok(Decided { done: false, .. }) => {
                         tracing::warn!(id, "the workspace refused a decision");
                         break;
                     }

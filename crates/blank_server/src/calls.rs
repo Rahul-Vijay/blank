@@ -151,6 +151,16 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::Withdraw::NAME => {
+            reply::<call::Withdraw, _, _>(params, |decision: Decision| async move {
+                let id = decision.proposal;
+                let db = open(shared)?;
+                let person = db.person().to_string();
+                let outcome = db.withdraw_proposal(id, person).await;
+                decided(shared, "withdraw", id, outcome)
+            })
+            .await
+        }
         name if name == call::Row::NAME => {
             reply::<call::Row, _, _>(params, |asked: RowOf| async move {
                 let values = open(shared)?
@@ -450,12 +460,12 @@ fn decided(
     id: i64,
     outcome: anyhow::Result<Outcome>,
 ) -> Result<Decided, Failure> {
-    let done = match outcome {
-        Ok(Outcome::Done) => true,
-        // What the workspace says in refusing stays out of the log. The row shows it.
-        Ok(Outcome::Failed(_)) => {
+    let (done, refusal) = match outcome {
+        Ok(Outcome::Done) => (true, None),
+        // What the workspace says in refusing is carried to the person in the answer.
+        Ok(Outcome::Failed(reason)) => {
             tracing::warn!(what, id, "the workspace refused a decision");
-            false
+            (false, Some(reason))
         }
         Err(error) => {
             tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out");
@@ -463,7 +473,7 @@ fn decided(
         }
     };
     shared.tell(Notice::Changed);
-    Ok(Decided { done })
+    Ok(Decided { done, refusal })
 }
 
 /// Reads what a call was asked with, runs it and writes down what it answers.

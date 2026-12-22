@@ -192,10 +192,13 @@ pub struct Decision {
 }
 
 /// How a decision went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decided {
-    /// False when the workspace refused it. The row then says why.
+    /// False when the workspace refused it.
     pub done: bool,
+    /// Why the workspace refused it, in one plain sentence for the person.
+    #[serde(default)]
+    pub refusal: Option<String>,
 }
 
 /// One cell of a row, as a list shows it.
