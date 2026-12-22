@@ -185,6 +185,16 @@ pub struct ThemeColors {
     pub bad_down: Hsla,
     /// Line of Delete under the pointer.
     pub bad_line: Hsla,
+    /// Status square, neutral.
+    pub status_new: Hsla,
+    /// Status square, under way.
+    pub status_talk: Hsla,
+    /// Status square, needs attention.
+    pub status_sent: Hsla,
+    /// Status square, good.
+    pub status_ok: Hsla,
+    /// Status square, bad.
+    pub status_late: Hsla,
 }
 
 impl ThemeColors {
@@ -254,6 +264,11 @@ impl ThemeColors {
             bad_fill: rgb(0x312e35).into(),
             bad_down: rgb(0x44383e).into(),
             bad_line: rgb(0x704f51).into(),
+            status_new: rgb(0x7f868f).into(),
+            status_talk: rgb(0xccd1d7).into(),
+            status_sent: rgb(0xe3a233).into(),
+            status_ok: rgb(0x3fb374).into(),
+            status_late: rgb(0xe8685c).into(),
         }
     }
 
@@ -323,6 +338,11 @@ impl ThemeColors {
             bad_fill: rgb(0xfbefee).into(),
             bad_down: rgb(0xf6dcda).into(),
             bad_line: rgb(0xe2b0ab).into(),
+            status_new: rgb(0x9aa2ac).into(),
+            status_talk: rgb(0x4b5461).into(),
+            status_sent: rgb(0xdc8e00).into(),
+            status_ok: rgb(0x1d9753).into(),
+            status_late: rgb(0xcf3428).into(),
         }
     }
 
