@@ -573,11 +573,16 @@ const CODEX_TOOLS_OFF: &[&str] = &[
     "features.apps",
     "features.connectors",
     "features.plugins",
+    "features.remote_plugin",
+    "features.plugin_hooks",
+    "features.recommended_plugins",
+    "features.plugin_discovery_prefetch",
     "features.hooks",
     "features.codex_hooks",
     "features.multi_agent",
     "features.multi_agent_v2",
     "features.memories",
+    "features.external_agent_memory_import",
     "features.tool_suggest",
     "features.js_repl",
     "features.code_mode",
@@ -587,6 +592,8 @@ const CODEX_TOOLS_OFF: &[&str] = &[
     "features.standalone_web_search",
     "features.skill_search",
     "features.skill_mcp_dependency_install",
+    "features.skill_env_var_dependency_prompt",
+    "features.host_skills_read",
 ];
 
 /// The conversation settings that keep Codex to Blank's tools and reach Blank's server.
@@ -600,7 +607,15 @@ fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> V
         "apps._default.enabled": false,
         "plugins._default.enabled": false,
         "agents.enabled": false,
-        "skills.include_instructions": false,
+        "skills": {
+            "include_instructions": false,
+            "bundled": {"enabled": false},
+        },
+        "project_doc_max_bytes": 0,
+        "project_doc_fallback_filenames": [],
+        "memories.use_memories": false,
+        "memories.generate_memories": false,
+        "notify": [],
         "include_apps_instructions": false,
         "browser_use.allow_history_access": false,
         "browser_use.default_origin_policy.access": "deny",
@@ -612,6 +627,7 @@ fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> V
     for key in CODEX_TOOLS_OFF {
         config[*key] = json!(false);
     }
+    config["features.skip_host_skill_discovery"] = json!(true);
     for name in off {
         config[format!("mcp_servers.{name}.enabled")] = json!(false);
     }
