@@ -58,6 +58,7 @@ pub fn choices(agent: &str) -> Choices {
     match agent {
         SCRIPTED => scripted::choices(),
         CLAUDE => claude::choices(),
+        CODEX => codex::choices(),
         _ => Choices::default(),
     }
 }

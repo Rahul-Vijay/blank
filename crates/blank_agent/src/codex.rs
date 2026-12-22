@@ -1,8 +1,6 @@
 //! The adapter for Codex, OpenAI's program: the models it offers, read from Codex itself.
 //! The adapter itself, which runs a conversation with Codex, finds its home here in wave 2.
 
-#![expect(dead_code, reason = "the model list uses these in the next commits")]
-
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
