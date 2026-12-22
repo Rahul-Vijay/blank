@@ -2419,6 +2419,7 @@ impl SheetView {
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let wide = f32::from(window.viewport_size().width) >= 900.0;
 
         let back = BackLink::new("sheet-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back)));
@@ -2528,25 +2529,28 @@ impl Render for SheetView {
                 }
 
                 if !sheet.fields.is_empty() {
+                    let columns = if wide && f32::from(window.viewport_size().width) >= 1100.0 {
+                        2
+                    } else {
+                        1
+                    };
                     let mut block = div()
                         .flex_none()
                         .flex()
                         .flex_col()
-                        .pt(px(8.0))
-                        .px(px(24.0))
-                        .pb(px(12.0))
-                        .border_t_1()
-                        .border_color(colors.hairline);
-                    for (line_index, line) in sheet.fields.chunks(2).enumerate() {
+                        .gap(px(6.0))
+                        .pt(px(16.0));
+                    for (line_index, line) in sheet.fields.chunks(columns).enumerate() {
                         let line_group: SharedString =
                             format!("sheet-field-line-{}", line_index).into();
                         let mut field_line = div()
                             .id(("sheet-field-line", line_index))
                             .group(line_group.clone())
                             .flex()
-                            .gap(px(48.0));
+                            .items_start()
+                            .gap(px(18.0));
                         for (offset, field) in line.iter().enumerate() {
-                            let index = line_index * 2 + offset;
+                            let index = line_index * columns + offset;
                             let mut value_col = div().flex().flex_col().flex_1().min_w_0();
                             if let Some(editing) = self
                                 .editing
@@ -2759,24 +2763,21 @@ impl Render for SheetView {
                                 div()
                                     .flex()
                                     .items_start()
-                                    .gap(px(12.0))
+                                    .gap(px(18.0))
                                     .flex_1()
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .flex()
                                             .flex_none()
-                                            .items_center()
-                                            .h(px(32.0))
                                             .w(px(104.0))
                                             .text_body()
-                                            .text_color(colors.ink_3)
+                                            .text_color(colors.soft)
                                             .child(field.label.clone()),
                                     )
                                     .child(value_col),
                             );
                         }
-                        if line.len() == 1 {
+                        if line.len() < columns {
                             field_line = field_line.child(div().flex_1().min_w_0());
                         }
                         block = block.child(field_line);
