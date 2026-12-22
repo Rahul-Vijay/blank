@@ -2,7 +2,7 @@
 //! own sign-in.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU8, Ordering},
     time::{Duration, Instant},
 };
@@ -10,6 +10,14 @@ use std::{
 use blank_core::{AiStanding, AiState};
 
 use crate::{LookStop, SCRIPTED_FRESH};
+
+pub(crate) mod codex;
+
+/// The path of the `codex` program on this computer, or `None` when there is none. `program`
+/// names the program to look at instead of the real one. Usable from the whole crate.
+pub(crate) fn codex_program(program: Option<&Path>) -> Option<PathBuf> {
+    codex::program(program)
+}
 
 /// What Blank can do by itself to set up one AI on this computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

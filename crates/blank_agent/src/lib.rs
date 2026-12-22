@@ -113,6 +113,7 @@ pub fn standing_until(agent: &str, program: Option<&Path>, stop: &LookStop) -> O
             setup_page: None,
         }),
         CLAUDE => claude::standing(program, stop),
+        crate::CODEX => setup::codex::standing(program, stop),
         _ => None,
     }
 }
