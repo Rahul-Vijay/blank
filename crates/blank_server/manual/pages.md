@@ -53,13 +53,51 @@ COMMENT ON FUNCTION org.page_overview() IS '{"page": {"name": "Overview", "order
   lowercase letters, digits and underscores, starting with a letter.
 - The comment gives the page its `"name"` in the top bar and its `"order"` among the
   pages, lowest first. A function without that comment is not a page.
-- It returns `{"rows": [...]}`: one to twelve rows, each a list of one to four blocks.
-  Blank puts the blocks of a row side by side, each as wide as the others.
+- It returns `{"rows": [...]}`: up to forty rows, each a list of up to twelve blocks.
+  Most pages need only a few rows; the limits only guard against a runaway page.
 - Blank calls it inside a read-only transaction, every time the page is shown: it reads
   anything in `org` and changes nothing. Mark it `STABLE`, and keep it quick.
 - Every text is made ready to read, as on a sheet. Format money and days yourself with
   `to_char`.
 - The down script is `DROP FUNCTION org.page_overview();`.
+
+## Sizing and placing blocks
+
+You decide how big a block is. Put its keys in the block's own object.
+
+- `"width"` is a fixed width in pixels. `"grow"` is the block's share of the width left
+  over after the fixed blocks of its row. A block that says neither has `"grow": 1`.
+- A row draws its blocks left to right. When the fixed widths and the room growing
+  blocks need do not fit the window, the blocks wrap onto the next line in order.
+- `"height"` is a fixed height in pixels for a chart, a board, a calendar or a short
+  list. Without it each keeps its usual height.
+- A board block can say `"column_width"` to set how wide each of its columns is in
+  pixels. Without it the columns share the board's width, between 240 and 320 pixels
+  each.
+- A calendar block can say `"weeks"` from 4 to 6 so its grid has at least that many
+  week rows. A month that needs fewer keeps the empty rows, so the block stays the
+  same height across months. Without it the calendar shows just its month's weeks.
+- A short list block can say `"max_rows"` to draw only that many rows before it stops.
+  Use `"opens"` so the rest can still be reached.
+
+A key with a value Blank cannot read is ignored, and the block is drawn as if it were
+not there.
+
+For example, this page puts a narrow figure beside a wide chart, then a tall board
+under them:
+
+```json
+{"rows": [
+  [{"kind": "number", "label": "Unpaid", "value": "$4,200", "width": 200},
+   {"kind": "chart", "shape": "bar", "title": "Jobs by week", "grow": 3, "height": 260,
+    "labels": ["Dec 1", "Dec 8"], "series": [{"name": "New", "values": [3, 5]}]}],
+  [{"kind": "board", "title": "Jobs", "height": 520, "column_width": 200,
+    "columns": [{"name": "New", "value": "New", "cards": []}]}]
+]}
+```
+
+In the page function you build these same objects with `jsonb_build_object`, adding
+the keys as fields.
 
 ## The blocks
 
