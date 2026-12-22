@@ -61,12 +61,6 @@ pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
 pub struct ThemeColors {
     /// Main text.
     pub ink: Hsla,
-    /// The approved mark. On its way out; use `status_ok`.
-    pub emerald: Hsla,
-    /// Needs a look. On its way out; use `status_sent`.
-    pub amber: Hsla,
-    /// Failed. On its way out; use `bad`.
-    pub red: Hsla,
     /// First chart series colour. On its way out; use `now`.
     pub chart_1: Hsla,
     /// Second chart series colour. On its way out; use `then`.
@@ -196,9 +190,6 @@ impl ThemeColors {
     pub fn dark() -> Self {
         Self {
             ink: rgb(0xe6e8eb).into(),
-            emerald: rgb(0x3fb374).into(),
-            amber: rgb(0xe3a233).into(),
-            red: rgb(0xf2938a).into(),
             chart_1: rgb(0xb9bfc7).into(),
             chart_2: rgb(0x666d76).into(),
             chart_3: rgb(0x858c95).into(),
@@ -267,9 +258,6 @@ impl ThemeColors {
     pub fn light() -> Self {
         Self {
             ink: rgb(0x222a34).into(),
-            emerald: rgb(0x1d9753).into(),
-            amber: rgb(0xdc8e00).into(),
-            red: rgb(0xb5291d).into(),
             chart_1: rgb(0x2c3541).into(),
             chart_2: rgb(0xa0a8b2).into(),
             chart_3: rgb(0x677181).into(),
