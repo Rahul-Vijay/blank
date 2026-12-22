@@ -2,6 +2,7 @@
 
 use blank_core::{FieldSpec, GroupAdd, Json, JsonMap, ListPage, Origin, SheetGroup};
 use blank_theme::ActiveTheme;
+use blank_ui::sizes::CORNER_SMALL;
 use blank_ui::{TextStyles, ToastTone};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, IntoElement, Subscription, Window, div, prelude::*,
@@ -119,12 +120,9 @@ impl SheetGroupAdd {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .h(px(40.0))
-                    .px(px(24.0))
-                    .border_t_1()
-                    .border_color(colors.hairline)
+                    .h(px(31.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child(message.clone())
                     .into_any_element(),
             );
@@ -135,22 +133,19 @@ impl SheetGroupAdd {
             .flex_none()
             .flex()
             .items_center()
-            .h(px(40.0))
-            .px(px(24.0))
-            .border_t_1()
-            .border_color(colors.hairline)
+            .h(px(31.0))
+            .border_b_1()
+            .border_color(colors.line)
             .text_body();
         if loading {
-            return Some(
-                line.text_color(colors.ink_4)
-                    .child("New")
-                    .into_any_element(),
-            );
+            return Some(line.text_color(colors.off).child("New").into_any_element());
         }
         line = line
-            .text_color(colors.ink_3)
+            .text_strong()
+            .text_color(colors.ink)
+            .rounded(px(CORNER_SMALL))
             .cursor_pointer()
-            .hover(move |style| style.bg(colors.raised).text_color(colors.ink));
+            .hover(move |style| style.bg(colors.fill));
         if let Some(handle) = self.handles.get(group_index) {
             line = line
                 .track_focus(handle)
