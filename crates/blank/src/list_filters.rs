@@ -10,13 +10,13 @@ use blank_ui::{
     PickChoice, PickList, PickListEvent, TextStyles, TooltipExt, sizes,
 };
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, Focusable,
-    IntoElement, Pixels, Render, Subscription, Window, anchored, canvas, deferred, div, point,
-    prelude::*, px,
+    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, Pixels, Render, Subscription, Window, anchored, canvas, deferred, div,
+    point, prelude::*, px,
 };
 
 use crate::{
-    actions::{ListFilterEscape, OpenRow},
+    actions::{Dismiss, ListFilterEscape, MoveDown, MoveUp, OpenRow},
     list_choices::filter_words,
     store::Store,
 };
@@ -95,8 +95,12 @@ pub struct FilterBar {
     choosing: Choosing,
     /// Whether the columns menu under `Filter` is open.
     add_open: bool,
+    /// The column under the pointer or the keys in that menu.
+    add_active: Option<usize>,
     /// Where the `Filter` action stands on screen, for anchoring its menu under it.
     add_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// The keyboard handle of the open columns menu.
+    add_focus: FocusHandle,
     /// The subscriptions to the controls of the column being chosen.
     choosing_events: Vec<Subscription>,
 }
@@ -110,7 +114,7 @@ impl FilterBar {
         scope: Option<String>,
         store: Option<Entity<Store>>,
         filters: Vec<Filter>,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Self {
         let _ = window;
         Self {
@@ -122,7 +126,9 @@ impl FilterBar {
             count: None,
             choosing: Choosing::Add,
             add_open: false,
+            add_active: Some(0),
             add_bounds: Rc::new(RefCell::new(None)),
+            add_focus: cx.focus_handle().tab_stop(true),
             choosing_events: Vec::new(),
         }
     }
@@ -482,10 +488,12 @@ impl FilterBar {
     }
 
     /// Opens the columns menu under `Filter`.
-    fn open_add(&mut self, cx: &mut Context<Self>) {
+    fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choosing = Choosing::Add;
         self.choosing_events.clear();
         self.add_open = true;
+        self.add_active = (!self.columns.is_empty()).then_some(0);
+        window.focus(&self.add_focus, cx);
         cx.notify();
     }
 
@@ -498,18 +506,17 @@ impl FilterBar {
     }
 
     /// Opens the columns menu under `Filter`, or closes it when it is open.
-    fn toggle_add(&mut self, cx: &mut Context<Self>) {
+    fn toggle_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.add_open {
             self.close_add(cx);
         } else {
-            self.open_add(cx);
+            self.open_add(window, cx);
         }
     }
 
     /// Opens the list of columns to filter by, for pictures.
     pub fn open_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
-        self.open_add(cx);
+        self.open_add(window, cx);
     }
 
     /// Takes the column at `index` from the columns menu.
@@ -519,6 +526,42 @@ impl FilterBar {
         };
         self.add_open = false;
         self.start_column(&name, window, cx);
+    }
+
+    /// Moves the keys down through the columns menu.
+    fn add_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(active) = self.add_active {
+            if active + 1 < self.columns.len() {
+                self.add_active = Some(active + 1);
+                cx.notify();
+            }
+        } else if !self.columns.is_empty() {
+            self.add_active = Some(0);
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
+    /// Moves the keys up through the columns menu.
+    fn add_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(active) = self.add_active {
+            if active > 0 {
+                self.add_active = Some(active - 1);
+                cx.notify();
+            }
+        } else if !self.columns.is_empty() {
+            self.add_active = Some(self.columns.len() - 1);
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
+    /// Takes the column the keys are on in the columns menu.
+    fn add_activate(&mut self, _: &OpenRow, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(active) = self.add_active {
+            self.take_add(active, window, cx);
+        }
+        cx.stop_propagation();
     }
 
     /// Closes the columns menu when the pointer goes down outside it and its button.
@@ -534,6 +577,14 @@ impl FilterBar {
             return;
         }
         self.close_add(cx);
+    }
+
+    /// Closes the columns menu with Esc or Dismiss.
+    fn add_dismiss(&mut self, _: &Dismiss, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.add_open {
+            self.close_add(cx);
+            cx.stop_propagation();
+        }
     }
 
     /// Shows the values of `column` open with the given counts, for pictures.
@@ -708,7 +759,9 @@ impl Render for FilterBar {
                         Button::new("filter-add", "Filter")
                             .quiet()
                             .icon(PLUS)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_add(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_add(window, cx)),
+                            ),
                     )
                     .child(
                         canvas(
@@ -739,6 +792,7 @@ impl Render for FilterBar {
                         .iter()
                         .enumerate()
                         .map(|(index, column)| {
+                            let active = self.add_active == Some(index);
                             div()
                                 .id(("filter-add-row", index))
                                 .flex()
@@ -749,6 +803,7 @@ impl Render for FilterBar {
                                 .rounded(px(sizes::CORNER_SMALL))
                                 .text_body()
                                 .text_color(colors.ink)
+                                .when(active, |this| this.bg(colors.pick))
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(colors.pick))
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -760,6 +815,7 @@ impl Render for FilterBar {
                     let menu = div()
                         .id("filter-add-menu")
                         .occlude()
+                        .track_focus(&self.add_focus)
                         .on_mouse_down_out(cx.listener(Self::add_clicked_outside))
                         .flex()
                         .flex_col()
@@ -815,6 +871,10 @@ impl Render for FilterBar {
             .text_body()
             .key_context("ListFilters")
             .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::add_move_down))
+            .on_action(cx.listener(Self::add_move_up))
+            .on_action(cx.listener(Self::add_activate))
+            .on_action(cx.listener(Self::add_dismiss))
             .child(left);
         if !self.filters.is_empty() {
             root = root.child(
