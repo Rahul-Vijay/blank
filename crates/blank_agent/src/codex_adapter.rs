@@ -386,6 +386,7 @@ async fn ask(
                     } else if method == "item/completed"
                         && params.pointer("/item/type").and_then(Value::as_str) == Some("agentMessage")
                     {
+                        tell_activity(events, &mut last_activity, "write");
                         let text = params
                             .pointer("/item/text")
                             .and_then(Value::as_str)
