@@ -2,17 +2,17 @@ use gpui::{FontWeight, Styled, px};
 
 /// Text style helpers for the v0 type scale.
 pub trait TextStyles: Styled + Sized {
-    /// First-run titles: 28 px, 36 px line height, semibold.
+    /// First-run titles: 24 px, 30 px line height, semibold.
     fn text_hello(self) -> Self {
-        self.text_size(px(28.0))
-            .line_height(px(36.0))
+        self.text_size(px(24.0))
+            .line_height(px(30.0))
             .font_weight(FontWeight::SEMIBOLD)
     }
 
-    /// View and sheet titles: 21 px, 28 px line height, semibold.
+    /// View and sheet titles: 20 px, 26 px line height, semibold.
     fn text_title(self) -> Self {
-        self.text_size(px(21.0))
-            .line_height(px(28.0))
+        self.text_size(px(20.0))
+            .line_height(px(26.0))
             .font_weight(FontWeight::SEMIBOLD)
     }
 
