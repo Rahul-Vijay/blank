@@ -252,6 +252,8 @@ async fn ask(
         .unwrap_or_default();
     let deadline = tokio::time::Instant::now() + TURN_WAIT;
     let mut last_activity = Some("think".to_string());
+    let mut last_message: Option<String> = None;
+    let mut written = String::new();
     loop {
         tokio::select! {
             command = commands.recv() => { command.as_ref()?; },
@@ -261,15 +263,36 @@ async fn ask(
                     if method == "turn/completed"
                         && params.pointer("/turn/id").and_then(Value::as_str) == Some(turn) =>
                 {
-                    return Some(turn_ending(&params));
+                    let words = last_message
+                        .take()
+                        .or_else(|| (!written.is_empty()).then(|| written.clone()));
+                    return Some(turn_ending(&params, words));
                 }
                 Some((method, params)) => {
                     if method == "item/started" {
+                        if params.pointer("/item/type").and_then(Value::as_str) == Some("agentMessage") {
+                            written.clear();
+                        }
                         if let Some(code) = params.get("item").and_then(activity_for_item) {
                             tell_activity(events, &mut last_activity, code);
                         }
                     } else if method == "item/agentMessage/delta" {
+                        if let Some(delta) = params.get("delta").and_then(Value::as_str) {
+                            written.push_str(delta);
+                        }
                         tell_activity(events, &mut last_activity, "write");
+                    } else if method == "item/completed"
+                        && params.pointer("/item/type").and_then(Value::as_str) == Some("agentMessage")
+                    {
+                        let text = params
+                            .pointer("/item/text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let text = if text.is_empty() { written.as_str() } else { text };
+                        if !text.is_empty() {
+                            last_message = Some(text.to_string());
+                        }
+                        written.clear();
                     }
                 }
             },
@@ -321,24 +344,27 @@ fn tell_activity(events: &mpsc::UnboundedSender<Event>, last: &mut Option<String
     let _ = events.send(Event::Activity(code.to_string()));
 }
 
-fn turn_ending(params: &Value) -> Ending {
+fn turn_ending(params: &Value, said: Option<String>) -> Ending {
     match params.pointer("/turn/status").and_then(Value::as_str) {
         Some("completed") => {
-            let text = params
-                .pointer("/turn/items")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .rev()
-                .find_map(|item| {
-                    (item.get("type").and_then(Value::as_str) == Some("agentMessage"))
-                        .then(|| item.get("text").and_then(Value::as_str))
-                        .flatten()
-                })
-                .unwrap_or_default();
+            let text = said.unwrap_or_else(|| {
+                params
+                    .pointer("/turn/items")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find_map(|item| {
+                        (item.get("type").and_then(Value::as_str) == Some("agentMessage"))
+                            .then(|| item.get("text").and_then(Value::as_str))
+                            .flatten()
+                    })
+                    .unwrap_or_default()
+                    .to_string()
+            });
             Ending {
                 how: How::Completed,
-                words: Some(text.to_string()),
+                words: Some(text),
                 reusable: true,
             }
         }
