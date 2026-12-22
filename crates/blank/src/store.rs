@@ -20,8 +20,9 @@ use blank_core::{
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, Nothing,
-    Notice, RowsOf, SignInCode, SignInRedirect, Status, TodayRows, WorkspacePhase, call, code,
+    AccountStanding, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists, LookSize,
+    Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode, SignInRedirect, Status,
+    TodayRows, WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -30,6 +31,7 @@ use rand::{RngExt, distr::Alphanumeric};
 
 use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
+use blank_theme::ActiveTheme;
 
 use crate::sign_in::{SignInProblem, SignInScreen};
 
@@ -434,9 +436,55 @@ impl Store {
             Notice::Status(status) => self.status(status, cx),
             // While a decision of this store's own is carried out, `read` waits for it.
             Notice::Changed => self.read(cx),
-            // A picture is drawn when the app asks for one.
-            Notice::Picture(_) => {}
+            Notice::Picture(asked) => self.draw_picture(asked, cx),
         }
+    }
+
+    /// Draws the picture the server asked for, with the window's own size when the
+    /// request names none, and hands the server what was drawn or why nothing was.
+    fn draw_picture(&mut self, asked: PictureAsked, cx: &mut Context<Self>) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let mode = cx.theme().mode;
+        let own_size = cx
+            .windows()
+            .into_iter()
+            .next()
+            .and_then(|window| window.update(cx, |_, window, _| window.bounds()).ok())
+            .map(|bounds| LookSize {
+                width: f32::from(bounds.size.width).round().max(1.0) as u32,
+                height: f32::from(bounds.size.height).round().max(1.0) as u32,
+            });
+        let id = asked.id;
+        let answer = match asked.size.or(own_size) {
+            Some(size) => match crate::look::draw(asked.screen, asked.content, size, mode) {
+                Ok(png) => PictureAnswer {
+                    id,
+                    png: Some(png_base64(&png)),
+                    reason: None,
+                    size: Some(size),
+                },
+                Err(reason) => PictureAnswer {
+                    id,
+                    png: None,
+                    reason: Some(reason),
+                    size: None,
+                },
+            },
+            None => PictureAnswer {
+                id,
+                png: None,
+                reason: Some("No window of Blank is open, so there is no picture.".to_string()),
+                size: None,
+            },
+        };
+        cx.spawn(async move |_this, _cx| {
+            if let Err(error) = link.call::<call::Picture>(answer).await {
+                tracing::warn!(reason = %format!("{error:#}"), "a picture's answer could not reach the server");
+            }
+        })
+        .detach();
     }
 
     /// The server went away while the app was running, unless it was an earlier server than
@@ -1667,6 +1715,31 @@ fn data_folder() -> Option<PathBuf> {
 /// An environment variable's value when it is set and not empty.
 fn non_empty_var(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
+}
+
+/// `bytes` written as base64, for a picture's PNG sent to the server.
+fn png_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or(0);
+        let third = chunk.get(2).copied().unwrap_or(0);
+        text.push(TABLE[(first >> 2) as usize] as char);
+        text.push(TABLE[(((first & 0x03) << 4) | (second >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            text.push(TABLE[(((second & 0x0f) << 2) | (third >> 6)) as usize] as char);
+        } else {
+            text.push('=');
+        }
+        if chunk.len() > 2 {
+            text.push(TABLE[(third & 0x3f) as usize] as char);
+        } else {
+            text.push('=');
+        }
+    }
+    text
 }
 
 /// Makes an id for a request: random letters and digits, so it will not repeat.
