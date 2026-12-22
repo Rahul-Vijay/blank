@@ -961,6 +961,18 @@ mod macos {
         )
     }
 
+    /// Codex, the second AI offered in the Settings pictures, with how it stands.
+    fn codex_standing(state: AiState, version: Option<&str>) -> AiStanding {
+        AiStanding {
+            adapter: "codex".to_string(),
+            name: "Codex".to_string(),
+            state,
+            version: version.map(str::to_string),
+            sign_in: Some("codex login".to_string()),
+            setup_page: Some("https://developers.openai.com/codex/cli/".to_string()),
+        }
+    }
+
     /// A window without a store, holding `standing`.
     fn blank_window_standing(
         standing: AiStanding,
@@ -4437,6 +4449,45 @@ mod macos {
         cx.new(|_| SettingsScene { settings: view }).into()
     }
 
+    /// A Settings view connected to a server that offers both AIs, with `chosen` in use,
+    /// `picking` on its way when given, and `choices` for the AI in use.
+    fn settings_offered_view(
+        cx: &mut App,
+        values: SettingsValues,
+        offered: Vec<AiStanding>,
+        chosen: &str,
+        picking: Option<&str>,
+        choices: Option<blank::settings::SettingsChoices>,
+    ) -> Entity<SettingsView> {
+        let view = settings_view(cx, values);
+        view.update(cx, |view, cx| {
+            view.show_offered(offered, chosen, picking, cx);
+            if let Some(choices) = choices {
+                view.show_choice_values(choices, cx);
+            }
+        });
+        view
+    }
+
+    fn settings_two_ais(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_offered_view(
+            cx,
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
+            vec![claude_ready(), codex_standing(AiState::NotInstalled, None)],
+            "claude",
+            None,
+            Some(settings_ai_choices(Some("opus"), Some("high"))),
+        );
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
     mod controls {
         use super::*;
         use blank_ui::{DatePicker, FieldSize, LongTextInput, NumberField, TextStyles};
@@ -7771,6 +7822,12 @@ mod macos {
                 name: "settings-choices-focus",
                 size: (1440.0, 680.0),
                 build: settings_choices_focus,
+                hover: None,
+            },
+            Scene {
+                name: "settings-two-ais",
+                size: (1440.0, 820.0),
+                build: settings_two_ais,
                 hover: None,
             },
             Scene {
