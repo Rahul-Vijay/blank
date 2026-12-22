@@ -16,6 +16,14 @@ pub struct Ais {
     pub ais: Vec<AiStanding>,
     /// The adapter's name of the chosen AI.
     pub chosen: String,
+    /// Whether a person picked the chosen AI yet. False while it is only the default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub picked: bool,
+}
+
+/// Whether a flag is false, so it is left off the wire while it is.
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Picks the AI that what people ask for runs on, by the name of its adapter.
@@ -46,6 +54,9 @@ pub struct Status {
     /// The adapter's name of the chosen AI. `None` when a status does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen: Option<String>,
+    /// Whether a person picked the chosen AI yet. False while it is only the default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub picked: bool,
     /// How setting the AI up stands.
     #[serde(default)]
     pub setup: AiSetup,

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -119,6 +119,8 @@ pub(crate) struct Shared {
     offered: Vec<String>,
     /// The AI that what people ask for runs on, by the name of its adapter.
     chosen: Mutex<String>,
+    /// Whether a person picked the chosen AI yet. False while it is only the default.
+    picked: AtomicBool,
     /// The workspace's folder, where the chosen AI is kept.
     folder: Option<PathBuf>,
     workspace: RwLock<Workspace>,
@@ -164,8 +166,8 @@ impl Shared {
         sign_in: Option<SignInService>,
         folder: Option<PathBuf>,
     ) -> Shared {
-        let (offered, chosen) = match agent {
-            Some(agent) => (vec![agent.clone()], agent),
+        let (offered, chosen, picked) = match agent {
+            Some(agent) => (vec![agent.clone()], agent, false),
             None => {
                 let offered: Vec<String> = offered
                     .filter(|names| !names.is_empty())
@@ -175,11 +177,13 @@ impl Shared {
                             .map(|name| (*name).to_string())
                             .collect()
                     });
-                let saved = folder.as_deref().and_then(read_chosen);
-                let chosen = saved
-                    .filter(|name| offered.iter().any(|known| known == name))
-                    .unwrap_or_else(|| offered[0].clone());
-                (offered, chosen)
+                let saved = folder
+                    .as_deref()
+                    .and_then(read_chosen)
+                    .filter(|name| offered.iter().any(|known| known == name));
+                let picked = saved.is_some();
+                let chosen = saved.unwrap_or_else(|| offered[0].clone());
+                (offered, chosen, picked)
             }
         };
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
@@ -188,6 +192,7 @@ impl Shared {
             secret,
             offered,
             chosen: Mutex::new(chosen),
+            picked: AtomicBool::new(picked),
             folder: folder.clone(),
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
@@ -473,7 +478,8 @@ impl Shared {
                 true
             }
         };
-        if changed {
+        let first_pick = !self.picked.swap(true, Ordering::AcqRel);
+        if changed || first_pick {
             if let Some(folder) = &self.folder
                 && let Err(error) = write_chosen(folder, adapter)
             {
@@ -483,7 +489,7 @@ impl Shared {
                     "the chosen AI could not be kept"
                 );
             }
-            {
+            if changed {
                 let mut setup = self.setup.lock().unwrap();
                 if setup.underway {
                     setup.stop.stop();
@@ -510,7 +516,11 @@ impl Shared {
                     .unwrap_or_else(|| unknown_standing(agent))
             })
             .collect();
-        Ais { ais, chosen }
+        Ais {
+            ais,
+            chosen,
+            picked: self.picked.load(Ordering::Acquire),
+        }
     }
 
     /// How the AI named `agent` stands, as the last look found it.
@@ -657,6 +667,7 @@ impl Shared {
             ai: self.standing_of(&agent),
             ais: view.ais,
             chosen: Some(view.chosen),
+            picked: view.picked,
             setup: AiSetup {
                 can_install: offered.install,
                 can_sign_in: offered.sign_in,

@@ -167,6 +167,8 @@ pub struct Store {
     ais: Vec<AiStanding>,
     /// The chosen AI's adapter name, as the server last said.
     chosen: Option<String>,
+    /// Whether a person picked the chosen AI yet, as the server last said.
+    picked: bool,
     /// How setting the AI up stands, as the server last said.
     setup: AiSetup,
     /// Whether the person using Blank may ask the AI, as the server last said. True until
@@ -318,6 +320,7 @@ impl Store {
             ai: None,
             ais: Vec::new(),
             chosen: None,
+            picked: false,
             setup: AiSetup::default(),
             ai_allowed: true,
             admin: true,
@@ -406,6 +409,7 @@ impl Store {
             ai,
             ais,
             chosen,
+            picked,
             setup,
             ai_allowed,
             admin,
@@ -425,6 +429,10 @@ impl Store {
         }
         if self.chosen != chosen {
             self.chosen = chosen;
+            cx.notify();
+        }
+        if self.picked != picked {
+            self.picked = picked;
             cx.notify();
         }
         if self.setup != setup {
