@@ -2764,6 +2764,43 @@ impl SheetView {
             .child(value_col)
     }
 
+    /// Rows of fields at the default even shares, `columns` to a row.
+    fn default_field_rows(
+        &self,
+        sheet: &Sheet,
+        indices: &[usize],
+        columns: usize,
+        line_seq: &mut usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut container = div().flex().flex_col().gap(px(6.0)).w_full();
+        let columns = columns.max(1);
+        for chunk in indices.chunks(columns) {
+            let line_index = *line_seq;
+            *line_seq += 1;
+            let line_group: SharedString = format!("sheet-field-line-{}", line_index).into();
+            let mut field_line = div()
+                .id(("sheet-field-line", line_index))
+                .group(line_group.clone())
+                .flex()
+                .items_start()
+                .gap(px(18.0))
+                .w_full();
+            for &index in chunk {
+                let cell = self
+                    .field_cell(index, &sheet.fields[index], line_group.clone(), window, cx)
+                    .flex_1();
+                field_line = field_line.child(cell);
+            }
+            if chunk.len() < columns {
+                field_line = field_line.child(div().flex_1().min_w_0());
+            }
+            container = container.child(field_line);
+        }
+        container
+    }
+
     /// One group of linked rows under its heading, with its add footer.
     fn group_part(
         &self,
@@ -2856,6 +2893,88 @@ impl SheetView {
         }
         part
     }
+
+    /// The record's body drawn in the rows its layout gives.
+    fn render_layout(
+        &self,
+        sheet: &Sheet,
+        wide: bool,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Some(layout) = &sheet.layout else {
+            return div();
+        };
+        let columns = if wide && width >= 1100.0 { 2 } else { 1 };
+        let mut used = vec![false; sheet.fields.len()];
+        let mut line_seq = 0usize;
+        let mut arranged = div().flex().flex_col().gap(px(12.0)).pt(px(16.0)).w_full();
+        for row in &layout.rows {
+            let mut row_div = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(12.0))
+                .w_full();
+            let mut shown = 0usize;
+            for part in row {
+                let built: Option<Div> = match part.kind_name() {
+                    "fields" => {
+                        if part.rows.is_empty() {
+                            let indices: Vec<usize> = sheet
+                                .fields
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| !used[*index])
+                                .map(|(index, _)| index)
+                                .collect();
+                            if !indices.is_empty() {
+                                let mut content = div().flex().flex_col().gap(px(6.0)).w_full();
+                                for &index in &indices {
+                                    used[index] = true;
+                                }
+                                let rows = self.default_field_rows(
+                                    sheet,
+                                    &indices,
+                                    columns,
+                                    &mut line_seq,
+                                    window,
+                                    cx,
+                                );
+                                content = content.child(rows);
+                                Some(content)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(mut element) = built {
+                    if let Some(fixed) = part.width {
+                        element = element.flex_none().w(px(fixed.value()));
+                    } else {
+                        let grow = part.grow.map(|span| span.value()).unwrap_or(1.0);
+                        element = element
+                            .flex_grow(grow)
+                            .flex_shrink(1.0)
+                            .flex_basis(relative(0.0))
+                            .min_w_0();
+                    }
+                    row_div = row_div.child(element);
+                    shown += 1;
+                }
+            }
+            if shown > 0 {
+                arranged = arranged.child(row_div);
+            }
+        }
+        arranged
+    }
 }
 
 impl Render for SheetView {
@@ -2936,7 +3055,21 @@ impl Render for SheetView {
                     ),
             ),
             State::Shown(sheet) => {
-                let sheet = sheet.as_ref();
+                let sheet = sheet.as_ref().clone();
+                if sheet.layout.is_some() {
+                    let body = div()
+                        .id("sheet-body")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(self.render_layout(&sheet, wide, width, window, cx));
+                    return root.child(body);
+                }
+                let sheet = &sheet;
                 let mut main = div()
                     .flex()
                     .flex_col()
