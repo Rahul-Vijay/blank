@@ -291,111 +291,115 @@ impl Today {
     }
 }
 
-/// The proof of a row, with the quote, facts and lines Blank picked out.
+/// The proof beside the picked row, in the quiet look.
 fn proof_view(proof: &Proof, approved: bool, cx: &App) -> Div {
     let colors = cx.theme().colors;
-    div()
-        .flex()
-        .flex_col()
-        .when(!proof.source.is_empty(), |this| {
-            this.child(
+    let has_quote = !proof.quote.is_empty() || !proof.source.is_empty();
+    let has_facts = !proof.facts.is_empty();
+    let has_lines = !proof.lines.is_empty();
+    let mut view = div().flex().flex_col();
+    if has_quote {
+        if !proof.source.is_empty() {
+            view = view.child(
                 div()
                     .mb(px(4.0))
                     .text_meta()
                     .text_color(colors.ink_3)
                     .child(proof.source.clone()),
-            )
-        })
-        .when(!proof.quote.is_empty(), |this| {
-            this.child(quoted(&proof.quote, cx))
-        })
-        .when(!proof.facts.is_empty(), |this| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .mt(px(14.0))
-                    .gap_x(px(28.0))
-                    .gap_y(px(6.0))
-                    .children(proof.facts.iter().map(|fact| {
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_body()
-                                    .text_color(colors.ink_3)
-                                    .child(fact.label.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_body()
-                                    .border_b_1()
-                                    .border_dashed()
-                                    .border_color(if approved {
-                                        transparent_black()
-                                    } else {
-                                        colors.pencil_line
-                                    })
-                                    .text_color(if approved { colors.ink } else { colors.pencil })
-                                    .child(fact.value.clone()),
-                            )
-                    })),
-            )
-        })
-        .when(!proof.lines.is_empty(), |this| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .children(proof.lines.iter().enumerate().map(|(line_index, line)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .h(px(28.0))
-                            .gap(px(16.0))
-                            .text_body()
-                            .text_color(colors.ink_2)
-                            .when(line_index > 0, |this| {
-                                this.border_t_1().border_color(colors.hairline)
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(relative(0.37))
-                                    .truncate()
-                                    .text_color(colors.ink)
-                                    .child(line.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(line.detail.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(72.0))
-                                    .text_right()
-                                    .whitespace_nowrap()
-                                    .text_color(colors.ink)
-                                    .child(line.amount.clone()),
-                            )
-                    })),
-            )
-        })
-        .when_some(proof.more.clone(), |this, more| {
-            this.child(
-                div()
-                    .mt(px(8.0))
-                    .text_body()
-                    .text_color(colors.ink_3)
-                    .child(more),
-            )
-        })
+            );
+        }
+        if !proof.quote.is_empty() {
+            view = view.child(quoted(&proof.quote, cx));
+        }
+    }
+    if has_facts {
+        view = view.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .mt(px(14.0))
+                .gap_x(px(28.0))
+                .gap_y(px(6.0))
+                .children(proof.facts.iter().map(|fact| {
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.ink_3)
+                                .child(fact.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_body()
+                                .border_b_1()
+                                .border_dashed()
+                                .border_color(if approved {
+                                    transparent_black()
+                                } else {
+                                    colors.pencil_line
+                                })
+                                .text_color(if approved { colors.ink } else { colors.pencil })
+                                .child(fact.value.clone()),
+                        )
+                })),
+        );
+    }
+    if has_lines {
+        view = view.child(
+            div()
+                .flex()
+                .flex_col()
+                .children(proof.lines.iter().enumerate().map(|(line_index, line)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(28.0))
+                        .gap(px(16.0))
+                        .text_body()
+                        .text_color(colors.ink_2)
+                        .when(line_index > 0, |this| {
+                            this.border_t_1().border_color(colors.hairline)
+                        })
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(relative(0.37))
+                                .truncate()
+                                .text_color(colors.ink)
+                                .child(line.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(line.detail.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(72.0))
+                                .text_right()
+                                .whitespace_nowrap()
+                                .text_color(colors.ink)
+                                .child(line.amount.clone()),
+                        )
+                })),
+        );
+    }
+    if let Some(more) = proof.more.clone() {
+        view = view.child(
+            div()
+                .mt(px(8.0))
+                .text_body()
+                .text_color(colors.ink_3)
+                .child(more),
+        );
+    }
+    view
 }
 
 impl Render for Today {
