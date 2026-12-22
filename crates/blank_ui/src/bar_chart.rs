@@ -6,7 +6,7 @@ use gpui::{
 
 use crate::charts::{
     ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale, draw_grid,
-    draw_legend, draw_no_data, draw_title, draw_x_labels, fitting_labels, series_color,
+    draw_header, draw_no_data, draw_x_labels, fitting_labels, series_color,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -111,19 +111,8 @@ fn draw_bar_chart(
         return;
     }
 
-    let title_bottom = draw_title(window, cx, ctx.bounds, title, ctx.colors);
-    let mut drawing_top = title_bottom + px(12.0);
-    if series.len() > 1 {
-        let legend_bottom = draw_legend(
-            window,
-            cx,
-            ctx.bounds,
-            title_bottom + px(6.0),
-            series,
-            ctx.colors,
-        );
-        drawing_top = legend_bottom + px(12.0);
-    }
+    let header_bottom = draw_header(window, cx, ctx.bounds, title, series, ctx.colors);
+    let drawing_top = header_bottom + px(12.0);
 
     let scale = build_scale(minimum, maximum, true);
     let axis = axis_labels(&scale, ctx.format, window, ctx.colors);

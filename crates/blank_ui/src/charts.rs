@@ -17,6 +17,13 @@ pub(crate) struct ChartText {
     pub weight: FontWeight,
 }
 
+/// The side of a legend square.
+const LEGEND_SQUARE: f32 = 8.0;
+/// The gap between a legend square and its words.
+const LEGEND_TEXT_GAP: f32 = 6.0;
+/// The gap between two legend entries.
+const LEGEND_ENTRY_GAP: f32 = 14.0;
+
 /// Meta text: 12/16 regular.
 pub(crate) const META: ChartText = ChartText {
     size: 12.0,
@@ -399,7 +406,7 @@ pub(crate) fn ellipsize(
     out.into()
 }
 
-/// Draws the title at the top of a chart and returns its bottom edge.
+/// Draws the title at the top of a chart in `max_width` and returns its bottom edge.
 pub(crate) fn draw_title(
     window: &mut Window,
     cx: &mut App,
@@ -407,12 +414,21 @@ pub(crate) fn draw_title(
     title: &str,
     colors: &ThemeColors,
 ) -> Pixels {
-    let line = shape_line(
-        window,
-        &ellipsize(window, title, bounds.size.width, STRONG, colors.ink),
-        STRONG,
-        colors.ink,
-    );
+    paint_title(window, cx, bounds, title, bounds.size.width, colors);
+    bounds.top() + px(STRONG.line_height)
+}
+
+/// Paints the title at `bounds.origin`, cut to `max_width`.
+fn paint_title(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    title: &str,
+    max_width: Pixels,
+    colors: &ThemeColors,
+) {
+    let text = ellipsize(window, title, max_width.max(px(0.0)), STRONG, colors.ink);
+    let line = shape_line(window, &text, STRONG, colors.ink);
     let _ = line.paint(
         bounds.origin,
         px(STRONG.line_height),
@@ -421,7 +437,6 @@ pub(crate) fn draw_title(
         window,
         cx,
     );
-    bounds.top() + px(STRONG.line_height)
 }
 
 /// Where the next legend entry stands after the ones before it.
@@ -447,7 +462,7 @@ impl LegendCursor {
         }
         let left = if wraps { bounds.left() } else { self.x };
         let next = Self {
-            x: left + width + px(16.0),
+            x: left + width + px(LEGEND_ENTRY_GAP),
             line,
             row_has_entry: true,
         };
@@ -455,68 +470,103 @@ impl LegendCursor {
     }
 }
 
-/// One series named in a chart's legend, placed on a line.
-struct LegendEntry {
-    /// The series index, which gives its colour.
+/// The width of one legend entry: its 8 px square, the 6 px gap and its words.
+fn legend_entry_width(window: &Window, name: &str, colors: &ThemeColors) -> Pixels {
+    px(LEGEND_SQUARE + LEGEND_TEXT_GAP) + text_width(window, name, META, colors.soft)
+}
+
+/// Paints one legend entry with its square at `left` and its words beside it.
+fn paint_legend_entry(
+    window: &mut Window,
+    cx: &mut App,
+    left: Pixels,
+    y: Pixels,
     index: usize,
-    /// The words shown, already cut to fit.
-    name: SharedString,
-    /// The left edge of the square.
-    left: Pixels,
-    /// The line, from zero.
-    line: usize,
+    name: &str,
+    colors: &ThemeColors,
+) {
+    let square_top = y + px(((META.line_height - LEGEND_SQUARE) * 0.5).max(0.0));
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(left, square_top),
+                size(px(LEGEND_SQUARE), px(LEGEND_SQUARE)),
+            ),
+            series_color(colors, index),
+        )
+        .corner_radii(px(2.0)),
+    );
+    let line = shape_line(window, name, META, colors.soft);
+    let _ = line.paint(
+        point(left + px(LEGEND_SQUARE + LEGEND_TEXT_GAP), y),
+        px(META.line_height),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
 }
 
-/// The last legend entry, standing in for the series that did not fit.
-struct LegendOverflow {
-    /// The words shown, such as `and 12 more`.
-    text: SharedString,
-    /// The left edge of the words.
-    left: Pixels,
-    /// The line, from zero.
-    line: usize,
-}
-
-/// Draws the series legend under the title and returns its bottom edge.
-/// The legend takes at most two lines; what does not fit is cut and the last entry
-/// shown reads `and N more`.
-pub(crate) fn draw_legend(
+/// Draws the chart title and, when there are several series, their key at the right of
+/// the title line or under it when they do not fit. Returns the bottom edge of the header.
+pub(crate) fn draw_header(
     window: &mut Window,
     cx: &mut App,
     bounds: Bounds<Pixels>,
-    top: Pixels,
+    title: &str,
     series: &[ChartSeries],
     colors: &ThemeColors,
 ) -> Pixels {
-    if series.is_empty() {
-        return top;
+    let title_top = bounds.top();
+    let title_bottom = title_top + px(STRONG.line_height);
+    if series.len() <= 1 {
+        paint_title(window, cx, bounds, title, bounds.size.width, colors);
+        return title_bottom;
     }
-    let max_name_width = (bounds.size.width - px(14.0)).max(px(0.0));
+    let max_name_width = (bounds.size.width - px(LEGEND_SQUARE + LEGEND_TEXT_GAP)).max(px(0.0));
+    let names: Vec<SharedString> = series
+        .iter()
+        .map(|item| ellipsize(window, &item.name, max_name_width, META, colors.soft))
+        .collect();
+    let widths: Vec<Pixels> = names
+        .iter()
+        .map(|name| legend_entry_width(window, name, colors))
+        .collect();
+    let entries_width = widths.iter().copied().sum::<Pixels>()
+        + px(LEGEND_ENTRY_GAP) * (widths.len().saturating_sub(1) as f32);
+    let title_width = bounds.size.width - entries_width - px(16.0);
+    let fits_on_title =
+        entries_width <= bounds.size.width && (title.is_empty() || title_width >= px(80.0));
+    if fits_on_title {
+        paint_title(window, cx, bounds, title, title_width, colors);
+        let mut left = bounds.right() - entries_width;
+        let y = title_top + px(((STRONG.line_height - META.line_height) * 0.5).max(0.0));
+        for (index, (name, width)) in names.iter().zip(widths.iter()).enumerate() {
+            paint_legend_entry(window, cx, left, y, index, name, colors);
+            left = left + *width + px(LEGEND_ENTRY_GAP);
+        }
+        return title_bottom;
+    }
+    paint_title(window, cx, bounds, title, bounds.size.width, colors);
+    let legend_top = title_bottom + px(6.0);
     let mut cursor = LegendCursor {
         x: bounds.left(),
         line: 0,
         row_has_entry: false,
     };
     let mut cursors = vec![cursor];
-    let mut entries = Vec::new();
-    for (index, item) in series.iter().enumerate() {
-        let name = ellipsize(window, &item.name, max_name_width, META, colors.soft);
-        let width = px(14.0) + text_width(window, &name, META, colors.soft);
-        let Some((left, line, next)) = cursor.place(bounds, width) else {
+    let mut placed: Vec<(usize, SharedString, Pixels, usize)> = Vec::new();
+    for (index, (name, width)) in names.iter().zip(widths.iter()).enumerate() {
+        let Some((left, line, next)) = cursor.place(bounds, *width) else {
             break;
         };
-        entries.push(LegendEntry {
-            index,
-            name,
-            left,
-            line,
-        });
+        placed.push((index, name.clone(), left, line));
         cursor = next;
         cursors.push(cursor);
     }
-    let mut overflow = None;
-    if entries.len() < series.len() {
-        for shown in (0..=entries.len()).rev() {
+    let mut overflow: Option<(SharedString, Pixels, usize)> = None;
+    if placed.len() < series.len() {
+        for shown in (0..=placed.len()).rev() {
             let remaining = series.len() - shown;
             let raw = format!("and {remaining} more");
             let text = ellipsize(
@@ -528,48 +578,32 @@ pub(crate) fn draw_legend(
             );
             let width = text_width(window, &text, META, colors.soft);
             if let Some((left, line, _next)) = cursors[shown].place(bounds, width) {
-                overflow = Some(LegendOverflow { text, left, line });
-                entries.truncate(shown);
+                overflow = Some((text, left, line));
+                placed.truncate(shown);
                 break;
             }
         }
     }
     let mut last_line = 0usize;
-    for entry in &entries {
-        let y = top + px(entry.line as f32 * META.line_height);
-        window.paint_quad(
-            fill(
-                Bounds::new(point(entry.left, y + px(4.0)), size(px(8.0), px(8.0))),
-                series_color(colors, entry.index),
-            )
-            .corner_radii(px(2.0)),
-        );
-        let line = shape_line(window, &entry.name, META, colors.soft);
-        let _ = line.paint(
-            point(entry.left + px(14.0), y),
+    for (index, name, left, line) in &placed {
+        let y = legend_top + px(*line as f32 * META.line_height);
+        paint_legend_entry(window, cx, *left, y, *index, name, colors);
+        last_line = last_line.max(*line);
+    }
+    if let Some((text, left, line)) = &overflow {
+        let y = legend_top + px(*line as f32 * META.line_height);
+        let line_text = shape_line(window, text, META, colors.soft);
+        let _ = line_text.paint(
+            point(*left, y),
             px(META.line_height),
             TextAlign::Left,
             None,
             window,
             cx,
         );
-        last_line = last_line.max(entry.line);
+        last_line = last_line.max(*line);
     }
-    if let Some(overflow) = &overflow {
-        let y = top + px(overflow.line as f32 * META.line_height);
-        let line = shape_line(window, &overflow.text, META, colors.soft);
-        let _ = line.paint(
-            point(overflow.left, y),
-            px(META.line_height),
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        last_line = last_line.max(overflow.line);
-    }
-    let lines = last_line + 1;
-    top + px(lines as f32 * META.line_height)
+    legend_top + px((last_line + 1) as f32 * META.line_height)
 }
 
 /// Draws the no-data title and centred message.
