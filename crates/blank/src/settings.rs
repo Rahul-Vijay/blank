@@ -726,6 +726,7 @@ impl SettingsView {
             }
         }
         let sign_out = Button::new("settings-sign-out", "Sign out")
+            .plain()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SignOut)));
         self.choice_row_base(cx)
             .child(words)
@@ -758,10 +759,10 @@ impl SettingsView {
             .child(content)
     }
 
-    /// A `Check again` button. While a look again is under way it reads `Checking` and is
-    /// disabled. With `text`, it is the quiet link style.
-    fn check_again(&self, text: bool, cx: &mut Context<Self>) -> Button {
-        let mut button = Button::new(
+    /// A `Check again` button. While a look again is under way it reads `Checking` and shows
+    /// the working form.
+    fn check_again(&self, cx: &mut Context<Self>) -> Button {
+        Button::new(
             "settings-check-again",
             if self.values.checking {
                 "Checking"
@@ -769,12 +770,9 @@ impl SettingsView {
                 "Check again"
             },
         )
-        .disabled(self.values.checking)
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckAgain)));
-        if text {
-            button = button.text();
-        }
-        button
+        .plain()
+        .working(self.values.checking)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckAgain)))
     }
 
     /// The button that opens the AI's setup page.
@@ -785,8 +783,8 @@ impl SettingsView {
         )
     }
 
-    /// The `Set up` or `Sign in` button, whichever `label` names. It is the filled style. While
-    /// an ask to start is under way it reads `Starting` and is disabled.
+    /// The `Set up` or `Sign in` button, whichever `label` names. It is the main button.
+    /// While an ask to start is under way it reads `Starting` and shows the working form.
     fn set_up(&self, label: &'static str, cx: &mut Context<Self>) -> Button {
         Button::new(
             "settings-set-up",
@@ -796,12 +794,12 @@ impl SettingsView {
                 label
             },
         )
-        .disabled(self.values.starting)
+        .working(self.values.starting)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SetUp)))
     }
 
-    /// The `Cancel` button, the quiet text style. While an ask to stop is under way it reads
-    /// `Cancelling` and is disabled.
+    /// The `Cancel` button, the quiet style. While an ask to stop is under way it reads
+    /// `Cancelling` and shows the working form.
     fn cancel(&self, cx: &mut Context<Self>) -> Button {
         Button::new(
             "settings-cancel",
@@ -811,8 +809,8 @@ impl SettingsView {
                 "Cancel"
             },
         )
-        .text()
-        .disabled(self.values.cancelling)
+        .quiet()
+        .working(self.values.cancelling)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Cancel)))
     }
 
@@ -947,7 +945,7 @@ impl SettingsView {
                     state_line(name, AiState::Ready),
                     colors.ink,
                     None,
-                    Some(self.check_again(true, cx)),
+                    Some(self.check_again(cx)),
                 ),
                 AiState::NotSignedIn => {
                     let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
@@ -991,7 +989,7 @@ impl SettingsView {
                                 RowMark::Still(MarkKind::Look),
                                 known_version,
                                 state_line(name, AiState::NotSignedIn),
-                                colors.bad,
+                                colors.ink,
                                 Some(help),
                                 Some(self.set_up("Sign in", cx)),
                             )
@@ -1017,7 +1015,7 @@ impl SettingsView {
                             state_line(name, AiState::NotSignedIn),
                             colors.ink,
                             Some(help),
-                            Some(self.check_again(false, cx)),
+                            Some(self.check_again(cx)),
                         )
                     }
                 }
@@ -1083,7 +1081,7 @@ impl SettingsView {
                                     Some("Blank checks again when you come back to this window."),
                                     cx,
                                 ),
-                                self.check_again(false, cx),
+                                self.check_again(cx),
                             ),
                         };
                         (
@@ -1102,7 +1100,7 @@ impl SettingsView {
                     state_line(name, AiState::Unknown),
                     colors.bad,
                     None,
-                    Some(self.check_again(false, cx)),
+                    Some(self.check_again(cx)),
                 ),
             },
         };
