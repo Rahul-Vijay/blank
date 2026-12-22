@@ -29,7 +29,7 @@ use crate::{
     actions::{ListSearchDown, ListSearchEscape, OpenRow},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words},
     list_filters::{FilterBar, FilterBarEvent},
-    list_form::{FormEvent, NewRowForm},
+    list_form::{FormEvent, FormSlot, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
     store::Store,
@@ -880,16 +880,39 @@ impl ListView {
         }
         let table = edit.table.clone();
         let mut fields = Vec::new();
+        let mut field_of_column = Vec::new();
         for (index, column) in page.columns.iter().enumerate() {
             if let Some(Some(spec)) = edit.fields.get(index) {
+                field_of_column.push(Some(fields.len()));
                 fields.push((column.name.clone(), spec.clone()));
+            } else {
+                field_of_column.push(None);
             }
         }
+        let chars = (window.viewport_size().width / px(8.0)) as u32;
+        let shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
+        self.shown = shown.clone();
+        let slots: Vec<FormSlot> = page
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| shown.get(*index).copied().unwrap_or(true))
+            .map(|(index, _)| FormSlot {
+                field: field_of_column.get(index).copied().flatten(),
+                room: self
+                    .rooms
+                    .get(index)
+                    .copied()
+                    .unwrap_or(blank_core::ColumnRoom::Share(1.0)),
+                is_name: self.name_column == Some(index),
+            })
+            .collect();
         let origin = Origin::List {
             list: self.list_id.clone().unwrap_or_default(),
         };
         let store = self.store.clone();
-        let form = cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx));
+        let form = cx
+            .new(|cx| NewRowForm::new(window, origin, table, fields, store, cx).with_slots(slots));
         let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
             FormEvent::Added { change } => {
                 let change = *change;
@@ -904,10 +927,6 @@ impl ListView {
         });
         self.form = Some(form);
         self.form_events = Some(events);
-        let rows = self.page.as_ref().map_or(0, |page| page.rows.len());
-        if self.page.as_ref().is_some_and(|page| !page.rows.is_empty()) {
-            self.form_scroll.scroll_to_item(rows);
-        }
         cx.notify();
     }
 
