@@ -220,7 +220,7 @@ fn sub(text: &str, colors: ThemeColors) -> Div {
     div()
         .mt(px(6.0))
         .text_body()
-        .text_color(colors.ink_2)
+        .text_color(colors.soft)
         .text_center()
         .child(text.to_string())
 }
@@ -231,7 +231,7 @@ fn sentence(text: &str, colors: ThemeColors) -> Div {
         .mt(px(22.0))
         .max_w(px(416.0))
         .text_body()
-        .text_color(colors.ink_2)
+        .text_color(colors.bad)
         .text_center()
         .child(text.to_string())
 }
