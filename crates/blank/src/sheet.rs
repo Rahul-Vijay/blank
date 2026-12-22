@@ -2923,6 +2923,9 @@ impl SheetView {
         let columns = if wide && width >= 1100.0 { 2 } else { 1 };
         let mut used = vec![false; sheet.fields.len()];
         let mut seen_groups: Vec<String> = Vec::new();
+        let mut seen_actions = false;
+        let mut seen_history = false;
+        let mut seen_memory = false;
         let mut first_fields_block = true;
         let mut line_seq = 0usize;
         let mut row_number = 0usize;
@@ -3085,6 +3088,44 @@ impl SheetView {
                             ))
                         } else {
                             None
+                        }
+                    }
+                    "actions" => {
+                        if seen_actions || sheet.actions.is_empty() {
+                            None
+                        } else {
+                            seen_actions = true;
+                            Some(div().child(self.actions.render_row(window, cx)))
+                        }
+                    }
+                    "history" => {
+                        if seen_history {
+                            None
+                        } else {
+                            let part = crate::history::aside(sheet, window, cx);
+                            if part.is_some() {
+                                seen_history = true;
+                            }
+                            part
+                        }
+                    }
+                    "memory" => {
+                        if seen_memory || sheet.memory.is_empty() {
+                            None
+                        } else {
+                            seen_memory = true;
+                            Some(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .w_full()
+                                    .child(section_title(
+                                        "Memory",
+                                        Some(sheet.memory.len()),
+                                        colors,
+                                    ))
+                                    .child(self.memory_entries(sheet, colors)),
+                            )
                         }
                     }
                     _ => None,
