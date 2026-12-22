@@ -1391,23 +1391,6 @@ impl Render for NewRowForm {
         }
 
         let count = self.fields.len();
-        let mut fields = div().flex().flex_col();
-        for line_index in 0..count.div_ceil(2) {
-            let mut line = div().flex().gap(px(48.0));
-            let mut in_line = 0;
-            for offset in 0..2 {
-                let index = line_index * 2 + offset;
-                if let Some(field) = self.fields.get(index) {
-                    line = line.child(self.render_field(field, window, cx));
-                    in_line += 1;
-                }
-            }
-            if in_line == 1 {
-                line = line.child(div().flex_1().min_w_0());
-            }
-            fields = fields.child(line);
-        }
-
         let buttons = div()
             .flex()
             .items_center()
@@ -1466,7 +1449,8 @@ impl Render for NewRowForm {
                 .flex()
                 .flex_row()
                 .items_start()
-                .w_full()
+                .flex_1()
+                .min_w_0()
                 .gap(px(COLUMN_GAP));
             for (index, field) in self.fields.iter().enumerate() {
                 if used.get(index).copied().unwrap_or(false) {
@@ -1480,21 +1464,43 @@ impl Render for NewRowForm {
                         .child(self.field_stack(field, window, cx)),
                 );
             }
-            body = body.child(extras);
-            body = body.child(div().mt(px(12.0)).flex().justify_end().child(buttons));
+            let tail = div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .w_full()
+                .gap(px(COLUMN_GAP))
+                .child(extras)
+                .child(div().flex_none().child(buttons));
+            body = body.child(tail);
         } else {
-            let mut footer = div().mt(px(12.0)).flex().flex_col();
+            let mut fields = div().flex().flex_col();
+            for line_index in 0..count.div_ceil(2) {
+                let mut line = div().flex().gap(px(48.0));
+                let mut in_line = 0;
+                for offset in 0..2 {
+                    let index = line_index * 2 + offset;
+                    if let Some(field) = self.fields.get(index) {
+                        line = line.child(self.render_field(field, window, cx));
+                        in_line += 1;
+                    }
+                }
+                if in_line == 1 {
+                    line = line.child(div().flex_1().min_w_0());
+                }
+                fields = fields.child(line);
+            }
+            body = body.child(fields);
             if let Some(refusal) = &self.refusal {
-                footer = footer.child(
+                body = body.child(
                     div()
-                        .mb(px(8.0))
+                        .mt(px(8.0))
                         .text_meta()
-                        .text_color(colors.red)
+                        .text_color(colors.bad)
                         .child(refusal.clone()),
                 );
             }
-            footer = footer.child(buttons);
-            body = body.child(fields).child(footer);
+            body = body.child(div().mt(px(12.0)).flex().justify_end().child(buttons));
         }
 
         div()
