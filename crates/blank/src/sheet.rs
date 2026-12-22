@@ -2532,39 +2532,6 @@ impl SheetView {
 }
 
 impl SheetView {
-    /// The plain value of a field that is not edited in place.
-    fn field_plain(
-        &self,
-        index: usize,
-        field: &SheetField,
-        colors: ThemeColors,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut value = div()
-            .id(("sheet-field", index))
-            .min_w_0()
-            .text_body()
-            .text_color(colors.ink)
-            .child(field.value.clone());
-        if let Some(opens) = field.opens.clone() {
-            value = value
-                .cursor_pointer()
-                .ml(px(-4.0))
-                .px(px(4.0))
-                .py(px(1.0))
-                .my(px(-2.0))
-                .rounded(px(CORNER_SMALL))
-                .text_strong()
-                .hover(move |style| style.bg(colors.fill))
-                .on_click(
-                    cx.listener(move |_, _, _, cx| cx.emit(SheetEvent::Opened(opens.clone()))),
-                );
-        }
-        value
-    }
-}
-
-impl SheetView {
     /// One labelled field with its value, its open editor or its tick box.
     fn field_cell(
         &self,
@@ -2748,7 +2715,27 @@ impl SheetView {
                     value_row = value_row.child(word_element);
                 }
             } else {
-                value_row = value_row.child(self.field_plain(index, field, colors, cx));
+                let mut value = div()
+                    .id(("sheet-field", index))
+                    .min_w_0()
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child(field.value.clone());
+                if let Some(opens) = field.opens.clone() {
+                    value = value
+                        .cursor_pointer()
+                        .ml(px(-4.0))
+                        .px(px(4.0))
+                        .py(px(1.0))
+                        .my(px(-2.0))
+                        .rounded(px(CORNER_SMALL))
+                        .text_strong()
+                        .hover(move |style| style.bg(colors.fill))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(SheetEvent::Opened(opens.clone()))
+                        }));
+                }
+                value_row = value_row.child(value);
             }
             value_col = value_col.child(value_row);
         }
