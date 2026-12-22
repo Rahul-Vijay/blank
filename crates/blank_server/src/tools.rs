@@ -1324,6 +1324,8 @@ struct LookAsked {
     #[serde(default)]
     sheet: Option<SheetRef>,
     #[serde(default)]
+    page: Option<String>,
+    #[serde(default)]
     today: Option<bool>,
 }
 
@@ -1349,6 +1351,10 @@ fn look_takes() -> Value {
                 "required": ["kind", "key"],
                 "additionalProperties": false,
             },
+            "page": {
+                "type": "string",
+                "description": "The id of a page, as the map names it.",
+            },
             "today": {
                 "type": "boolean",
                 "description": "Set it to true to show Today.",
@@ -1365,6 +1371,7 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         Err(said) => return said,
     };
     let list = asked.list.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    let page = asked.page.as_deref().map(str::trim).filter(|id| !id.is_empty());
     let today = asked.today.unwrap_or(false);
     let sheet = match &asked.sheet {
         Some(sheet) => {
@@ -1377,19 +1384,23 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
         }
         None => None,
     };
-    let named =
-        u8::from(list.is_some()) + u8::from(sheet.is_some()) + u8::from(today);
+    let named = u8::from(list.is_some())
+        + u8::from(page.is_some())
+        + u8::from(sheet.is_some())
+        + u8::from(today);
     if named == 0 {
-        return Said::no("Say what to look at: today, a list or a sheet with kind and key.");
+        return Said::no(
+            "Say what to look at: today, a list, a sheet with kind and key, or a page.",
+        );
     }
     if named > 1 {
-        return Said::no("Look at one screen at a time: today, a list or a sheet.");
+        return Said::no("Look at one screen at a time: today, a list, a sheet or a page.");
     }
     if asked.form.is_some() && list.is_none() {
         return Said::no("The form key goes with list, the id of a list.");
     }
-    let (screen, at) = match (list, sheet) {
-        (Some(list), _) => (
+    let (screen, at) = match (list, page, sheet) {
+        (Some(list), _, _) => (
             Screen::List {
                 list: list.to_string(),
             },
@@ -1398,7 +1409,15 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
                 form: asked.form.unwrap_or(false),
             },
         ),
-        (_, Some((kind, key))) => (
+        (_, Some(page), _) => (
+            Screen::Page {
+                page: page.to_string(),
+            },
+            LookAt::Page {
+                page: page.to_string(),
+            },
+        ),
+        (_, _, Some((kind, key))) => (
             Screen::Sheet {
                 kind: kind.to_string(),
                 key: key.to_string(),
@@ -1426,7 +1445,7 @@ async fn look(db: &Database, given: Value, shared: &Shared) -> Said {
             ScreenView::Today(items) => LookView::Today { items },
             ScreenView::List { summary, page } => LookView::List { summary, page },
             ScreenView::Sheet(sheet) => LookView::Sheet { sheet },
-            _ => return Said::no("The screen could not be shown."),
+            ScreenView::Page(page) => LookView::Page { page },
         },
     };
     let shows = picture_shows(&at, &content);
@@ -1472,6 +1491,16 @@ fn picture_shows(screen: &LookAt, content: &LookContent) -> String {
                     flat(&title)
                 )
             }
+        }
+        LookAt::Page { page } => {
+            let name = content
+                .workspace
+                .pages
+                .iter()
+                .find(|known| &known.id == page)
+                .map(|known| known.name.clone())
+                .unwrap_or_else(|| page.clone());
+            format!("The picture shows the page \"{}\"", flat(&name))
         }
         _ => "The picture shows Today".to_string(),
     }
