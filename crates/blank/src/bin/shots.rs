@@ -8643,6 +8643,22 @@ mod macos {
     pub fn run(output_dir: PathBuf) -> Result<()> {
         std::fs::create_dir_all(&output_dir)?;
 
+        let picture = blank::picture::draw(blank::picture::PictureRequest {
+            workspace: sample_workspace(),
+            today: sample_today(),
+            screen: blank::picture::Screen::List {
+                list: "leads".to_string(),
+                page: sample_leads(),
+                new_row_form_open: false,
+            },
+            size: None,
+            mode: ThemeMode::Light,
+        })
+        .map_err(|reason| anyhow::anyhow!(reason))?;
+        let path = output_dir.join("picture-list-light.png");
+        std::fs::write(&path, picture)?;
+        println!("{}", path.display());
+
         let mut cx = VisualTestAppContext::new(gpui_platform::current_platform(false));
         cx.update(|cx| {
             // Pictures show every turning ring at its start and let the offscreen window settle.
