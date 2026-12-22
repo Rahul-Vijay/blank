@@ -133,7 +133,7 @@ impl RenderOnce for ViewHeader {
                         .items_end()
                         .gap(px(22.0))
                         .min_w_0()
-                        .overflow_x_hidden()
+                        .overflow_hidden()
                         .pb(px(SCOPE_LIFT))
                         .children(scopes)
                         .when(has_scopes && has_views, |this| {
@@ -269,7 +269,7 @@ impl RenderOnce for HeaderScope {
                         .absolute()
                         .left(px(0.0))
                         .right(px(0.0))
-                        .bottom(px(-4.0))
+                        .bottom(px(-1.0))
                         .h(px(2.0))
                         .bg(colors.ink),
                 )
