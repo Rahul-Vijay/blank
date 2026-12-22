@@ -9,10 +9,17 @@ use std::{
 
 use blank_core::{AiStanding, AiState};
 
-use crate::LookStop;
+#[cfg(unix)]
+use crate::claude_setup::{INSTALL_WAIT, SIGN_IN_WAIT, new_run_folder, run};
+use crate::{LookStop, SetupEnd};
 
 /// What a person calls Codex.
 const NAME: &str = "Codex";
+
+/// The line OpenAI publishes to install Codex. Nothing from outside the code is ever put
+/// into it.
+const INSTALL_LINE: &str =
+    "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh";
 
 /// The line a person types in a terminal to sign in to Codex.
 const SIGN_IN: &str = "codex login";
@@ -226,6 +233,57 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         success: status.success(),
         output,
     })
+}
+
+/// Installs Codex with OpenAI's own installer, or with `installer` when it is given.
+/// Blocks.
+#[cfg(unix)]
+pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match installer {
+        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
+        None => run(
+            Path::new("/bin/sh"),
+            &["-c", INSTALL_LINE],
+            home.as_deref(),
+            INSTALL_WAIT,
+            stop,
+            false,
+        ),
+    }
+}
+
+/// Installs Codex with OpenAI's own installer.
+#[cfg(not(unix))]
+pub(crate) fn install(_installer: Option<&Path>, _stop: &LookStop) -> SetupEnd {
+    SetupEnd::NotStarted
+}
+
+/// Starts Codex's own sign-in in a new empty folder of its own, and removes that folder
+/// when the run is over however it ended. Blocks.
+#[cfg(unix)]
+pub(crate) fn sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let Some(path) = super::codex_program(given) else {
+        return SetupEnd::NotStarted;
+    };
+    let Some(folder) = new_run_folder("codex-sign-in") else {
+        return SetupEnd::NotStarted;
+    };
+    let ended = run(&path, &["login"], Some(&folder), SIGN_IN_WAIT, stop, true);
+    let _ = std::fs::remove_dir_all(&folder);
+    ended
+}
+
+/// Starts Codex's own sign-in.
+#[cfg(not(unix))]
+pub(crate) fn sign_in(_given: Option<&Path>, _stop: &LookStop) -> SetupEnd {
+    SetupEnd::NotStarted
 }
 
 /// The path of the `codex` program, or `None` when this computer has none. `given` names the

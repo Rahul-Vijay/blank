@@ -94,7 +94,7 @@ pub fn offers(agent: &str) -> Offers {
         };
     }
     match agent {
-        crate::CLAUDE => Offers {
+        crate::CLAUDE | crate::CODEX => Offers {
             install: cfg!(unix),
             sign_in: cfg!(unix),
         },
@@ -118,6 +118,7 @@ pub fn install_until(agent: &str, installer: Option<&Path>, stop: &LookStop) -> 
     }
     match agent {
         crate::CLAUDE => claude_install(installer, stop),
+        crate::CODEX => codex::install(installer, stop),
         _ => SetupEnd::NotStarted,
     }
 }
@@ -135,6 +136,7 @@ pub fn sign_in_until(agent: &str, program: Option<&Path>, stop: &LookStop) -> Se
     }
     match agent {
         crate::CLAUDE => claude_sign_in(program, stop),
+        crate::CODEX => codex::sign_in(program, stop),
         _ => SetupEnd::NotStarted,
     }
 }
