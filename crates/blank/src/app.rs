@@ -2665,7 +2665,7 @@ impl Focusable for BlankWindow {
 }
 
 impl Render for BlankWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let mut root = self.root(cx);
         if self.sign_in_screen(cx).is_some() {
@@ -2809,7 +2809,7 @@ impl Render for BlankWindow {
         if active_list.is_some() {
             let search = self
                 .list
-                .update(cx, |list, cx| list.search_element(_window, cx));
+                .update(cx, |list, cx| list.search_element(window, cx));
             header = header.field(search);
             let filter = Button::new("list-filter-action", "Filter")
                 .plain()
@@ -2825,6 +2825,14 @@ impl Render for BlankWindow {
         }
         let settings = self.settings.as_ref().map(|open| open.view.clone());
         let settings_open = settings.is_some();
+        let pane_sheet = match (&place, self.sheets.last()) {
+            (Place::List(_), Some(open))
+                if open.from_list && f32::from(window.viewport_size().width) >= 1000.0 =>
+            {
+                Some(open.view.clone())
+            }
+            _ => None,
+        };
 
         root = root
             .child(top_bar)
@@ -2845,6 +2853,40 @@ impl Render for BlankWindow {
                     .when(!settings_open, |this| {
                         if first_run_showing {
                             this.child(self.first_run.clone())
+                        } else if let Some(pane) = pane_sheet {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_grow(1.5)
+                                            .flex_shrink(1.0)
+                                            .flex_basis(px(0.0))
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .child(header)
+                                            .child(self.list.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_grow(1.0)
+                                            .flex_shrink(1.0)
+                                            .flex_basis(px(0.0))
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .border_l_1()
+                                            .border_color(colors.line)
+                                            .child(pane),
+                                    ),
+                            )
                         } else {
                             this.when_some(self.sheets.last(), |this, open| {
                                 this.child(open.view.clone())
