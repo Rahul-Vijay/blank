@@ -155,6 +155,17 @@ fn column_layout(
     )
 }
 
+/// The new-row form layout the AI wrote, when the list's comment holds one.
+fn form_layout(settings: Option<&Json>) -> Option<Json> {
+    let Some(Json::Object(settings)) = settings else {
+        return None;
+    };
+    let Some(Json::Object(layout)) = settings.get("layout") else {
+        return None;
+    };
+    layout.get("form").filter(|form| form.is_array()).cloned()
+}
+
 /// A list's columns and what its window is told about changing rows by hand, as the person
 /// arranged them.
 pub(crate) struct ListColumns {
@@ -200,7 +211,7 @@ pub(crate) async fn list_columns_and_edit(
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let columns: Vec<ListColumn> = places
+    let mut columns: Vec<ListColumn> = places
         .iter()
         .map(|&place| {
             let mut column = all_columns[place].clone();
@@ -208,6 +219,11 @@ pub(crate) async fn list_columns_and_edit(
             column
         })
         .collect();
+    if let Some(form) = form_layout(settings.as_ref())
+        && let Some(first) = columns.first_mut()
+    {
+        first.form = Some(form);
+    }
     let edit = crate::edits::list_edit(&mut *conn, id, &columns).await?;
     Ok(ListColumns {
         columns,
