@@ -900,27 +900,33 @@ impl ListView {
         let chars = (window.viewport_size().width / px(8.0)) as u32;
         let shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
         self.shown = shown.clone();
-        let slots: Vec<FormSlot> = page
-            .columns
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| shown.get(*index).copied().unwrap_or(true))
-            .map(|(index, _)| FormSlot {
-                field: field_of_column.get(index).copied().flatten(),
-                room: self
-                    .rooms
-                    .get(index)
-                    .copied()
-                    .unwrap_or(blank_core::ColumnRoom::Share(1.0)),
-                is_name: self.name_column == Some(index),
-            })
-            .collect();
         let origin = Origin::List {
             list: self.list_id.clone().unwrap_or_default(),
         };
         let store = self.store.clone();
-        let form = cx
-            .new(|cx| NewRowForm::new(window, origin, table, fields, store, cx).with_slots(slots));
+        let layout = page.columns.iter().find_map(|column| column.form.clone());
+        let form = if let Some(layout) = layout {
+            cx.new(|cx| {
+                NewRowForm::new_with_layout(window, origin, table, fields, layout, store, cx)
+            })
+        } else {
+            let slots: Vec<FormSlot> = page
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| shown.get(*index).copied().unwrap_or(true))
+                .map(|(index, _)| FormSlot {
+                    field: field_of_column.get(index).copied().flatten(),
+                    room: self
+                        .rooms
+                        .get(index)
+                        .copied()
+                        .unwrap_or(blank_core::ColumnRoom::Share(1.0)),
+                    is_name: self.name_column == Some(index),
+                })
+                .collect();
+            cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx).with_slots(slots))
+        };
         let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
             FormEvent::Added { change } => {
                 let change = *change;
