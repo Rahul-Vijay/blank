@@ -5,14 +5,15 @@ use std::cell::Cell;
 use blank_core::{ActionButton, AskField, FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
 use blank_protocol::Changed;
 use blank_theme::ActiveTheme;
+use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
 use blank_ui::{
     Button, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, NumberField,
     NumberFieldEvent, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem,
     TextInput, TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, SharedString, Subscription, Window, div, prelude::*, px, svg,
+    AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px, svg,
 };
 
 use crate::actions::{Dismiss, FormActivate, FormNext, FormPrev};
@@ -701,7 +702,7 @@ impl ActionForm {
                     .min_w_0()
                     .truncate()
                     .text_body()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(field.label.clone()),
             )
             .when(field.spec.required, |this| {
@@ -709,7 +710,7 @@ impl ActionForm {
                     div()
                         .flex_none()
                         .text_meta()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child("Needed"),
                 )
             });
@@ -723,7 +724,7 @@ impl ActionForm {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(18.0))
                     .child(label)
                     .child(div().flex_1().min_w_0().child(action_control_element(
                         field,
@@ -735,9 +736,9 @@ impl ActionForm {
         if field.missing {
             column = column.child(
                 div()
-                    .pl(px(116.0))
+                    .pl(px(122.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child("This needs a value."),
             );
         }
@@ -745,26 +746,28 @@ impl ActionForm {
     }
 }
 
-/// Draws the box a one-line field sits in, 32 high.
+/// Draws the box a one-line field sits in, 28 high, in the field look.
 fn text_box(cx: &App, focused: bool, disabled: bool) -> Div {
     let colors = cx.theme().colors;
-    div()
+    let mut box_ = div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .gap(px(8.0))
+        .h(px(CONTROL_HEIGHT))
+        .px(px(9.0))
+        .rounded(px(CORNER_CONTROL))
         .border_1()
-        .border_color(if focused {
-            colors.ink_3
-        } else {
-            colors.hairline
-        })
-        .bg(colors.raised)
+        .border_color(if focused { colors.focus } else { colors.edge })
+        .bg(colors.field)
         .overflow_hidden()
         .text_body()
-        .text_color(if disabled { colors.ink_4 } else { colors.ink })
+        .text_color(if disabled { colors.off } else { colors.ink });
+    if focused {
+        box_ = box_.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+        ]);
+    }
+    box_
 }
 
 /// Draws the control a field's kind uses, in the compact size.
@@ -819,7 +822,7 @@ fn action_control_element(
         ActionControl::Flag { tick } => div()
             .flex()
             .items_center()
-            .h(px(32.0))
+            .h(px(CONTROL_HEIGHT))
             .child(tick.clone())
             .into_any_element(),
         ActionControl::Choice { pick } => div().w_full().child(pick.clone()).into_any_element(),
@@ -1147,9 +1150,9 @@ impl Render for ActionForm {
         }
 
         let count = self.fields.len();
-        let mut fields = div().flex().flex_col();
+        let mut fields = div().flex().flex_col().gap(px(8.0));
         for line_index in 0..count.div_ceil(2) {
-            let mut line = div().flex().gap(px(48.0));
+            let mut line = div().flex().gap(px(18.0));
             let mut in_line = 0;
             for offset in 0..2 {
                 let index = line_index * 2 + offset;
@@ -1175,7 +1178,7 @@ impl Render for ActionForm {
                     .key_context("SheetActionFormButton")
                     .child(
                         Button::new("sheet-action-form-submit", self.label.clone())
-                            .disabled(self.running)
+                            .working(self.running)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
             )
@@ -1186,7 +1189,7 @@ impl Render for ActionForm {
                     .key_context("SheetActionFormButton")
                     .child(
                         Button::new("sheet-action-form-cancel", "Cancel")
-                            .text()
+                            .quiet()
                             .disabled(self.running)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
@@ -1199,7 +1202,7 @@ impl Render for ActionForm {
                     .mb(px(8.0))
                     .max_w(px(560.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child(refusal.clone()),
             );
         }
@@ -1210,9 +1213,12 @@ impl Render for ActionForm {
             .flex_none()
             .flex()
             .flex_col()
-            .p(px(12.0))
-            .rounded(px(6.0))
-            .bg(colors.raised)
+            .py(px(10.0))
+            .px(px(15.0))
+            .rounded(px(CORNER_CONTAINER))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.band)
             .text_body()
             .text_color(colors.ink)
             .key_context("SheetActionForm")
