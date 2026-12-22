@@ -30,8 +30,33 @@ impl Listener for Relay {
         let _ = self.0.send((method.to_string(), params));
     }
 
-    fn asked(&mut self, _method: &str, _params: Value) -> Option<Value> {
-        None
+    fn asked(&mut self, method: &str, params: Value) -> Option<Value> {
+        approval_answer(method, &params)
+    }
+}
+
+/// How Blank answers a request from Codex that waits for a person: it never runs Codex's
+/// own tools, but a tool of Blank's own server may run, and questions are cancelled.
+fn approval_answer(method: &str, params: &Value) -> Option<Value> {
+    match method {
+        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+            Some(json!({"decision": "decline"}))
+        }
+        "item/permissions/requestApproval" => Some(json!({"permissions": {}, "scope": "turn"})),
+        "mcpServer/elicitation/request" => {
+            let server = params.get("serverName").and_then(Value::as_str);
+            let mode = params.get("mode").and_then(Value::as_str);
+            let action = if mode == Some("url") {
+                "cancel"
+            } else if server == Some("blank") {
+                "accept"
+            } else {
+                "decline"
+            };
+            Some(json!({"action": action}))
+        }
+        "item/tool/requestUserInput" => Some(json!({"answers": {}})),
+        _ => None,
     }
 }
 
