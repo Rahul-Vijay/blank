@@ -121,6 +121,8 @@ pub struct FilterBar {
     add_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The keyboard handle of the open columns menu.
     add_focus: FocusHandle,
+    /// Where the value picker of the column being chosen stands on screen.
+    value_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The subscriptions to the controls of the column being chosen.
     choosing_events: Vec<Subscription>,
 }
@@ -149,6 +151,7 @@ impl FilterBar {
             add_active: Some(0),
             add_bounds: Rc::new(RefCell::new(None)),
             add_focus: cx.focus_handle().tab_stop(true),
+            value_bounds: Rc::new(RefCell::new(None)),
             choosing_events: Vec::new(),
         }
     }
@@ -442,6 +445,31 @@ impl FilterBar {
             *open = !*open;
             cx.notify();
         }
+    }
+
+    /// Closes the values menu and keeps the column's picker.
+    fn close_values(&mut self, cx: &mut Context<Self>) {
+        if let Choosing::Values { open, .. } = &mut self.choosing
+            && *open
+        {
+            *open = false;
+            cx.notify();
+        }
+    }
+
+    /// Closes the values menu when the pointer goes down outside it and its picker.
+    fn values_clicked_outside(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(bounds) = *self.value_bounds.borrow()
+            && bounds.contains(&event.position)
+        {
+            return;
+        }
+        self.close_values(cx);
     }
 
     /// Sets or replaces the range filter of the column being chosen from its two ends.
@@ -911,6 +939,7 @@ impl Render for FilterBar {
                 open,
                 ..
             } => {
+                let bounds_cell = self.value_bounds.clone();
                 let is_open = *open;
                 let field = div()
                     .id("filter-values-field")
@@ -929,8 +958,29 @@ impl Render for FilterBar {
                             .flex_none()
                             .size(px(12.0)),
                     );
-                let mut wrapper = div().relative().flex_none().child(field);
+                let mut wrapper = div().relative().flex_none().child(field).child(
+                    canvas(
+                        move |bounds, _, _| {
+                            *bounds_cell.borrow_mut() = Some(bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                );
                 if is_open {
+                    let position = match *self.value_bounds.borrow() {
+                        Some(bounds) => point(bounds.left(), bounds.bottom()),
+                        None => {
+                            let entity = cx.entity().downgrade();
+                            window.defer(cx, move |_window, cx| {
+                                entity.update(cx, |_, cx| cx.notify()).ok();
+                            });
+                            point(px(0.0), px(0.0))
+                        }
+                    };
                     let mut items: Vec<AnyElement> = Vec::new();
                     if *loading {
                         items.push(
@@ -977,13 +1027,33 @@ impl Render for FilterBar {
                     }
                     let menu = div()
                         .id("filter-values-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(Self::values_clicked_outside))
                         .flex()
                         .flex_col()
                         .w(px(160.0))
                         .p(px(4.0))
+                        .rounded(px(sizes::CORNER_CONTAINER))
                         .bg(colors.raise)
+                        .border_1()
+                        .border_color(colors.edge)
+                        .shadow(vec![
+                            gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade)
+                                .blur_radius(px(20.0)),
+                        ])
                         .children(items);
-                    wrapper = wrapper.child(menu);
+                    wrapper = wrapper.child(
+                        deferred(
+                            anchored()
+                                .position_mode(AnchoredPositionMode::Window)
+                                .anchor(Anchor::TopLeft)
+                                .position(position)
+                                .offset(point(px(0.0), px(4.0)))
+                                .snap_to_window_with_margin(px(8.0))
+                                .child(menu),
+                        )
+                        .with_priority(100),
+                    );
                 }
                 vec![wrapper.into_any_element()]
             }
