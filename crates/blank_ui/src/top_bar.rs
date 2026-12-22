@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::sizes::TOP_BAR_HEIGHT;
-use crate::{Badge, Button, Chip, ChipTone, Logo, Mark, MarkKind, TextStyles, TooltipExt};
+use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -15,7 +15,7 @@ const MACOS_INSET: f32 = 88.0;
 /// The height of the logo in the top bar: 18 px, so each cell of the mark is 3 px.
 const LOGO_HEIGHT: f32 = 18.0;
 
-/// How far the logo and the Beta badge sit apart.
+/// How far the logo and the beta label sit apart.
 const BRAND_GAP: f32 = 8.0;
 
 /// How far the brand sits before the first mark.
@@ -120,7 +120,7 @@ impl RenderOnce for TopBarStep {
     }
 }
 
-/// The top bar: a draggable strip holding either the workspace's logo, Beta badge, view
+/// The top bar: a draggable strip holding either the workspace's logo, beta label, view
 /// marks and at most one notice at its right end, or a centred row of steps.
 #[derive(IntoElement, Default)]
 pub struct TopBar {
@@ -140,7 +140,7 @@ impl TopBar {
         Self::default()
     }
 
-    /// Shows Blank's logo with the Beta badge at the left of the bar. A bar of steps
+    /// Shows Blank's logo with the beta label at the left of the bar. A bar of steps
     /// never shows them.
     pub fn brand(mut self) -> Self {
         self.brand = true;
@@ -238,7 +238,14 @@ impl RenderOnce for TopBar {
                         .mr(px(BRAND_MARGIN))
                         .h_full()
                         .child(Logo::new().height(LOGO_HEIGHT))
-                        .child(div().flex_none().child(Chip::new("Beta", ChipTone::Plain))),
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_body()
+                                .text_color(colors.soft)
+                                .whitespace_nowrap()
+                                .child("(beta)"),
+                        ),
                 )
             })
             .child(
