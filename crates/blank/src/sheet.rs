@@ -320,6 +320,9 @@ struct PreviewAsk {
 pub struct SheetView {
     /// The name of the place the back link returns to.
     back: SharedString,
+    /// Whether the record was opened from a row of a list, so in a wide window it shows
+    /// in a pane beside that list.
+    from_list: bool,
     state: State,
     scroll: ScrollHandle,
     /// Where the right column of a wide sheet scrolls to.
@@ -354,6 +357,7 @@ impl SheetView {
     pub fn new(back: impl Into<SharedString>) -> Self {
         Self {
             back: back.into(),
+            from_list: false,
             state: State::Reading,
             scroll: ScrollHandle::new(),
             aside_scroll: ScrollHandle::new(),
@@ -369,6 +373,12 @@ impl SheetView {
             actions: crate::sheet_actions::SheetActions::new(),
             group_add: crate::sheet_group_add::SheetGroupAdd::new(),
         }
+    }
+
+    /// Tells the sheet its record was opened from a row of a list. In a window at least
+    /// 1000 px wide it shows in a pane beside the list with its one-column form.
+    pub fn set_from_list(&mut self) {
+        self.from_list = true;
     }
 
     /// The store changes are asked of, when the window has one.
@@ -2523,7 +2533,9 @@ impl SheetView {
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let wide = f32::from(window.viewport_size().width) >= 900.0;
+        let width = f32::from(window.viewport_size().width);
+        let beside = self.from_list && width >= 1000.0;
+        let wide = !beside && width >= 900.0;
 
         let back = BackLink::new("sheet-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back)));
@@ -2633,11 +2645,7 @@ impl Render for SheetView {
                 }
 
                 if !sheet.fields.is_empty() {
-                    let columns = if wide && f32::from(window.viewport_size().width) >= 1100.0 {
-                        2
-                    } else {
-                        1
-                    };
+                    let columns = if wide && width >= 1100.0 { 2 } else { 1 };
                     let mut block = div()
                         .flex_none()
                         .flex()
