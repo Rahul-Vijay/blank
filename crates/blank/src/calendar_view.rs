@@ -307,6 +307,8 @@ pub struct CalendarView {
     scroll: ScrollHandle,
     /// The height the calendar was laid out at last time, shared with its prepaint listener.
     layout_height: Rc<Cell<Option<f32>>>,
+    /// The least number of week rows the calendar shows, when the page's layout gives one.
+    weeks: Option<usize>,
     /// The day number chosen before turning months with Page Up or Page Down, kept while
     /// those keys only turn months.
     remembered_day: Option<u8>,
@@ -342,6 +344,7 @@ impl CalendarView {
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             layout_height: Rc::new(Cell::new(None)),
+            weeks: None,
             remembered_day: None,
             keyboard_inside: false,
             focus_lost_subscription: None,
@@ -356,6 +359,12 @@ impl CalendarView {
             self.entries = entries_from(items);
             cx.notify();
         }
+    }
+
+    /// Sets the least number of week rows the calendar shows, when the page's layout gives
+    /// one.
+    pub fn set_weeks(&mut self, weeks: Option<usize>) {
+        self.weeks = weeks;
     }
 
     /// Turns to the month `delta` months away, keeping the keys on the same day number or
@@ -576,7 +585,7 @@ impl Render for CalendarView {
         let month = self.selected.month;
         let len = month_len(year, month);
         let first = first_weekday(year, month);
-        let weeks = weeks_in_month(year, month);
+        let weeks = weeks_in_month(year, month).max(self.weeks.unwrap_or(0));
         let min_grid_height = weeks as f32 * MIN_WEEK_HEIGHT + 2.0;
         let layout_height = self
             .layout_height

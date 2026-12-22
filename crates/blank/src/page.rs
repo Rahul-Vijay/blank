@@ -261,23 +261,34 @@ impl PageView {
             self._calendar_events.clear();
             self.calendar_day = Some(day.to_string());
         }
-        let blocks: Vec<Block> = page
-            .rows
-            .iter()
-            .flatten()
-            .filter(|block| matches!(block, Block::Calendar { .. }))
-            .cloned()
-            .collect();
+        let mut blocks: Vec<(Block, Option<usize>)> = Vec::new();
+        for (row_index, row) in page.rows.iter().enumerate() {
+            for (block_index, block) in row.iter().enumerate() {
+                if matches!(block, Block::Calendar { .. }) {
+                    let weeks = page
+                        .layout_of(row_index, block_index)
+                        .and_then(|layout| layout.weeks());
+                    blocks.push((block.clone(), weeks));
+                }
+            }
+        }
         let kept = blocks.len().min(self.calendars.len());
-        for (index, block) in blocks.iter().take(kept).enumerate() {
-            self.calendars[index].update(cx, |calendar, cx| calendar.set_block(block, cx));
+        for (index, (block, weeks)) in blocks.iter().take(kept).enumerate() {
+            self.calendars[index].update(cx, |calendar, cx| {
+                calendar.set_weeks(*weeks);
+                calendar.set_block(block, cx);
+            });
         }
         if blocks.len() < self.calendars.len() {
             self.calendars.truncate(blocks.len());
             self._calendar_events.truncate(blocks.len());
         }
-        for block in blocks.into_iter().skip(kept) {
-            let calendar = cx.new(|cx| CalendarView::new(&block, day, cx));
+        for (block, weeks) in blocks.into_iter().skip(kept) {
+            let calendar = cx.new(|cx| {
+                let mut calendar = CalendarView::new(&block, day, cx);
+                calendar.set_weeks(weeks);
+                calendar
+            });
             let events = cx.subscribe(
                 &calendar,
                 |this: &mut PageView, _, event: &CalendarEvent, cx| {
