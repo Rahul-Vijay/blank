@@ -2,7 +2,7 @@ use std::fmt;
 
 use blank_core::{APP_VERSION, AiChoice, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeMode};
-use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize, sizes};
 use gpui::{
     Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render, ScrollHandle,
     SharedString, Window, div, prelude::*, px, transparent_black,
@@ -486,9 +486,9 @@ impl SettingsView {
             .flex_none()
             .w(px(LABEL_COLUMN_WIDTH))
             .whitespace_nowrap()
-            .mt(px(6.0))
-            .text_strong()
-            .text_color(colors.ink)
+            .mt(px(5.0))
+            .text_body()
+            .text_color(colors.soft)
             .child(label.to_string())
     }
 
@@ -547,7 +547,7 @@ impl SettingsView {
             .px(px(8.0))
             .pt(px(5.0))
             .pb(px(4.0))
-            .rounded(px(6.0))
+            .rounded(px(sizes::CORNER_CONTROL))
             .border_1()
             .border_color(if focused {
                 colors.focus
@@ -953,7 +953,7 @@ impl SettingsView {
                     .mt(px(8.0))
                     .py(px(6.0))
                     .px(px(10.0))
-                    .rounded(px(6.0))
+                    .rounded(px(sizes::CORNER_CONTROL))
                     .border_1()
                     .border_color(colors.line)
                     .bg(colors.field)
