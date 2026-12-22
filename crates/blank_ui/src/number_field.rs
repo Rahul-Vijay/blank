@@ -162,7 +162,7 @@ impl NumberField {
         self
     }
 
-    /// Builder: disables the field: words in `ink_4`, no pointer and not a tab stop.
+    /// Builder: disables the field: words in `off`, no pointer and not a tab stop.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self.focus_handle = self.focus_handle.clone().tab_stop(!disabled);
@@ -765,7 +765,7 @@ impl Element for NumberElement {
         let colors = cx.theme().colors;
 
         let (display_text, text_color) = if content.is_empty() {
-            (placeholder, colors.ink_3)
+            (placeholder, colors.hint)
         } else {
             (display_text, colors.ink)
         };
@@ -824,7 +824,7 @@ impl Element for NumberElement {
                             bounds.bottom(),
                         ),
                     ),
-                    colors.hairline_strong,
+                    colors.pick,
                 )),
                 None,
             )
@@ -898,7 +898,7 @@ impl Render for NumberField {
 
         let mut frame = field_frame(cx, focused, self.disabled)
             .h(height)
-            .gap(px(4.0))
+            .gap(px(5.0))
             .track_focus(&self.focus_handle)
             .key_context("NumberField")
             .on_action(cx.listener(Self::backspace))
@@ -934,7 +934,7 @@ impl Render for NumberField {
                 frame = frame.child(
                     div()
                         .flex_none()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(sign.clone()),
                 );
             }
@@ -951,7 +951,7 @@ impl Render for NumberField {
                 frame = frame.child(
                     div()
                         .flex_none()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(suffix.clone()),
                 );
             }
@@ -965,9 +965,9 @@ impl Render for NumberField {
                     .min_w_0()
                     .truncate()
                     .text_color(if self.disabled {
-                        colors.ink_4
+                        colors.off
                     } else {
-                        colors.ink_3
+                        colors.hint
                     })
                     .child(self.placeholder.clone()),
             );
@@ -975,14 +975,14 @@ impl Render for NumberField {
 
         let shown = format_value(self.content.as_str(), self.money.as_deref(), self.places());
         let text_color = if self.disabled {
-            colors.ink_4
+            colors.off
         } else {
             colors.ink
         };
         let suffix_color = if self.disabled {
-            colors.ink_4
+            colors.off
         } else {
-            colors.ink_3
+            colors.soft
         };
         let mut row = div()
             .flex()
@@ -990,7 +990,7 @@ impl Render for NumberField {
             .min_w_0()
             .items_center()
             .justify_end()
-            .gap(px(4.0))
+            .gap(px(5.0))
             .child(
                 div()
                     .whitespace_nowrap()
