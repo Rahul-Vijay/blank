@@ -186,13 +186,12 @@ async fn start_program(
         stop_wire(wire).await;
         return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
     };
-    let off = user_mcp_servers(&config_read);
     let mut params = json!({
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": "read-only",
         "model": model,
-        "config": conversation_config(start, &off, Some(&effort)),
+        "config": conversation_config(start, &config_read, Some(&effort)),
     });
     place_briefing(&mut params, &start.briefing);
     if let Some(folder) = &start.folder {
@@ -597,15 +596,13 @@ const CODEX_TOOLS_OFF: &[&str] = &[
 ];
 
 /// The conversation settings that keep Codex to Blank's tools and reach Blank's server.
-fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> Value {
+fn conversation_config(start: &Start, person: &Value, effort: Option<&str>) -> Value {
     let mut config = json!({
         "web_search": "disabled",
         "tools.web_search": false,
         "tools.update_plan.enabled": false,
         "tools.experimental_request_user_input.enabled": false,
         "experimental_use_unified_exec_tool": false,
-        "apps._default.enabled": false,
-        "plugins._default.enabled": false,
         "agents.enabled": false,
         "skills": {
             "include_instructions": false,
@@ -628,9 +625,11 @@ fn conversation_config(start: &Start, off: &[String], effort: Option<&str>) -> V
         config[*key] = json!(false);
     }
     config["features.skip_host_skill_discovery"] = json!(true);
-    for name in off {
+    for name in user_mcp_servers(person) {
         config[format!("mcp_servers.{name}.enabled")] = json!(false);
     }
+    config["plugins"] = all_off(person, "plugins");
+    config["apps"] = all_off(person, "apps");
     if let Some(effort) = effort {
         config["model_reasoning_effort"] = json!(effort);
     }
@@ -691,6 +690,24 @@ async fn settle<T>(waited: Waited<T>, wire: CodexWire) -> Result<(T, CodexWire),
 /// Ends a Codex process before its conversation was ready.
 async fn stop_wire(wire: CodexWire) {
     let _ = tokio::task::spawn_blocking(move || drop(wire)).await;
+}
+
+/// A table that switches off the default and every entry the person set in `section` of
+/// Codex's config, such as `plugins` or `apps`. Entries are kept by their exact names.
+fn all_off(person: &Value, section: &str) -> Value {
+    let mut off = serde_json::Map::new();
+    off.insert("_default".to_string(), json!({"enabled": false}));
+    if let Some(entries) = person
+        .pointer(&format!("/config/{section}"))
+        .and_then(Value::as_object)
+    {
+        for name in entries.keys() {
+            if name != "_default" {
+                off.insert(name.clone(), json!({"enabled": false}));
+            }
+        }
+    }
+    Value::Object(off)
 }
 
 /// Reads the names of the person's own MCP servers from Codex's config. Names with a dot
