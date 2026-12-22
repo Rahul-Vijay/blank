@@ -100,6 +100,19 @@ impl TextInput {
         self
     }
 
+    /// Changes the quiet text shown while the field is empty.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
     /// Exactly what was typed or pasted, line breaks included.
     pub fn text(&self) -> &str {
         self.content.as_str()

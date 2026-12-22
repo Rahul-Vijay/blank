@@ -10,6 +10,9 @@ use gpui::{
 
 use crate::bar::Bar;
 
+/// The hint in the field while the first run asks the person to describe the business.
+pub const DESCRIBE_HINT: &str = "What you do, and the apps you pay for today.";
+
 /// The ring mark for a row waiting its turn: the shape of `MarkKind::Ring`.
 const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.25" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
 
@@ -197,8 +200,7 @@ impl FirstRunView {
             .items_center()
             .w_full()
             .max_w(px(640.0))
-            .child(title("Describe your business.", colors, true))
-            .child(sub("What you do, and the apps you pay for today.", colors));
+            .child(title("Describe your business.", colors, true));
         if let Some(note) = note {
             page = page.child(
                 div()

@@ -101,6 +101,14 @@ impl Bar {
         self.field.update(cx, |field, cx| field.set_text(text, cx));
     }
 
+    /// Changes the hint shown in the field while it is empty. `None` puts the bar's usual
+    /// hint back.
+    pub fn set_placeholder(&mut self, placeholder: Option<&str>, cx: &mut Context<Self>) {
+        let placeholder = placeholder.unwrap_or(PLACEHOLDER);
+        self.field
+            .update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+    }
+
     /// Puts the caret in the field.
     pub fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.field.focus_handle(cx).focus(window, cx);

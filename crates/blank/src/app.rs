@@ -28,7 +28,8 @@ use crate::{
     attention,
     bar::{Bar, BarEvent},
     first_run::{
-        ConnectState, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
+        ConnectState, DESCRIBE_HINT, FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen,
+        FirstRunView,
     },
     list::{ListEvent, ListNotice, ListView},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
@@ -573,10 +574,12 @@ impl BlankWindow {
     ) {
         self.first_run_preview = Some(step);
         self.first_run.update(cx, |view, cx| view.show(screen, cx));
+        let describe = step == FirstRunStep::Describe;
         self.bar.update(cx, |bar, cx| {
-            bar.set_frameless(step == FirstRunStep::Describe, cx)
+            bar.set_frameless(describe, cx);
+            bar.set_placeholder(describe.then_some(DESCRIBE_HINT), cx);
         });
-        if step == FirstRunStep::Describe {
+        if describe {
             self.focus_bar_field(window, cx);
         }
         cx.notify();
@@ -675,8 +678,10 @@ impl BlankWindow {
                 self.first_run.update(cx, |view, cx| view.show(screen, cx));
             }
         }
+        let describe = step == Some(FirstRunStep::Describe);
         self.bar.update(cx, |bar, cx| {
-            bar.set_frameless(step == Some(FirstRunStep::Describe), cx)
+            bar.set_frameless(describe, cx);
+            bar.set_placeholder(describe.then_some(DESCRIBE_HINT), cx);
         });
         self.pump_held(window, cx);
     }

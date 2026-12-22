@@ -8,7 +8,7 @@ mod macos {
     use blank::app::BlankWindow;
     use blank::bar::Bar;
     use blank::first_run::{
-        ConnectState, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
+        ConnectState, DESCRIBE_HINT, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
     };
     use blank::settings::{
         AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -2007,7 +2007,10 @@ mod macos {
     ) -> AnyView {
         let view = first_run_view(cx, screen);
         let bar = cx.new(|cx| Bar::new(window, cx));
-        bar.update(cx, |bar, cx| bar.set_frameless(true, cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_frameless(true, cx);
+            bar.set_placeholder(Some(DESCRIBE_HINT), cx);
+        });
         view.update(cx, |view, cx| view.set_bar(bar.clone(), cx));
         let handle = bar.clone();
         window.defer(cx, move |window, cx| {
