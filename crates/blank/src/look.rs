@@ -5,16 +5,60 @@
 //! calls, with exactly what a picture needs: which screen, its content as the views take
 //! it, the size in points and whether the look is light or dark.
 
-use blank_protocol::{LookAt, LookContent, LookSize};
+use blank_core::{SheetRef, Workspace};
+use blank_protocol::{LookAt, LookContent, LookSize, LookView};
 use blank_theme::ThemeMode;
+
+use crate::picture::{self, PictureRequest, Screen};
 
 /// Draws `screen` with `content` at `size` in `mode` and gives PNG bytes, or one plain
 /// sentence saying why there is no picture.
 pub fn draw(
-    _screen: LookAt,
-    _content: LookContent,
-    _size: LookSize,
-    _mode: ThemeMode,
+    screen: LookAt,
+    content: LookContent,
+    size: LookSize,
+    mode: ThemeMode,
 ) -> Result<Vec<u8>, String> {
-    Err("Pictures are not available yet.".to_string())
+    let LookContent {
+        workspace: looked,
+        view,
+    } = content;
+    let day = looked.date;
+    let workspace = Workspace {
+        pages: looked.pages,
+        lists: looked.lists,
+        day: looked.day,
+    };
+    let (today, screen) = match (screen, view) {
+        (LookAt::Today, LookView::Today { items }) => (items, Screen::Today),
+        (LookAt::List { list, form }, LookView::List { summary: _, page }) => (
+            Vec::new(),
+            Screen::List {
+                list,
+                page,
+                new_row_form_open: form,
+            },
+        ),
+        (LookAt::Sheet { kind, key }, LookView::Sheet { sheet, history }) => (
+            Vec::new(),
+            Screen::Record {
+                at: SheetRef { kind, key },
+                sheet,
+                history,
+            },
+        ),
+        (LookAt::Page { page: id }, LookView::Page { page }) => {
+            (Vec::new(), Screen::Page { id, page, day })
+        }
+        _ => {
+            return Err("The picture asked for one screen and its content is another.".to_string());
+        }
+    };
+    picture::draw(PictureRequest {
+        workspace,
+        today,
+        screen,
+        size: Some((size.width as f32, size.height as f32)),
+        mode,
+    })
 }
