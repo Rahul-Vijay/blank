@@ -233,52 +233,60 @@ pub(crate) async fn list_columns_and_edit(
     })
 }
 
+/// Reads every list and its processes, with their names, counts and asides, on `conn`.
+pub(crate) async fn read_list_summaries(
+    conn: &mut PgConnection,
+) -> anyhow::Result<Vec<ListSummary>> {
+        // One row for each list and process. A list that is not split has one row.
+        // What a list says about all of it is worked out once, not once for each
+        // of its processes.
+        let rows: Vec<ListRow> = sqlx::query_as(
+            "WITH l AS MATERIALIZED ( \
+                 SELECT f.id, f.name, f.row_count, f.place, blank.list_aside(f.id) AS aside \
+                   FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)) \
+             SELECT l.id, l.name, l.row_count, l.aside, s.name, s.row_count, \
+                    CASE WHEN s.name IS NOT NULL THEN blank.list_aside(l.id, s.name) END \
+               FROM l \
+               LEFT JOIN LATERAL blank.list_scopes(l.id) WITH ORDINALITY \
+                    AS s(name, row_count, place) ON true \
+              ORDER BY l.place, s.place",
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut lists: Vec<ListSummary> = Vec::new();
+        for (id, name, count, aside, scope, scope_count, scope_aside) in rows {
+            if lists.last().is_none_or(|list| list.id != id) {
+                lists.push(ListSummary {
+                    id,
+                    name,
+                    count: count.and_then(|count| u64::try_from(count).ok()),
+                    aside,
+                    scopes: Vec::new(),
+                    tiles: Vec::new(),
+                    views: Vec::new(),
+                });
+            }
+            if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
+                list.scopes.push(ListScope {
+                    name,
+                    count: scope_count
+                        .and_then(|count| u64::try_from(count).ok())
+                        .unwrap_or(0),
+                    aside: scope_aside,
+                    tiles: Vec::new(),
+                });
+            }
+        }
+    Ok(lists)
+}
+
 impl Database {
     /// The workspace's lists, in the order the top bar shows them.
     pub fn lists(&self) -> impl Future<Output = anyhow::Result<Vec<ListSummary>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             read_only(&db, async |conn| {
-                // One row for each list and process. A list that is not split has one row.
-                // What a list says about all of it is worked out once, not once for each
-                // of its processes.
-                let rows: Vec<ListRow> = sqlx::query_as(
-                    "WITH l AS MATERIALIZED ( \
-                         SELECT f.id, f.name, f.row_count, f.place, blank.list_aside(f.id) AS aside \
-                           FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)) \
-                     SELECT l.id, l.name, l.row_count, l.aside, s.name, s.row_count, \
-                            CASE WHEN s.name IS NOT NULL THEN blank.list_aside(l.id, s.name) END \
-                       FROM l \
-                       LEFT JOIN LATERAL blank.list_scopes(l.id) WITH ORDINALITY \
-                            AS s(name, row_count, place) ON true \
-                      ORDER BY l.place, s.place",
-                )
-                .fetch_all(&mut *conn)
-                .await?;
-                let mut lists: Vec<ListSummary> = Vec::new();
-                for (id, name, count, aside, scope, scope_count, scope_aside) in rows {
-                    if lists.last().is_none_or(|list| list.id != id) {
-                        lists.push(ListSummary {
-                            id,
-                            name,
-                            count: count.and_then(|count| u64::try_from(count).ok()),
-                            aside,
-                            scopes: Vec::new(),
-                            tiles: Vec::new(),
-                            views: Vec::new(),
-                        });
-                    }
-                    if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
-                        list.scopes.push(ListScope {
-                            name,
-                            count: scope_count
-                                .and_then(|count| u64::try_from(count).ok())
-                                .unwrap_or(0),
-                            aside: scope_aside,
-                            tiles: Vec::new(),
-                        });
-                    }
-                }
+                let mut lists = read_list_summaries(&mut *conn).await?;
                 let kinds = sheet_kinds(&mut *conn).await?;
                 for list in &mut lists {
                     let id = list.id.clone();
