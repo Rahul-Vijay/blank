@@ -80,7 +80,7 @@ impl RenderOnce for Logo {
                     .left_0()
                     .w(px(width))
                     .h(px(height))
-                    .text_color(colors.pencil),
+                    .text_color(colors.wait),
             )
     }
 }

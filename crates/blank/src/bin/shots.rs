@@ -1450,7 +1450,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -1569,7 +1569,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -1647,7 +1647,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -1796,7 +1796,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -1832,7 +1832,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2218,7 +2218,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2654,7 +2654,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2681,7 +2681,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2709,7 +2709,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2736,7 +2736,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2780,7 +2780,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2815,7 +2815,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2860,7 +2860,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2918,7 +2918,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3028,7 +3028,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3089,7 +3089,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3134,7 +3134,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3176,7 +3176,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3197,7 +3197,7 @@ mod macos {
                                     .action("New lead", |_, _, _| {}),
                             ),
                         )
-                        .child(div().flex_none().w(px(1.0)).h_full().bg(colors.hairline))
+                        .child(div().flex_none().w(px(1.0)).h_full().bg(colors.line))
                         .child(
                             div().flex_1().min_w_0().h_full().child(
                                 EmptyState::new("empty-search", "Nothing matches.")
@@ -3221,7 +3221,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3264,7 +3264,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3312,7 +3312,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3674,7 +3674,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .p(px(24.0))
                 .flex()
                 .flex_row()
@@ -3718,7 +3718,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .p(px(24.0))
                 .flex()
                 .flex_col()
@@ -3751,7 +3751,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .p(px(24.0))
                 .flex()
                 .flex_col()
@@ -3781,7 +3781,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .p(px(24.0))
                 .flex()
                 .flex_col()
@@ -4023,7 +4023,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .p(px(24.0))
                 .flex()
                 .flex_col()
@@ -4465,7 +4465,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -4642,7 +4642,7 @@ mod macos {
             let colors = cx.theme().colors;
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -4842,7 +4842,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
