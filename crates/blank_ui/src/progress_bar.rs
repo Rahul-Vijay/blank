@@ -6,6 +6,7 @@ use gpui::{
 
 use crate::TextStyles;
 use crate::charts::{FigureFormat, format_figure_with};
+use crate::sizes::CORNER_MARK;
 
 /// How far something is: done of a total.
 #[derive(IntoElement)]
@@ -52,14 +53,12 @@ impl RenderOnce for ProgressBar {
         let done = if done.is_finite() { done.max(0.0) } else { 0.0 };
         let of = if of.is_finite() { of.max(0.0) } else { 0.0 };
         let shown_done = if of == 0.0 { 0.0 } else { done };
-        let complete = of > 0.0 && done >= of;
         let fraction = if of > 0.0 {
             (done / of).clamp(0.0, 1.0)
         } else {
             0.0
         };
         let words = format!("{} of {}", figure_text(shown_done), figure_text(of));
-        let fill_color = if complete { colors.emerald } else { colors.ink };
 
         let mut root = div()
             .flex()
@@ -89,7 +88,7 @@ impl RenderOnce for ProgressBar {
                             .flex_none()
                             .whitespace_nowrap()
                             .text_meta()
-                            .text_color(colors.ink_3)
+                            .text_color(colors.soft)
                             .child(words),
                     ),
             )
@@ -98,14 +97,17 @@ impl RenderOnce for ProgressBar {
                     canvas(
                         |_, _, _| (),
                         move |bounds: Bounds<gpui::Pixels>, (), window, _| {
-                            window.paint_quad(fill(bounds, colors.pressed).corner_radii(px(3.0)));
+                            window.paint_quad(
+                                fill(bounds, colors.line).corner_radii(px(CORNER_MARK)),
+                            );
                             if fraction > 0.0 {
                                 let width = bounds.size.width * fraction as f32;
                                 if width > px(0.0) {
                                     let filled =
                                         Bounds::new(bounds.origin, size(width, bounds.size.height));
-                                    window
-                                        .paint_quad(fill(filled, fill_color).corner_radii(px(3.0)));
+                                    window.paint_quad(
+                                        fill(filled, colors.now).corner_radii(px(CORNER_MARK)),
+                                    );
                                 }
                             }
                         },
@@ -122,7 +124,7 @@ impl RenderOnce for ProgressBar {
                     .min_w_0()
                     .truncate()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(note),
             );
         }
