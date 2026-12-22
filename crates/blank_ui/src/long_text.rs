@@ -170,7 +170,7 @@ impl LongTextInput {
         self
     }
 
-    /// Builder: disables the field: words in `ink_4`, no pointer and not a tab stop.
+    /// Builder: disables the field: words in `off`, no pointer and not a tab stop.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self.focus_handle = self.focus_handle.clone().tab_stop(!disabled);
@@ -1140,14 +1140,11 @@ impl Element for LongTextElement {
         let colors = cx.theme().colors;
 
         let (shaped_text, text_color) = if content.is_empty() {
-            (
-                placeholder,
-                if disabled { colors.ink_4 } else { colors.ink_3 },
-            )
+            (placeholder, if disabled { colors.off } else { colors.hint })
         } else {
             (
                 self.input.read(cx).display_text(),
-                if disabled { colors.ink_4 } else { colors.ink },
+                if disabled { colors.off } else { colors.ink },
             )
         };
 
@@ -1253,7 +1250,7 @@ impl Element for LongTextElement {
                                     point(bounds.left() + x1, top),
                                     point(bounds.left() + x2, top + px(LINE_HEIGHT)),
                                 ),
-                                colors.hairline_strong,
+                                colors.pick,
                             ));
                         }
                     }
@@ -1365,7 +1362,7 @@ impl Render for LongTextInput {
             .id(("long-text", entity))
             .flex_col()
             .items_start()
-            .py(px(9.0))
+            .py(px(5.0))
             .track_focus(&self.focus_handle)
             .key_context("LongTextInput")
             .on_scroll(cx.listener(Self::on_scroll))
