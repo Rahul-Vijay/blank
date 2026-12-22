@@ -7,24 +7,34 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStderr, ChildStdin, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread::JoinHandle,
+    time::Duration,
 };
 
 /// The name Blank gives Codex in its environment, so Codex's own logs and its model catalog
 /// know which program is driving it.
 const ORIGINATOR: &str = "Blank";
 
+/// How long Codex gets to stop by itself after its input is closed, before it is killed.
+const END_WAIT: Duration = Duration::from_secs(2);
+
+/// How often the thread that watches Codex checks whether it has ended.
+const WATCH_WAIT: Duration = Duration::from_millis(200);
+
 /// The most characters of one line of Codex's error output kept in Blank's log.
 const LOG_MOST: usize = 200;
 
-/// A running `codex app-server` and the pipes that talk to it.
+/// A running `codex app-server` and the pipes that talk to it. Dropping it stops Codex,
+/// politely at first and then firmly.
 pub(crate) struct CodexWire {
-    /// The child, kept so the line can stop it when the line is dropped.
-    child: Child,
+    /// The child, shared so it can be killed while the watcher watches it.
+    child: Arc<Mutex<Child>>,
     /// Where lines for Codex's standard input go. `None` once its input is closed.
     to_codex: Option<mpsc::Sender<String>>,
-    /// The threads that write to Codex and read from it.
+    /// Told once when Codex has ended and been collected.
+    exited: Option<mpsc::Receiver<()>>,
+    /// The threads that write to Codex, read from it and wait for it.
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -54,6 +64,12 @@ impl CodexWire {
         let (to_codex, from_codex) = mpsc::channel::<String>();
         let writer = std::thread::spawn(move || write_loop(stdin, from_codex));
         drop(std::thread::spawn(move || stderr_loop(stderr)));
+        let child = Arc::new(Mutex::new(child));
+        let (exit_tx, exited) = mpsc::channel::<()>();
+        let waiter = {
+            let child = Arc::clone(&child);
+            std::thread::spawn(move || watch_loop(child, exit_tx))
+        };
         // Read Codex's answers to their end so that a full pipe never stops it.
         let reader = std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
@@ -69,7 +85,8 @@ impl CodexWire {
         Ok(CodexWire {
             child,
             to_codex: Some(to_codex),
-            threads: vec![writer, reader],
+            exited: Some(exited),
+            threads: vec![writer, reader, waiter],
         })
     }
 }
@@ -110,5 +127,49 @@ fn shortened(line: &str, most: usize) -> String {
     match line.char_indices().nth(most) {
         Some((at, _)) => format!("{}...", &line[..at]),
         None => line.to_string(),
+    }
+}
+
+/// Waits for Codex to end and tells `exited` once it has.
+fn watch_loop(child: Arc<Mutex<Child>>, exited: mpsc::Sender<()>) {
+    loop {
+        let status = lock(&child).try_wait();
+        match status {
+            Ok(Some(_)) => {
+                let _ = exited.send(());
+                break;
+            }
+            Ok(None) => std::thread::sleep(WATCH_WAIT),
+            Err(_) => break,
+        }
+    }
+}
+
+/// Locks `mutex`, even when a thread that held it broke down.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+impl Drop for CodexWire {
+    fn drop(&mut self) {
+        // Close Codex's input so it can stop by itself.
+        self.to_codex.take();
+        let ended = self
+            .exited
+            .take()
+            .is_some_and(|exited| exited.recv_timeout(END_WAIT).is_ok());
+        if !ended {
+            let mut child = lock(&self.child);
+            if let Ok(None) = child.try_wait() {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+        for handle in self.threads.drain(..) {
+            let _ = handle.join();
+        }
     }
 }
