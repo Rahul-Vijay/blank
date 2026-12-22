@@ -408,6 +408,7 @@ fn chart_block(
     title: String,
     labels: Vec<String>,
     core_series: &[CoreChartSeries],
+    height: f32,
 ) -> AnyElement {
     let series: Vec<ChartSeries> = core_series
         .iter()
@@ -446,19 +447,35 @@ fn chart_block(
         .min_h_0()
         .w_full()
         .child(chart);
-    room.h(px(TALL_BLOCK_HEIGHT)).into_any_element()
+    room.h(px(height)).into_any_element()
+}
+
+/// What the page knows about one block besides the block itself.
+struct BlockPlace<'a> {
+    /// The board view showing the block, when it is a board.
+    board: Option<&'a Entity<BoardView>>,
+    /// The calendar view showing the block, when it is a calendar.
+    calendar: Option<&'a Entity<CalendarView>>,
+    /// Whether the block's action is running right now.
+    action_running: bool,
+    /// The height the block's layout gives it, when it gives one.
+    height: Option<f32>,
 }
 
 /// One block, as wide as the others of its row and as tall as the tallest of them.
 fn block_cell(
     block: &Block,
     index: usize,
-    board: Option<&Entity<BoardView>>,
-    calendar: Option<&Entity<CalendarView>>,
-    action_running: bool,
+    place: BlockPlace,
     colors: ThemeColors,
     cx: &mut Context<PageView>,
 ) -> AnyElement {
+    let BlockPlace {
+        board,
+        calendar,
+        action_running,
+        height,
+    } = place;
     match block {
         Block::Number {
             label,
@@ -517,7 +534,13 @@ fn block_cell(
             labels,
             series,
             ..
-        } => chart_block(*shape, title.clone(), labels.clone(), series),
+        } => chart_block(
+            *shape,
+            title.clone(),
+            labels.clone(),
+            series,
+            height.unwrap_or(TALL_BLOCK_HEIGHT),
+        ),
         Block::Rows { title, rows, opens } => {
             let mut heading = div()
                 .id(("page-rows-heading", index))
@@ -635,7 +658,9 @@ fn block_cell(
                 }
                 content = content.child(list);
             }
-            frame(content).into_any_element()
+            frame(content)
+                .when_some(height, |this, height| this.h(px(height)).overflow_hidden())
+                .into_any_element()
         }
         Block::Text { heading, body } => {
             let mut content = div().flex().flex_col().w_full().min_w_0();
@@ -658,18 +683,20 @@ fn block_cell(
             }
             frame(content).into_any_element()
         }
-        Block::Board { .. } => match board {
-            Some(board) => frame(board.clone())
-                .h(px(BOARD_BLOCK_HEIGHT))
-                .into_any_element(),
-            None => frame(div()).h(px(BOARD_BLOCK_HEIGHT)).into_any_element(),
-        },
-        Block::Calendar { .. } => match calendar {
-            Some(calendar) => frame(calendar.clone())
-                .h(px(CALENDAR_BLOCK_HEIGHT))
-                .into_any_element(),
-            None => frame(div()).h(px(CALENDAR_BLOCK_HEIGHT)).into_any_element(),
-        },
+        Block::Board { .. } => {
+            let height = height.unwrap_or(BOARD_BLOCK_HEIGHT);
+            match board {
+                Some(board) => frame(board.clone()).h(px(height)).into_any_element(),
+                None => frame(div()).h(px(height)).into_any_element(),
+            }
+        }
+        Block::Calendar { .. } => {
+            let height = height.unwrap_or(CALENDAR_BLOCK_HEIGHT);
+            match calendar {
+                Some(calendar) => frame(calendar.clone()).h(px(height)).into_any_element(),
+                None => frame(div()).h(px(height)).into_any_element(),
+            }
+        }
         Block::Action { label, act, ask } => {
             if !ask.is_empty() {
                 let button = Button::new(("page-action", index), label.clone()).disabled(true);
@@ -836,9 +863,12 @@ impl Render for PageView {
                             line = line.child(cell.child(block_cell(
                                 block,
                                 index,
-                                board,
-                                calendar,
-                                action_running,
+                                BlockPlace {
+                                    board,
+                                    calendar,
+                                    action_running,
+                                    height: layout.height_px(),
+                                },
                                 colors,
                                 cx,
                             )));
