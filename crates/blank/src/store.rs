@@ -1330,7 +1330,7 @@ impl Store {
             return;
         };
         let asked = link.call::<call::Approve>(Decision { proposal: id });
-        self.write("approve", id, asked, cx);
+        self.write("approve", id, asked, cx).detach();
     }
 
     /// Approves every row on Today that waits or needs a look, oldest first, one after the
@@ -1393,7 +1393,20 @@ impl Store {
             return;
         };
         let asked = link.call::<call::Undo>(Decision { proposal: id });
-        self.write("undo", id, asked, cx);
+        self.write("undo", id, asked, cx).detach();
+    }
+
+    /// Takes a row on Today off it for good, then reads the workspace again. `None` while
+    /// the workspace is not open. The answer says whether it was done, or why it was
+    /// refused.
+    pub fn withdraw(
+        &mut self,
+        id: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<anyhow::Result<Decided>>> {
+        let link = self.open_link()?.clone();
+        let asked = link.call::<call::Withdraw>(Decision { proposal: id });
+        Some(self.write("withdraw", id, asked, cx))
     }
 
     fn write(
@@ -1402,12 +1415,13 @@ impl Store {
         id: i64,
         work: impl Future<Output = anyhow::Result<Decided>> + 'static,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<anyhow::Result<Decided>> {
         self.writes += 1;
         // A read that started before this decision would show the row as it was.
         self.reading = None;
         cx.spawn(async move |this, cx| {
-            match work.await {
+            let result = work.await;
+            match &result {
                 Ok(decided) if decided.done => {}
                 Ok(_) => tracing::warn!(what, id, "the workspace refused a decision"),
                 Err(error) => {
@@ -1416,8 +1430,8 @@ impl Store {
             }
             this.update(cx, |store: &mut Store, cx| store.written(cx))
                 .ok();
+            result
         })
-        .detach();
     }
 
     fn written(&mut self, cx: &mut Context<Self>) {
