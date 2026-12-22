@@ -166,9 +166,21 @@ async fn start_program(
             return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
         }
     }
-    let off = user_mcp_servers(&wire, start)
-        .await
-        .ok_or_else(|| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
+    let mut config_params = json!({"includeLayers": false});
+    if let Some(folder) = &start.folder {
+        config_params["cwd"] = json!(folder);
+    }
+    let waited = wait(
+        wire.request_async("config/read", config_params, WAIT),
+        commands,
+    )
+    .await;
+    let (config_read, wire) = settle(waited, wire).await?;
+    let Ok(config_read) = config_read else {
+        stop_wire(wire).await;
+        return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
+    };
+    let off = user_mcp_servers(&config_read);
     let effort = chosen_effort(start);
     let mut params = json!({
         "approvalPolicy": "on-request",
@@ -622,27 +634,20 @@ async fn stop_wire(wire: CodexWire) {
 
 /// Reads the names of the person's own MCP servers from Codex's config. Names with a dot
 /// cannot be addressed in a conversation's config and are left alone, as Codex does.
-async fn user_mcp_servers(wire: &CodexWire, start: &Start) -> Option<Vec<String>> {
-    let mut params = json!({"includeLayers": false});
-    if let Some(folder) = &start.folder {
-        params["cwd"] = json!(folder);
-    }
-    let answer = wire.request_async("config/read", params, WAIT).await.ok()?;
+fn user_mcp_servers(answer: &Value) -> Vec<String> {
     let Some(servers) = answer
         .pointer("/config/mcp_servers")
         .and_then(Value::as_object)
     else {
-        return Some(Vec::new());
+        return Vec::new();
     };
-    Some(
-        servers
-            .iter()
-            .filter(|(name, value)| {
-                value.is_object() && !name.contains('.') && name.as_str() != "blank"
-            })
-            .map(|(name, _)| name.clone())
-            .collect(),
-    )
+    servers
+        .iter()
+        .filter(|(name, value)| {
+            value.is_object() && !name.contains('.') && name.as_str() != "blank"
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// The effort to ask for, when the chosen model accepts it. Codex fixes effort when the
