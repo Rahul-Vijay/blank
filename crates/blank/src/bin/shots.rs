@@ -1500,6 +1500,15 @@ mod macos {
         view.into()
     }
 
+    fn blank_window_today_menu(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            let today = view.today().clone();
+            today.update(cx, |today, cx| today.open_menu_for_scene(cx));
+        });
+        view.into()
+    }
+
     struct TodayStates {
         today: Entity<Today>,
     }
@@ -7190,6 +7199,12 @@ mod macos {
                 name: "today-batch",
                 size: (1440.0, 900.0),
                 build: blank_window_batch,
+                hover: None,
+            },
+            Scene {
+                name: "today-menu-open",
+                size: (1440.0, 900.0),
+                build: blank_window_today_menu,
                 hover: None,
             },
             Scene {
