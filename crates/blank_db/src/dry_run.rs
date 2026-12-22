@@ -882,6 +882,80 @@ async fn load_screen(
 }
 
 impl Database {
+    /// Loads what one screen would show after `up` and its row `rows` are applied inside a
+    /// transaction that is always rolled back. Nothing is kept, and the workspace's write
+    /// lock is held while it runs.
+    pub fn screen_in_trial(
+        &self,
+        up: impl Into<String>,
+        rows: Option<String>,
+        screen: Screen,
+    ) -> impl Future<Output = anyhow::Result<Result<ScreenContent, ScreenProblem>>> + Send + 'static
+    {
+        let up = up.into();
+        let db = self.clone();
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let result: anyhow::Result<Result<ScreenContent, ScreenProblem>> = async {
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the trial transaction")?;
+                sqlx::query("SET LOCAL statement_timeout = '30s'")
+                    .execute(&mut *tx)
+                    .await
+                    .context("set the trial statement timeout")?;
+                sqlx::query(
+                    "SELECT set_config('role', 'org', true) \
+                     WHERE pg_has_role(session_user, 'org', 'SET')",
+                )
+                .execute(&mut *tx)
+                .await
+                .context("switch to org for the trial")?;
+                let outcome = async {
+                    if let ScriptOutcome::Refused(message) = run_script(&mut tx, &up)
+                        .await
+                        .context("try the up script for a look")?
+                    {
+                        return Ok(Err(ScreenProblem::Trial(format!(
+                            "The change could not run: {message}"
+                        ))));
+                    }
+                    if let Some(rows) = rows.as_deref() {
+                        match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
+                            .bind(rows)
+                            .execute(&mut *tx)
+                            .await
+                        {
+                            Ok(_) => {}
+                            Err(sqlx::Error::Database(database)) => {
+                                return Ok(Err(ScreenProblem::Trial(format!(
+                                    "The row changes would not work: {}",
+                                    refusal_message(database.as_ref())
+                                ))));
+                            }
+                            Err(error) => {
+                                return Err(error)
+                                    .context("apply the tried row changes for a look");
+                            }
+                        }
+                    }
+                    load_screen(&db, &mut tx, &screen).await
+                }
+                .await;
+                let rollback = tx.rollback().await.context("roll back the trial for a look");
+                match (outcome, rollback) {
+                    (Ok(value), Ok(())) => Ok(value),
+                    (Err(error), _) => Err(error),
+                    (Ok(_), Err(error)) => Err(error),
+                }
+            }
+            .await;
+            crate::close_quietly(conn).await;
+            result
+        })
+    }
+
     /// Loads what one screen shows, as the person the workspace is open as sees it.
     pub fn screen(
         &self,
