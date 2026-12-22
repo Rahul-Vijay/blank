@@ -7,7 +7,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Child, ChildStderr, ChildStdin, Command, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -98,18 +98,10 @@ impl CodexWire {
             let inner = Arc::clone(&inner);
             std::thread::spawn(move || watch_loop(child, exit_tx, inner))
         };
-        // Read Codex's answers to their end so that a full pipe never stops it.
-        let reader = std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut bytes = Vec::new();
-            loop {
-                bytes.clear();
-                match reader.read_until(b'\n', &mut bytes) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-            }
-        });
+        let reader = {
+            let inner = Arc::clone(&inner);
+            std::thread::spawn(move || read_loop(stdout, inner))
+        };
         Ok(CodexWire {
             inner,
             child,
@@ -210,6 +202,50 @@ fn write_loop(mut stdin: ChildStdin, lines: mpsc::Receiver<String>) {
         if stdin.flush().is_err() {
             break;
         }
+    }
+}
+
+/// Reads Codex's output line by line: answers go to whoever waits for them, lines that are
+/// not JSON are skipped, and the rest is handed on until there is more to hand it to.
+fn read_loop(stdout: ChildStdout, inner: Arc<Inner>) {
+    let mut reader = BufReader::new(stdout);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&bytes);
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        let Some(object) = value.as_object() else {
+            continue;
+        };
+        if object.contains_key("method") {
+            continue;
+        }
+        deliver(&inner, object);
+    }
+    inner.mark_gone();
+}
+
+/// Hands an answer from Codex to the request with its id, when one waits.
+fn deliver(inner: &Inner, message: &serde_json::Map<String, Value>) {
+    let Some(id) = message.get("id").and_then(Value::as_u64) else {
+        return;
+    };
+    let answer = if let Some(error) = message.get("error") {
+        Answer::Refused(error.clone())
+    } else if let Some(result) = message.get("result") {
+        Answer::Got(result.clone())
+    } else {
+        return;
+    };
+    let mut pending = lock(&inner.pending);
+    if let Some(waiter) = pending.remove(&id) {
+        waiter.send(answer);
     }
 }
 
