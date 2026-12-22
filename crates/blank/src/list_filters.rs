@@ -75,6 +75,8 @@ enum Choosing {
         loading: bool,
         /// Whether the values menu is open under the picker.
         open: bool,
+        /// The value row the keyboard is on.
+        active: Option<usize>,
         /// Counts the reads asked for, so an old answer is left out.
         generation: u64,
     },
@@ -189,6 +191,7 @@ impl FilterBar {
             rows: Vec::new(),
             loading: true,
             open: false,
+            active: None,
             generation: 1,
         };
         self.load_values(None, cx);
@@ -300,6 +303,7 @@ impl FilterBar {
             kind,
             rows,
             loading,
+            active,
             generation,
             ..
         } = &mut self.choosing
@@ -310,6 +314,7 @@ impl FilterBar {
             *generation += 1;
             *rows = value_rows(*kind, &values, more);
             *loading = false;
+            *active = first_value_row(rows);
             cx.notify();
             return;
         }
@@ -327,6 +332,7 @@ impl FilterBar {
         let Some(asked) = asked else {
             rows.clear();
             *loading = false;
+            *active = None;
             cx.notify();
             return;
         };
@@ -352,6 +358,7 @@ impl FilterBar {
         let Choosing::Values {
             rows,
             loading,
+            active,
             generation: current,
             ..
         } = &mut self.choosing
@@ -365,10 +372,12 @@ impl FilterBar {
         match result {
             Ok(answer) => {
                 *rows = value_rows(kind, &answer.values, answer.more);
+                *active = first_value_row(rows);
             }
             Err(_) => {
                 tracing::warn!("the values for a filter could not be read");
                 rows.clear();
+                *active = None;
             }
         }
         cx.notify();
@@ -419,10 +428,17 @@ impl FilterBar {
 
     /// Opens or closes the values menu under the picker.
     fn toggle_values(&mut self, cx: &mut Context<Self>) {
-        if let Choosing::Values { open, .. } = &mut self.choosing {
-            *open = !*open;
-            cx.notify();
+        let Choosing::Values {
+            rows, open, active, ..
+        } = &mut self.choosing
+        else {
+            return;
+        };
+        *open = !*open;
+        if *open && active.is_none() {
+            *active = first_value_row(rows);
         }
+        cx.notify();
     }
 
     /// Closes the values menu and keeps the column's picker.
@@ -448,6 +464,39 @@ impl FilterBar {
             return;
         }
         self.close_values(cx);
+    }
+
+    /// Moves the keys down through the values menu.
+    fn values_move(&mut self, down: bool, cx: &mut Context<Self>) {
+        let Choosing::Values {
+            rows, open, active, ..
+        } = &mut self.choosing
+        else {
+            return;
+        };
+        if !*open {
+            return;
+        }
+        let pickable: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.key != MORE_KEY)
+            .map(|(index, _)| index)
+            .collect();
+        if pickable.is_empty() {
+            return;
+        }
+        let next = match active.and_then(|current| pickable.iter().position(|&row| row == current))
+        {
+            Some(position) if down => pickable[(position + 1).min(pickable.len() - 1)],
+            Some(position) => pickable[position.saturating_sub(1)],
+            None if down => pickable[0],
+            None => pickable[pickable.len() - 1],
+        };
+        if *active != Some(next) {
+            *active = Some(next);
+            cx.notify();
+        }
     }
 
     /// Sets or replaces the range filter of the column being chosen from its two ends.
@@ -574,8 +623,12 @@ impl FilterBar {
         self.start_column(&name, window, cx);
     }
 
-    /// Moves the keys down through the columns menu.
+    /// Moves the keys down through the columns menu or the values menu.
     fn add_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.add_open {
+            self.values_move(true, cx);
+            return;
+        }
         if let Some(active) = self.add_active {
             if active + 1 < self.columns.len() {
                 self.add_active = Some(active + 1);
@@ -588,8 +641,12 @@ impl FilterBar {
         cx.stop_propagation();
     }
 
-    /// Moves the keys up through the columns menu.
+    /// Moves the keys up through the columns menu or the values menu.
     fn add_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.add_open {
+            self.values_move(false, cx);
+            return;
+        }
         if let Some(active) = self.add_active {
             if active > 0 {
                 self.add_active = Some(active - 1);
@@ -602,8 +659,21 @@ impl FilterBar {
         cx.stop_propagation();
     }
 
-    /// Takes the column the keys are on in the columns menu.
+    /// Takes the column the keys are on in the columns menu, or ticks the value in the
+    /// values menu.
     fn add_activate(&mut self, _: &OpenRow, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.add_open {
+            if let Choosing::Values {
+                rows, open, active, ..
+            } = &self.choosing
+                && *open
+                && let Some(row) = active.and_then(|index| rows.get(index))
+            {
+                let key = row.key.clone();
+                self.value_toggled(&key, cx);
+            }
+            return;
+        }
         if let Some(active) = self.add_active {
             self.take_add(active, window, cx);
         }
@@ -630,6 +700,9 @@ impl FilterBar {
         if self.add_open {
             self.close_add(cx);
             cx.stop_propagation();
+        } else if matches!(self.choosing, Choosing::Values { open: true, .. }) {
+            self.close_values(cx);
+            cx.stop_propagation();
         }
     }
 
@@ -649,6 +722,7 @@ impl FilterBar {
             .map(|info| info.kind)
             .unwrap_or(ColumnKind::Text);
         let rows = value_rows(kind, &values, more);
+        let active = first_value_row(&rows);
         self.choosing_events.clear();
         self.choosing = Choosing::Values {
             column: column.to_string(),
@@ -656,6 +730,7 @@ impl FilterBar {
             rows,
             loading: false,
             open: true,
+            active,
             generation: 1,
         };
         cx.notify();
@@ -735,6 +810,10 @@ fn value_rows(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<ValueR
     rows
 }
 
+/// The first row of a values menu that can be ticked.
+fn first_value_row(rows: &[ValueRow]) -> Option<usize> {
+    rows.iter().position(|row| row.key != MORE_KEY)
+}
 
 impl Render for FilterBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -907,6 +986,7 @@ impl Render for FilterBar {
                 rows,
                 loading,
                 open,
+                active,
                 ..
             } => {
                 let bounds_cell = self.value_bounds.clone();
@@ -1011,6 +1091,7 @@ impl Render for FilterBar {
                                 continue;
                             }
                             let kept = self.value_kept(column, &row.key);
+                            let is_active = *active == Some(index);
                             let key = row.key.clone();
                             let marker = div()
                                 .flex()
@@ -1044,6 +1125,7 @@ impl Render for FilterBar {
                                     .rounded(px(sizes::CORNER_SMALL))
                                     .text_body()
                                     .text_color(colors.ink)
+                                    .when(is_active, |this| this.bg(colors.pick))
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.pick))
                                     .on_click(cx.listener(move |this, _, _, cx| {
