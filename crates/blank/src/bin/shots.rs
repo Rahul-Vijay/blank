@@ -58,7 +58,7 @@ mod macos {
     const CANCEL_CLICK: (f32, f32) = (1394.0, 204.0);
 
     /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run window.
-    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 501.0);
+    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 528.0);
 
     /// Where the button `Approve` sits in the 1440 × 900 first-run window with two prepared
     /// rows and one held row.
