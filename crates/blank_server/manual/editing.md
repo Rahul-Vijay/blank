@@ -79,6 +79,48 @@ no identity. A needed column that is missing from `"edit"` means nobody can add 
 by hand. Give a column a default where one makes sense, such as a first stage or
 today's date, so that a new row needs little typing.
 
+### Laying out the new-row form
+
+Where the fields of a list's new-row form stand is yours to decide too. A list
+with no form layout keeps the app's default: its fields stand under the list's
+columns. Give `"form"` inside the list's `"layout"` object (see the guide on
+`lists`) to arrange them in your own rows:
+
+```sql
+COMMENT ON VIEW org.job_list IS
+    '{"list": {"name": "Jobs", "order": 2,
+               "rows": {"table": "jobs", "key": {"id": "job_id"}},
+               "edit": {"Job": "title",
+                        "Customer": {"column": "customer_id", "label": "name"},
+                        "Starts": "starts_on",
+                        "Price": {"column": "price", "as": "money"},
+                        "Stage": "stage"},
+               "layout": {"form": [
+                   [{"column": "Job", "grow": 2},
+                    {"column": "Starts", "width": 140}],
+                   [{"column": "Customer", "grow": 1},
+                    {"column": "Price", "width": 120},
+                    {"column": "Stage", "grow": 1}]]}}}';
+```
+
+- `"form"`: a list of rows, drawn top to bottom. Each row is a list of fields,
+  drawn left to right. A field names the column it edits with `"column"`, using
+  the column's name in the list's view (the same name `"edit"` uses).
+- `"width"`: a fixed width in pixels. `"grow"`: the field's share of what the
+  fixed fields in its row leave over. A field with neither takes an equal share
+  of the room, `"grow": 1`. When the fixed widths in a row do not fit the
+  window, its fields wrap onto the next line in order.
+- `"lines"`: for a field declared `"as": "long_text"`, how many lines it has,
+  such as `{"column": "Notes", "grow": 2, "lines": 3}`.
+- `"label"`: the words above the field. Without it the field shows the column's
+  own name.
+
+With a form layout the form is no longer tied to the columns above it: each
+field shows its label above it in small quiet text, and the buttons stay at the
+bottom right. A field a person may fill in that you leave out of your rows still
+appears after them, sharing the room evenly. A bad value is ignored for that
+field and the rest is drawn.
+
 ## On a sheet
 
 The sheet's function says which row the sheet is about, and gives each field that can
