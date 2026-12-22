@@ -33,6 +33,9 @@ const CROSS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1
 /// The small plus in front of the word that opens the columns menu.
 const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
+/// The small chevron at the right of a filter's picker.
+const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
 /// One value a filter for a column can keep, with its count.
 #[derive(Clone)]
 struct ValueRow {
@@ -67,6 +70,8 @@ enum Choosing {
         rows: Vec<ValueRow>,
         /// Whether the values are still being read.
         loading: bool,
+        /// Whether the values menu is open under the picker.
+        open: bool,
         /// The compact pick-list of values.
         pick: Entity<PickList>,
         /// Counts the reads asked for, so an old answer is left out.
@@ -201,6 +206,7 @@ impl FilterBar {
             kind,
             rows: Vec::new(),
             loading: true,
+            open: false,
             pick: pick.clone(),
             generation: 1,
         };
@@ -428,6 +434,14 @@ impl FilterBar {
         }
         cx.emit(FilterBarEvent::Filters(self.filters.clone()));
         cx.notify();
+    }
+
+    /// Opens or closes the values menu under the picker.
+    fn toggle_values(&mut self, cx: &mut Context<Self>) {
+        if let Choosing::Values { open, .. } = &mut self.choosing {
+            *open = !*open;
+            cx.notify();
+        }
     }
 
     /// Sets or replaces the range filter of the column being chosen from its two ends.
@@ -890,8 +904,88 @@ impl Render for FilterBar {
                 }
                 vec![wrapper.into_any_element()]
             }
-            Choosing::Values { pick, .. } => {
-                vec![div().w(px(200.0)).child(pick.clone()).into_any_element()]
+            Choosing::Values {
+                column,
+                rows,
+                loading,
+                open,
+                ..
+            } => {
+                let is_open = *open;
+                let field = div()
+                    .id("filter-values-field")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w(px(160.0))
+                    .h(px(sizes::CONTROL_HEIGHT))
+                    .px(px(9.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_values(cx)))
+                    .child(div().min_w_0().truncate().child(column.clone()))
+                    .child(
+                        gpui::svg()
+                            .data(CHEVRON)
+                            .flex_none()
+                            .size(px(12.0)),
+                    );
+                let mut wrapper = div().relative().flex_none().child(field);
+                if is_open {
+                    let mut items: Vec<AnyElement> = Vec::new();
+                    if *loading {
+                        items.push(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .h(px(26.0))
+                                .px(px(8.0))
+                                .child("Loading")
+                                .into_any_element(),
+                        );
+                    } else if rows.is_empty() {
+                        items.push(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .h(px(26.0))
+                                .px(px(8.0))
+                                .child("Nothing found")
+                                .into_any_element(),
+                        );
+                    } else {
+                        for (index, row) in rows.iter().enumerate() {
+                            let key = row.key.clone();
+                            items.push(
+                                div()
+                                    .id(("filter-value-row", index))
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .h(px(26.0))
+                                    .px(px(8.0))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if key != MORE_KEY {
+                                            this.value_picked(&key, cx);
+                                        }
+                                    }))
+                                    .child(row.words.clone())
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    let menu = div()
+                        .id("filter-values-menu")
+                        .flex()
+                        .flex_col()
+                        .w(px(160.0))
+                        .p(px(4.0))
+                        .bg(colors.raise)
+                        .children(items);
+                    wrapper = wrapper.child(menu);
+                }
+                vec![wrapper.into_any_element()]
             }
             Choosing::Dates { from, to, .. } => vec![
                 div().w(px(168.0)).child(from.clone()).into_any_element(),
