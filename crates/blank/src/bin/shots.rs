@@ -2528,15 +2528,24 @@ mod macos {
         cx.new(|_| SettingsStates { rows }).into()
     }
 
+    const PLUS_ICON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
     struct ButtonsGallery;
 
     impl Render for ButtonsGallery {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let colors = cx.theme().colors;
+            let heading = |words: &'static str| {
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(colors.soft)
+                    .child(words)
+            };
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -2545,18 +2554,90 @@ mod macos {
                 .p(px(24.0))
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
-                .child(div().flex().child(Button::new("b1", "Approve")))
                 .child(
                     div()
-                        .flex()
-                        .child(Button::new("b2", "Approve").disabled(true)),
-                )
-                .child(div().flex().child(Button::new("b3", "Undo").text()))
-                .child(
-                    div()
-                        .flex()
-                        .child(Button::new("b4", "Undo").text().disabled(true)),
+                        .grid()
+                        .grid_cols(6)
+                        .gap(px(14.0))
+                        .items_center()
+                        .child(heading("Kind"))
+                        .child(heading("Normal"))
+                        .child(heading("Disabled"))
+                        .child(heading("Working"))
+                        .child(heading("With icon"))
+                        .child(heading("Icon only"))
+                        .child(heading("Main"))
+                        .child(Button::new("btn-main", "Approve"))
+                        .child(Button::new("btn-main-off", "Approve").disabled(true))
+                        .child(Button::new("btn-main-working", "Approving").working(true))
+                        .child(Button::new("btn-main-icon", "New lead").icon(PLUS_ICON))
+                        .child(Button::new("btn-main-icon-only", "").icon_only(PLUS_ICON))
+                        .child(heading("Plain"))
+                        .child(Button::new("btn-plain", "Send invoice").plain())
+                        .child(
+                            Button::new("btn-plain-off", "Send invoice")
+                                .plain()
+                                .disabled(true),
+                        )
+                        .child(
+                            Button::new("btn-plain-working", "Sending")
+                                .plain()
+                                .working(true),
+                        )
+                        .child(
+                            Button::new("btn-plain-icon", "New lead")
+                                .plain()
+                                .icon(PLUS_ICON),
+                        )
+                        .child(
+                            Button::new("btn-plain-icon-only", "")
+                                .plain()
+                                .icon_only(PLUS_ICON),
+                        )
+                        .child(heading("Quiet"))
+                        .child(Button::new("btn-quiet", "Not now").quiet())
+                        .child(
+                            Button::new("btn-quiet-off", "Not now")
+                                .quiet()
+                                .disabled(true),
+                        )
+                        .child(
+                            Button::new("btn-quiet-working", "Not now")
+                                .quiet()
+                                .working(true),
+                        )
+                        .child(
+                            Button::new("btn-quiet-icon", "Filter")
+                                .quiet()
+                                .icon(PLUS_ICON),
+                        )
+                        .child(
+                            Button::new("btn-quiet-icon-only", "")
+                                .quiet()
+                                .icon_only(PLUS_ICON),
+                        )
+                        .child(heading("Danger"))
+                        .child(Button::new("btn-danger", "Delete").danger())
+                        .child(
+                            Button::new("btn-danger-off", "Delete")
+                                .danger()
+                                .disabled(true),
+                        )
+                        .child(
+                            Button::new("btn-danger-working", "Deleting")
+                                .danger()
+                                .working(true),
+                        )
+                        .child(
+                            Button::new("btn-danger-icon", "Delete")
+                                .danger()
+                                .icon(PLUS_ICON),
+                        )
+                        .child(
+                            Button::new("btn-danger-icon-only", "")
+                                .danger()
+                                .icon_only(PLUS_ICON),
+                        ),
                 )
         }
     }
@@ -6990,9 +7071,9 @@ mod macos {
             },
             Scene {
                 name: "buttons",
-                size: (480.0, 240.0),
+                size: (720.0, 280.0),
                 build: buttons_gallery,
-                hover: Some((34.0, 130.0)),
+                hover: Some((190.0, 68.0)),
             },
             Scene {
                 name: "back-link",
