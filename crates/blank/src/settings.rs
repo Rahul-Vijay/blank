@@ -1268,6 +1268,16 @@ impl SettingsView {
                     .text_color(colors.ink)
                     .child(ai.name.clone()),
             );
+        if self.shows_several() {
+            line1 = line1.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child("In use"),
+            );
+        }
         if let Some(version) = version {
             line1 = line1.child(
                 div()
