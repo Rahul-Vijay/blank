@@ -119,22 +119,63 @@ impl Today {
             .collect()
     }
 
+    /// The child index of each row in the scrolling list, group titles included.
+    fn row_child_indices(&self) -> Vec<usize> {
+        let mut indices = Vec::new();
+        let mut child = 0usize;
+        let mut previous: Option<Group> = None;
+        for item in self.ordered_items() {
+            let group = Group::of(item.state);
+            if previous != Some(group) {
+                child += 1;
+                previous = Some(group);
+            }
+            indices.push(child);
+            child += 1;
+        }
+        indices
+    }
+
     /// Where the keyboard's row is among the rows in the order they show.
     fn cursor_index(&self) -> Option<usize> {
         self.cursor
             .and_then(|id| self.ordered_items().iter().position(|item| item.id == id))
     }
 
+    /// The first row in view among the rows in the order they show.
+    fn top_row_index(&self) -> usize {
+        let indices = self.row_child_indices();
+        if indices.is_empty() {
+            return 0;
+        }
+        let top = self.scroll.top_item();
+        let count = indices.iter().filter(|&&child| child < top).count();
+        count.min(indices.len() - 1)
+    }
+
+    /// The last row in view among the rows in the order they show.
+    fn bottom_row_index(&self) -> usize {
+        let indices = self.row_child_indices();
+        if indices.is_empty() {
+            return 0;
+        }
+        let bottom = self.scroll.bottom_item();
+        let count = indices.iter().filter(|&&child| child <= bottom).count();
+        count.saturating_sub(1).min(indices.len() - 1)
+    }
+
     /// Puts the keyboard on the row at `index`, or on the last row when there are fewer,
     /// and keeps that row in view.
     fn set_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
-        let items = self.ordered_items();
-        if items.is_empty() {
+        let indices = self.row_child_indices();
+        if indices.is_empty() {
             return;
         }
-        let index = index.min(items.len() - 1);
-        self.cursor = Some(items[index].id);
-        self.scroll.scroll_to_item(index);
+        let index = index.min(indices.len() - 1);
+        if let Some(item) = self.ordered_items().get(index) {
+            self.cursor = Some(item.id);
+        }
+        self.scroll.scroll_to_item(indices[index]);
         cx.notify();
     }
 
@@ -143,7 +184,7 @@ impl Today {
     pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
         let index = match self.cursor_index() {
             Some(index) => index.saturating_add_signed(by),
-            None => self.scroll.top_item(),
+            None => self.top_row_index(),
         };
         self.set_cursor(index, cx);
     }
@@ -151,15 +192,11 @@ impl Today {
     /// Moves the keyboard's row a screenful down, or up when `down` is false. Without a
     /// row yet, it starts from the first one in view.
     pub fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
-        // The rows differ in height, so a screenful is what is in view right now.
         let page = self
-            .scroll
-            .bottom_item()
-            .saturating_sub(self.scroll.top_item())
+            .bottom_row_index()
+            .saturating_sub(self.top_row_index())
             .max(1);
-        let from = self
-            .cursor_index()
-            .unwrap_or_else(|| self.scroll.top_item());
+        let from = self.cursor_index().unwrap_or_else(|| self.top_row_index());
         let index = if down {
             from.saturating_add(page)
         } else {
