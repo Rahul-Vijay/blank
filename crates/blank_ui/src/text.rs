@@ -43,6 +43,20 @@ pub trait TextStyles: Styled + Sized {
             .line_height(px(16.0))
             .font_weight(FontWeight::NORMAL)
     }
+
+    /// The plan line of a waiting item: 15 px, 21 px line height, medium.
+    fn text_plan(self) -> Self {
+        self.text_size(px(15.0))
+            .line_height(px(21.0))
+            .font_weight(FontWeight::MEDIUM)
+    }
+
+    /// A big figure: 21 px, 28 px line height, semibold.
+    fn text_figure(self) -> Self {
+        self.text_size(px(21.0))
+            .line_height(px(28.0))
+            .font_weight(FontWeight::SEMIBOLD)
+    }
 }
 
 impl<T: Styled> TextStyles for T {}
