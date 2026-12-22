@@ -3639,8 +3639,8 @@ mod macos {
                 .flex()
                 .flex_col()
                 .gap(px(16.0))
-                .child(div().w(px(260.0)).child(self.monthly.clone()))
-                .child(self.never.clone())
+                .child(self.monthly.clone())
+                .child(div().w(px(260.0)).child(self.never.clone()))
         }
     }
 
@@ -3654,6 +3654,7 @@ mod macos {
             blank_ui::Segmented::new(cx)
                 .with_choices(segmented_repeat_choices())
                 .with_chosen("never")
+                .full()
         });
         cx.new(|_| ControlsSegmentedGallery { monthly, never })
             .into()

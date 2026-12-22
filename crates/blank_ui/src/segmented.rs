@@ -4,7 +4,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
+use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{PickChoice, TextStyles};
 
 /// Events emitted by a [`Segmented`].
@@ -19,6 +19,7 @@ pub enum SegmentedEvent {
 pub struct Segmented {
     choices: Vec<PickChoice>,
     selected: Option<SharedString>,
+    full: bool,
 }
 
 impl Segmented {
@@ -27,6 +28,7 @@ impl Segmented {
         Self {
             choices: Vec::new(),
             selected: None,
+            full: false,
         }
     }
 
@@ -39,6 +41,12 @@ impl Segmented {
     /// Builder: the key of the chosen word.
     pub fn with_chosen(mut self, key: impl Into<SharedString>) -> Self {
         self.selected = Some(key.into());
+        self
+    }
+
+    /// Builder: fills the width it is given, with the words taking equal shares.
+    pub fn full(mut self) -> Self {
+        self.full = true;
         self
     }
 
@@ -76,6 +84,8 @@ impl Render for Segmented {
             .flex()
             .items_center()
             .h(px(CONTROL_HEIGHT))
+            .when(self.full, |this| this.w_full())
+            .when(!self.full, |this| this.w_auto())
             .border_1()
             .border_color(colors.edge)
             .rounded(px(CORNER_CONTROL))
@@ -89,11 +99,11 @@ impl Render for Segmented {
                         index.to_string(),
                     )))
                     .flex()
-                    .flex_none()
                     .items_center()
                     .justify_center()
                     .h_full()
-                    .px(px(11.0))
+                    .when(self.full, |this| this.flex_1().px(px(0.0)))
+                    .when(!self.full, |this| this.flex_none().px(px(11.0)))
                     .when(index > 0, |this| {
                         this.border_l_1().border_color(colors.edge)
                     })
@@ -106,9 +116,7 @@ impl Render for Segmented {
                 if chosen {
                     word = word.bg(colors.pick);
                 } else {
-                    word = word
-                        .rounded(px(CORNER_SMALL))
-                        .hover(move |style| style.bg(colors.btn_over));
+                    word = word.hover(move |style| style.bg(colors.btn_over));
                 }
                 word.child(choice.label.clone())
             }))
