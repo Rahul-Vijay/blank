@@ -29,20 +29,56 @@ const REFRESH_STEP: Duration = Duration::from_millis(100);
 
 /// The models and efforts Codex offered the first time it answered, kept for as long as
 /// this process lives.
-static LEARNED: OnceLock<Choices> = OnceLock::new();
+static LEARNED: OnceLock<Catalog> = OnceLock::new();
+
+/// What Codex said about its models: the choices it offers and which efforts each one takes.
+struct Catalog {
+    /// The models and efforts a person may choose.
+    choices: Choices,
+    /// Each model's own list of efforts.
+    models: Vec<ModelChoice>,
+}
+
+/// One model Codex offers and the efforts it accepts.
+struct ModelChoice {
+    /// The id Codex knows the model by.
+    id: String,
+    /// The efforts the model accepts, as Codex names them.
+    efforts: Vec<String>,
+    /// Whether Codex calls this its default model.
+    default: bool,
+}
 
 /// The models and efforts Codex offers, read from Codex itself. Remembers what Codex said
 /// for as long as this process lives; an empty answer is not remembered. Blocks, and may
 /// take a few seconds the first time.
 pub(crate) fn choices() -> Choices {
     if let Some(learned) = LEARNED.get() {
-        return learned.clone();
+        return learned.choices.clone();
     }
     let fresh = ask_codex();
-    if fresh.models.is_empty() {
-        return fresh;
+    if fresh.choices.models.is_empty() {
+        return fresh.choices;
     }
-    LEARNED.get_or_init(|| fresh).clone()
+    LEARNED.get_or_init(|| fresh).choices.clone()
+}
+
+/// Whether the model Codex would choose accepts `effort`. `model` names the chosen model,
+/// or `None` for Codex's default. False until Codex's model list has been read.
+#[expect(dead_code, reason = "the adapter checks the chosen model's effort")]
+pub(crate) fn accepts_effort(model: Option<&str>, effort: &str) -> bool {
+    let Some(catalog) = LEARNED.get() else {
+        return false;
+    };
+    let chosen = match model {
+        Some(id) => catalog.models.iter().find(|choice| choice.id == id),
+        None => catalog
+            .models
+            .iter()
+            .find(|choice| choice.default)
+            .or_else(|| catalog.models.first()),
+    };
+    chosen.is_some_and(|choice| choice.efforts.iter().any(|known| known == effort))
 }
 
 /// A listener that has no use for what Codex says on its own and answers none of its
@@ -59,21 +95,25 @@ impl Listener for Quiet {
 
 /// Asks Codex itself which models and efforts it offers. Gives empty lists when Codex is
 /// not found, cannot be started, does not answer in time, or offers nothing.
-fn ask_codex() -> Choices {
+fn ask_codex() -> Catalog {
+    let empty = Catalog {
+        choices: Choices::default(),
+        models: Vec::new(),
+    };
     let Some(program) = find_program(None) else {
-        return Choices::default();
+        return empty;
     };
     let spawned_at = now_millis();
     let Ok(wire) = CodexWire::start(&program, None, Box::new(Quiet)) else {
-        return Choices::default();
+        return empty;
     };
     if wire.handshake(HANDSHAKE_WAIT).is_err() {
-        return Choices::default();
+        return empty;
     }
     let Some(first) = list_all(&wire) else {
-        return Choices::default();
+        return empty;
     };
-    if first.models.is_empty() {
+    if first.choices.models.is_empty() {
         return first;
     }
     // Codex refreshes its shared model catalog in the background when it starts, so the
@@ -92,11 +132,13 @@ pub(super) fn find_program(given: Option<&Path>) -> Option<PathBuf> {
     crate::setup::codex_program(given)
 }
 
-/// Asks Codex for every page of its model list and turns its answer into models and
-/// efforts. `None` when Codex gives no usable answer.
-fn list_all(wire: &CodexWire) -> Option<Choices> {
+/// Asks Codex for every page of its model list and turns its answer into models, the
+/// efforts it offers, and which efforts each model takes. `None` when Codex gives no
+/// usable answer.
+fn list_all(wire: &CodexWire) -> Option<Catalog> {
     let mut models: Vec<Named> = Vec::new();
     let mut efforts: Vec<Named> = Vec::new();
+    let mut choices: Vec<ModelChoice> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let params = match &cursor {
@@ -125,6 +167,7 @@ fn list_all(wire: &CodexWire) -> Option<Choices> {
                 id: id.to_string(),
                 name: name.to_string(),
             });
+            let mut taken = Vec::new();
             let supported = model
                 .get("supportedReasoningEfforts")
                 .and_then(Value::as_array);
@@ -132,7 +175,11 @@ fn list_all(wire: &CodexWire) -> Option<Choices> {
                 let Some(effort) = option.get("reasoningEffort").and_then(Value::as_str) else {
                     continue;
                 };
-                if effort.is_empty() || efforts.iter().any(|known| known.id == effort) {
+                if effort.is_empty() {
+                    continue;
+                }
+                taken.push(effort.to_string());
+                if efforts.iter().any(|known| known.id == effort) {
                     continue;
                 }
                 efforts.push(Named {
@@ -140,6 +187,14 @@ fn list_all(wire: &CodexWire) -> Option<Choices> {
                     name: effort_name(effort),
                 });
             }
+            choices.push(ModelChoice {
+                id: id.to_string(),
+                efforts: taken,
+                default: model
+                    .get("isDefault")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            });
         }
         let next = answer
             .get("nextCursor")
@@ -151,7 +206,10 @@ fn list_all(wire: &CodexWire) -> Option<Choices> {
         }
         cursor = next;
     }
-    Some(Choices { models, efforts })
+    Some(Catalog {
+        choices: Choices { models, efforts },
+        models: choices,
+    })
 }
 
 /// Whether Codex wrote its shared model catalog at or after `since_ms`, waiting up to
