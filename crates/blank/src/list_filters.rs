@@ -27,6 +27,9 @@ const MORE_KEY: &str = "\u{0}more";
 /// The small cross after a filter's chip that takes the filter away.
 const CROSS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3L3 9" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
+/// The small plus in front of the word that opens the columns menu.
+const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
 /// What the row of filters tells the list.
 #[derive(Clone, PartialEq, Eq)]
 pub enum FilterBarEvent {
@@ -87,10 +90,8 @@ pub struct FilterBar {
     count: Option<String>,
     /// What the row is asking right now.
     choosing: Choosing,
-    /// The field that lists the columns to filter by.
-    add_pick: Entity<PickList>,
-    /// The subscription to the filter field's picks.
-    _add_events: Subscription,
+    /// Whether the columns menu under `Filter` is open.
+    add_open: bool,
     /// The subscriptions to the controls of the column being chosen.
     choosing_events: Vec<Subscription>,
 }
@@ -104,32 +105,9 @@ impl FilterBar {
         scope: Option<String>,
         store: Option<Entity<Store>>,
         filters: Vec<Filter>,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Self {
-        let choices: Vec<PickChoice> = columns
-            .iter()
-            .map(|column| PickChoice::new(column.name.clone(), column.name.clone()))
-            .collect();
-        let add_pick = cx.new(|cx| {
-            PickList::new(window, cx)
-                .compact()
-                .with_placeholder("Add a filter")
-                .with_choices(choices)
-                .with_no_none()
-        });
-        let add_events = cx.subscribe_in(
-            &add_pick,
-            window,
-            move |this: &mut FilterBar, pick, event: &PickListEvent, window, cx| {
-                if let PickListEvent::Picked(column) = event {
-                    let column = column.as_ref().map(|key| key.to_string());
-                    pick.update(cx, |pick, cx| pick.set_chosen(None, cx));
-                    if let Some(name) = column {
-                        this.start_column(&name, window, cx);
-                    }
-                }
-            },
-        );
+        let _ = window;
         Self {
             columns: columns.to_vec(),
             store,
@@ -138,8 +116,7 @@ impl FilterBar {
             filters,
             count: None,
             choosing: Choosing::Add,
-            add_pick,
-            _add_events: add_events,
+            add_open: false,
             choosing_events: Vec::new(),
         }
     }
@@ -498,13 +475,44 @@ impl FilterBar {
         }
     }
 
-    /// Opens the list of columns to filter by, for pictures.
-    pub fn open_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the columns menu under `Filter`.
+    fn open_add(&mut self, cx: &mut Context<Self>) {
         self.choosing = Choosing::Add;
         self.choosing_events.clear();
-        let pick = self.add_pick.clone();
-        pick.update(cx, |pick, cx| pick.open(window, cx));
+        self.add_open = true;
         cx.notify();
+    }
+
+    /// Closes the columns menu under `Filter`.
+    fn close_add(&mut self, cx: &mut Context<Self>) {
+        if self.add_open {
+            self.add_open = false;
+            cx.notify();
+        }
+    }
+
+    /// Opens the columns menu under `Filter`, or closes it when it is open.
+    fn toggle_add(&mut self, cx: &mut Context<Self>) {
+        if self.add_open {
+            self.close_add(cx);
+        } else {
+            self.open_add(cx);
+        }
+    }
+
+    /// Opens the list of columns to filter by, for pictures.
+    pub fn open_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window;
+        self.open_add(cx);
+    }
+
+    /// Takes the column at `index` from the columns menu.
+    fn take_add(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.columns.get(index).map(|column| column.name.clone()) else {
+            return;
+        };
+        self.add_open = false;
+        self.start_column(&name, window, cx);
     }
 
     /// Shows the values of `column` open with the given counts, for pictures.
@@ -535,6 +543,7 @@ impl FilterBar {
     pub fn set_filters(&mut self, filters: Vec<Filter>, cx: &mut Context<Self>) {
         self.filters = filters;
         self.choosing = Choosing::Add;
+        self.add_open = false;
         self.choosing_events.clear();
         cx.notify();
     }
@@ -555,14 +564,19 @@ impl FilterBar {
         }
         self.filters.clear();
         self.choosing = Choosing::Add;
+        self.add_open = false;
         self.choosing_events.clear();
         cx.emit(FilterBarEvent::Filters(self.filters.clone()));
         cx.notify();
     }
 
-    /// Esc gives up asking for a column's values and puts `Add a filter` back.
+    /// Esc gives up asking for a column's values and puts the quiet `Filter` back.
     fn on_escape(&mut self, _: &ListFilterEscape, _window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_choosing(cx);
+        if self.add_open {
+            self.close_add(cx);
+        } else {
+            self.reset_choosing(cx);
+        }
         cx.stop_propagation();
     }
 }
@@ -665,12 +679,48 @@ impl Render for FilterBar {
         }
         let cells: Vec<AnyElement> = match &self.choosing {
             Choosing::Add => {
-                vec![
-                    div()
-                        .w(px(200.0))
-                        .child(self.add_pick.clone())
-                        .into_any_element(),
-                ]
+                let action = div()
+                    .flex_none()
+                    .h(px(sizes::CONTROL_HEIGHT))
+                    .child(
+                        Button::new("filter-add", "Filter")
+                            .quiet()
+                            .icon(PLUS)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_add(cx))),
+                    );
+                let mut wrapper = div().relative().flex_none().child(action);
+                if self.add_open {
+                    let rows = self
+                        .columns
+                        .iter()
+                        .enumerate()
+                        .map(|(index, column)| {
+                            div()
+                                .id(("filter-add-row", index))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .h(px(26.0))
+                                .px(px(8.0))
+                                .text_body()
+                                .text_color(colors.ink)
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(colors.pick))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.take_add(index, window, cx)
+                                }))
+                                .child(div().min_w_0().truncate().child(column.name.clone()))
+                        })
+                        .collect::<Vec<_>>();
+                    let menu = div()
+                        .flex()
+                        .flex_col()
+                        .p(px(4.0))
+                        .bg(colors.raise)
+                        .children(rows);
+                    wrapper = wrapper.child(menu);
+                }
+                vec![wrapper.into_any_element()]
             }
             Choosing::Values { pick, .. } => {
                 vec![div().w(px(200.0)).child(pick.clone()).into_any_element()]
