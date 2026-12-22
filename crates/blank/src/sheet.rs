@@ -1,8 +1,8 @@
 use std::{collections::HashMap, time::Duration};
 
 use blank_core::{
-    FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetRef,
-    parse_json,
+    FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetGroup,
+    SheetRef, parse_json,
 };
 use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -2765,6 +2765,32 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// A group's heading with its count, padded above when it follows another part.
+    fn group_heading(&self, group: &SheetGroup, top_padding: bool, colors: ThemeColors) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_baseline()
+            .gap(px(6.0))
+            .when(top_padding, |this| this.pt(px(18.0)))
+            .pb(px(2.0))
+            .child(
+                div()
+                    .text_meta()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.soft)
+                    .child(group.name.clone()),
+            )
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(group.rows.len().to_string()),
+            )
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -2913,28 +2939,7 @@ impl Render for SheetView {
 
                 let mut row_number = 0usize;
                 for (group_index, group) in sheet.groups.iter().enumerate() {
-                    main = main.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(6.0))
-                            .pt(px(18.0))
-                            .pb(px(2.0))
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(colors.soft)
-                                    .child(group.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .text_color(colors.soft)
-                                    .child(group.rows.len().to_string()),
-                            ),
-                    );
+                    main = main.child(self.group_heading(group, true, colors));
                     for row in &group.rows {
                         let mut line = div()
                             .id(("sheet-row", row_number))
