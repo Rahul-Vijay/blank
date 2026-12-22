@@ -173,10 +173,11 @@ impl Database {
             let thread: i64 = match new.thread {
                 Some(id) => {
                     let known: Option<i64> = sqlx::query_scalar(
-                        "SELECT id FROM blank_core.threads WHERE id = $1 AND person = $2",
+                        "SELECT id FROM blank_core.threads WHERE id = $1 AND person = $2 AND agent = $3",
                     )
                     .bind(id)
                     .bind(db.person())
+                    .bind(&new.agent)
                     .fetch_optional(&mut *tx)
                     .await
                     .context("look for the thread")?;

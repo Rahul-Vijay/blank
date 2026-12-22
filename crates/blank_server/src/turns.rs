@@ -54,6 +54,8 @@ struct Kept {
     session: Session,
     /// What lets the session use Blank's tools.
     pass: Pass,
+    /// The AI the session was opened with.
+    agent: String,
     /// The AI's model and effort the session was opened with.
     choice: AiChoice,
     /// When its last turn ended.
@@ -259,7 +261,7 @@ async fn run(
     // its pass to the tools for as long as it is kept.
     let kept = sessions
         .remove(&thread)
-        .filter(|kept| kept.session.is_open() && kept.choice == choice);
+        .filter(|kept| kept.session.is_open() && kept.choice == choice && kept.agent == agent);
     let (kept, pass) = match kept {
         Some(Kept { session, pass, .. }) => (Some(session), pass),
         None => (None, Pass::open(shared)),
@@ -319,7 +321,7 @@ async fn run(
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
     end(shared, db, turn, turn_end(ending)).await;
     if reusable {
-        keep_session(sessions, thread, session, pass, choice);
+        keep_session(sessions, thread, session, pass, choice, agent);
     }
     if look_again {
         let shared = shared.clone();
@@ -516,12 +518,14 @@ fn keep_session(
     session: Session,
     pass: Pass,
     choice: AiChoice,
+    agent: String,
 ) {
     sessions.insert(
         thread,
         Kept {
             session,
             pass,
+            agent,
             choice,
             since: Instant::now(),
         },
