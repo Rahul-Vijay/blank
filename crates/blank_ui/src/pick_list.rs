@@ -12,13 +12,13 @@ use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
 };
 
-use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
+use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL, CORNER_SMALL};
 use crate::{TextInput, TextInputEvent, TextStyles};
 
 const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
-const ROW_HEIGHT: f32 = 32.0;
+const ROW_HEIGHT: f32 = 26.0;
 const VISIBLE_ROWS: usize = 8;
 const MAX_WIDTH: f32 = 360.0;
 
@@ -808,126 +808,122 @@ impl Render for PickList {
                 .flex()
                 .flex_col()
                 .w(width)
+                .p(px(4.0))
                 .occlude()
-                .bg(colors.window)
+                .bg(colors.raise)
                 .border_1()
-                .border_color(colors.hairline_strong)
-                .rounded(px(6.0))
-                .overflow_hidden()
+                .border_color(colors.edge)
+                .rounded(px(CORNER_CONTAINER))
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+                ])
                 .on_mouse_down_out(cx.listener(Self::clicked_outside));
             if self.searchable {
                 menu = menu.child(
                     div()
                         .flex()
                         .items_center()
-                        .h(px(36.0))
-                        .px(px(12.0))
-                        .border_b_1()
-                        .border_color(colors.hairline)
+                        .h(px(28.0))
+                        .mb(px(4.0))
+                        .px(px(9.0))
+                        .rounded(px(CORNER_CONTROL))
+                        .border_1()
+                        .border_color(colors.edge)
+                        .bg(colors.field)
                         .child(self.search.clone()),
                 );
             }
             menu = menu.child(
-                div().flex().flex_col().pt(px(4.0)).pb(px(4.0)).child(
-                    uniform_list(
-                        ("pick-list-rows", cx.entity_id()),
-                        rows.len(),
-                        cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                            let rows = this.rows();
-                            let selected = this.selected.clone();
-                            let highlighted = this.highlighted;
-                            let mut items = Vec::with_capacity(range.len());
-                            for index in range {
-                                let Some(row) = rows.get(index).copied() else {
-                                    continue;
-                                };
-                                let is_highlighted = highlighted == Some(index);
-                                let words: SharedString = match row {
-                                    Row::NoneChoice => this.none_label.clone().unwrap_or_default(),
-                                    Row::Choice(choice) => this
-                                        .choices
-                                        .get(choice)
-                                        .map(|choice| choice.label.clone())
-                                        .unwrap_or_default(),
-                                    Row::Quiet(words) => SharedString::from(words),
-                                };
-                                let is_chosen = match row {
-                                    Row::Choice(choice) => {
-                                        this.choices.get(choice).is_some_and(|choice| {
-                                            selected.as_ref().is_some_and(|key| &choice.key == key)
-                                        })
-                                    }
-                                    _ => false,
-                                };
-
-                                let mut element = div()
-                                    .id(("pick-list-row", index))
-                                    .relative()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .w_full()
-                                    .h(px(ROW_HEIGHT))
-                                    .px(px(12.0))
-                                    .text_body();
-                                match row {
-                                    Row::Quiet(_) => {
-                                        element = element.text_color(colors.ink_3).child(words);
-                                    }
-                                    _ => {
-                                        let words_color = if matches!(row, Row::NoneChoice) {
-                                            colors.ink_3
-                                        } else if is_highlighted {
-                                            colors.ink
-                                        } else {
-                                            colors.ink_2
-                                        };
-                                        if is_highlighted {
-                                            element = element
-                                                .bg(colors.pressed)
-                                                .text_color(words_color)
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .top_0()
-                                                        .bottom_0()
-                                                        .left_0()
-                                                        .w(px(2.0))
-                                                        .bg(colors.ink),
-                                                );
-                                        } else {
-                                            element = element
-                                                .text_color(words_color)
-                                                .hover(move |style| style.bg(colors.raised));
-                                        }
-                                        element = element.child(
-                                            div().flex_1().min_w_0().truncate().child(words),
-                                        );
-                                        if is_chosen {
-                                            element = element.child(
-                                                svg()
-                                                    .data(CHECK)
-                                                    .flex_none()
-                                                    .size(px(12.0))
-                                                    .text_color(colors.ink),
-                                            );
-                                        }
-                                        element = element.cursor_pointer().on_click(cx.listener(
-                                            move |this, _, window, cx| {
-                                                this.pick_row(index, window, cx)
-                                            },
-                                        ));
-                                    }
+                uniform_list(
+                    ("pick-list-rows", cx.entity_id()),
+                    rows.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                        let rows = this.rows();
+                        let selected = this.selected.clone();
+                        let highlighted = this.highlighted;
+                        let mut items = Vec::with_capacity(range.len());
+                        for index in range {
+                            let Some(row) = rows.get(index).copied() else {
+                                continue;
+                            };
+                            let is_highlighted = highlighted == Some(index);
+                            let words: SharedString = match row {
+                                Row::NoneChoice => this.none_label.clone().unwrap_or_default(),
+                                Row::Choice(choice) => this
+                                    .choices
+                                    .get(choice)
+                                    .map(|choice| choice.label.clone())
+                                    .unwrap_or_default(),
+                                Row::Quiet(words) => SharedString::from(words),
+                            };
+                            let is_chosen = match row {
+                                Row::Choice(choice) => {
+                                    this.choices.get(choice).is_some_and(|choice| {
+                                        selected.as_ref().is_some_and(|key| &choice.key == key)
+                                    })
                                 }
-                                items.push(element);
+                                _ => false,
+                            };
+
+                            let mut element = div()
+                                .id(("pick-list-row", index))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .w_full()
+                                .h(px(ROW_HEIGHT))
+                                .px(px(8.0))
+                                .rounded(px(CORNER_SMALL))
+                                .text_body();
+                            match row {
+                                Row::Quiet(_) => {
+                                    element = element.text_color(colors.soft).child(words);
+                                }
+                                _ => {
+                                    let words_color = if matches!(row, Row::NoneChoice) {
+                                        colors.soft
+                                    } else {
+                                        colors.ink
+                                    };
+                                    if is_highlighted {
+                                        element = element.bg(colors.pick).text_color(words_color);
+                                    } else {
+                                        element = element
+                                            .text_color(words_color)
+                                            .hover(move |style| style.bg(colors.pick));
+                                    }
+                                    element = element.child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .items_center()
+                                            .justify_center()
+                                            .size(px(14.0))
+                                            .when(is_chosen, |this| {
+                                                this.child(
+                                                    svg()
+                                                        .data(CHECK)
+                                                        .flex_none()
+                                                        .size(px(14.0))
+                                                        .text_color(colors.ink),
+                                                )
+                                            }),
+                                    );
+                                    element = element
+                                        .child(div().flex_1().min_w_0().truncate().child(words));
+                                    element = element.cursor_pointer().on_click(cx.listener(
+                                        move |this, _, window, cx| this.pick_row(index, window, cx),
+                                    ));
+                                }
                             }
-                            items
-                        }),
-                    )
-                    .track_scroll(&self.list_scroll)
-                    .h(viewport_height)
-                    .w_full(),
-                ),
+                            items.push(element);
+                        }
+                        items
+                    }),
+                )
+                .track_scroll(&self.list_scroll)
+                .h(viewport_height)
+                .w_full(),
             );
 
             root = root.child(
