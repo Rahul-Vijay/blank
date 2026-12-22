@@ -14,6 +14,7 @@ mod start;
 mod pages;
 
 mod looks;
+mod picture;
 
 mod types;
 
@@ -22,6 +23,7 @@ pub use find::{Act, Values, ValuesOf};
 pub use frame::{Failure, Frame, Message, code};
 pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};
 pub use looks::{Arrange, Arranged};
+pub use picture::{LookAt, LookSize};
 pub use start::{Boot, Ready, SERVER_FLAG, SignInService};
 
 pub use pages::{PageFound, PageRef, Pages};
