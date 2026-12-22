@@ -131,6 +131,100 @@ pub struct SheetFieldPlace {
     pub grow: Option<SheetSpan>,
 }
 
+fn span(value: Option<&serde_json::Value>) -> Option<SheetSpan> {
+    let number = value?.as_f64()?;
+    (number.is_finite() && number > 0.0).then_some(SheetSpan(number as f32))
+}
+
+impl SheetLayout {
+    fn from_value(value: &serde_json::Value) -> Option<SheetLayout> {
+        let rows_json = value.as_array()?;
+        let mut rows = Vec::new();
+        for row in rows_json {
+            let Some(items) = row.as_array() else {
+                continue;
+            };
+            let parts: Vec<SheetPart> = items.iter().filter_map(SheetPart::from_value).collect();
+            if !parts.is_empty() {
+                rows.push(parts);
+            }
+        }
+        (!rows.is_empty()).then_some(SheetLayout { rows })
+    }
+}
+
+impl SheetPart {
+    /// Which part of the record this is, as its JSON names it.
+    pub fn kind_name(&self) -> &'static str {
+        match self.kind {
+            SheetPartKind::Fields => "fields",
+            SheetPartKind::Group => "group",
+            SheetPartKind::Actions => "actions",
+            SheetPartKind::History => "history",
+            SheetPartKind::Memory => "memory",
+        }
+    }
+
+    /// Whether this part is a block of fields.
+    pub fn is_fields(&self) -> bool {
+        self.kind == SheetPartKind::Fields
+    }
+
+    fn from_value(value: &serde_json::Value) -> Option<SheetPart> {
+        let object = value.as_object()?;
+        let kind = match object.get("part")?.as_str()? {
+            "fields" => SheetPartKind::Fields,
+            "group" => SheetPartKind::Group,
+            "actions" => SheetPartKind::Actions,
+            "history" => SheetPartKind::History,
+            "memory" => SheetPartKind::Memory,
+            _ => return None,
+        };
+        let name = text(object.get("name"));
+        if kind == SheetPartKind::Group && name.is_none() {
+            return None;
+        }
+        let mut rows = Vec::new();
+        if kind == SheetPartKind::Fields
+            && let Some(raw_rows) = object.get("rows").and_then(|value| value.as_array())
+        {
+            for raw_row in raw_rows {
+                let Some(raw_fields) = raw_row.as_array() else {
+                    continue;
+                };
+                let places: Vec<SheetFieldPlace> = raw_fields
+                    .iter()
+                    .filter_map(|raw| match raw {
+                        serde_json::Value::String(label) if !label.is_empty() => {
+                            Some(SheetFieldPlace {
+                                label: label.clone(),
+                                width: None,
+                                grow: None,
+                            })
+                        }
+                        serde_json::Value::Object(field) => Some(SheetFieldPlace {
+                            label: text(field.get("label"))?,
+                            width: span(field.get("width")),
+                            grow: span(field.get("grow")),
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                if !places.is_empty() {
+                    rows.push(places);
+                }
+            }
+        }
+        Some(SheetPart {
+            kind,
+            name,
+            width: span(object.get("width")),
+            grow: span(object.get("grow")),
+            rows,
+        })
+    }
+}
+
 /// Words captured about a thing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
@@ -327,6 +421,7 @@ impl Sheet {
                 .collect(),
             _ => Vec::new(),
         };
+        let layout = built.get("layout").and_then(SheetLayout::from_value);
         Some(Sheet {
             title,
             sub,
@@ -335,7 +430,7 @@ impl Sheet {
             groups,
             blocks,
             actions,
-            layout: None,
+            layout,
             memory: Vec::new(),
         })
     }
