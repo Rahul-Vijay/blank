@@ -975,6 +975,8 @@ impl Render for FilterBar {
                                 .items_center()
                                 .h(px(26.0))
                                 .px(px(8.0))
+                                .text_body()
+                                .text_color(colors.soft)
                                 .child("Loading")
                                 .into_any_element(),
                         );
@@ -986,11 +988,28 @@ impl Render for FilterBar {
                                 .items_center()
                                 .h(px(26.0))
                                 .px(px(8.0))
+                                .text_body()
+                                .text_color(colors.soft)
                                 .child("Nothing found")
                                 .into_any_element(),
                         );
                     } else {
                         for (index, row) in rows.iter().enumerate() {
+                            if row.key == MORE_KEY {
+                                items.push(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .h(px(26.0))
+                                        .px(px(8.0))
+                                        .text_body()
+                                        .text_color(colors.soft)
+                                        .child(row.words.clone())
+                                        .into_any_element(),
+                                );
+                                continue;
+                            }
                             let kept = self.value_kept(column, &row.key);
                             let key = row.key.clone();
                             let marker = div()
