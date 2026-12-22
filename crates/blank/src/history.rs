@@ -260,19 +260,10 @@ impl SheetView {
     }
 }
 
-/// Draws the history section after the sheet's Memory, when the sheet has a row and its
-/// history has answered.
-pub(crate) fn section(
-    body: Stateful<Div>,
-    sheet: &Sheet,
-    window: &mut Window,
-    cx: &mut Context<SheetView>,
-) -> Stateful<Div> {
-    if sheet.row.is_none() {
-        return body;
-    }
+/// The state of the history section, copied out of the thread-local map for one draw.
+fn snapshot(cx: &mut Context<SheetView>) -> Option<Section> {
     let id = cx.entity_id();
-    let snapshot = HISTORIES.with(|histories| {
+    HISTORIES.with(|histories| {
         let map = histories.borrow();
         let state = map.get(&id)?;
         let load = match &state.load {
@@ -289,14 +280,44 @@ pub(crate) fn section(
             loading_more: state.loading_more,
             more_failed: state.more_failed,
         })
-    });
-    let Some(snapshot) = snapshot else {
+    })
+}
+
+/// Draws the history section after the sheet's Memory, when the sheet has a row and its
+/// history has answered.
+pub(crate) fn section(
+    body: Stateful<Div>,
+    sheet: &Sheet,
+    window: &mut Window,
+    cx: &mut Context<SheetView>,
+) -> Stateful<Div> {
+    if sheet.row.is_none() {
+        return body;
+    }
+    let Some(snapshot) = snapshot(cx) else {
         return body;
     };
     let colors = cx.theme().colors;
-    let mut body = body.child(heading(colors));
-    match snapshot.load {
-        SectionLoad::Failed => body.child(
+    let inner = draw_entries(
+        div().flex().flex_col().w_full().child(heading(colors)),
+        &snapshot,
+        window,
+        colors,
+        cx,
+    );
+    body.child(inner)
+}
+
+/// Draws the history entries and any message or `Show more` action.
+fn draw_entries(
+    mut container: Div,
+    section: &Section,
+    window: &mut Window,
+    colors: ThemeColors,
+    cx: &mut Context<SheetView>,
+) -> Div {
+    match &section.load {
+        SectionLoad::Failed => container.child(
             div()
                 .flex_none()
                 .py(px(10.0))
@@ -307,7 +328,7 @@ pub(crate) fn section(
                 .text_color(colors.ink_3)
                 .child("Blank could not read the history."),
         ),
-        SectionLoad::Ready { entries, more } if entries.is_empty() && !more => body.child(
+        SectionLoad::Ready { entries, more } if entries.is_empty() && !*more => container.child(
             div()
                 .flex_none()
                 .py(px(10.0))
@@ -321,10 +342,10 @@ pub(crate) fn section(
         SectionLoad::Ready { entries, more } => {
             let last = entries.len().saturating_sub(1);
             for (index, entry) in entries.iter().enumerate() {
-                body = body.child(entry_row(entry, index < last, colors));
+                container = container.child(entry_row(entry, index < last, colors));
             }
-            if snapshot.more_failed {
-                body = body.child(
+            if section.more_failed {
+                container = container.child(
                     div()
                         .flex_none()
                         .py(px(10.0))
@@ -336,16 +357,16 @@ pub(crate) fn section(
                         .child("Blank could not read the history."),
                 );
             }
-            if more {
-                body = body.child(show_more_row(
-                    &snapshot.focus,
-                    snapshot.loading_more,
+            if *more {
+                container = container.child(show_more_row(
+                    &section.focus,
+                    section.loading_more,
                     window,
                     colors,
                     cx,
                 ));
             }
-            body
+            container
         }
     }
 }
