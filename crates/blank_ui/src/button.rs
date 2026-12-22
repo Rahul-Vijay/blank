@@ -6,6 +6,7 @@ use gpui::{
 
 use crate::TextStyles;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
+use crate::{WorkingRing, WorkingRingSize};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -33,6 +34,7 @@ pub struct Button {
     variant: ButtonVariant,
     icon: Option<Vec<u8>>,
     icon_only: bool,
+    working: bool,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -46,6 +48,7 @@ impl Button {
             variant: ButtonVariant::default(),
             icon: None,
             icon_only: false,
+            working: false,
             disabled: false,
             on_click: None,
         }
@@ -90,6 +93,12 @@ impl Button {
         self
     }
 
+    /// Shows a small turning ring in front of the word and makes the button not clickable.
+    pub fn working(mut self, working: bool) -> Self {
+        self.working = working;
+        self
+    }
+
     /// Disables pointer interaction and applies the disabled style.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -115,6 +124,7 @@ impl RenderOnce for Button {
             variant,
             icon,
             icon_only,
+            working,
             disabled,
             on_click,
         } = self;
@@ -208,7 +218,7 @@ impl RenderOnce for Button {
             .text_button()
             .text_color(text_color)
             .whitespace_nowrap()
-            .when(!disabled, |this| {
+            .when(!disabled && !working, |this| {
                 this.cursor_pointer()
                     .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                     .active(move |style| style.bg(down_bg).border_color(down_border))
@@ -217,7 +227,9 @@ impl RenderOnce for Button {
                     })
             });
 
-        if let Some(icon) = icon {
+        if working {
+            button = button.child(WorkingRing::new(WorkingRingSize::Small));
+        } else if let Some(icon) = icon {
             button = button.child(
                 svg()
                     .data(&icon)
