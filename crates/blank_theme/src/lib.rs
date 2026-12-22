@@ -177,6 +177,14 @@ pub struct ThemeColors {
     pub wait_fill: Hsla,
     /// A waiting bar or square in a graph or toast.
     pub wait_mark: Hsla,
+    /// Problem text, Delete.
+    pub bad: Hsla,
+    /// Delete under the pointer.
+    pub bad_fill: Hsla,
+    /// Delete pressed.
+    pub bad_down: Hsla,
+    /// Line of Delete under the pointer.
+    pub bad_line: Hsla,
 }
 
 impl ThemeColors {
@@ -242,6 +250,10 @@ impl ThemeColors {
             wait_line: rgb(0x3a5473).into(),
             wait_fill: rgb(0x222f3f).into(),
             wait_mark: rgb(0x6c9acd).into(),
+            bad: rgb(0xf2938a).into(),
+            bad_fill: rgb(0x312e35).into(),
+            bad_down: rgb(0x44383e).into(),
+            bad_line: rgb(0x704f51).into(),
         }
     }
 
@@ -307,6 +319,10 @@ impl ThemeColors {
             wait_line: rgb(0xb7cbe2).into(),
             wait_fill: rgb(0xeef4fa).into(),
             wait_mark: rgb(0x83a9d4).into(),
+            bad: rgb(0xb5291d).into(),
+            bad_fill: rgb(0xfbefee).into(),
+            bad_down: rgb(0xf6dcda).into(),
+            bad_line: rgb(0xe2b0ab).into(),
         }
     }
 
