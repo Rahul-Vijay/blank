@@ -63,7 +63,7 @@ impl EventEmitter<FilterBarEvent> for FilterBar {}
 enum Choosing {
     /// It offers the columns to filter by.
     Add,
-    /// It offers the values of one column to keep.
+    /// It offers the values of one column to keep, with a tick box for each.
     Values {
         /// The column's own name.
         column: String,
@@ -126,6 +126,8 @@ pub struct FilterBar {
     add_focus: FocusHandle,
     /// Where the value picker of the column being chosen stands on screen.
     value_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// The keyboard handle of the open values menu.
+    value_focus: FocusHandle,
     /// The subscriptions to the controls of the column being chosen.
     choosing_events: Vec<Subscription>,
 }
@@ -155,6 +157,7 @@ impl FilterBar {
             add_bounds: Rc::new(RefCell::new(None)),
             add_focus: cx.focus_handle().tab_stop(true),
             value_bounds: Rc::new(RefCell::new(None)),
+            value_focus: cx.focus_handle().tab_stop(true),
             choosing_events: Vec::new(),
         }
     }
@@ -427,7 +430,7 @@ impl FilterBar {
     }
 
     /// Opens or closes the values menu under the picker.
-    fn toggle_values(&mut self, cx: &mut Context<Self>) {
+    fn toggle_values(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Choosing::Values {
             rows, open, active, ..
         } = &mut self.choosing
@@ -435,8 +438,12 @@ impl FilterBar {
             return;
         };
         *open = !*open;
-        if *open && active.is_none() {
-            *active = first_value_row(rows);
+        if *open {
+            if active.is_none() {
+                *active = first_value_row(rows);
+            }
+            let handle = self.value_focus.clone();
+            window.focus(&handle, cx);
         }
         cx.notify();
     }
@@ -709,7 +716,7 @@ impl FilterBar {
     /// Shows the values of `column` open with the given counts, for pictures.
     pub fn show_values_for_scene(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         column: &str,
         values: Vec<ValueCount>,
         more: bool,
@@ -733,6 +740,8 @@ impl FilterBar {
             active,
             generation: 1,
         };
+        let handle = self.value_focus.clone();
+        window.focus(&handle, cx);
         cx.notify();
     }
 
@@ -1014,7 +1023,7 @@ impl Render for FilterBar {
                     .text_body()
                     .text_color(colors.ink)
                     .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_values(cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_values(window, cx)))
                     .child(div().min_w_0().truncate().child(column.clone()))
                     .child(
                         gpui::svg()
@@ -1155,6 +1164,7 @@ impl Render for FilterBar {
                     let menu = div()
                         .id("filter-values-menu")
                         .occlude()
+                        .track_focus(&self.value_focus)
                         .on_mouse_down_out(cx.listener(Self::values_clicked_outside))
                         .flex()
                         .flex_col()
