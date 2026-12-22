@@ -6,6 +6,8 @@ use blank_theme::ThemeMode;
 /// Which screen the picture shows, with the content the screen is given.
 #[derive(Clone, Debug)]
 pub enum Screen {
+    /// Today's rows.
+    Today,
     /// A list, with its new-row form open when asked.
     List {
         /// The id of the list in the workspace.
@@ -166,6 +168,7 @@ mod macos {
 
     fn show_screen(root: &Entity<BlankWindow>, window: &mut Window, cx: &mut App, screen: Screen) {
         match screen {
+            Screen::Today => {}
             Screen::List {
                 list,
                 page,
