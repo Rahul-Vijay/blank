@@ -1883,6 +1883,24 @@ mod macos {
         cx.new(|_| FirstRunScene { view }).into()
     }
 
+    /// A first-run view alone holding `screen`, with the bar its Describe screen places under
+    /// the words.
+    fn first_run_describe_scene(
+        window: &mut Window,
+        cx: &mut App,
+        screen: FirstRunScreen,
+    ) -> AnyView {
+        let view = first_run_view(cx, screen);
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| bar.set_frameless(true, cx));
+        view.update(cx, |view, cx| view.set_bar(bar.clone(), cx));
+        let handle = bar.clone();
+        window.defer(cx, move |window, cx| {
+            handle.update(cx, |bar, cx| bar.focus_field(window, cx));
+        });
+        cx.new(|_| FirstRunScene { view }).into()
+    }
+
     /// A SignInView holding `screen`.
     fn sign_in_view(cx: &mut App, screen: SignInScreen) -> Entity<SignInView> {
         let view = cx.new(|_| SignInView::new());
@@ -2061,12 +2079,13 @@ mod macos {
         )
     }
 
-    fn first_run_describe(_window: &mut Window, cx: &mut App) -> AnyView {
-        first_run_scene(cx, FirstRunScreen::Describe { note: None })
+    fn first_run_describe(window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_describe_scene(window, cx, FirstRunScreen::Describe { note: None })
     }
 
-    fn first_run_describe_note(_window: &mut Window, cx: &mut App) -> AnyView {
-        first_run_scene(
+    fn first_run_describe_note(window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_describe_scene(
+            window,
             cx,
             FirstRunScreen::Describe {
                 note: Some(
@@ -7558,6 +7577,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "first-run-describe-small",
+                size: (640.0, 320.0),
+                build: first_run_describe,
+                hover: None,
+            },
+            Scene {
                 name: "first-run-build",
                 size: (1440.0, 900.0),
                 build: first_run_build,
@@ -7615,6 +7640,12 @@ mod macos {
                 name: "window-first-run-describe-note",
                 size: (1440.0, 900.0),
                 build: window_first_run_describe_note,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-describe-small",
+                size: (640.0, 420.0),
+                build: window_first_run_describe,
                 hover: None,
             },
             Scene {
