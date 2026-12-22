@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
+use blank_core::{ColumnRoom, FieldKind, FieldSpec, Json, JsonMap, Origin, parse_json};
 use blank_protocol::{Changed, Choice, Options};
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -12,7 +12,7 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
 };
 
 use crate::{
@@ -25,6 +25,9 @@ const LINK_DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// The most rows a link offers at once.
 const LINK_LIMIT: u32 = 50;
+
+/// The room between two columns the form's fields sit under.
+const COLUMN_GAP: f32 = 14.0;
 
 /// What the new-row form tells the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,6 +166,16 @@ struct FocusTarget {
     target: FocusHandle,
 }
 
+/// One column of the list a form sits under, and the field that stands under it.
+pub struct FormSlot {
+    /// The field shown under this column, if the column can be edited.
+    pub field: Option<usize>,
+    /// How wide the list gives this column.
+    pub room: ColumnRoom,
+    /// Whether this column names the row.
+    pub is_name: bool,
+}
+
 /// The short form for adding a row by hand, shown in place in a list.
 pub struct NewRowForm {
     /// The table a new row is added to.
@@ -177,6 +190,8 @@ pub struct NewRowForm {
     store: Option<Entity<Store>>,
     /// The fields, in the order the list shows their columns.
     fields: Vec<FormField>,
+    /// The shown columns the fields stand under, when the form sits in a list.
+    slots: Option<Vec<FormSlot>>,
     /// The tab stop of the filled button.
     add_focus: FocusHandle,
     /// The tab stop of the text button.
@@ -218,6 +233,7 @@ impl NewRowForm {
             fixed: JsonMap::new(),
             store,
             fields: Vec::with_capacity(fields.len()),
+            slots: None,
             add_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             focus_target: Some(0),
@@ -252,6 +268,12 @@ impl NewRowForm {
     /// Adds columns and values every row this form inserts also gets.
     pub fn with_fixed(mut self, fixed: JsonMap<String, Json>) -> Self {
         self.fixed = fixed;
+        self
+    }
+
+    /// Places the form's fields under these columns of a list.
+    pub fn with_slots(mut self, slots: Vec<FormSlot>) -> Self {
+        self.slots = Some(slots);
         self
     }
 
@@ -781,7 +803,28 @@ impl NewRowForm {
         cx.stop_propagation();
     }
 
-    /// Draws one field's label and control.
+    /// Draws one field's control and the line under it when it still needs a value.
+    fn field_stack(&self, field: &FormField, window: &Window, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(4.0))
+            .child(control_element(field, window, cx, self.saving));
+        if field.missing {
+            column = column.child(
+                div()
+                    .text_meta()
+                    .text_color(colors.bad)
+                    .child("This needs a value."),
+            );
+        }
+        column
+    }
+
+    /// Draws one field's label and control, for a form without columns.
     fn render_field(&self, field: &FormField, window: &Window, cx: &App) -> Div {
         let colors = cx.theme().colors;
         let label = div()
@@ -842,6 +885,22 @@ impl NewRowForm {
     pub fn focus_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.add_focus, cx);
     }
+}
+
+/// Sizes a form cell to stand under a column of its list.
+fn slot_cell(room: ColumnRoom, is_name: bool) -> Div {
+    let cell = div().min_w_0();
+    let cell = match room {
+        ColumnRoom::Fixed(chars) => cell
+            .flex_grow(0.0)
+            .flex_shrink(1.0)
+            .flex_basis(px(chars as f32 * 8.0 + 8.0)),
+        ColumnRoom::Share(share) => cell
+            .flex_grow(share)
+            .flex_shrink(1.0)
+            .flex_basis(relative(0.0)),
+    };
+    if is_name { cell.min_w(px(120.0)) } else { cell }
 }
 
 /// Draws the box a one-line field sits in, the quiet control height.
@@ -1377,17 +1436,66 @@ impl Render for NewRowForm {
                     ),
             );
 
-        let mut footer = div().mt(px(12.0)).flex().flex_col();
-        if let Some(refusal) = &self.refusal {
-            footer = footer.child(
-                div()
-                    .mb(px(8.0))
-                    .text_meta()
-                    .text_color(colors.red)
-                    .child(refusal.clone()),
-            );
+        let mut body = div().flex().flex_col().gap(px(8.0));
+        if let Some(slots) = &self.slots {
+            let mut used = vec![false; count];
+            let mut lead = div().flex().flex_row().items_start().gap(px(COLUMN_GAP));
+            for slot in slots {
+                let cell = slot_cell(slot.room, slot.is_name);
+                if let Some(index) = slot.field
+                    && let Some(field) = self.fields.get(index)
+                {
+                    if let Some(used) = used.get_mut(index) {
+                        *used = true;
+                    }
+                    lead = lead.child(cell.child(self.field_stack(field, window, cx)));
+                } else {
+                    lead = lead.child(cell);
+                }
+            }
+            body = body.child(lead);
+            if let Some(refusal) = &self.refusal {
+                body = body.child(
+                    div()
+                        .text_meta()
+                        .text_color(colors.bad)
+                        .child(refusal.clone()),
+                );
+            }
+            let mut extras = div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .w_full()
+                .gap(px(COLUMN_GAP));
+            for (index, field) in self.fields.iter().enumerate() {
+                if used.get(index).copied().unwrap_or(false) {
+                    continue;
+                }
+                extras = extras.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(60.0))
+                        .max_w(px(160.0))
+                        .child(self.field_stack(field, window, cx)),
+                );
+            }
+            body = body.child(extras);
+            body = body.child(div().mt(px(12.0)).flex().justify_end().child(buttons));
+        } else {
+            let mut footer = div().mt(px(12.0)).flex().flex_col();
+            if let Some(refusal) = &self.refusal {
+                footer = footer.child(
+                    div()
+                        .mb(px(8.0))
+                        .text_meta()
+                        .text_color(colors.red)
+                        .child(refusal.clone()),
+                );
+            }
+            footer = footer.child(buttons);
+            body = body.child(fields).child(footer);
         }
-        footer = footer.child(buttons);
 
         div()
             .id("list-new-row-form")
@@ -1409,7 +1517,6 @@ impl Render for NewRowForm {
             .on_action(cx.listener(Self::on_text_enter))
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_closed_pick_escape))
-            .child(fields)
-            .child(footer)
+            .child(body)
     }
 }
