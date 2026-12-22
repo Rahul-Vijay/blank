@@ -925,10 +925,9 @@ impl Render for BoardView {
             .child(self.render_title(cx));
 
         if self.columns.is_empty() {
-            return root.child(div().flex_1().min_h_0().w_full().child(EmptyState::new(
-                "board-empty",
-                "This board has no columns yet.",
-            )));
+            return root.child(div().flex_1().min_h_0().w_full().child(
+                EmptyState::new("board-empty", "This board has no columns yet.").centered(),
+            ));
         }
 
         let mut columns = div()

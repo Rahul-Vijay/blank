@@ -745,7 +745,8 @@ impl Render for PageView {
                 if page.rows.is_empty() {
                     return root.child(
                         EmptyState::new("page-empty", "This page is empty.")
-                            .hint("Ask below for what you want to see here."),
+                            .hint("Ask below for what you want to see here.")
+                            .centered(),
                     );
                 }
                 let available = f32::from(window.viewport_size().width).max(0.0);
