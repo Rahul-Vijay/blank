@@ -2807,21 +2807,19 @@ impl Render for SheetView {
                             .flex()
                             .items_baseline()
                             .gap(px(6.0))
-                            .pt(px(16.0))
-                            .px(px(24.0))
-                            .pb(px(8.0))
-                            .border_t_1()
-                            .border_color(colors.hairline)
+                            .pt(px(18.0))
+                            .pb(px(2.0))
                             .child(
                                 div()
-                                    .text_strong()
-                                    .text_color(colors.ink)
+                                    .text_meta()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.soft)
                                     .child(group.name.clone()),
                             )
                             .child(
                                 div()
                                     .text_meta()
-                                    .text_color(colors.ink_3)
+                                    .text_color(colors.soft)
                                     .child(group.rows.len().to_string()),
                             ),
                     );
@@ -2831,17 +2829,16 @@ impl Render for SheetView {
                             .flex_none()
                             .flex()
                             .items_center()
-                            .gap(px(16.0))
-                            .h(px(40.0))
-                            .px(px(24.0))
-                            .border_t_1()
-                            .border_color(colors.hairline)
+                            .gap(px(14.0))
+                            .h(px(31.0))
+                            .border_b_1()
+                            .border_color(colors.line)
                             .text_body()
-                            .text_color(colors.ink_2);
+                            .text_color(colors.ink);
                         if let Some(opens) = row.opens.clone() {
                             line = line
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(colors.raised))
+                                .hover(move |style| style.bg(colors.hover))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(SheetEvent::Opened(opens.clone()))
                                 }));
@@ -2851,10 +2848,9 @@ impl Render for SheetView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .flex_grow(1.2)
+                                    .flex_grow(1.1)
                                     .flex_shrink(1.0)
                                     .flex_basis(relative(0.0))
-                                    .min_w(px(120.0))
                                     .text_strong()
                                     .text_color(colors.ink)
                                     .child(row.name.clone()),
@@ -2863,15 +2859,16 @@ impl Render for SheetView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .flex_grow(2.4)
+                                    .flex_grow(1.0)
                                     .flex_shrink(1.0)
                                     .flex_basis(relative(0.0))
+                                    .text_color(colors.soft)
                                     .child(row.detail.clone()),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .w(px(88.0))
+                                    .w(px(72.0))
                                     .text_right()
                                     .whitespace_nowrap()
                                     .text_color(colors.ink)
