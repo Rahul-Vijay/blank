@@ -36,7 +36,7 @@ pub use acts::ActChanged;
 pub use audit::AuditEntry;
 pub use dry_run::{
     ChangeKind, CheckOutcome, CheckResult, DryRun, DryRunCheck, DryRunFailure, DryRunStep,
-    SchemaChange,
+    SchemaChange, Screen, ScreenContent, ScreenProblem, ScreenView, ScreenWorkspace,
 };
 pub use edits::{HandChanged, LinkChoice, LinkOptions};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};

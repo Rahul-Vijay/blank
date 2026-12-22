@@ -2,9 +2,93 @@ use crate::Database;
 use crate::org_schema::{self, SchemaItem};
 use crate::workspace::{MOST_ROW_CHARS, ReadRows, cut_rows, trimmed_query};
 use anyhow::Context;
+use blank_core::{ListPage, ListSummary, Page, PageSummary, Sheet, TodayItem};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgDatabaseError;
 use sqlx::{AssertSqlSafe, PgConnection};
+
+/// Which screen a look shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// What Today shows.
+    Today,
+    /// One list, by its id.
+    List { list: String },
+    /// One sheet, by its kind and key.
+    Sheet { kind: String, key: String },
+    /// One page, by its id.
+    Page { page: String },
+}
+
+/// What the top bar and the day show around a screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenWorkspace {
+    /// The workspace's lists, in the order the top bar shows them.
+    pub lists: Vec<ListSummary>,
+    /// The workspace's pages, in the order the top bar shows them.
+    pub pages: Vec<PageSummary>,
+    /// The day as Today's title says it. `None` when it could not be read.
+    pub day: Option<String>,
+    /// The day as `YYYY-MM-DD`. `None` when it could not be read.
+    pub date: Option<String>,
+}
+
+/// What the screen itself holds, as the views take it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScreenView {
+    Today(Vec<TodayItem>),
+    List {
+        summary: ListSummary,
+        page: ListPage,
+    },
+    Sheet(Sheet),
+    Page(Page),
+}
+
+/// One screen as it is shown, with what the top bar shows around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenContent {
+    pub workspace: ScreenWorkspace,
+    pub view: ScreenView,
+}
+
+/// Why a screen cannot be shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScreenProblem {
+    /// There is no list with this id.
+    UnknownList(String),
+    /// There is no sheet of this kind with this key.
+    UnknownSheet { kind: String, key: String },
+    /// There is no page with this id.
+    UnknownPage(String),
+    /// The tried change could not be applied for the look.
+    Trial(String),
+}
+
+impl ScreenProblem {
+    /// One plain sentence that says why there is no picture.
+    pub fn sentence(&self) -> String {
+        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        match self {
+            ScreenProblem::UnknownList(list) => {
+                format!("There is no list named {} in this workspace.", flat(list))
+            }
+            ScreenProblem::UnknownSheet { kind, key } => format!(
+                "There is no sheet of kind {} with key {} in this workspace.",
+                flat(kind),
+                flat(key)
+            ),
+            ScreenProblem::UnknownPage(page) => {
+                format!("There is no page named {} in this workspace.", flat(page))
+            }
+            ScreenProblem::Trial(why) => {
+                let why = flat(why);
+                let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+                format!("The tried change could not be shown: {why}{end}")
+            }
+        }
+    }
+}
 
 /// What a change did to one thing in the org schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
