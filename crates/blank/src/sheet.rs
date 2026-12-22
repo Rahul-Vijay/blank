@@ -2530,6 +2530,54 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// The open editor for a field, as children of its value column.
+    fn field_editing(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Div>> {
+        let colors = cx.theme().colors;
+        let editing = self
+            .editing
+            .as_ref()
+            .filter(|editing| editing.index == index)?;
+        let control = self.edit_value(editing, window, cx);
+        let mut control_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .min_h(px(CONTROL_HEIGHT))
+            .min_w_0()
+            .w_full();
+        if editing.phase == Phase::Saving {
+            control_row = control_row
+                .child(div().flex_1().min_w_0().child(control))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child("Saving"),
+                );
+        } else {
+            control_row = control_row.child(control);
+        }
+        let mut children = vec![control_row];
+        if let Some(message) = &editing.message {
+            children.push(
+                div()
+                    .mt(px(2.0))
+                    .text_meta()
+                    .text_color(colors.bad)
+                    .child(message.clone()),
+            );
+        }
+        Some(children)
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -2664,41 +2712,9 @@ impl Render for SheetView {
                         for (offset, field) in line.iter().enumerate() {
                             let index = line_index * columns + offset;
                             let mut value_col = div().flex().flex_col().flex_1().min_w_0();
-                            if let Some(editing) = self
-                                .editing
-                                .as_ref()
-                                .filter(|editing| editing.index == index)
-                            {
-                                let control = self.edit_value(editing, window, cx);
-                                let mut control_row = div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .min_h(px(CONTROL_HEIGHT))
-                                    .min_w_0()
-                                    .w_full();
-                                if editing.phase == Phase::Saving {
-                                    control_row = control_row
-                                        .child(div().flex_1().min_w_0().child(control))
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_meta()
-                                                .text_color(colors.soft)
-                                                .child("Saving"),
-                                        );
-                                } else {
-                                    control_row = control_row.child(control);
-                                }
-                                value_col = value_col.child(control_row);
-                                if let Some(message) = &editing.message {
-                                    value_col = value_col.child(
-                                        div()
-                                            .mt(px(2.0))
-                                            .text_meta()
-                                            .text_color(colors.bad)
-                                            .child(message.clone()),
-                                    );
+                            if let Some(children) = self.field_editing(index, window, cx) {
+                                for child in children {
+                                    value_col = value_col.child(child);
                                 }
                             } else if field
                                 .edit
