@@ -959,7 +959,7 @@ fn result_ending(
 }
 
 /// The text a request hands the program.
-fn prompt_text(input: &TurnInput) -> String {
+pub(crate) fn prompt_text(input: &TurnInput) -> String {
     let view = input.view.trim();
     if view.is_empty() {
         input.said.clone()
