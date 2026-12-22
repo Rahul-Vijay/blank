@@ -6,8 +6,8 @@ use blank_core::{ColumnKind, Filter, ListColumn, ValueCount};
 use blank_protocol::Values;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent,
-    PickChoice, PickList, PickListEvent, TextStyles, TooltipExt, sizes,
+    Button, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent, TextStyles,
+    TooltipExt, sizes,
 };
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle,
@@ -72,8 +72,6 @@ enum Choosing {
         loading: bool,
         /// Whether the values menu is open under the picker.
         open: bool,
-        /// The compact pick-list of values.
-        pick: Entity<PickList>,
         /// Counts the reads asked for, so an old answer is left out.
         generation: u64,
     },
@@ -178,39 +176,16 @@ impl FilterBar {
         &mut self,
         column: &str,
         kind: ColumnKind,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pick = cx.new(|cx| {
-            PickList::new(window, cx)
-                .compact()
-                .with_placeholder(column.to_string())
-                .with_no_none()
-                .with_loading(true)
-        });
         self.choosing_events.clear();
-        self.choosing_events.push(cx.subscribe_in(
-            &pick,
-            window,
-            move |this: &mut FilterBar, pick, event: &PickListEvent, _window, cx| {
-                if let PickListEvent::Picked(key) = event {
-                    pick.update(cx, |pick, cx| pick.set_chosen(None, cx));
-                    if let Some(key) = key {
-                        let key = key.to_string();
-                        if key != MORE_KEY {
-                            this.value_picked(&key, cx);
-                        }
-                    }
-                }
-            },
-        ));
         self.choosing = Choosing::Values {
             column: column.to_string(),
             kind,
             rows: Vec::new(),
             loading: true,
             open: false,
-            pick: pick.clone(),
             generation: 1,
         };
         self.load_values(None, cx);
@@ -322,7 +297,6 @@ impl FilterBar {
             kind,
             rows,
             loading,
-            pick,
             generation,
             ..
         } = &mut self.choosing
@@ -333,16 +307,11 @@ impl FilterBar {
             *generation += 1;
             *rows = value_rows(*kind, &values, more);
             *loading = false;
-            let choices = rows_to_choices(rows);
-            pick.update(cx, |pick, cx| {
-                pick.set_choices(choices, cx);
-                pick.set_loading(false, cx);
-            });
+            cx.notify();
             return;
         }
         let column = column.clone();
         let kind = *kind;
-        let pick = pick.clone();
         let asked = self.store.as_ref().and_then(|store| {
             store.read(cx).values(
                 &self.list_id,
@@ -355,10 +324,7 @@ impl FilterBar {
         let Some(asked) = asked else {
             rows.clear();
             *loading = false;
-            pick.update(cx, |pick, cx| {
-                pick.set_choices(Vec::new(), cx);
-                pick.set_loading(false, cx);
-            });
+            cx.notify();
             return;
         };
         let generation = *generation;
@@ -383,7 +349,6 @@ impl FilterBar {
         let Choosing::Values {
             rows,
             loading,
-            pick,
             generation: current,
             ..
         } = &mut self.choosing
@@ -397,18 +362,13 @@ impl FilterBar {
         match result {
             Ok(answer) => {
                 *rows = value_rows(kind, &answer.values, answer.more);
-                let choices = rows_to_choices(rows);
-                pick.update(cx, |pick, cx| {
-                    pick.set_choices(choices, cx);
-                    pick.set_loading(false, cx);
-                });
             }
             Err(_) => {
                 tracing::warn!("the values for a filter could not be read");
                 rows.clear();
-                pick.update(cx, |pick, cx| pick.set_loading(false, cx));
             }
         }
+        cx.notify();
     }
 
     /// Adds one value from the open column to its filter.
@@ -658,7 +618,7 @@ impl FilterBar {
     /// Shows the values of `column` open with the given counts, for pictures.
     pub fn show_values_for_scene(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         column: &str,
         values: Vec<ValueCount>,
         more: bool,
@@ -670,12 +630,16 @@ impl FilterBar {
             .find(|info| info.name == column)
             .map(|info| info.kind)
             .unwrap_or(ColumnKind::Text);
-        self.start_values(column, kind, window, cx);
-        self.load_values(Some((values, more)), cx);
-        if let Choosing::Values { pick, .. } = &self.choosing {
-            let pick = pick.clone();
-            pick.update(cx, |pick, cx| pick.open(window, cx));
-        }
+        let rows = value_rows(kind, &values, more);
+        self.choosing_events.clear();
+        self.choosing = Choosing::Values {
+            column: column.to_string(),
+            kind,
+            rows,
+            loading: false,
+            open: true,
+            generation: 1,
+        };
         cx.notify();
     }
 
@@ -753,18 +717,6 @@ fn value_rows(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<ValueR
     rows
 }
 
-fn rows_to_choices(rows: &[ValueRow]) -> Vec<PickChoice> {
-    rows.iter()
-        .map(|row| {
-            let label = if row.count.is_empty() {
-                row.words.clone()
-            } else {
-                format!("{}  {}", row.words, row.count)
-            };
-            PickChoice::new(row.key.clone(), label)
-        })
-        .collect()
-}
 
 impl Render for FilterBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1021,6 +973,15 @@ impl Render for FilterBar {
                                         }
                                     }))
                                     .child(row.words.clone())
+                                    .when(!row.count.is_empty(), |this| {
+                                        this.child(
+                                            div()
+                                                .flex_none()
+                                                .text_meta()
+                                                .text_color(colors.soft)
+                                                .child(row.count.clone()),
+                                        )
+                                    })
                                     .into_any_element(),
                             );
                         }
