@@ -378,17 +378,6 @@ impl Render for Today {
                     (ItemState::Approved, None) => "Approved".to_string(),
                     _ => item.meta.clone(),
                 };
-                let plan = match (item.state, &item.done) {
-                    (ItemState::Approved, Some(done)) => done.clone(),
-                    _ => item.plan.clone(),
-                };
-                let plan_colour = match item.state {
-                    ItemState::Waiting => colors.pencil,
-                    ItemState::NeedsLook => colors.amber,
-                    ItemState::Held => colors.ink_2,
-                    ItemState::Approved => colors.ink,
-                    ItemState::Failed => colors.red,
-                };
                 let id = item.id;
                 let is_cursor = self.cursor == Some(id);
 
@@ -428,55 +417,40 @@ impl Render for Today {
                                     .child(Mark::new(kind)),
                             )
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_baseline()
-                                            .gap(px(8.0))
-                                            .overflow_hidden()
-                                            .child(
-                                                div()
-                                                    .id(("today-name", index))
-                                                    .flex_none()
-                                                    .whitespace_nowrap()
-                                                    .text_strong()
-                                                    .text_color(colors.ink)
-                                                    .when(item.about.is_some(), |this| {
-                                                        this.cursor_pointer()
-                                                            .hover(|style| style.underline())
-                                                            .on_click(cx.listener(
-                                                                move |this, _, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                    this.open_sheet(id, cx);
-                                                                },
-                                                            ))
-                                                    })
-                                                    .child(item.name.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_meta()
-                                                    .text_color(colors.ink_3)
-                                                    .child(meta),
-                                            ),
-                                    )
-                                    .child(div().text_body().text_color(plan_colour).child(plan))
-                                    .when_some(item.refused.clone(), |this, refused| {
-                                        this.child(
+                                div().flex().flex_col().flex_1().min_w_0().child(
+                                    div()
+                                        .flex()
+                                        .items_baseline()
+                                        .gap(px(8.0))
+                                        .overflow_hidden()
+                                        .child(
                                             div()
-                                                .mt(px(2.0))
-                                                .text_meta()
-                                                .text_color(colors.red)
-                                                .child(refused),
+                                                .id(("today-name", index))
+                                                .flex_none()
+                                                .whitespace_nowrap()
+                                                .text_strong()
+                                                .text_color(colors.ink)
+                                                .when(item.about.is_some(), |this| {
+                                                    this.cursor_pointer()
+                                                        .hover(|style| style.underline())
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.open_sheet(id, cx);
+                                                            },
+                                                        ))
+                                                })
+                                                .child(item.name.clone()),
                                         )
-                                    }),
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_meta()
+                                                .text_color(colors.ink_3)
+                                                .child(meta),
+                                        ),
+                                ),
                             )
                             .child(
                                 div()
