@@ -3,15 +3,66 @@
 
 #![expect(dead_code, reason = "the model list uses these in the next commits")]
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 use blank_core::Named;
 use serde_json::{Value, json};
 
-use crate::{Choices, codex_wire::CodexWire};
+use crate::{
+    Choices,
+    codex_wire::{CodexWire, Listener},
+};
+
+/// How long Codex may take to answer the handshake.
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// How long Codex may take to answer one page of its model list.
 const LIST_WAIT: Duration = Duration::from_secs(15);
+
+/// The models and efforts Codex offered the first time it answered, kept for as long as
+/// this process lives.
+static LEARNED: OnceLock<Choices> = OnceLock::new();
+
+/// The models and efforts Codex offers, read from Codex itself. Remembers what Codex said
+/// for as long as this process lives; an empty answer is not remembered. Blocks, and may
+/// take a few seconds the first time.
+pub(crate) fn choices() -> Choices {
+    if let Some(learned) = LEARNED.get() {
+        return learned.clone();
+    }
+    let fresh = ask_codex();
+    if fresh.models.is_empty() {
+        return fresh;
+    }
+    LEARNED.get_or_init(|| fresh).clone()
+}
+
+/// A listener that has no use for what Codex says on its own and answers none of its
+/// requests.
+struct Quiet;
+
+impl Listener for Quiet {
+    fn notified(&mut self, _method: &str, _params: Value) {}
+
+    fn asked(&mut self, _method: &str, _params: Value) -> Option<Value> {
+        None
+    }
+}
+
+/// Asks Codex itself which models and efforts it offers. Gives empty lists when Codex is
+/// not found, cannot be started, does not answer in time, or offers nothing.
+fn ask_codex() -> Choices {
+    let Some(program) = find_program() else {
+        return Choices::default();
+    };
+    let Ok(wire) = CodexWire::start(&program, None, Box::new(Quiet)) else {
+        return Choices::default();
+    };
+    if wire.handshake(HANDSHAKE_WAIT).is_err() {
+        return Choices::default();
+    }
+    list_all(&wire).unwrap_or_default()
+}
 
 /// Finds the program to start. For now this looks for plain `codex` on the search path;
 /// wave 2 replaces this with the proper finder, as `claude::find_program` finds Claude Code.
