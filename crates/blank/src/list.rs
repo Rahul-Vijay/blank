@@ -1565,21 +1565,24 @@ impl ListView {
             }
             let room = self.rooms[index];
             let is_name = self.name_column == Some(index);
+            let side = column_side(column);
             let value = row.get(index).and_then(|cell| cell.as_deref());
             let text = shown_text(column.kind, value);
-            let mut row_cell = cell(room, is_name);
+            let mut row_cell = cell(room, is_name, side);
             if is_name {
                 row_cell = row_cell.text_name().text_color(colors.ink);
             } else if column.kind == ColumnKind::Number {
-                row_cell = row_cell.text_right().text_color(colors.ink);
+                row_cell = row_cell.text_color(colors.ink);
             } else if matches!(column.kind, ColumnKind::Date | ColumnKind::Flag) {
                 row_cell = row_cell.text_color(colors.soft);
             }
             if !is_name && let Some(at) = page.opens(row_index, index) {
                 row_cell = row_cell.flex();
-                if column.kind == ColumnKind::Number {
-                    row_cell = row_cell.justify_end();
-                }
+                row_cell = match side {
+                    Side::Left => row_cell.justify_start(),
+                    Side::Right => row_cell.justify_end(),
+                    Side::Center => row_cell.justify_center(),
+                };
                 element = element.child(
                     row_cell.child(
                         div()
@@ -1649,7 +1652,26 @@ impl ListView {
     }
 }
 
-fn cell(room: ColumnRoom, is_name: bool) -> Div {
+/// Where a column's content sits across it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
+    Center,
+}
+
+/// Where a column's content sits: the AI's choice, or numbers right and the rest left.
+pub(super) fn column_side(column: &ListColumn) -> Side {
+    match column.align.as_deref() {
+        Some("right") => Side::Right,
+        Some("center") => Side::Center,
+        Some("left") => Side::Left,
+        _ if column.kind == ColumnKind::Number => Side::Right,
+        _ => Side::Left,
+    }
+}
+
+fn cell(room: ColumnRoom, is_name: bool, side: Side) -> Div {
     let cell = div().min_w_0().truncate();
     let cell = match room {
         ColumnRoom::Fixed(chars) => cell
@@ -1662,6 +1684,11 @@ fn cell(room: ColumnRoom, is_name: bool) -> Div {
             .flex_shrink(1.0)
             .flex_basis(relative(0.0)),
     };
+    let cell = match side {
+        Side::Left => cell.text_left(),
+        Side::Right => cell.text_right(),
+        Side::Center => cell.text_center(),
+    };
     if is_name { cell.min_w(px(120.0)) } else { cell }
 }
 
@@ -1670,7 +1697,7 @@ impl ListView {
     fn sort_name(&self, index: usize, column: &ListColumn, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let sort = self.current_choices().sort;
-        let is_number = column.kind == ColumnKind::Number;
+        let side = column_side(column);
         let sorted = sort.as_ref().is_some_and(|sort| sort.column == column.name);
         let descending = sorted && sort.as_ref().is_some_and(|sort| sort.descending);
         let name_text = div().min_w_0().truncate().child(column.label.clone());
@@ -1702,16 +1729,26 @@ impl ListView {
                 let column = column.name.clone();
                 move |this, _: &OpenRow, _, cx| this.cycle_sort(&column, cx)
             }));
-        if is_number {
-            name = name.w_full().justify_end();
-            if let Some(arrow) = arrow {
-                name = name.child(arrow);
+        match side {
+            Side::Right => {
+                name = name.w_full().justify_end();
+                if let Some(arrow) = arrow {
+                    name = name.child(arrow);
+                }
+                name = name.child(name_text);
             }
-            name = name.child(name_text);
-        } else {
-            name = name.child(name_text);
-            if let Some(arrow) = arrow {
-                name = name.child(arrow);
+            Side::Center => {
+                name = name.w_full().justify_center();
+                name = name.child(name_text);
+                if let Some(arrow) = arrow {
+                    name = name.child(arrow);
+                }
+            }
+            Side::Left => {
+                name = name.child(name_text);
+                if let Some(arrow) = arrow {
+                    name = name.child(arrow);
+                }
             }
         }
         name.into_any_element()

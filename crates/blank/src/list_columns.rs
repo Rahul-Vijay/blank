@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use blank_core::{ColumnKind, ListColumn, ListLook};
+use blank_core::{ListColumn, ListLook};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
@@ -1091,15 +1091,18 @@ impl ListView {
                 .text_body()
                 .text_color(colors.ink)
                 .child(rename.input.clone());
-            return super::cell(room, is_name)
+            return super::cell(room, is_name, super::column_side(column))
                 .relative()
                 .child(editor)
                 .into_any_element();
         }
-        let mut header_cell = super::cell(room, is_name).relative();
-        if column.kind == ColumnKind::Number {
-            header_cell = header_cell.text_right();
-        }
+        let side = super::column_side(column);
+        let mut header_cell = super::cell(room, is_name, side).relative();
+        header_cell = match side {
+            super::Side::Left => header_cell,
+            super::Side::Right => header_cell.text_right(),
+            super::Side::Center => header_cell.text_center(),
+        };
         header_cell = header_cell.child(self.sort_name(index, column, cx));
 
         let count = self.page.as_ref().map_or(0, |page| page.columns.len());
