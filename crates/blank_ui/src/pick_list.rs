@@ -6,12 +6,13 @@ use std::{
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, App, Bounds, ClickEvent, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Render,
-    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, anchored,
-    canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
+    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Context, Entity,
+    EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels,
+    Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
+    anchored, canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
 };
 
+use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{TextInput, TextInputEvent, TextStyles};
 
 const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -56,10 +57,10 @@ impl PickChoice {
 /// The height of a [`PickList`] field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PickListSize {
-    /// 40 px high, for a field of its own.
+    /// 28 px high, for a field of its own.
     #[default]
     Regular,
-    /// 32 px high, for use inside a sheet's field row.
+    /// 28 px high, for use inside a sheet's field row.
     Compact,
 }
 
@@ -308,8 +309,7 @@ impl PickList {
     /// The height of the closed field.
     fn height(&self) -> gpui::Pixels {
         match self.size {
-            PickListSize::Regular => px(40.0),
-            PickListSize::Compact => px(32.0),
+            PickListSize::Regular | PickListSize::Compact => px(CONTROL_HEIGHT),
         }
     }
 
@@ -678,13 +678,7 @@ impl Render for PickList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let active = !self.disabled && (self.open || self.focus_handle.is_focused(window));
-        let border = if self.disabled {
-            colors.hairline
-        } else if active {
-            colors.ink_3
-        } else {
-            colors.hairline
-        };
+        let border = if active { colors.focus } else { colors.edge };
 
         let chosen_label: Option<SharedString> = self.selected.as_ref().map(|key| {
             self.choices
@@ -697,7 +691,7 @@ impl Render for PickList {
             Some(label) => (
                 label.clone(),
                 if self.disabled {
-                    colors.ink_4
+                    colors.off
                 } else {
                     colors.ink
                 },
@@ -705,47 +699,53 @@ impl Render for PickList {
             None => (
                 self.placeholder.clone(),
                 if self.disabled {
-                    colors.ink_4
+                    colors.off
                 } else {
-                    colors.ink_3
+                    colors.hint
                 },
             ),
         };
 
-        let field = div()
-            .id(("pick-list-field", cx.entity_id()))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .w_full()
-            .h(self.height())
-            .px(px(12.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(border)
-            .bg(colors.raised)
-            .overflow_hidden()
-            .text_body()
-            .text_color(colors.ink)
-            .when(!self.disabled, |this| {
-                this.cursor_pointer()
-                    .on_click(cx.listener(Self::field_clicked))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(words_color)
-                    .child(words),
-            )
-            .child(
-                svg()
-                    .data(CHEVRON)
-                    .flex_none()
-                    .size(px(12.0))
-                    .text_color(colors.ink_3),
-            );
+        let mut field =
+            div()
+                .id(("pick-list-field", cx.entity_id()))
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .w_full()
+                .h(self.height())
+                .px(px(9.0))
+                .rounded(px(CORNER_CONTROL))
+                .border_1()
+                .border_color(border)
+                .bg(colors.field)
+                .overflow_hidden()
+                .text_body()
+                .text_color(colors.ink)
+                .when(!self.disabled, |this| {
+                    this.cursor_pointer()
+                        .on_click(cx.listener(Self::field_clicked))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(words_color)
+                        .child(words),
+                )
+                .child(svg().data(CHEVRON).flex_none().size(px(13.0)).text_color(
+                    if self.disabled {
+                        colors.off
+                    } else {
+                        colors.soft
+                    },
+                ));
+        if active {
+            field = field.shadow(vec![
+                BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+            ]);
+        }
 
         let field_bounds = self.field_bounds.clone();
         let mut root = div()
