@@ -85,7 +85,7 @@ impl Render for Segmented {
             .items_center()
             .h(px(CONTROL_HEIGHT))
             .when(self.full, |this| this.w_full())
-            .when(!self.full, |this| this.w_auto())
+            .when(!self.full, |this| this.w_auto().self_start())
             .border_1()
             .border_color(colors.edge)
             .rounded(px(CORNER_CONTROL))
