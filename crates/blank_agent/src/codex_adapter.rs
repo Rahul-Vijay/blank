@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::{
     claude::prompt_text,
     codex::find_program,
-    codex_wire::{CodexWire, Listener},
+    codex_wire::{CodexWire, Listener, WireError},
     session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires},
 };
 
@@ -92,7 +92,7 @@ async fn run(start: Start, wires: Wires) {
         };
         let Job::Turn(input) = command else { continue };
         if program.is_none() {
-            match start_program(&start, &events).await {
+            match start_program(&start, &events, start.session.as_deref()).await {
                 Ok(started) => program = Some(started),
                 Err(ending) => {
                     let _ = events.send(Event::Ended(ending));
@@ -123,6 +123,7 @@ async fn run(start: Start, wires: Wires) {
 async fn start_program(
     start: &Start,
     events: &mpsc::UnboundedSender<Event>,
+    resume: Option<&str>,
 ) -> Result<Program, Ending> {
     let Some(path) = find_program(start.program.as_deref()) else {
         return Err(failed_closed(TurnFailure::NotInstalled, NOT_INSTALLED));
@@ -161,20 +162,60 @@ async fn start_program(
     if let Some(model) = &start.model {
         params["model"] = json!(model);
     }
+    if let Some(name) = resume {
+        params["threadId"] = json!(name);
+        params["excludeTurns"] = json!(true);
+        let answer = wire
+            .request_async("thread/resume", params.clone(), WAIT)
+            .await;
+        match answer {
+            Ok(answer) => {
+                if let Some(thread) = thread_id(&answer, name) {
+                    return Ok(ready(wire, seen, thread, start, events));
+                }
+            }
+            Err(WireError::Gone) => {
+                return Err(failed_closed(TurnFailure::Agent, STOPPED));
+            }
+            Err(_) => {}
+        }
+        if let Some(object) = params.as_object_mut() {
+            object.remove("threadId");
+            object.remove("excludeTurns");
+        }
+    }
     let answer = wire
         .request_async("thread/start", params, WAIT)
         .await
         .map_err(|_| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
-    let Some(thread) = answer
+    let Some(thread) = thread_id(&answer, "") else {
+        return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
+    };
+    Ok(ready(wire, seen, thread, start, events))
+}
+
+/// Wraps a started Codex process and names a conversation the session did not know.
+fn ready(
+    wire: CodexWire,
+    seen: mpsc::UnboundedReceiver<(String, Value)>,
+    thread: String,
+    start: &Start,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Program {
+    if start.session.as_deref() != Some(thread.as_str()) {
+        let _ = events.send(Event::Named(thread.clone()));
+    }
+    Program { wire, seen, thread }
+}
+
+/// The conversation id in a thread answer, or `fallback` when it names none.
+fn thread_id(answer: &Value, fallback: &str) -> Option<String> {
+    answer
         .pointer("/thread/id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
+        .or((!fallback.is_empty()).then_some(fallback))
         .map(str::to_string)
-    else {
-        return Err(failed_closed(TurnFailure::Agent, DID_NOT_START));
-    };
-    let _ = events.send(Event::Named(thread.clone()));
-    Ok(Program { wire, seen, thread })
 }
 
 async fn ask(
