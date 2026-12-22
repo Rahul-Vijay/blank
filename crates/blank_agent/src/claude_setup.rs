@@ -14,11 +14,11 @@ use crate::{LookStop, SetupEnd};
 /// ever put into it.
 const INSTALL_LINE: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
-/// How long Claude Code's installer may take.
-const INSTALL_WAIT: Duration = Duration::from_secs(15 * 60);
+/// How long an AI's installer may take.
+pub(crate) const INSTALL_WAIT: Duration = Duration::from_secs(15 * 60);
 
-/// How long Claude Code's own sign-in may take.
-const SIGN_IN_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long an AI's own sign-in may take.
+pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// How long a process group gets to end after it is asked politely.
 const GROUP_PATIENCE: Duration = Duration::from_secs(3);
@@ -58,7 +58,7 @@ pub(crate) fn sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
     let Some(path) = crate::claude::find_program(program) else {
         return SetupEnd::NotStarted;
     };
-    let Some(folder) = new_run_folder() else {
+    let Some(folder) = new_run_folder("claude-sign-in") else {
         return SetupEnd::NotStarted;
     };
     let ended = run(
@@ -73,13 +73,13 @@ pub(crate) fn sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
     ended
 }
 
-/// Makes a new empty folder for one sign-in run under the system's folder for temporary
-/// files. `None` when it cannot.
-fn new_run_folder() -> Option<PathBuf> {
+/// Makes a new empty folder named for `kind` under the system's folder for temporary files.
+/// `None` when it cannot.
+pub(crate) fn new_run_folder(kind: &str) -> Option<PathBuf> {
     let base = std::env::temp_dir();
     for _ in 0..16 {
         let folder = base.join(format!(
-            "blank-claude-sign-in-{}-{:016x}",
+            "blank-{kind}-{}-{:016x}",
             std::process::id(),
             rand::random::<u64>()
         ));
@@ -97,7 +97,7 @@ fn new_run_folder() -> Option<PathBuf> {
 /// gets no input unless `keep_input_open` is true, and then an input pipe stays open with
 /// nothing ever written to it. Blocks until the program ends, the group is ended, `wait` is
 /// up, or `stop` says to give up.
-fn run(
+pub(crate) fn run(
     program: &Path,
     args: &[&str],
     folder: Option<&Path>,
