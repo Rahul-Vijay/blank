@@ -1096,16 +1096,14 @@ impl SettingsView {
                     .child(ai.name.clone()),
             );
         if let Some(version) = version {
-            line1 = line1
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .child(format!("Version {version}")),
-                )
-                .child(early_beta_label(colors));
+            line1 = line1.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(format!("Version {version}")),
+            );
         }
 
         let mut text = div()
