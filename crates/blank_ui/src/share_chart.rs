@@ -2,13 +2,13 @@ use std::cmp::Ordering;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, FontWeight, IntoElement, RenderOnce, SharedString, TextAlign, Window, canvas, div,
-    fill, point, prelude::*, px, size,
+    App, Bounds, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, TextAlign, Window,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
     BODY, ChartSeries, ChartText, DrawContext, FigureFormat, META, draw_title, ellipsize,
-    series_color, shape_line, text_width,
+    shape_line, text_width,
 };
 
 /// A flat bar showing how a whole splits into parts, from the first series.
@@ -150,6 +150,18 @@ const KEY_SQUARE: f32 = 8.0;
 const KEY_TEXT_GAP: f32 = 6.0;
 /// The gap between two key entries.
 const KEY_ENTRY_GAP: f32 = 14.0;
+/// The colour of the part at `index`: now, mid and past first, then the further series.
+fn share_color(colors: &blank_theme::ThemeColors, index: usize) -> Hsla {
+    match index % 6 {
+        0 => colors.now,
+        1 => colors.mid,
+        2 => colors.past,
+        3 => colors.then,
+        4 => colors.wait_mark,
+        _ => colors.wait_line,
+    }
+}
+
 /// The percent text inside a part of the bar: 13/18 medium.
 const PART_TEXT: ChartText = ChartText {
     size: 13.0,
@@ -252,7 +264,7 @@ fn draw_share_chart(
         let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
         let width = px(f32::from(usable_width) * fraction);
         if width > px(0.0) {
-            let fill_color = series_color(ctx.colors, index);
+            let fill_color = share_color(ctx.colors, index);
             let part_bounds = Bounds::new(point(left, bar_top), size(width, px(PART_HEIGHT)));
             window.paint_quad(fill(part_bounds, fill_color).corner_radii(px(PART_CORNER)));
             let text_color = match index {
@@ -295,7 +307,7 @@ fn draw_share_chart(
         window.paint_quad(
             fill(
                 Bounds::new(point(x, square_top), size(px(KEY_SQUARE), px(KEY_SQUARE))),
-                series_color(ctx.colors, index),
+                share_color(ctx.colors, index),
             )
             .corner_radii(px(2.0)),
         );
