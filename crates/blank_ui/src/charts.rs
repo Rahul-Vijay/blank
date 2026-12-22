@@ -45,13 +45,6 @@ pub(crate) const STRONG: ChartText = ChartText {
     weight: FontWeight::MEDIUM,
 };
 
-/// Title text: 21/28 semibold.
-pub(crate) const TITLE: ChartText = ChartText {
-    size: 21.0,
-    line_height: 28.0,
-    weight: FontWeight::SEMIBOLD,
-};
-
 /// The bounds, colours and format shared while drawing one chart.
 pub(crate) struct DrawContext<'a> {
     /// The room the whole chart is given.

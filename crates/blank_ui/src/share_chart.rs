@@ -2,16 +2,16 @@ use std::cmp::Ordering;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, IntoElement, Path, PathBuilder, Pixels, Point, RenderOnce, SharedString,
-    TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, FontWeight, IntoElement, RenderOnce, SharedString, TextAlign, Window, canvas, div,
+    fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
-    BODY, ChartSeries, DrawContext, FigureFormat, META, TITLE, draw_title, ellipsize,
-    format_figure_with, series_color, shape_line, text_width,
+    BODY, ChartSeries, ChartText, DrawContext, FigureFormat, META, draw_title, ellipsize,
+    series_color, shape_line, text_width,
 };
 
-/// A ring chart showing how a whole splits into parts, from the first series.
+/// A flat bar showing how a whole splits into parts, from the first series.
 #[derive(IntoElement)]
 pub struct ShareChart {
     title: SharedString,
@@ -87,11 +87,10 @@ impl RenderOnce for ShareChart {
     }
 }
 
-/// One part shown around the ring and in its legend.
+/// One part shown in the bar and in its key.
 struct SharePart {
     label: SharedString,
     value: f64,
-    shown: Option<SharedString>,
     percent: u32,
 }
 
@@ -139,101 +138,24 @@ fn whole_percents(values: &[f64]) -> Vec<u32> {
     floors
 }
 
-/// Builds the filled path of a ring segment from `start` to `end` as fractions of a whole,
-/// starting at 12 o'clock and moving clockwise.
-fn annular_path(
-    center: Point<Pixels>,
-    outer: Pixels,
-    inner: Pixels,
-    start: f64,
-    end: f64,
-) -> Option<Path> {
-    let outer_f = f32::from(outer);
-    let inner_f = f32::from(inner);
-    let cx = f32::from(center.x);
-    let cy = f32::from(center.y);
-    let sweep = (end - start) * std::f64::consts::TAU;
-    let full = sweep.abs() >= std::f64::consts::TAU - 1e-6;
-    let mut builder = PathBuilder::fill();
-    if full {
-        let steps = 180usize;
-        for index in 0..steps {
-            let angle =
-                -std::f64::consts::FRAC_PI_2 + index as f64 / steps as f64 * std::f64::consts::TAU;
-            let position = point(
-                px(cx + outer_f * angle.cos() as f32),
-                px(cy + outer_f * angle.sin() as f32),
-            );
-            if index == 0 {
-                builder.move_to(position);
-            } else {
-                builder.line_to(position);
-            }
-        }
-        builder.close();
-        if inner_f > 0.0 {
-            for index in 0..steps {
-                let angle = -std::f64::consts::FRAC_PI_2
-                    + index as f64 / steps as f64 * std::f64::consts::TAU;
-                let position = point(
-                    px(cx + inner_f * angle.cos() as f32),
-                    px(cy + inner_f * angle.sin() as f32),
-                );
-                if index == 0 {
-                    builder.move_to(position);
-                } else {
-                    builder.line_to(position);
-                }
-            }
-            builder.close();
-        }
-    } else {
-        let steps = (((sweep.abs() / std::f64::consts::TAU) * 180.0).ceil() as usize).max(2);
-        for index in 0..=steps {
-            let fraction = start + (end - start) * index as f64 / steps as f64;
-            let angle = -std::f64::consts::FRAC_PI_2 + fraction * std::f64::consts::TAU;
-            let position = point(
-                px(cx + outer_f * angle.cos() as f32),
-                px(cy + outer_f * angle.sin() as f32),
-            );
-            if index == 0 {
-                builder.move_to(position);
-            } else {
-                builder.line_to(position);
-            }
-        }
-        if inner_f > 0.0 {
-            for index in (0..=steps).rev() {
-                let fraction = start + (end - start) * index as f64 / steps as f64;
-                let angle = -std::f64::consts::FRAC_PI_2 + fraction * std::f64::consts::TAU;
-                let position = point(
-                    px(cx + inner_f * angle.cos() as f32),
-                    px(cy + inner_f * angle.sin() as f32),
-                );
-                builder.line_to(position);
-            }
-        } else {
-            builder.line_to(point(px(cx), px(cy)));
-        }
-        builder.close();
-    }
-    builder.build().ok()
-}
-
-/// Paints one ring segment in `color`.
-fn paint_segment(
-    window: &mut Window,
-    center: Point<Pixels>,
-    outer: Pixels,
-    inner: Pixels,
-    start: f64,
-    end: f64,
-    color: gpui::Hsla,
-) {
-    if let Some(path) = annular_path(center, outer, inner, start, end) {
-        window.paint_path(path, color);
-    }
-}
+/// The height of the share bar.
+const PART_HEIGHT: f32 = 28.0;
+/// The gap between two parts of the bar.
+const PART_GAP: f32 = 2.0;
+/// The corner of a part of the bar.
+const PART_CORNER: f32 = 3.0;
+/// The side of a key square.
+const KEY_SQUARE: f32 = 8.0;
+/// The gap between a key square and its words.
+const KEY_TEXT_GAP: f32 = 6.0;
+/// The gap between two key entries.
+const KEY_ENTRY_GAP: f32 = 14.0;
+/// The percent text inside a part of the bar: 13/18 medium.
+const PART_TEXT: ChartText = ChartText {
+    size: 13.0,
+    line_height: 18.0,
+    weight: FontWeight::MEDIUM,
+};
 
 /// Draws a whole share chart in `ctx.bounds`.
 fn draw_share_chart(
@@ -244,18 +166,12 @@ fn draw_share_chart(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mut raw: Vec<(SharedString, f64, Option<SharedString>)> = Vec::new();
+    let mut raw: Vec<(SharedString, f64)> = Vec::new();
     if let Some(first) = series.first() {
         for (index, label) in labels.iter().enumerate() {
             let value = first.values.get(index).copied().unwrap_or(f64::NAN);
             if value.is_finite() && value > 0.0 {
-                let shown = first
-                    .shown
-                    .as_ref()
-                    .and_then(|shown| shown.get(index))
-                    .cloned()
-                    .flatten();
-                raw.push((label.clone(), value, shown));
+                raw.push((label.clone(), value));
             }
         }
     }
@@ -274,12 +190,11 @@ fn draw_share_chart(
             kept[index] = true;
         }
         let mut other = 0.0;
-        for (index, (label, value, shown)) in raw.into_iter().enumerate() {
+        for (index, (label, value)) in raw.into_iter().enumerate() {
             if kept[index] {
                 parts.push(SharePart {
                     label,
                     value,
-                    shown,
                     percent: 0,
                 });
             } else {
@@ -290,16 +205,14 @@ fn draw_share_chart(
             parts.push(SharePart {
                 label: "Other".into(),
                 value: other,
-                shown: None,
                 percent: 0,
             });
         }
     } else {
-        for (label, value, shown) in raw {
+        for (label, value) in raw {
             parts.push(SharePart {
                 label,
                 value,
-                shown,
                 percent: 0,
             });
         }
@@ -317,127 +230,11 @@ fn draw_share_chart(
     }
 
     let title_bottom = draw_title(window, cx, ctx.bounds, title, ctx.colors);
-    let room_top = title_bottom + px(12.0);
-    let room_height = (ctx.bounds.bottom() - room_top).max(px(0.0));
     let room_width = ctx.bounds.size.width;
-    let row_count = if parts.is_empty() { 1 } else { parts.len() } as f32;
-    let legend_height = px(row_count * BODY.line_height);
-    let wide = f32::from(room_width) >= 360.0;
-
-    let (diameter, center, legend_x, legend_y, legend_width) = if wide {
-        let room_height_f = f32::from(room_height);
-        let diameter = room_height_f.clamp(0.0, 160.0);
-        let ring_y = room_top + px((room_height_f - diameter) * 0.5);
-        let center = point(
-            ctx.bounds.left() + px(diameter * 0.5),
-            ring_y + px(diameter * 0.5),
-        );
-        let legend_x = ctx.bounds.left() + px(diameter + 24.0);
-        let legend_width = (ctx.bounds.right() - legend_x).max(px(0.0));
-        let min_y = room_top;
-        let max_y = (ctx.bounds.bottom() - legend_height).max(min_y);
-        let legend_y = (room_top
-            + px(((f32::from(room_height) - f32::from(legend_height)) * 0.5).max(0.0)))
-        .max(min_y)
-        .min(max_y);
-        (diameter, center, legend_x, legend_y, legend_width)
-    } else {
-        let room_width_f = f32::from(room_width);
-        let room_height_f = f32::from(room_height);
-        let legend_height_f = f32::from(legend_height);
-        let available = room_height_f - 24.0 - legend_height_f;
-        let diameter = 160.0_f32.min(room_width_f).min(available).max(0.0);
-        let stack_height = diameter + 24.0 + legend_height_f;
-        let top = room_top + px(((room_height_f - stack_height).max(0.0)) * 0.5);
-        let center = point(
-            ctx.bounds.left() + px((room_width_f - diameter) * 0.5 + diameter * 0.5),
-            top + px(diameter * 0.5),
-        );
-        let legend_x = ctx.bounds.left();
-        let legend_width = room_width;
-        let min_y = room_top;
-        let max_y = (ctx.bounds.bottom() - legend_height).max(min_y);
-        let legend_y = (top + px(diameter + 24.0)).max(min_y).min(max_y);
-        (diameter, center, legend_x, legend_y, legend_width)
-    };
-
-    if diameter > 0.0 {
-        let outer = px(diameter * 0.5);
-        let inner = px((diameter * 0.5 - 20.0).max(0.0));
-        if parts.is_empty() {
-            paint_segment(window, center, outer, inner, 0.0, 1.0, ctx.colors.hairline);
-        } else {
-            let mut start = 0.0f64;
-            for (index, part) in parts.iter().enumerate() {
-                let end = if index + 1 == parts.len() {
-                    1.0
-                } else {
-                    start + part.value / total
-                };
-                paint_segment(
-                    window,
-                    center,
-                    outer,
-                    inner,
-                    start,
-                    end,
-                    series_color(ctx.colors, index),
-                );
-                start = end;
-            }
-            if parts.len() > 1 {
-                let mut cumulative = 0.0f64;
-                for (index, part) in parts.iter().enumerate() {
-                    cumulative += part.value / total;
-                    let fraction = if index + 1 == parts.len() {
-                        1.0
-                    } else {
-                        cumulative
-                    };
-                    let angle = -std::f64::consts::FRAC_PI_2 + fraction * std::f64::consts::TAU;
-                    let nx = angle.cos() as f32;
-                    let ny = angle.sin() as f32;
-                    let cx_f = f32::from(center.x);
-                    let cy_f = f32::from(center.y);
-                    let from = point(
-                        px(cx_f + nx * f32::from(inner)),
-                        px(cy_f + ny * f32::from(inner)),
-                    );
-                    let to = point(
-                        px(cx_f + nx * f32::from(outer)),
-                        px(cy_f + ny * f32::from(outer)),
-                    );
-                    let mut builder = PathBuilder::stroke(px(2.0));
-                    builder.move_to(from);
-                    builder.line_to(to);
-                    if let Ok(path) = builder.build() {
-                        window.paint_path(path, ctx.colors.window);
-                    }
-                }
-            }
-            if diameter >= 120.0 {
-                let total_text = format_figure_with(total, ctx.format, ctx.format.decimal_places());
-                let max_width = px((diameter - 40.0).max(0.0));
-                let text = ellipsize(window, &total_text, max_width, TITLE, ctx.colors.ink);
-                let line = shape_line(window, &text, TITLE, ctx.colors.ink);
-                let x = center.x - line.width() * 0.5;
-                let y = center.y - px(TITLE.line_height * 0.5);
-                let _ = line.paint(
-                    point(x, y),
-                    px(TITLE.line_height),
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
-            }
-        }
-    }
-
     if parts.is_empty() {
-        let line = shape_line(window, "No data yet.", BODY, ctx.colors.ink_3);
+        let line = shape_line(window, "No data yet.", BODY, ctx.colors.soft);
         let _ = line.paint(
-            point(legend_x, legend_y),
+            point(ctx.bounds.left(), title_bottom + px(8.0)),
             px(BODY.line_height),
             TextAlign::Left,
             None,
@@ -447,49 +244,70 @@ fn draw_share_chart(
         return;
     }
 
-    let legend_right = legend_x + legend_width;
+    let bar_top = title_bottom + px(14.0);
+    let gaps_total = PART_GAP * parts.len().saturating_sub(1) as f32;
+    let usable_width = (room_width - px(gaps_total)).max(px(0.0));
+    let mut left = ctx.bounds.left();
     for (index, part) in parts.iter().enumerate() {
-        let row_y = legend_y + px(index as f32 * BODY.line_height);
+        let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
+        let width = px(f32::from(usable_width) * fraction);
+        if width > px(0.0) {
+            let fill_color = series_color(ctx.colors, index);
+            let part_bounds = Bounds::new(point(left, bar_top), size(width, px(PART_HEIGHT)));
+            window.paint_quad(fill(part_bounds, fill_color).corner_radii(px(PART_CORNER)));
+            let text_color = match index {
+                0 => ctx.colors.on,
+                1 => ctx.colors.on_mid,
+                _ => ctx.colors.ink,
+            };
+            let label = format!("{}%", part.percent);
+            let label_width = text_width(window, &label, PART_TEXT, text_color);
+            if label_width + px(12.0) <= width {
+                let line = shape_line(window, &label, PART_TEXT, text_color);
+                let text_y = bar_top + px(((PART_HEIGHT - PART_TEXT.line_height) * 0.5).max(0.0));
+                let _ = line.paint(
+                    point(left + px(9.0), text_y),
+                    px(PART_TEXT.line_height),
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+        }
+        left += width + px(PART_GAP);
+    }
+
+    let key_top = bar_top + px(PART_HEIGHT) + px(8.0);
+    let entry_gap = px(KEY_ENTRY_GAP);
+    let text_offset = px(KEY_SQUARE + KEY_TEXT_GAP);
+    let mut x = ctx.bounds.left();
+    let mut y = key_top;
+    for (index, part) in parts.iter().enumerate() {
+        let max_label = (room_width - text_offset).max(px(0.0));
+        let name = ellipsize(window, &part.label, max_label, META, ctx.colors.soft);
+        let width = text_offset + text_width(window, &name, META, ctx.colors.soft);
+        if x > ctx.bounds.left() && x + width > ctx.bounds.right() {
+            x = ctx.bounds.left();
+            y += px(META.line_height);
+        }
+        let square_top = y + px(((META.line_height - KEY_SQUARE) * 0.5).max(0.0));
         window.paint_quad(
             fill(
-                Bounds::new(point(legend_x, row_y + px(6.0)), size(px(8.0), px(8.0))),
+                Bounds::new(point(x, square_top), size(px(KEY_SQUARE), px(KEY_SQUARE))),
                 series_color(ctx.colors, index),
             )
             .corner_radii(px(2.0)),
         );
-        let figure = match &part.shown {
-            Some(text) => text.to_string(),
-            None => format_figure_with(part.value, ctx.format, ctx.format.decimal_places()),
-        };
-        let right_text = format!("{}  {}%", figure, part.percent);
-        let right_text: SharedString =
-            if text_width(window, &right_text, META, ctx.colors.ink_3) > legend_width {
-                ellipsize(window, &right_text, legend_width, META, ctx.colors.ink_3)
-            } else {
-                right_text.into()
-            };
-        let right_line = shape_line(window, &right_text, META, ctx.colors.ink_3);
-        let right_width = right_line.width();
-        let right_x = legend_right - right_width;
-        let label_x = legend_x + px(14.0);
-        let label_max = (legend_right - right_width - px(12.0) - label_x).max(px(0.0));
-        let label_text = ellipsize(window, &part.label, label_max, BODY, ctx.colors.ink);
-        let label_line = shape_line(window, &label_text, BODY, ctx.colors.ink);
-        let _ = label_line.paint(
-            point(label_x, row_y),
-            px(BODY.line_height),
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        let _ = right_line.paint(
-            point(right_x, row_y + px(2.0)),
+        let line = shape_line(window, &name, META, ctx.colors.soft);
+        let _ = line.paint(
+            point(x + text_offset, y),
             px(META.line_height),
             TextAlign::Left,
             None,
             window,
             cx,
         );
+        x += width + entry_gap;
     }
 }
