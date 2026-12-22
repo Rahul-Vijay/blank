@@ -150,8 +150,8 @@ fn draw_line_chart(
     for (series_index, item) in series.iter().enumerate() {
         let color = series_color(ctx.colors, series_index);
         let mut builder =
-            PathBuilder::stroke(px(1.5)).with_style(PathStyle::Stroke(StrokeOptions {
-                line_width: 1.5,
+            PathBuilder::stroke(px(2.0)).with_style(PathStyle::Stroke(StrokeOptions {
+                line_width: 2.0,
                 line_cap: LineCap::Round,
                 line_join: LineJoin::Round,
                 ..Default::default()
@@ -179,8 +179,8 @@ fn draw_line_chart(
         if let Ok(path) = builder.build() {
             window.paint_path(path, color);
         }
-        if count <= 24 {
-            for (local_index, x) in xs.iter().copied().enumerate() {
+        if series_index == 0 {
+            for (local_index, x) in xs.iter().copied().enumerate().rev() {
                 let index = visible.start + local_index;
                 let Some(value) = item
                     .values
@@ -191,8 +191,11 @@ fn draw_line_chart(
                     continue;
                 };
                 let y = plot.y_for(value, &scale);
-                let dot = Bounds::new(point(x - px(3.0), y - px(3.0)), size(px(6.0), px(6.0)));
-                window.paint_quad(fill(dot, color).corner_radii(px(3.0)));
+                let outer = Bounds::new(point(x - px(6.0), y - px(6.0)), size(px(12.0), px(12.0)));
+                window.paint_quad(fill(outer, ctx.colors.bg).corner_radii(px(4.0)));
+                let inner = Bounds::new(point(x - px(4.0), y - px(4.0)), size(px(8.0), px(8.0)));
+                window.paint_quad(fill(inner, color).corner_radii(px(2.0)));
+                break;
             }
         }
     }
