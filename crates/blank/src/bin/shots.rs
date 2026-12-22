@@ -10679,13 +10679,14 @@ mod macos {
                 point(px(FIRST_RUN_CONNECT_CLICK.0), px(FIRST_RUN_CONNECT_CLICK.1)),
                 Modifiers::default(),
             );
-            let started = cx.read(|cx| {
-                let store = store.read(cx);
-                store.is_setting_up() || store.setup().step.is_some()
-            });
-            if !started {
-                anyhow::bail!("the click on Connect Stand-in did not start a set-up");
-            }
+            wait_for_setup(
+                cx,
+                "the click on Connect Stand-in to start a set-up",
+                |cx| {
+                    let store = store.read(cx);
+                    store.is_setting_up() || store.setup().step.is_some()
+                },
+            )?;
             wait_for_setup(
                 cx,
                 "the stand-in AI connected and the first run asking for the business",
