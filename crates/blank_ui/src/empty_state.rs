@@ -2,7 +2,8 @@
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use crate::{Button, TextStyles};
@@ -18,6 +19,7 @@ pub struct EmptyState {
     title: SharedString,
     hint: Option<SharedString>,
     action: Option<(SharedString, ClickHandler)>,
+    centered: bool,
 }
 
 impl EmptyState {
@@ -28,7 +30,15 @@ impl EmptyState {
             title: title.into(),
             hint: None,
             action: None,
+            centered: false,
         }
+    }
+
+    /// Centres the state in its view, for a whole view that is empty. A pane keeps it at the
+    /// start of its top line.
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
     }
 
     /// Sets the quiet line that says what to do.
@@ -56,37 +66,53 @@ impl RenderOnce for EmptyState {
             title,
             hint,
             action,
+            centered,
         } = self;
+        let align = if centered {
+            div().items_center().justify_center()
+        } else {
+            div()
+                .items_start()
+                .justify_start()
+                .pt(px(20.0))
+                .px(px(26.0))
+                .pb(px(22.0))
+        };
+        let text_align = || {
+            if centered {
+                div().text_center()
+            } else {
+                div().text_left()
+            }
+        };
 
-        div()
+        align
             .size_full()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
             .child(
-                div()
+                text_align()
                     .max_w(px(360.0))
-                    .text_center()
-                    .text_strong()
+                    .text_plan()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.ink)
                     .child(title),
             )
             .when_some(hint, |this, hint| {
                 this.child(
-                    div()
-                        .mt(px(4.0))
+                    text_align()
+                        .mt(px(2.0))
                         .max_w(px(360.0))
-                        .text_center()
                         .text_body()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(hint),
                 )
             })
             .when_some(action, |this, (label, handler)| {
                 this.child(
-                    div().mt(px(16.0)).child(
+                    div().mt(px(12.0)).child(
                         Button::new((id, "action"), label)
+                            .plain()
                             .on_click(move |event, window, cx| handler(event, window, cx)),
                     ),
                 )
