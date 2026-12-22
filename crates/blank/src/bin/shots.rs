@@ -62,7 +62,7 @@ mod macos {
 
     /// Where the button `Approve` sits in the 1440 × 900 first-run window with two prepared
     /// rows and one held row.
-    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (720.0, 539.0);
+    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (720.0, 564.0);
 
     /// The list the first-run stand-in prepares.
     const FIRST_RUN_LIST_NAME: &str = "Orders";
