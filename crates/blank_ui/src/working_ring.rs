@@ -34,8 +34,9 @@ impl WorkingRing {
 }
 
 impl RenderOnce for WorkingRing {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let _ = self.size;
+        let color = window.text_style().color;
         div().relative().flex_none().size(px(12.0)).child(
             svg()
                 .data(RING)
@@ -43,6 +44,7 @@ impl RenderOnce for WorkingRing {
                 .top_0()
                 .left_0()
                 .size(px(12.0))
+                .text_color(color)
                 .with_timed_transformation(TimedTransformation::rotation(
                     TURN,
                     Transformation::default(),
