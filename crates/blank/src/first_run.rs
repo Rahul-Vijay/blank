@@ -198,7 +198,7 @@ impl FirstRunView {
         match state {
             ConnectState::Checking => column()
                 .child(heading)
-                .child(ring_group("Checking your AI.", colors.ink_2)),
+                .child(ring_group("Checking your AI.", colors.soft)),
             ConnectState::Offer { name, sign_in_only } => {
                 let label = if *sign_in_only {
                     format!("Sign in to {name}")
@@ -312,7 +312,7 @@ fn sub(text: &str, colors: ThemeColors) -> Div {
     div()
         .mt(px(6.0))
         .text_body()
-        .text_color(colors.ink_2)
+        .text_color(colors.soft)
         .text_center()
         .child(text.to_string())
 }
@@ -333,7 +333,7 @@ fn hint(text: &str, top: f32, colors: ThemeColors) -> Div {
     div()
         .mt(px(top))
         .text_meta()
-        .text_color(colors.ink_3)
+        .text_color(colors.soft)
         .text_center()
         .child(text.to_string())
 }
@@ -344,7 +344,7 @@ fn sentence(text: &str, colors: ThemeColors) -> Div {
         .mt(px(22.0))
         .max_w(px(416.0))
         .text_body()
-        .text_color(colors.ink_2)
+        .text_color(colors.soft)
         .text_center()
         .child(text.to_string())
 }
@@ -361,7 +361,7 @@ fn list(rows: &[FirstRunRow], colors: ThemeColors) -> Div {
         .max_w(px(416.0))
         .mt(px(22.0))
         .border_1()
-        .border_color(colors.hairline)
+        .border_color(colors.line)
         .rounded(px(8.0))
         .overflow_hidden();
     for (index, row) in shown.iter().enumerate() {
@@ -375,9 +375,9 @@ fn list(rows: &[FirstRunRow], colors: ThemeColors) -> Div {
                 .h(px(24.0))
                 .px(px(14.0))
                 .border_t_1()
-                .border_color(colors.hairline)
+                .border_color(colors.line)
                 .text_meta()
-                .text_color(colors.ink_3)
+                .text_color(colors.soft)
                 .child(format!("and {more} more")),
         );
     }
@@ -392,9 +392,9 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
                 .data(LATER_RING)
                 .flex_none()
                 .size(px(12.0))
-                .text_color(colors.hairline_strong)
+                .text_color(colors.edge)
                 .into_any_element(),
-            colors.ink_3,
+            colors.soft,
             FontWeight::NORMAL,
         ),
         FirstRunRowState::Working => (
@@ -404,7 +404,7 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
         ),
         FirstRunRowState::Prepared => (
             Mark::new(MarkKind::Ring).into_any_element(),
-            colors.pencil,
+            colors.wait,
             FontWeight::NORMAL,
         ),
         FirstRunRowState::Failed => (
@@ -422,10 +422,10 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
         .px(px(14.0))
         .gap(px(12.0))
         .when(row.state == FirstRunRowState::Working, |this| {
-            this.bg(colors.raised)
+            this.bg(colors.band)
         })
         .when(index > 0, |this| {
-            this.border_t_1().border_color(colors.hairline)
+            this.border_t_1().border_color(colors.line)
         })
         .child(div().flex_none().size(px(12.0)).child(mark))
         .child(
@@ -443,7 +443,7 @@ fn list_row(row: &FirstRunRow, index: usize, colors: ThemeColors) -> Div {
                 .flex_none()
                 .whitespace_nowrap()
                 .text_meta()
-                .text_color(colors.ink_3)
+                .text_color(colors.soft)
                 .child(row.beside.clone()),
         )
 }
