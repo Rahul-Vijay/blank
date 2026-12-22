@@ -773,11 +773,11 @@ impl Render for DatePicker {
             None => self.empty_label.to_string(),
         };
         let text_color = if self.disabled {
-            colors.ink_4
+            colors.off
         } else if self.day.is_some() {
             colors.ink
         } else {
-            colors.ink_3
+            colors.hint
         };
 
         let mut field = field_frame(cx, focused, self.disabled)
@@ -848,11 +848,11 @@ impl Render for DatePicker {
                             .text_color(text_color)
                             .child(label),
                     )
-                    .child(svg().data(CALENDAR).flex_none().size(px(12.0)).text_color(
+                    .child(svg().data(CALENDAR).flex_none().size(px(13.0)).text_color(
                         if self.disabled {
-                            colors.ink_4
+                            colors.off
                         } else {
-                            colors.ink_3
+                            colors.soft
                         },
                     ))
                     .on_click(cx.listener(Self::click_field)),
@@ -873,8 +873,8 @@ impl Render for DatePicker {
                         svg()
                             .data(CALENDAR)
                             .flex_none()
-                            .size(px(12.0))
-                            .text_color(colors.ink_4),
+                            .size(px(13.0))
+                            .text_color(colors.off),
                     ),
             );
         }
