@@ -522,7 +522,7 @@ fn block_cell(
                 .child(
                     div()
                         .text_meta()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child(rows.len().to_string()),
                 );
             if let Some(open) = opens {
@@ -532,8 +532,9 @@ fn block_cell(
                     .focusable()
                     .tab_stop(true)
                     .cursor_pointer()
-                    .hover(move |style| style.bg(colors.raised))
-                    .focus(move |style| style.bg(colors.raised))
+                    .rounded(px(4.0))
+                    .hover(move |style| style.bg(colors.hover))
+                    .focus(move |style| style.bg(colors.hover))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PageEvent::Opened(pointer_open.clone()))
                     }))
@@ -547,7 +548,7 @@ fn block_cell(
                     div()
                         .mt(px(8.0))
                         .text_body()
-                        .text_color(colors.ink_3)
+                        .text_color(colors.soft)
                         .child("Nothing here."),
                 );
             } else {
@@ -566,11 +567,11 @@ fn block_cell(
                         .flex()
                         .items_center()
                         .gap(px(16.0))
-                        .h(px(40.0))
+                        .h(px(34.0))
                         .border_t_1()
-                        .border_color(colors.hairline)
+                        .border_color(colors.line)
                         .text_body()
-                        .text_color(colors.ink_2)
+                        .text_color(colors.ink)
                         .child(
                             div()
                                 .min_w_0()
@@ -590,6 +591,7 @@ fn block_cell(
                                 .flex_grow(2.4)
                                 .flex_shrink(1.0)
                                 .flex_basis(relative(0.0))
+                                .text_color(colors.soft)
                                 .child(row.detail.clone()),
                         )
                         .child(
@@ -608,8 +610,8 @@ fn block_cell(
                             .focusable()
                             .tab_stop(true)
                             .cursor_pointer()
-                            .hover(move |style| style.bg(colors.raised))
-                            .focus(move |style| style.bg(colors.raised))
+                            .hover(move |style| style.bg(colors.hover))
+                            .focus(move |style| style.bg(colors.hover))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(PageEvent::Opened(pointer_open.clone()))
                             }))
@@ -638,7 +640,7 @@ fn block_cell(
                     div()
                         .when(heading.is_some(), |this| this.mt(px(4.0)))
                         .text_body()
-                        .text_color(colors.ink_2)
+                        .text_color(colors.ink)
                         .child(body.clone()),
                 );
             }
@@ -683,7 +685,7 @@ fn block_cell(
                     .tab_stop(true)
                     .cursor_pointer()
                     .rounded(px(6.0))
-                    .focus(move |style| style.bg(colors.raised))
+                    .focus(move |style| style.bg(colors.hover))
                     .on_action(cx.listener(move |this, _: &OpenRow, _, cx| {
                         this.start_action(index, enter_act.clone(), cx);
                     }));
@@ -709,12 +711,12 @@ impl Render for PageView {
                 div()
                     .flex()
                     .gap(px(12.0))
-                    .pt(px(14.0))
+                    .pt(px(BLOCK_PAD_TOP))
                     .pr(px(140.0))
-                    .pb(px(18.0))
-                    .pl(px(24.0))
+                    .pb(px(BLOCK_PAD_BOTTOM))
+                    .pl(px(BLOCK_PAD_SIDE))
                     .border_t_1()
-                    .border_color(colors.hairline)
+                    .border_color(colors.line)
                     .child(
                         div()
                             .flex_none()
@@ -724,19 +726,19 @@ impl Render for PageView {
                     .child(
                         div()
                             .text_body()
-                            .text_color(colors.ink_3)
+                            .text_color(colors.soft)
                             .child("Opening the page."),
                     ),
             ),
             State::Unavailable => root.child(
                 div()
-                    .pt(px(14.0))
-                    .px(px(24.0))
-                    .pb(px(18.0))
+                    .pt(px(BLOCK_PAD_TOP))
+                    .px(px(BLOCK_PAD_SIDE))
+                    .pb(px(BLOCK_PAD_BOTTOM))
                     .border_t_1()
-                    .border_color(colors.hairline)
+                    .border_color(colors.line)
                     .text_body()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child("This page could not be shown."),
             ),
             State::Shown(page) => {
