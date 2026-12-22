@@ -603,6 +603,52 @@ mod macos {
         sheet
     }
 
+    /// The record with an arranged layout: two blocks of fields and two groups side by
+    /// side, with history and memory under everything.
+    fn sample_layout_sheet() -> Sheet {
+        let mut sheet = sample_sheet();
+        sheet.title = "Northstar Co.".to_string();
+        sheet.sub = "Customer, on a monthly retainer since January".to_string();
+        sheet.row = Some(blank_core::RowRef {
+            table: "customers".to_string(),
+            key: stored(r#"{"id": 3}"#),
+        });
+        sheet.actions = vec![
+            bill_action("Send a reminder", "send_reminder", Vec::new()),
+            bill_action("Add a note", "add_note", Vec::new()),
+        ];
+        for field in &mut sheet.fields {
+            if field.label == "Pays on" {
+                field.value = "The 19th".to_string();
+            }
+        }
+        if let Some(invoice) = sheet.groups.get_mut(1)
+            && let Some(row) = invoice.rows.first_mut()
+        {
+            row.detail = "14 days overdue".to_string();
+        }
+        let arranged = Sheet::from_json(
+            r#"{
+                "title": "Arrange",
+                "layout": [
+                    [
+                        {"part": "fields", "name": "Contact details", "width": 260,
+                         "rows": [["Contact"], ["Phone"], ["Owner"]]},
+                        {"part": "fields", "name": "Billing", "width": 255,
+                         "rows": [["Payment terms"], ["Pays on"], ["Open balance"]]},
+                        {"part": "group", "name": "Jobs", "width": 410},
+                        {"part": "group", "name": "Invoices", "width": 410}
+                    ],
+                    [{"part": "history"}],
+                    [{"part": "memory"}]
+                ]
+            }"#,
+        )
+        .expect("the sample layout reads");
+        sheet.layout = arranged.layout;
+        sheet
+    }
+
     fn sample_sheet() -> Sheet {
         let field = |label: &str, value: &str| SheetField {
             label: label.to_string(),
@@ -1373,6 +1419,62 @@ mod macos {
                 sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
             }
         });
+        view.into()
+    }
+
+    fn blank_window_sheet_layout(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.open_sheet(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "3".to_string(),
+                },
+                cx,
+            );
+            if let Some(sheet) = view.sheet().cloned() {
+                sheet.update(cx, |sheet, cx| {
+                    sheet.show(sample_layout_sheet(), cx);
+                    sheet.preview_history(sample_history_entries(), false, cx);
+                });
+            }
+        });
+        view.into()
+    }
+
+    /// Opens the sample leads list with an arranged record open beside it.
+    fn blank_window_list_beside_layout(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+        });
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            let mut page = sample_leads();
+            page.columns[0].sheet = Some("customer".to_string());
+            page.keys = page
+                .rows
+                .iter()
+                .map(|_| vec![Some("1".to_string())])
+                .collect();
+            list.show(page, cx);
+        });
+        list.update(cx, |list, cx| list.set_picked_row(Some(0), cx));
+        view.update(cx, |view, cx| {
+            view.open_list_row(
+                SheetRef {
+                    kind: "customer".to_string(),
+                    key: "1".to_string(),
+                },
+                cx,
+            );
+        });
+        if let Some(sheet) = view.read(cx).sheet().cloned() {
+            sheet.update(cx, |sheet, cx| {
+                sheet.show(sample_layout_sheet(), cx);
+                sheet.preview_history(sample_history_entries(), false, cx);
+            });
+        }
         view.into()
     }
 
@@ -7184,6 +7286,18 @@ mod macos {
                 name: "window-list-beside",
                 size: (1440.0, 900.0),
                 build: blank_window_list_beside,
+                hover: None,
+            },
+            Scene {
+                name: "window-sheet-layout",
+                size: (1440.0, 900.0),
+                build: blank_window_sheet_layout,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-beside-layout",
+                size: (1440.0, 900.0),
+                build: blank_window_list_beside_layout,
                 hover: None,
             },
             Scene {
