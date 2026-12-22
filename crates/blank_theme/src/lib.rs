@@ -59,16 +59,6 @@ pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
 /// Semantic color tokens used across all `blank` UI surfaces and components.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeColors {
-    /// Window background. On its way out; use `bg`.
-    pub window: Hsla,
-    /// Hovered or opened row, input field. On its way out; use `hover`.
-    pub raised: Hsla,
-    /// Pressed or selected row, disabled button. On its way out; use `fill`.
-    pub pressed: Hsla,
-    /// 1 px lines between rows. On its way out; use `line`.
-    pub hairline: Hsla,
-    /// Stronger line: quote bar, key outline. On its way out; use `edge`.
-    pub hairline_strong: Hsla,
     /// Main text.
     pub ink: Hsla,
     /// The button under the pointer. On its way out; use `now`.
@@ -219,11 +209,6 @@ impl ThemeColors {
     /// Dark theme semantic palette.
     pub fn dark() -> Self {
         Self {
-            window: rgb(0x19212b).into(),
-            raised: rgb(0x222a33).into(),
-            pressed: rgb(0x2e353e).into(),
-            hairline: rgb(0x303740).into(),
-            hairline_strong: rgb(0x474d55).into(),
             ink: rgb(0xe6e8eb).into(),
             ink_hover: rgb(0xb9bfc7).into(),
             ink_2: rgb(0xaab0b8).into(),
@@ -302,11 +287,6 @@ impl ThemeColors {
     /// Light theme semantic palette.
     pub fn light() -> Self {
         Self {
-            window: rgb(0xfafbfc).into(),
-            raised: rgb(0xf3f5f8).into(),
-            pressed: rgb(0xebeff3).into(),
-            hairline: rgb(0xe1e5ea).into(),
-            hairline_strong: rgb(0xcad0d8).into(),
             ink: rgb(0x222a34).into(),
             ink_hover: rgb(0x2c3541).into(),
             ink_2: rgb(0x55606d).into(),
