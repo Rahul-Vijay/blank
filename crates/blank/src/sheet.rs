@@ -2532,72 +2532,6 @@ impl SheetView {
 }
 
 impl SheetView {
-    /// The small action word beside an editable field, when it has one.
-    fn field_word(
-        &self,
-        index: usize,
-        field: &SheetField,
-        line_group: SharedString,
-        colors: ThemeColors,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let handles = &self.field_handles[index];
-        let empty = field.value.is_empty();
-        let quiet = if let Some(opens) = field.opens.clone() {
-            Some(("Open", Some(opens)))
-        } else {
-            match field.edit.as_ref().map(|spec| spec.kind) {
-                Some(FieldKind::Email) if !empty => Some(("Write", None)),
-                Some(FieldKind::Phone) if !empty => Some(("Call", None)),
-                Some(FieldKind::Web) if !empty => Some(("Open", None)),
-                _ => None,
-            }
-        };
-        let (word, opens) = quiet?;
-        let action_focused = handles.action.is_focused(window);
-        let field_focused = handles.value.is_focused(window);
-        let mut word_element = div()
-            .id(("sheet-field-word", index))
-            .key_context("SheetField")
-            .track_focus(&handles.action)
-            .flex_none()
-            .ml(px(8.0))
-            .px(px(4.0))
-            .py(px(1.0))
-            .my(px(-2.0))
-            .rounded(px(CORNER_SMALL))
-            .cursor_pointer()
-            .text_meta()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if action_focused || field_focused {
-                colors.ink
-            } else {
-                colors.soft.opacity(0.0)
-            })
-            .group_hover(line_group.clone(), move |style| {
-                style.text_color(colors.ink)
-            })
-            .hover(move |style| style.bg(colors.fill))
-            .child(word);
-        if let Some(opens) = opens {
-            word_element = word_element.on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(SheetEvent::Opened(opens.clone()))),
-            );
-        } else if let Some(kind) = field.edit.as_ref().map(|spec| spec.kind) {
-            let value = field.value.clone();
-            word_element = word_element.on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(SheetEvent::OpenAddress {
-                    kind,
-                    value: value.clone(),
-                })
-            }));
-        }
-        Some(word_element)
-    }
-}
-
-impl SheetView {
     /// The plain value of a field that is not edited in place.
     fn field_plain(
         &self,
@@ -2762,10 +2696,56 @@ impl SheetView {
                     .child(text);
                 value_row = value_row.child(value);
 
-                if let Some(word) =
-                    self.field_word(index, field, line_group.clone(), colors, window, cx)
-                {
-                    value_row = value_row.child(word);
+                let quiet = if let Some(opens) = field.opens.clone() {
+                    Some(("Open", Some(opens)))
+                } else {
+                    match field.edit.as_ref().map(|spec| spec.kind) {
+                        Some(FieldKind::Email) if !empty => Some(("Write", None)),
+                        Some(FieldKind::Phone) if !empty => Some(("Call", None)),
+                        Some(FieldKind::Web) if !empty => Some(("Open", None)),
+                        _ => None,
+                    }
+                };
+                if let Some((word, opens)) = quiet {
+                    let action_focused = handles.action.is_focused(window);
+                    let field_focused = handles.value.is_focused(window);
+                    let mut word_element = div()
+                        .id(("sheet-field-word", index))
+                        .key_context("SheetField")
+                        .track_focus(&handles.action)
+                        .flex_none()
+                        .ml(px(8.0))
+                        .px(px(4.0))
+                        .py(px(1.0))
+                        .my(px(-2.0))
+                        .rounded(px(CORNER_SMALL))
+                        .cursor_pointer()
+                        .text_meta()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if action_focused || field_focused {
+                            colors.ink
+                        } else {
+                            colors.soft.opacity(0.0)
+                        })
+                        .group_hover(line_group.clone(), move |style| {
+                            style.text_color(colors.ink)
+                        })
+                        .hover(move |style| style.bg(colors.fill))
+                        .child(word);
+                    if let Some(opens) = opens {
+                        word_element = word_element.on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(SheetEvent::Opened(opens.clone()))
+                        }));
+                    } else if let Some(kind) = field.edit.as_ref().map(|spec| spec.kind) {
+                        let value = field.value.clone();
+                        word_element = word_element.on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(SheetEvent::OpenAddress {
+                                kind,
+                                value: value.clone(),
+                            })
+                        }));
+                    }
+                    value_row = value_row.child(word_element);
                 }
             } else {
                 value_row = value_row.child(self.field_plain(index, field, colors, cx));
