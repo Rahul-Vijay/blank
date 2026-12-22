@@ -329,6 +329,8 @@ impl Bar {
             .border_1()
             .border_color(if focused { colors.focus } else { colors.edge })
             .bg(colors.field)
+            .text_body()
+            .text_color(colors.ink)
             .when(focused, |this| {
                 this.shadow(vec![
                     BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
