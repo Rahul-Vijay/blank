@@ -1,6 +1,6 @@
 //! Draws a screen of the app into a PNG picture without showing a window.
 
-use blank_core::{ListPage, TodayItem, Workspace};
+use blank_core::{History, ListPage, Sheet, SheetRef, TodayItem, Workspace};
 use blank_theme::ThemeMode;
 
 /// Which screen the picture shows, with the content the screen is given.
@@ -14,6 +14,15 @@ pub enum Screen {
         page: ListPage,
         /// Whether the new-row form is open under the rows.
         new_row_form_open: bool,
+    },
+    /// One record's sheet.
+    Record {
+        /// Which record the sheet is for.
+        at: SheetRef,
+        /// The sheet the record shows.
+        sheet: Sheet,
+        /// The record's history when it has been read.
+        history: Option<History>,
     },
 }
 
@@ -157,6 +166,19 @@ mod macos {
                             list_view.open_new_row(window, cx);
                         }
                     });
+                });
+            }
+            Screen::Record { at, sheet, history } => {
+                root.update(cx, |root, cx| {
+                    root.open_sheet(at, cx);
+                    if let Some(sheet_view) = root.sheet().cloned() {
+                        sheet_view.update(cx, |sheet_view, cx| {
+                            sheet_view.show(sheet, cx);
+                            if let Some(history) = history {
+                                sheet_view.preview_history(history.entries, history.more, cx);
+                            }
+                        });
+                    }
                 });
             }
         }
