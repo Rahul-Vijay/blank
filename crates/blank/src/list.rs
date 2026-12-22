@@ -35,8 +35,6 @@ use crate::{
     store::Store,
 };
 
-const ROW_HEIGHT: f32 = 40.0;
-
 /// The room between two columns of a list, and between the last column and the `Columns`
 /// action at the right end of the header line.
 const COLUMN_GAP: f32 = 14.0;
@@ -948,13 +946,13 @@ impl ListView {
     /// The first row that is wholly in view.
     fn first_row_in_view(&self) -> usize {
         let scrolled = -f32::from(self.scroll.0.borrow().base_handle.offset().y);
-        (scrolled.max(0.0) / ROW_HEIGHT).ceil() as usize
+        (scrolled.max(0.0) / sizes::ROW_HEIGHT).ceil() as usize
     }
 
     /// How many whole rows fit on screen. At least one.
     fn rows_in_view(&self) -> usize {
         let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
-        ((height / ROW_HEIGHT) as usize).max(1)
+        ((height / sizes::ROW_HEIGHT) as usize).max(1)
     }
 
     /// Opens the sheet of the row the keyboard is on.
@@ -1144,7 +1142,7 @@ impl ListView {
         if from_top < px(0.0) {
             return None;
         }
-        let row = (f32::from(from_top) / ROW_HEIGHT).floor() as usize;
+        let row = (f32::from(from_top) / sizes::ROW_HEIGHT).floor() as usize;
         let page = self.page.as_ref()?;
         (row < page.rows.len()).then_some(row)
     }
@@ -1432,13 +1430,13 @@ impl ListView {
             .flex()
             .items_center()
             .gap(px(COLUMN_GAP))
-            .h(px(ROW_HEIGHT))
+            .h(px(sizes::ROW_HEIGHT))
             .pl(px(ROW_EDGE))
             .pr(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
             .border_t_1()
             .border_color(colors.hairline)
             .text_body()
-            .text_color(colors.ink_2);
+            .text_color(colors.ink);
         element = if self.cursor == Some(row_index) {
             // The row the keyboard is on: pressed, with a line down its left edge.
             element.bg(colors.pressed).child(
@@ -1471,11 +1469,12 @@ impl ListView {
             let value = row.get(index).and_then(|cell| cell.as_deref());
             let text = shown_text(column.kind, value);
             let mut row_cell = cell(room, is_name);
-            if column.kind == ColumnKind::Number {
-                row_cell = row_cell.text_right().text_color(colors.ink);
-            }
             if is_name {
                 row_cell = row_cell.text_strong().text_color(colors.ink);
+            } else if column.kind == ColumnKind::Number {
+                row_cell = row_cell.text_right().text_color(colors.ink);
+            } else if matches!(column.kind, ColumnKind::Date | ColumnKind::Flag) {
+                row_cell = row_cell.text_color(colors.soft);
             }
             if !is_name && let Some(at) = page.opens(row_index, index) {
                 row_cell = row_cell.flex();
@@ -1507,7 +1506,7 @@ impl ListView {
                     .id(("list-row-tick", row_index))
                     .absolute()
                     .left(px(0.0))
-                    .top(px(8.0))
+                    .top(px((sizes::ROW_HEIGHT - 24.0) / 2.0))
                     .w(px(24.0))
                     .h(px(24.0))
                     .flex()
@@ -1530,9 +1529,9 @@ impl ListView {
                 div()
                     .absolute()
                     .right(px(0.0))
-                    .top(px(8.0))
-                    .w(px(24.0))
-                    .h(px(24.0))
+                    .top(px((sizes::ROW_HEIGHT - 28.0) / 2.0))
+                    .w(px(28.0))
+                    .h(px(28.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1895,7 +1894,7 @@ impl Render for ListView {
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                .h(px(ROW_HEIGHT))
+                                .h(px(sizes::ROW_HEIGHT))
                                 .px(px(24.0))
                                 .border_t_1()
                                 .border_color(colors.hairline)
