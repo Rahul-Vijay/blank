@@ -1323,81 +1323,95 @@ impl SettingsView {
         row
     }
 
-    /// One row for each offered AI other than the one in use: its name, how it stands and
-    /// the button that picks it.
-    fn other_ai_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let colors = cx.theme().colors;
-        let Some(chosen) = self.in_use_adapter() else {
-            return Vec::new();
-        };
-        let blocked = self.setup_running() || self.picking_active();
-        self.offered
+    /// The rows of the AIs offered, in the order offered: the one in use the way it
+    /// always is, and each other one its name, how it stands and the button that picks it.
+    fn offered_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        if !self.shows_several() {
+            return vec![self.row(cx)];
+        }
+        let chosen = self.in_use_adapter().map(str::to_string);
+        if !self
+            .offered
             .iter()
-            .enumerate()
-            .filter(|(_, ai)| ai.adapter != chosen)
-            .map(|(index, ai)| {
-                let name = ai.name.clone();
-                let line_colour = if ai.state == AiState::Unknown {
-                    colors.bad
-                } else {
-                    colors.ink
-                };
-                let this_picking = self.picking_adapter.as_deref() == Some(ai.adapter.as_str());
-                let mut button =
-                    Button::new(("settings-use-ai", index), format!("Use {name}")).plain();
-                if this_picking {
-                    button = button.working(true);
-                } else if blocked {
-                    button = button.disabled(true);
-                } else {
-                    let adapter = ai.adapter.clone();
-                    button = button.on_click(cx.listener(move |this, _, _, cx| {
-                        this.start_pick(adapter.clone(), cx);
-                    }));
-                }
+            .any(|ai| Some(ai.adapter.as_str()) == chosen.as_deref())
+        {
+            return vec![self.row(cx)];
+        }
+        let mut rows = Vec::with_capacity(self.offered.len());
+        for (index, ai) in self.offered.iter().enumerate() {
+            if Some(ai.adapter.as_str()) == chosen.as_deref() {
+                rows.push(self.row(cx));
+            } else {
+                rows.push(self.other_ai_row(index, ai, cx));
+            }
+        }
+        rows
+    }
+
+    /// One row for an offered AI other than the one in use: its name, how it stands and
+    /// the button that picks it.
+    fn other_ai_row(&self, index: usize, ai: &AiStanding, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let blocked = self.setup_running() || self.picking_active();
+        let name = ai.name.clone();
+        let line_colour = if ai.state == AiState::Unknown {
+            colors.bad
+        } else {
+            colors.ink
+        };
+        let this_picking = self.picking_adapter.as_deref() == Some(ai.adapter.as_str());
+        let mut button = Button::new(("settings-use-ai", index), format!("Use {name}")).plain();
+        if this_picking {
+            button = button.working(true);
+        } else if blocked {
+            button = button.disabled(true);
+        } else {
+            let adapter = ai.adapter.clone();
+            button = button.on_click(cx.listener(move |this, _, _, cx| {
+                this.start_pick(adapter.clone(), cx);
+            }));
+        }
+        div()
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap(px(12.0))
+            .min_h(px(68.0))
+            .py(px(14.0))
+            .px(px(26.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(div().flex_none().self_start().mt(px(4.0)).size(px(12.0)))
+            .child(
                 div()
-                    .flex_none()
                     .flex()
-                    .items_start()
-                    .gap(px(12.0))
-                    .min_h(px(68.0))
-                    .py(px(14.0))
-                    .px(px(26.0))
-                    .border_b_1()
-                    .border_color(colors.line)
-                    .child(div().flex_none().self_start().mt(px(4.0)).size(px(12.0)))
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_strong()
-                                    .text_color(colors.ink)
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_body()
-                                    .text_color(line_colour)
-                                    .child(state_line(&name, ai.state)),
-                            ),
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(name.clone()),
                     )
                     .child(
                         div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_end()
-                            .min_w(px(104.0))
-                            .self_start()
-                            .mt(px(4.0))
-                            .child(button),
-                    )
-            })
-            .collect()
+                            .text_body()
+                            .text_color(line_colour)
+                            .child(state_line(&name, ai.state)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_end()
+                    .min_w(px(104.0))
+                    .self_start()
+                    .mt(px(4.0))
+                    .child(button),
+            )
     }
 
     /// The server's words when it refused a pick, when one was refused.
@@ -1501,9 +1515,8 @@ impl Render for SettingsView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(your_ai_heading)
-            .child(self.row(cx));
+            .children(self.offered_rows(cx));
         if self.shows_several() {
-            body = body.children(self.other_ai_rows(cx));
             if let Some(line) = self.pick_failure_line(cx) {
                 body = body.child(line);
             }
