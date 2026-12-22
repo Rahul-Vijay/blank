@@ -43,6 +43,8 @@ pub struct SheetActions {
     handles: Vec<FocusHandle>,
     /// Whether an action is running right now.
     running: bool,
+    /// Which of the actions shown as buttons is running right now.
+    running_index: Option<usize>,
     /// The open action form, if one is open.
     form: Option<OpenActionForm>,
     /// Why an action was refused, when no form is open to show it in.
@@ -70,6 +72,7 @@ impl SheetActions {
             offered: Vec::new(),
             handles: Vec::new(),
             running: false,
+            running_index: None,
             form: None,
             refusal: None,
             menu_actions: Vec::new(),
@@ -143,15 +146,22 @@ impl SheetActions {
             });
         }
         let colors = cx.theme().colors;
+        let single = self.offered.len() == 1;
         let mut row = div().flex().items_center().gap(px(8.0));
         for (index, action) in self.offered.iter().take(MOST_BUTTONS).enumerate() {
             let label: SharedString = action.label.clone().into();
-            let button = if index == 0 {
+            let mut button = if index == 0 && single {
                 Button::new(("sheet-action", index), label)
             } else {
-                Button::new(("sheet-action", index), label).text()
+                Button::new(("sheet-action", index), label).plain()
+            };
+            if self.running {
+                if self.running_index == Some(index) {
+                    button = button.working(true);
+                } else {
+                    button = button.disabled(true);
+                }
             }
-            .disabled(self.running);
             let mut slot = div()
                 .id(("sheet-action-slot", index))
                 .flex()
@@ -189,29 +199,24 @@ impl SheetActions {
                                 .data(DOTS)
                                 .flex_none()
                                 .size(px(16.0))
-                                .text_color(colors.ink_4),
+                                .text_color(colors.off),
                         ),
                 );
             } else if let Some(menu) = &self.menu {
                 row = row.child(menu.clone());
             }
         }
-        if self.running {
-            row = row.child(div().text_meta().text_color(colors.ink_3).child("Working"));
+        if self.running && self.running_index.is_none_or(|index| index >= MOST_BUTTONS) {
+            row = row.child(div().text_meta().text_color(colors.soft).child("Working"));
         }
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .mt(px(12.0))
-            .child(row);
+        let mut column = div().flex().flex_col().items_start().child(row);
         if let Some(refusal) = &self.refusal {
             column = column.child(
                 div()
                     .mt(px(8.0))
                     .max_w(px(560.0))
                     .text_meta()
-                    .text_color(colors.red)
+                    .text_color(colors.bad)
                     .child(refusal.clone()),
             );
         }
@@ -1284,6 +1289,7 @@ impl SheetView {
     /// Shows an action running right now, with its buttons switched off, for pictures.
     pub fn preview_action_running(&mut self, cx: &mut Context<Self>) {
         self.actions.running = true;
+        self.actions.running_index = Some(0);
         if let Some(open) = self.actions.form.as_ref() {
             let form = open.form.clone();
             form.update(cx, |form, cx| form.set_running(true, cx));
@@ -1379,6 +1385,11 @@ impl SheetView {
             return;
         };
         self.actions.running = true;
+        self.actions.running_index = self
+            .actions
+            .offered
+            .iter()
+            .position(|action| action.act == act);
         if let Some(open) = self.actions.form.as_ref() {
             open.form.update(cx, |form, cx| form.set_running(true, cx));
         }
@@ -1411,6 +1422,7 @@ impl SheetView {
     /// Shows why an action was refused, in the form when one is open or under the buttons.
     fn action_refused(&mut self, sentence: String, cx: &mut Context<Self>) {
         self.actions.running = false;
+        self.actions.running_index = None;
         if let Some(open) = self.actions.form.as_ref() {
             open.form.update(cx, |form, cx| {
                 form.set_running(false, cx);
@@ -1433,6 +1445,7 @@ impl SheetView {
                 ..
             }) => {
                 self.actions.running = false;
+                self.actions.running_index = None;
                 self.actions.form = None;
                 self.actions.refusal = None;
                 let words = said
