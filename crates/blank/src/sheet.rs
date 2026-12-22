@@ -2903,11 +2903,26 @@ impl SheetView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let colors = cx.theme().colors;
         let Some(layout) = &sheet.layout else {
             return div();
         };
+        let reserved: Vec<String> = layout
+            .rows
+            .iter()
+            .flatten()
+            .filter(|part| part.is_fields())
+            .flat_map(|part| part.rows.iter().flatten())
+            .map(|place| place.label.clone())
+            .collect();
+        let plain_fields_block = layout
+            .rows
+            .iter()
+            .flatten()
+            .any(|part| part.is_fields() && part.rows.is_empty());
         let columns = if wide && width >= 1100.0 { 2 } else { 1 };
         let mut used = vec![false; sheet.fields.len()];
+        let mut first_fields_block = true;
         let mut line_seq = 0usize;
         let mut arranged = div().flex().flex_col().gap(px(12.0)).pt(px(16.0)).w_full();
         for row in &layout.rows {
@@ -2922,6 +2937,8 @@ impl SheetView {
             for part in row {
                 let built: Option<Div> = match part.kind_name() {
                     "fields" => {
+                        let mut content = div().flex().flex_col().gap(px(6.0)).w_full();
+                        let mut any = false;
                         if part.rows.is_empty() {
                             let indices: Vec<usize> = sheet
                                 .fields
@@ -2931,7 +2948,6 @@ impl SheetView {
                                 .map(|(index, _)| index)
                                 .collect();
                             if !indices.is_empty() {
-                                let mut content = div().flex().flex_col().gap(px(6.0)).w_full();
                                 for &index in &indices {
                                     used[index] = true;
                                 }
@@ -2944,13 +2960,9 @@ impl SheetView {
                                     cx,
                                 );
                                 content = content.child(rows);
-                                Some(content)
-                            } else {
-                                None
+                                any = true;
                             }
                         } else {
-                            let mut content = div().flex().flex_col().gap(px(6.0)).w_full();
-                            let mut any = false;
                             for field_row in &part.rows {
                                 let line_index = line_seq;
                                 let line_group: SharedString =
@@ -3004,7 +3016,50 @@ impl SheetView {
                                     any = true;
                                 }
                             }
-                            if any { Some(content) } else { None }
+                            if first_fields_block && !plain_fields_block {
+                                let indices: Vec<usize> = sheet
+                                    .fields
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(index, field)| {
+                                        !used[*index]
+                                            && !reserved.iter().any(|label| label == &field.label)
+                                    })
+                                    .map(|(index, _)| index)
+                                    .collect();
+                                if !indices.is_empty() {
+                                    for &index in &indices {
+                                        used[index] = true;
+                                    }
+                                    let rows = self.default_field_rows(
+                                        sheet,
+                                        &indices,
+                                        columns,
+                                        &mut line_seq,
+                                        window,
+                                        cx,
+                                    );
+                                    content = content.child(rows);
+                                    any = true;
+                                }
+                            }
+                        }
+                        first_fields_block = false;
+                        if any {
+                            let mut block = div().flex().flex_col().min_w_0();
+                            if let Some(name) = part.name.as_ref().filter(|name| !name.is_empty()) {
+                                block = block.child(
+                                    div()
+                                        .text_meta()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.soft)
+                                        .pb(px(6.0))
+                                        .child(name.clone()),
+                                );
+                            }
+                            Some(block.child(content))
+                        } else {
+                            None
                         }
                     }
                     _ => None,
