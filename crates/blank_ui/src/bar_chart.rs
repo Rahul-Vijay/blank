@@ -131,19 +131,25 @@ fn draw_bar_chart(
     let count = labels.len();
     let series_count = series.len();
     let width = f32::from(plot_width);
-    let fit_bar = width / ((1.5 * count as f32 - 0.5) * series_count as f32);
-    let (bar_width, group_gap, visible) = if fit_bar >= 1.0 {
-        (fit_bar.min(48.0), 0.5_f32, 0..count)
+    let pair_gap = if series_count > 1 { 2.0_f32 } else { 0.0_f32 };
+    let group_width_for =
+        |bar: f32| bar * series_count as f32 + pair_gap * series_count.saturating_sub(1) as f32;
+    let slots = 1.5 * count as f32 - 0.5;
+    let max_group_width = width / slots;
+    let fit_bar =
+        (max_group_width - pair_gap * series_count.saturating_sub(1) as f32) / series_count as f32;
+    let (bar_width, visible) = if fit_bar >= 1.0 {
+        (fit_bar.min(44.0), 0..count)
     } else {
-        let visible = fitting_labels(count, width, series_count as f32);
-        (1.0_f32, 0.0_f32, visible)
+        let visible = fitting_labels(count, width, 1.5 * group_width_for(1.0));
+        (1.0_f32, visible)
     };
     let visible_count = visible.len();
     if visible_count == 0 {
         return;
     }
-    let group_width = bar_width * series_count as f32;
-    let group_step = group_width * (1.0 + group_gap);
+    let group_width = group_width_for(bar_width);
+    let group_step = group_width * 1.5;
     let total_width = group_width + group_step * (visible_count as f32 - 1.0);
     let start_x = plot.left + px((width - total_width) * 0.5);
     let zero_y = plot.y_for(0.0, &scale);
@@ -185,7 +191,10 @@ fn draw_bar_chart(
                 }
             };
             let bar = Bounds::new(
-                point(group_x + px(series_index as f32 * bar_width), top),
+                point(
+                    group_x + px(series_index as f32 * (bar_width + pair_gap)),
+                    top,
+                ),
                 size(px(bar_width), height),
             );
             window.paint_quad(
