@@ -137,11 +137,14 @@ async fn start_program(
     wire.handshake_async(WAIT)
         .await
         .map_err(|_| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
+    let off = user_mcp_servers(&wire, start)
+        .await
+        .ok_or_else(|| failed_closed(TurnFailure::Agent, DID_NOT_START))?;
     let mut params = json!({
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "config": conversation_config(start),
+        "config": conversation_config(start, &off),
     });
     place_briefing(&mut params, &start.briefing);
     if let Some(folder) = &start.folder {
@@ -289,7 +292,7 @@ const CODEX_TOOLS_OFF: &[&str] = &[
 ];
 
 /// The conversation settings that keep Codex to Blank's tools and reach Blank's server.
-fn conversation_config(start: &Start) -> Value {
+fn conversation_config(start: &Start, off: &[String]) -> Value {
     let mut config = json!({
         "web_search": "disabled",
         "tools.web_search": false,
@@ -311,6 +314,9 @@ fn conversation_config(start: &Start) -> Value {
     for key in CODEX_TOOLS_OFF {
         config[*key] = json!(false);
     }
+    for name in off {
+        config[format!("mcp_servers.{name}.enabled")] = json!(false);
+    }
     if let Some(tools) = &start.tools {
         config["mcp_servers.blank"] = json!({
             "url": tools.url,
@@ -319,6 +325,31 @@ fn conversation_config(start: &Start) -> Value {
         });
     }
     config
+}
+
+/// Reads the names of the person's own MCP servers from Codex's config. Names with a dot
+/// cannot be addressed in a conversation's config and are left alone, as Codex does.
+async fn user_mcp_servers(wire: &CodexWire, start: &Start) -> Option<Vec<String>> {
+    let mut params = json!({"includeLayers": false});
+    if let Some(folder) = &start.folder {
+        params["cwd"] = json!(folder);
+    }
+    let answer = wire.request_async("config/read", params, WAIT).await.ok()?;
+    let Some(servers) = answer
+        .pointer("/config/mcp_servers")
+        .and_then(Value::as_object)
+    else {
+        return Some(Vec::new());
+    };
+    Some(
+        servers
+            .iter()
+            .filter(|(name, value)| {
+                value.is_object() && !name.contains('.') && name.as_str() != "blank"
+            })
+            .map(|(name, _)| name.clone())
+            .collect(),
+    )
 }
 
 /// Puts Blank's whole briefing where Codex reads a conversation's developer instructions.
