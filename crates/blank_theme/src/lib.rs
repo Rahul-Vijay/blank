@@ -61,18 +61,6 @@ pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
 pub struct ThemeColors {
     /// Main text.
     pub ink: Hsla,
-    /// First chart series colour. On its way out; use `now`.
-    pub chart_1: Hsla,
-    /// Second chart series colour. On its way out; use `then`.
-    pub chart_2: Hsla,
-    /// Third chart series colour. On its way out; use `mid`.
-    pub chart_3: Hsla,
-    /// Fourth chart series colour. On its way out; use `past`.
-    pub chart_4: Hsla,
-    /// Fifth chart series colour. On its way out; use `wait_mark`.
-    pub chart_5: Hsla,
-    /// Sixth chart series colour. On its way out; use `wait_line`.
-    pub chart_6: Hsla,
     /// The window.
     pub bg: Hsla,
     /// Things that float: menus, toasts, tooltips.
@@ -190,12 +178,6 @@ impl ThemeColors {
     pub fn dark() -> Self {
         Self {
             ink: rgb(0xe6e8eb).into(),
-            chart_1: rgb(0xb9bfc7).into(),
-            chart_2: rgb(0x666d76).into(),
-            chart_3: rgb(0x858c95).into(),
-            chart_4: rgb(0x495058).into(),
-            chart_5: rgb(0x6c9acd).into(),
-            chart_6: rgb(0x3a5473).into(),
             bg: rgb(0x19212b).into(),
             raise: rgb(0x272e38).into(),
             field: rgb(0x202831).into(),
@@ -258,12 +240,6 @@ impl ThemeColors {
     pub fn light() -> Self {
         Self {
             ink: rgb(0x222a34).into(),
-            chart_1: rgb(0x2c3541).into(),
-            chart_2: rgb(0xa0a8b2).into(),
-            chart_3: rgb(0x677181).into(),
-            chart_4: rgb(0xcdd3da).into(),
-            chart_5: rgb(0x83a9d4).into(),
-            chart_6: rgb(0xb7cbe2).into(),
             bg: rgb(0xfafbfc).into(),
             raise: rgb(0xfefeff).into(),
             field: rgb(0xfefeff).into(),
