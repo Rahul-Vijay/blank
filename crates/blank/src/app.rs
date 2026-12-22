@@ -1995,7 +1995,7 @@ impl BlankWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.is_some() || !self.sheets.is_empty() {
+        if self.settings.is_some() || self.sheet_takes_whole_view(window) {
             return;
         }
         if !matches!(self.current_place(), Place::List(_)) {
@@ -2312,63 +2312,84 @@ impl BlankWindow {
         self.bar.update(cx, |bar, cx| bar.paste(window, cx));
     }
 
-    fn move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether an open sheet takes the whole view, leaving no list beside it for the
+    /// keyboard to move in. A record open in a pane beside a wide list does not.
+    fn sheet_takes_whole_view(&self, window: &Window) -> bool {
+        self.sheets.last().is_some_and(|open| {
+            !(open.from_list
+                && matches!(self.current_place(), Place::List(_))
+                && f32::from(window.viewport_size().width) >= 1000.0)
+        })
+    }
+
+    fn move_down(&mut self, _: &MoveDown, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_line(true, cx));
             return;
         }
-        self.move_cursor(1, cx);
+        self.move_cursor(1, window, cx);
     }
 
-    fn move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+    fn move_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_line(false, cx));
             return;
         }
-        self.move_cursor(-1, cx);
+        self.move_cursor(-1, window, cx);
     }
 
-    fn move_page_down(&mut self, _: &MovePageDown, _window: &mut Window, cx: &mut Context<Self>) {
+    fn move_page_down(
+        &mut self,
+        _: &MovePageDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_page(true, cx));
             return;
         }
-        self.move_cursor_page(true, cx);
+        self.move_cursor_page(true, window, cx);
     }
 
-    fn move_page_up(&mut self, _: &MovePageUp, _window: &mut Window, cx: &mut Context<Self>) {
+    fn move_page_up(
+        &mut self,
+        _: &MovePageUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_page(false, cx));
             return;
         }
-        self.move_cursor_page(false, cx);
+        self.move_cursor_page(false, window, cx);
     }
 
-    fn move_to_first(&mut self, _: &MoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
+    fn move_to_first(&mut self, _: &MoveToFirst, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_to_end(false, cx));
             return;
         }
-        self.move_cursor_to_end(false, cx);
+        self.move_cursor_to_end(false, window, cx);
     }
 
-    fn move_to_last(&mut self, _: &MoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
+    fn move_to_last(&mut self, _: &MoveToLast, window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_to_end(true, cx));
             return;
         }
-        self.move_cursor_to_end(true, cx);
+        self.move_cursor_to_end(true, window, cx);
     }
 
-    /// Moves the keyboard's row in the view that is showing. A sheet and Settings have none.
-    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() || self.settings.is_some() {
+    /// Moves the keyboard's row in the view that is showing. A sheet that takes the whole
+    /// view and Settings have none.
+    fn move_cursor(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
             return;
         }
         match self.current_place() {
@@ -2378,10 +2399,10 @@ impl BlankWindow {
         }
     }
 
-    /// Moves the keyboard's row a screenful in the view that is showing. A sheet and Settings
-    /// have none.
-    fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() || self.settings.is_some() {
+    /// Moves the keyboard's row a screenful in the view that is showing. A sheet that takes
+    /// the whole view and Settings have none.
+    fn move_cursor_page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
             return;
         }
         match self.current_place() {
@@ -2396,9 +2417,9 @@ impl BlankWindow {
     }
 
     /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
-    /// and Settings have none.
-    fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
-        if !self.sheets.is_empty() || self.settings.is_some() {
+    /// that takes the whole view and Settings have none.
+    fn move_cursor_to_end(&mut self, last: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
             return;
         }
         match self.current_place() {
@@ -2420,7 +2441,7 @@ impl BlankWindow {
             self.reveal_today_row(row, cx);
             return;
         }
-        if !self.sheets.is_empty() || self.settings.is_some() {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
             return;
         }
         match self.current_place() {
