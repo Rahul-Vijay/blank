@@ -41,6 +41,38 @@ only what they see, never the view. A request says so when it matters: `"Assigne
 to" is shown as "Owner"`. When the person names a column you do not find, look for
 it there. Do not rename the view's column to match unless they ask for that.
 
+## Laying out the columns
+
+How a list's columns stand is yours to decide, as the window's width allows. A
+list with no layout gets the app's plain default: each column as wide as its
+name and values need, with numbers at the right. Give `"layout"` in the list's
+settings to say more:
+
+```sql
+COMMENT ON VIEW org.job_list IS
+    '{"list": {"name": "Jobs", "order": 2,
+               "layout": {"columns": {
+                   "Job": {"grow": 2},
+                   "Customer": {"width": 180},
+                   "Price": {"width": 90, "align": "right"}}}}}';
+```
+
+All keys are optional and any bad value is ignored, keeping the rest:
+
+- `"layout"`: the object holding what you arrange for the list. The guide on
+  `editing` has the new-row form's part of it.
+- `"columns"`: an object by column name. A column you leave out, or give no
+  `"width"` and no `"grow"`, is sized as the app's default.
+  - `"width"`: a fixed width in pixels.
+  - `"grow"`: its share of what the fixed columns leave over. `2` takes twice
+    as much of that room as `1`.
+  - `"align"`: `"left"`, `"right"` or `"center"`, where the column's name and
+    values sit. Without it a number column is right and everything else is left.
+
+What a person arranges for themselves (their own order, hidden columns and names)
+still sits on top of your layout. When the window is too narrow for every column,
+trailing columns are left out as they are for any list.
+
 ## Settings
 
 All are optional, inside `{"list": {...}}`.
