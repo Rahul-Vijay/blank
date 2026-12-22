@@ -130,6 +130,7 @@ pub fn open(agent: &str, start: Start) -> Option<Session> {
     match agent {
         SCRIPTED => Some(scripted::open(start)),
         CLAUDE => Some(claude::open(start)),
+        CODEX => Some(codex::open(start)),
         _ => None,
     }
 }

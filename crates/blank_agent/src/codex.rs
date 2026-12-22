@@ -13,14 +13,16 @@ use serde_json::{Value, json};
 use crate::{
     Choices,
     codex_wire::{CodexWire, Listener},
+    session::{Session, Start},
 };
 
 #[path = "codex_adapter.rs"]
-#[expect(
-    dead_code,
-    reason = "the adapter is wired into a session in a later step"
-)]
 mod adapter;
+
+/// Opens a session with Codex. The session works on a task of its own.
+pub(super) fn open(start: Start) -> Session {
+    adapter::open(start)
+}
 
 /// How long Codex may take to answer the handshake.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);

@@ -11,7 +11,7 @@ use crate::{
     claude::prompt_text,
     codex::find_program,
     codex_wire::{CodexWire, Listener},
-    session::{Command as Job, Ending, Event, How, Start, TurnInput},
+    session::{Command as Job, Ending, Event, How, Session, Start, TurnInput, Wires},
 };
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -39,6 +39,59 @@ struct Program {
     wire: CodexWire,
     seen: mpsc::UnboundedReceiver<(String, Value)>,
     thread: String,
+}
+
+pub(super) fn open(start: Start) -> Session {
+    let (session, wires) = Session::pair();
+    tokio::spawn(run(start, wires));
+    session
+}
+
+async fn run(start: Start, wires: Wires) {
+    let Wires {
+        mut commands,
+        events,
+    } = wires;
+    let mut program: Option<Program> = None;
+    loop {
+        let command = match program.as_ref() {
+            Some(running) => tokio::select! {
+                command = commands.recv() => command,
+                _ = running.wire.until_gone() => None,
+            },
+            None => commands.recv().await,
+        };
+        let Some(command) = command else {
+            break;
+        };
+        let Job::Turn(input) = command else { continue };
+        if program.is_none() {
+            match start_program(&start, &events).await {
+                Ok(started) => program = Some(started),
+                Err(ending) => {
+                    let _ = events.send(Event::Ended(ending));
+                    return;
+                }
+            }
+        }
+        let Some(running) = program.as_mut() else {
+            break;
+        };
+        let Some(ending) = ask(&events, running, &start, &input, &mut commands).await else {
+            break;
+        };
+        if ending.reusable {
+            if events.send(Event::Ended(ending)).is_err() {
+                break;
+            }
+        } else {
+            stop(program.take()).await;
+            drop(commands);
+            let _ = events.send(Event::Ended(ending));
+            return;
+        }
+    }
+    stop(program.take()).await;
 }
 
 async fn start_program(

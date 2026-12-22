@@ -197,7 +197,6 @@ impl CodexWire {
 
     /// Sends a request to Codex and awaits its answer for up to `wait`, without blocking a
     /// runtime's thread. Gives the answer's `result`.
-    #[expect(dead_code, reason = "wave 2's adapter asks Codex from a Tokio task")]
     pub(crate) async fn request_async(
         &self,
         method: &str,
@@ -244,7 +243,6 @@ impl CodexWire {
     }
 
     /// Waits until Codex has gone away, without blocking a runtime's thread.
-    #[expect(dead_code, reason = "wave 2's adapter watches the line")]
     pub(crate) async fn until_gone(&self) {
         let mut gone = self.inner.gone_tx.subscribe();
         let _ = gone.wait_for(|gone| *gone).await;
@@ -263,10 +261,6 @@ impl CodexWire {
     }
 
     /// Greets Codex like [`CodexWire::handshake`], without blocking a runtime's thread.
-    #[expect(
-        dead_code,
-        reason = "the adapter greets Codex without blocking a runtime"
-    )]
     pub(crate) async fn handshake_async(
         &self,
         wait: Duration,
