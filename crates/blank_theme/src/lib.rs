@@ -169,6 +169,14 @@ pub struct ThemeColors {
     pub focus: Hsla,
     /// 3 px ring around the field that holds the keyboard.
     pub halo: Hsla,
+    /// Text of anything that waits for the owner's yes.
+    pub wait: Hsla,
+    /// Line around a waiting block, underline of quoted proof.
+    pub wait_line: Hsla,
+    /// Fill of a waiting block.
+    pub wait_fill: Hsla,
+    /// A waiting bar or square in a graph or toast.
+    pub wait_mark: Hsla,
 }
 
 impl ThemeColors {
@@ -230,6 +238,10 @@ impl ThemeColors {
             pick_line: rgb(0x334a65).into(),
             focus: rgb(0x7ba3d3).into(),
             halo: rgba(0x6ba1e03d).into(),
+            wait: rgb(0x8fb9e8).into(),
+            wait_line: rgb(0x3a5473).into(),
+            wait_fill: rgb(0x222f3f).into(),
+            wait_mark: rgb(0x6c9acd).into(),
         }
     }
 
@@ -291,6 +303,10 @@ impl ThemeColors {
             pick_line: rgb(0xcfdbea).into(),
             focus: rgb(0x6590c2).into(),
             halo: rgba(0x4674a92e).into(),
+            wait: rgb(0x2e6199).into(),
+            wait_line: rgb(0xb7cbe2).into(),
+            wait_fill: rgb(0xeef4fa).into(),
+            wait_mark: rgb(0x83a9d4).into(),
         }
     }
 
