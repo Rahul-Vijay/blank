@@ -845,8 +845,15 @@ impl NewRowForm {
 }
 
 /// Draws the box a one-line field sits in, the quiet control height.
-fn text_box(cx: &App, focused: bool, disabled: bool) -> Div {
+fn text_box(cx: &App, focused: bool, disabled: bool, missing: bool) -> Div {
     let colors = cx.theme().colors;
+    let border = if missing {
+        colors.bad
+    } else if focused {
+        colors.focus
+    } else {
+        colors.edge
+    };
     let mut field = div()
         .flex()
         .items_center()
@@ -855,12 +862,12 @@ fn text_box(cx: &App, focused: bool, disabled: bool) -> Div {
         .px(px(9.0))
         .rounded(px(sizes::CORNER_CONTROL))
         .border_1()
-        .border_color(if focused { colors.focus } else { colors.edge })
+        .border_color(border)
         .bg(colors.field)
         .overflow_hidden()
         .text_body()
         .text_color(if disabled { colors.off } else { colors.ink });
-    if focused {
+    if focused && !missing {
         field = field.shadow(vec![
             gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
         ]);
@@ -868,26 +875,54 @@ fn text_box(cx: &App, focused: bool, disabled: bool) -> Div {
     field
 }
 
+/// Draws a bad line around a control that still needs a value.
+fn marked(wrapper: Div, missing: bool, colors: blank_theme::ThemeColors) -> Div {
+    if missing {
+        wrapper.relative().child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(sizes::CORNER_CONTROL))
+                .border_1()
+                .border_color(colors.bad),
+        )
+    } else {
+        wrapper
+    }
+}
+
 /// Draws the control a field's kind uses, in the compact size.
 fn control_element(field: &FormField, window: &Window, cx: &App, disabled: bool) -> AnyElement {
+    let colors = cx.theme().colors;
+    let missing = field.missing;
     match &field.control {
         FormControl::Text { input, tab } => {
             if disabled {
                 return div()
                     .w_full()
-                    .child(text_box(cx, false, true).child(input.read(cx).text().to_string()))
+                    .child(
+                        text_box(cx, false, true, missing).child(input.read(cx).text().to_string()),
+                    )
                     .into_any_element();
             }
             let focused = input.focus_handle(cx).is_focused(window);
             div()
                 .w_full()
                 .track_focus(tab)
-                .child(text_box(cx, focused, false).child(input.clone()))
+                .child(text_box(cx, focused, false, missing).child(input.clone()))
                 .into_any_element()
         }
-        FormControl::LongText { input } => div().w_full().child(input.clone()).into_any_element(),
-        FormControl::Number { input } => div().w_full().child(input.clone()).into_any_element(),
-        FormControl::Date { picker } => div().w_full().child(picker.clone()).into_any_element(),
+        FormControl::LongText { input } => {
+            marked(div().w_full().child(input.clone()), missing, colors).into_any_element()
+        }
+        FormControl::Number { input } => {
+            marked(div().w_full().child(input.clone()), missing, colors).into_any_element()
+        }
+        FormControl::Date { picker } => {
+            marked(div().w_full().child(picker.clone()), missing, colors).into_any_element()
+        }
         FormControl::Moment {
             picker,
             time,
@@ -896,21 +931,26 @@ fn control_element(field: &FormField, window: &Window, cx: &App, disabled: bool)
             let time_field = if disabled {
                 div()
                     .w(px(96.0))
-                    .child(text_box(cx, false, true).child(time.read(cx).text().to_string()))
+                    .child(text_box(cx, false, true, false).child(time.read(cx).text().to_string()))
             } else {
                 let focused = time.focus_handle(cx).is_focused(window);
                 div()
                     .w(px(96.0))
                     .track_focus(time_tab)
-                    .child(text_box(cx, focused, false).child(time.clone()))
+                    .child(text_box(cx, focused, false, false).child(time.clone()))
             };
-            div()
+            let pair = div()
+                .w_full()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().flex_1().min_w_0().child(picker.clone()))
-                .child(time_field)
-                .into_any_element()
+                .child(marked(
+                    div().flex_1().min_w_0().child(picker.clone()),
+                    missing,
+                    colors,
+                ))
+                .child(time_field);
+            pair.into_any_element()
         }
         FormControl::Flag { tick } => div()
             .flex()
@@ -919,7 +959,7 @@ fn control_element(field: &FormField, window: &Window, cx: &App, disabled: bool)
             .child(tick.clone())
             .into_any_element(),
         FormControl::Choice { pick } | FormControl::Link { pick, .. } => {
-            div().w_full().child(pick.clone()).into_any_element()
+            marked(div().w_full().child(pick.clone()), missing, colors).into_any_element()
         }
     }
 }
