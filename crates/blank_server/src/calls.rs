@@ -385,14 +385,17 @@ pub(crate) async fn answer(
         name if name == call::Settings::NAME => {
             reply::<call::Settings, _, _>(params, |_: Nothing| async move {
                 let db = open(shared)?;
-                let choice = db.ai_choice(&shared.agent()).await.map_err(failed)?;
-                Ok(settings_of(shared, choice))
+                let agent = shared.agent();
+                let choice = db.ai_choice(&agent).await.map_err(failed)?;
+                let offered = ai_choices(agent).await?;
+                Ok(settings_of(choice, offered))
             })
             .await
         }
         name if name == call::SetAi::NAME => {
             reply::<call::SetAi, _, _>(params, |choice: blank_core::AiChoice| async move {
-                let offered = blank_agent::choices(&shared.agent());
+                let agent = shared.agent();
+                let offered = ai_choices(agent.clone()).await?;
                 if let Some(model) = &choice.model
                     && !offered.models.iter().any(|known| &known.id == model)
                 {
@@ -410,16 +413,13 @@ pub(crate) async fn answer(
                     ));
                 }
                 let db = open(shared)?;
-                let kept = db
-                    .set_ai_choice(&shared.agent(), choice)
-                    .await
-                    .map_err(failed)?;
+                let kept = db.set_ai_choice(&agent, choice).await.map_err(failed)?;
                 tracing::info!(
                     model = kept.model.as_deref().unwrap_or("none"),
                     effort = kept.effort.as_deref().unwrap_or("none"),
                     "the AI choice is kept"
                 );
-                Ok(settings_of(shared, kept))
+                Ok(settings_of(kept, offered))
             })
             .await
         }
@@ -430,9 +430,24 @@ pub(crate) async fn answer(
     }
 }
 
+/// The models and efforts the AI named `agent` offers. Asking an AI's own program can take
+/// seconds, so it runs off the runtime's threads.
+async fn ai_choices(agent: String) -> Result<blank_agent::Choices, Failure> {
+    tokio::task::spawn_blocking(move || blank_agent::choices(&agent))
+        .await
+        .map_err(|_| {
+            Failure::new(
+                code::FAILED,
+                "The AI's choices could not be read.".to_string(),
+            )
+        })
+}
+
 /// The answer to a settings call from the AI's stored choice and what its adapter offers.
-fn settings_of(shared: &Shared, choice: blank_core::AiChoice) -> blank_core::Settings {
-    let offered = blank_agent::choices(&shared.agent());
+fn settings_of(
+    choice: blank_core::AiChoice,
+    offered: blank_agent::Choices,
+) -> blank_core::Settings {
     let model = choice
         .model
         .filter(|model| offered.models.iter().any(|known| &known.id == model));
