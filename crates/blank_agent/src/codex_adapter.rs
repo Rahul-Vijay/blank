@@ -254,6 +254,7 @@ async fn ask(
     let mut last_activity = Some("think".to_string());
     let mut last_message: Option<String> = None;
     let mut written = String::new();
+    let mut last_error: Option<Value> = None;
     loop {
         tokio::select! {
             command = commands.recv() => { command.as_ref()?; },
@@ -266,9 +267,15 @@ async fn ask(
                     let words = last_message
                         .take()
                         .or_else(|| (!written.is_empty()).then(|| written.clone()));
-                    return Some(turn_ending(&params, words));
+                    return Some(turn_ending(&params, words, last_error.take()));
                 }
                 Some((method, params)) => {
+                    if method == "error" {
+                        if params.get("willRetry").and_then(Value::as_bool) == Some(false) {
+                            last_error = params.get("error").cloned();
+                        }
+                        continue;
+                    }
                     if method == "item/started" {
                         if params.pointer("/item/type").and_then(Value::as_str) == Some("agentMessage") {
                             written.clear();
@@ -344,7 +351,7 @@ fn tell_activity(events: &mpsc::UnboundedSender<Event>, last: &mut Option<String
     let _ = events.send(Event::Activity(code.to_string()));
 }
 
-fn turn_ending(params: &Value, said: Option<String>) -> Ending {
+fn turn_ending(params: &Value, said: Option<String>, last_error: Option<Value>) -> Ending {
     match params.pointer("/turn/status").and_then(Value::as_str) {
         Some("completed") => {
             let text = said.unwrap_or_else(|| {
@@ -374,18 +381,62 @@ fn turn_ending(params: &Value, said: Option<String>) -> Ending {
             reusable: true,
         },
         _ => {
-            let words = params
-                .pointer("/turn/error/message")
+            let error = params
+                .pointer("/turn/error")
+                .filter(|error| !error.is_null())
+                .cloned()
+                .or(last_error)
+                .unwrap_or(Value::Null);
+            let message = error
+                .get("message")
                 .and_then(Value::as_str)
-                .filter(|words| !words.is_empty())
-                .unwrap_or(COULD_NOT_DO);
+                .filter(|words| !words.is_empty());
+            let failure = failure_of(&error);
+            let default = if failure == TurnFailure::NotSignedIn {
+                NOT_SIGNED_IN
+            } else {
+                COULD_NOT_DO
+            };
             Ending {
-                how: How::Failed(TurnFailure::Agent),
-                words: Some(words.to_string()),
-                reusable: true,
+                how: How::Failed(failure),
+                words: Some(message.unwrap_or(default).to_string()),
+                reusable: failure != TurnFailure::NotSignedIn,
             }
         }
     }
+}
+
+/// Which failure a turn error from Codex names.
+fn failure_of(error: &Value) -> TurnFailure {
+    let info = error.get("codexErrorInfo");
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_lowercase();
+    let limited = matches!(
+        info.and_then(Value::as_str),
+        Some("usageLimitExceeded" | "rateLimitExceeded")
+    ) || info
+        .and_then(|info| info.pointer("/responseTooManyFailedAttempts/httpStatusCode"))
+        .and_then(Value::as_i64)
+        == Some(429);
+    if limited {
+        return TurnFailure::Limit;
+    }
+    let signed_out = info.and_then(Value::as_str) == Some("unauthorized")
+        || [
+            "not logged in",
+            "not signed in",
+            "please log in",
+            "please sign in",
+        ]
+        .iter()
+        .any(|words| message.contains(words));
+    if signed_out {
+        return TurnFailure::NotSignedIn;
+    }
+    TurnFailure::Agent
 }
 
 async fn stop(program: Option<Program>) {
