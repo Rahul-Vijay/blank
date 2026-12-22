@@ -4,7 +4,7 @@ use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, TextStyles};
 use gpui::{
     App, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px, relative, transparent_black,
+    prelude::*, px, relative,
 };
 
 use crate::quote::quoted;
@@ -292,60 +292,51 @@ impl Today {
 }
 
 /// The proof beside the picked row, in the quiet look.
-fn proof_view(proof: &Proof, approved: bool, cx: &App) -> Div {
+fn proof_view(proof: &Proof, cx: &App) -> Div {
     let colors = cx.theme().colors;
     let has_quote = !proof.quote.is_empty() || !proof.source.is_empty();
     let has_facts = !proof.facts.is_empty();
     let has_lines = !proof.lines.is_empty();
     let mut view = div().flex().flex_col();
     if has_quote {
+        let mut block = div().border_t_1().border_color(colors.line).pt(px(16.0));
+        if !proof.quote.is_empty() {
+            block = block.child(quoted(&proof.quote, cx));
+        }
         if !proof.source.is_empty() {
-            view = view.child(
+            block = block.child(
                 div()
-                    .mb(px(4.0))
-                    .text_meta()
-                    .text_color(colors.ink_3)
+                    .when(!proof.quote.is_empty(), |this| this.mt(px(3.0)))
+                    .text_body()
+                    .text_color(colors.soft)
                     .child(proof.source.clone()),
             );
         }
-        if !proof.quote.is_empty() {
-            view = view.child(quoted(&proof.quote, cx));
-        }
+        view = view.child(block);
     }
     if has_facts {
-        view = view.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .mt(px(14.0))
-                .gap_x(px(28.0))
-                .gap_y(px(6.0))
-                .children(proof.facts.iter().map(|fact| {
+        let mut facts = div()
+            .mt(px(16.0))
+            .grid()
+            .grid_cols_max_content(2)
+            .gap_x(px(18.0))
+            .gap_y(px(5.0));
+        for fact in &proof.facts {
+            facts = facts
+                .child(
                     div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_body()
-                                .text_color(colors.ink_3)
-                                .child(fact.label.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_body()
-                                .border_b_1()
-                                .border_dashed()
-                                .border_color(if approved {
-                                    transparent_black()
-                                } else {
-                                    colors.pencil_line
-                                })
-                                .text_color(if approved { colors.ink } else { colors.pencil })
-                                .child(fact.value.clone()),
-                        )
-                })),
-        );
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(fact.label.clone()),
+                )
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(fact.value.clone()),
+                );
+        }
+        view = view.child(facts);
     }
     if has_lines {
         view = view.child(
@@ -613,7 +604,7 @@ impl Render for Today {
             )
         });
         if let Some(proof) = picked.proof.as_ref() {
-            content = content.child(proof_view(proof, picked.state == ItemState::Approved, cx));
+            content = content.child(proof_view(proof, cx));
         }
 
         let pane = div()
