@@ -235,6 +235,8 @@ pub struct BoardView {
     columns: Vec<BoardColumn>,
     /// What moving a card does, when a person may move one.
     move_to: Option<BoardMove>,
+    /// The width each column takes, when the page's layout gives one.
+    column_width: Option<f32>,
     /// The card the keys are on.
     cursor: Option<Spot>,
     /// Where the board is scrolled to sideways.
@@ -264,6 +266,7 @@ impl BoardView {
             title: String::new(),
             columns: Vec::new(),
             move_to: None,
+            column_width: None,
             cursor: None,
             board_scroll: ScrollHandle::new(),
             column_scrolls: Vec::new(),
@@ -276,6 +279,11 @@ impl BoardView {
         };
         view.show(block, cx);
         view
+    }
+
+    /// Sets the width each column takes, when the page's layout gives one.
+    pub fn set_column_width(&mut self, width: Option<f32>) {
+        self.column_width = width;
     }
 
     /// Shows the board block `block` in place of the one shown before.
@@ -737,24 +745,26 @@ impl BoardView {
             }
         }
 
-        div()
+        let column_box = div()
             .flex()
             .flex_col()
-            .flex_grow(1.0)
-            .flex_shrink(0.0)
-            .flex_basis(relative(0.0))
-            .min_w(px(MIN_COLUMN_WIDTH))
-            .max_w(px(MAX_COLUMN_WIDTH))
             .h_full()
             .px(px(10.0))
             .pt(px(12.0))
             .pb(px(16.0))
             .when(column_index > 0, |this| {
                 this.border_l_1().border_color(colors.line)
-            })
-            .child(heading)
-            .child(body)
-            .into_any_element()
+            });
+        let column_box = match self.column_width {
+            Some(width) => column_box.flex_none().w(px(width)).min_w_0(),
+            None => column_box
+                .flex_grow(1.0)
+                .flex_shrink(0.0)
+                .flex_basis(relative(0.0))
+                .min_w(px(MIN_COLUMN_WIDTH))
+                .max_w(px(MAX_COLUMN_WIDTH)),
+        };
+        column_box.child(heading).child(body).into_any_element()
     }
 
     /// One card: its name, then its detail and amount when they are there.

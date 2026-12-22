@@ -164,23 +164,34 @@ impl PageView {
     /// Gives each board block the view that shows it, keeping the views already made and
     /// giving them the new blocks instead of making them again.
     fn show_boards(&mut self, page: &Page, cx: &mut Context<Self>) {
-        let blocks: Vec<Block> = page
-            .rows
-            .iter()
-            .flatten()
-            .filter(|block| matches!(block, Block::Board { .. }))
-            .cloned()
-            .collect();
+        let mut blocks: Vec<(Block, Option<f32>)> = Vec::new();
+        for (row_index, row) in page.rows.iter().enumerate() {
+            for (block_index, block) in row.iter().enumerate() {
+                if matches!(block, Block::Board { .. }) {
+                    let width = page
+                        .layout_of(row_index, block_index)
+                        .and_then(|layout| layout.column_width_px());
+                    blocks.push((block.clone(), width));
+                }
+            }
+        }
         let kept = blocks.len().min(self.boards.len());
-        for (index, block) in blocks.iter().take(kept).enumerate() {
-            self.boards[index].update(cx, |board, cx| board.show(block.clone(), cx));
+        for (index, (block, column_width)) in blocks.iter().take(kept).enumerate() {
+            self.boards[index].update(cx, |board, cx| {
+                board.set_column_width(*column_width);
+                board.show(block.clone(), cx);
+            });
         }
         if blocks.len() < self.boards.len() {
             self.boards.truncate(blocks.len());
             self._board_events.truncate(blocks.len());
         }
-        for block in blocks.into_iter().skip(kept) {
-            let board = cx.new(|cx| BoardView::new(block, cx));
+        for (block, column_width) in blocks.into_iter().skip(kept) {
+            let board = cx.new(|cx| {
+                let mut board = BoardView::new(block, cx);
+                board.set_column_width(column_width);
+                board
+            });
             let events = cx.subscribe(&board, |this: &mut PageView, _, event: &BoardEvent, cx| {
                 this.board_event(event, cx);
             });
