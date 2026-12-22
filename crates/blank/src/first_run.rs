@@ -1,11 +1,13 @@
+use std::{cell::RefCell, collections::HashMap};
+
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, Logo, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize,
-    sizes::{CORNER_CONTAINER, ROW_HEIGHT},
+    sizes::{CORNER_CONTAINER, CORNER_CONTROL, ROW_HEIGHT},
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
-    prelude::*, px, svg,
+    BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
+    IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, svg,
 };
 
 use crate::bar::Bar;
@@ -80,6 +82,8 @@ pub struct ChooseState {
 pub enum ConnectState {
     /// Blank is checking the AI.
     Checking,
+    /// More than one AI is offered: the person chooses which one, in the state given.
+    Choose(ChooseState),
     /// Blank can set the AI up.
     Offer {
         /// The AI's own name as the server gives it.
@@ -162,6 +166,8 @@ pub struct FirstRunView {
     screen: FirstRunScreen,
     /// The window's bar, shown inside the Describe screen so the field sits under the words.
     bar: Option<Entity<Bar>>,
+    /// One keyboard focus handle for each choice row, by adapter name.
+    row_focus: RefCell<HashMap<String, FocusHandle>>,
 }
 
 impl EventEmitter<FirstRunEvent> for FirstRunView {}
@@ -178,6 +184,7 @@ impl FirstRunView {
         Self {
             screen: FirstRunScreen::Connect(ConnectState::Checking),
             bar: None,
+            row_focus: RefCell::new(HashMap::new()),
         }
     }
 
@@ -262,7 +269,7 @@ impl FirstRunView {
     }
 
     /// The screens for connecting the AI.
-    fn connect(&self, state: &ConnectState, cx: &mut Context<Self>) -> Div {
+    fn connect(&self, state: &ConnectState, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let heading = title("Blank, your AI workspace.", colors, true);
 
@@ -270,6 +277,7 @@ impl FirstRunView {
             ConnectState::Checking => column()
                 .child(heading)
                 .child(ring_group("Checking your AI.", colors.soft)),
+            ConnectState::Choose(choice) => self.choose(choice, heading, window, colors, cx),
             ConnectState::Offer { name, sign_in_only } => {
                 let label = if *sign_in_only {
                     format!("Sign in to {name}")
@@ -324,13 +332,129 @@ impl FirstRunView {
             }
         }
     }
+
+    /// The Connect step with more than one AI offered: a quiet line, one clickable row per
+    /// AI in order, and the one main button for the picked AI under them.
+    fn choose(
+        &self,
+        choice: &ChooseState,
+        heading: Div,
+        window: &Window,
+        colors: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut rows = div()
+            .w_full()
+            .mt(px(22.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .border_1()
+            .border_color(colors.line)
+            .rounded(px(CORNER_CONTAINER));
+        for (index, row) in choice.ais.iter().enumerate() {
+            let picked = row.adapter == choice.chosen;
+            let focus = self.row_focus(&row.adapter, cx);
+            let focused = focus.is_focused(window);
+            let click_focus = focus.clone();
+            let click_adapter = row.adapter.clone();
+            let key_adapter = row.adapter.clone();
+            let mut item = div()
+                .id(("first-run-ai", index))
+                .flex()
+                .items_center()
+                .h(px(ROW_HEIGHT))
+                .px(px(10.0))
+                .gap(px(12.0))
+                .rounded(px(CORNER_CONTROL))
+                .cursor_pointer()
+                .track_focus(&focus)
+                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                    click_focus.focus(window, cx);
+                    cx.emit(FirstRunEvent::Pick(click_adapter.clone()));
+                }))
+                .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
+                    if activates_row(event) {
+                        cx.emit(FirstRunEvent::Pick(key_adapter.clone()));
+                        cx.stop_propagation();
+                    }
+                }))
+                .when(picked, |this| this.bg(colors.pick))
+                .when(!picked, |this| {
+                    this.hover(move |style| style.bg(colors.hover))
+                });
+            if focused {
+                item = item.shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                ]);
+            }
+            rows = rows.child(
+                item.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(row.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child(row.status.clone()),
+                ),
+            );
+        }
+
+        let label = match choice.action {
+            ChooseAction::Continue => format!("Continue with {}", choice.name),
+            ChooseAction::Connect => format!("Connect {}", choice.name),
+            ChooseAction::SignIn => format!("Sign in to {}", choice.name),
+        };
+        let action = choice.action;
+        let button = Button::new("first-run-connect", label)
+            .working(choice.picking)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(match action {
+                    ChooseAction::Continue => FirstRunEvent::Continue,
+                    ChooseAction::Connect | ChooseAction::SignIn => FirstRunEvent::Connect,
+                });
+            }));
+        column()
+            .child(heading)
+            .child(sub("Choose your AI.", colors))
+            .child(rows)
+            .child(div().mt(px(22.0)).child(button))
+    }
+
+    /// The keyboard focus handle of one choice row, made the first time it is shown.
+    fn row_focus(&self, adapter: &str, cx: &mut Context<Self>) -> FocusHandle {
+        let mut handles = self.row_focus.borrow_mut();
+        handles
+            .entry(adapter.to_string())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+}
+
+/// Whether a key press picks the focused choice row.
+fn activates_row(event: &KeyDownEvent) -> bool {
+    let modifiers = &event.keystroke.modifiers;
+    if modifiers.platform || modifiers.control || modifiers.alt {
+        return false;
+    }
+    matches!(event.keystroke.key.as_str(), "enter" | "space")
 }
 
 impl Render for FirstRunView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let logo = f32::from(window.viewport_size().height) >= LOGO_MIN_HEIGHT;
         let content = match &self.screen {
-            FirstRunScreen::Connect(state) => self.connect(state, cx),
+            FirstRunScreen::Connect(state) => self.connect(state, window, cx),
             FirstRunScreen::Describe { note } => self.describe(note, cx),
             FirstRunScreen::Build { rows } => self.build(rows, logo, cx),
             FirstRunScreen::Ready { rows, approving } => self.ready(rows, *approving, logo, cx),
