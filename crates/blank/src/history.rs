@@ -287,7 +287,7 @@ fn snapshot(cx: &mut Context<SheetView>) -> Option<Section> {
 pub(crate) fn section(
     body: Stateful<Div>,
     sheet: &Sheet,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<SheetView>,
 ) -> Stateful<Div> {
     if sheet.row.is_none() {
@@ -323,7 +323,7 @@ pub(crate) fn section(
 fn draw_entries(
     mut container: Div,
     section: &Section,
-    window: &mut Window,
+    window: &Window,
     colors: ThemeColors,
     cx: &mut Context<SheetView>,
 ) -> Div {
@@ -375,41 +375,33 @@ fn draw_entries(
 fn show_more_row(
     focus: &FocusHandle,
     loading: bool,
-    window: &mut Window,
+    window: &Window,
     colors: ThemeColors,
     cx: &mut Context<SheetView>,
 ) -> Div {
     let focused = focus.is_focused(window);
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .py(px(10.0))
-        .px(px(24.0))
-        .border_t_1()
-        .border_color(colors.hairline)
-        .child(
-            div()
-                .id("history-show-more")
-                .track_focus(focus)
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(if focused {
-                    colors.ink_3
-                } else {
-                    transparent_black()
-                })
-                .px(px(4.0))
-                .my(px(-1.0))
-                .ml(px(-5.0))
-                .on_action(cx.listener(|_, _: &OpenRow, _, cx| start_more(cx)))
-                .child(
-                    Button::new("history-show-more-button", "Show more")
-                        .text()
-                        .disabled(loading)
-                        .on_click(cx.listener(|_, _, _, cx| start_more(cx))),
-                ),
-        )
+    div().flex().items_center().w_full().pt(px(9.0)).child(
+        div()
+            .id("history-show-more")
+            .track_focus(focus)
+            .flex_none()
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                transparent_black()
+            })
+            .ml(px(-13.0))
+            .my(px(-1.0))
+            .on_action(cx.listener(|_, _: &OpenRow, _, cx| start_more(cx)))
+            .child(
+                Button::new("history-show-more-button", "Show more")
+                    .quiet()
+                    .disabled(loading)
+                    .on_click(cx.listener(|_, _, _, cx| start_more(cx))),
+            ),
+    )
 }
 
 /// The small History title above its entries.
