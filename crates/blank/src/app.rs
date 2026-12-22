@@ -2712,6 +2712,8 @@ impl Render for BlankWindow {
                 );
             }
             if matches!(&place, Place::Today)
+                && self.sheets.is_empty()
+                && self.settings.is_none()
                 && let Some(day) = self.aside()
             {
                 top_bar = top_bar.aside(day);
