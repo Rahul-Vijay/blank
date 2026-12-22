@@ -4540,15 +4540,18 @@ mod macos {
     /// Four working bars, one with each of the four running words.
     fn bar_working_words(window: &mut Window, cx: &mut App) -> AnyView {
         let mut bars = Vec::new();
-        for status in [
-            "Reading your workspace",
-            "Trying the change",
-            "Preparing it for Today",
-            "Thinking",
+        for (status, sent) in [
+            (
+                "Reading your workspace",
+                "Show every lead that signed over $5,000 in the last twelve months, group them by town, and tell me which ones have not been called yet",
+            ),
+            ("Trying the change", "signed over $5,000"),
+            ("Preparing it for Today", "signed over $5,000"),
+            ("Thinking", "signed over $5,000"),
         ] {
             let bar = cx.new(|cx| Bar::new(window, cx));
             bar.update(cx, |bar, cx| {
-                bar.set_text("signed over $5,000", cx);
+                bar.set_text(sent, cx);
                 bar.set_working(status, window, cx);
             });
             bars.push(bar);
@@ -7395,7 +7398,7 @@ mod macos {
             },
             Scene {
                 name: "bar",
-                size: (720.0, 336.0),
+                size: (720.0, 420.0),
                 build: bar_gallery,
                 hover: None,
             },
@@ -7767,7 +7770,7 @@ mod macos {
             },
             Scene {
                 name: "bar-working-words",
-                size: (720.0, 240.0),
+                size: (720.0, 304.0),
                 build: bar_working_words,
                 hover: None,
             },
