@@ -73,7 +73,7 @@ fn sign_in_of(path: &Path, stop: &LookStop) -> AiState {
     let Some(answer) = ask(path, &["login", "status"], LOOK_WAIT, stop) else {
         return AiState::Unknown;
     };
-    let said = answer.output.to_ascii_lowercase();
+    let said = format!("{}\n{}", answer.output, answer.error).to_ascii_lowercase();
     if answer.success
         && !said.contains("not logged in")
         && (said.contains("logged in") || said.contains("api key configured"))
@@ -127,10 +127,11 @@ fn version_of(path: &Path, stop: &LookStop) -> Option<String> {
 }
 
 /// What a command that tells how Codex stands said: whether it ended cleanly, and what it
-/// printed on standard output, read up to a small fixed amount.
+/// printed on its outputs, each read up to a small fixed amount.
 struct Answer {
     success: bool,
     output: String,
+    error: String,
 }
 
 /// Runs one command that tells how Codex stands and gives what it said when it ended within
@@ -144,54 +145,39 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    let Some(mut stdout) = child.stdout.take() else {
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
         return None;
     };
-    let (said, heard) = std::sync::mpsc::channel::<Option<String>>();
-    let reader = std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut chunk = [0u8; 1024];
-        let read = loop {
-            match stdout.read(&mut chunk) {
-                Ok(0) => break Some(String::from_utf8_lossy(&kept).into_owned()),
-                Ok(n) if kept.len() + n <= LOOK_OUTPUT => kept.extend_from_slice(&chunk[..n]),
-                Ok(_) | Err(_) => break None,
-            }
-        };
-        let _ = said.send(read);
-    });
+    let out = reading(stdout);
+    let err = reading(stderr);
     let deadline = Instant::now() + wait;
     let mut status = None;
-    let mut output: Option<Option<String>> = None;
+    let mut got_out: Option<Option<String>> = None;
+    let mut got_err: Option<Option<String>> = None;
     loop {
         if stop.stopped() {
             if status.is_none() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            // Leave the thread that reads the output to end by itself when the output
-            // closes. Joining it could wait forever if the program left a child behind.
+            // Leave the threads that read the outputs to end by themselves when the
+            // outputs close. Joining them could wait forever if the program left a child
+            // behind.
             return None;
         }
-        if output.is_none() {
-            match heard.try_recv() {
-                Ok(read) => output = Some(read),
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => output = Some(None),
+        poll(&out, &mut got_out);
+        poll(&err, &mut got_err);
+        if matches!(&got_out, Some(None)) || matches!(&got_err, Some(None)) {
+            if status.is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
             }
-            if matches!(&output, Some(None)) {
-                if status.is_none() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                let _ = reader.join();
-                return None;
-            }
+            return None;
         }
         if status.is_none() {
             match child.try_wait() {
@@ -204,7 +190,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
                 }
             }
         }
-        if status.is_some() && output.is_some() {
+        if status.is_some() && got_out.is_some() && got_err.is_some() {
             break;
         }
         if Instant::now() >= deadline {
@@ -219,20 +205,57 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     if stop.stopped() {
         return None;
     }
-    if output.is_none()
-        && let Ok(read) = heard.recv_timeout(LOOK_GRACE)
+    let until = Instant::now() + LOOK_GRACE;
+    if got_out.is_none()
+        && let Ok(read) = out.recv_timeout(until.saturating_duration_since(Instant::now()))
     {
-        output = Some(read);
+        got_out = Some(read);
     }
-    if output.is_some() {
-        let _ = reader.join();
+    if got_err.is_none()
+        && let Ok(read) = err.recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
+        got_err = Some(read);
     }
     let status = status?;
-    let output = output.flatten()?;
+    let output = got_out.flatten()?;
+    let error = got_err.flatten()?;
     Some(Answer {
         success: status.success(),
         output,
+        error,
     })
+}
+
+/// Reads `stream` to its end, throwing away what goes above `LOOK_OUTPUT`, and sends what it
+/// read through the returned channel: `Some` with the words, or `None` when it read too much
+/// or failed. The thread that reads is left to end by itself.
+fn reading(mut stream: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<Option<String>> {
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 1024];
+        let read = loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break Some(String::from_utf8_lossy(&kept).into_owned()),
+                Ok(n) if kept.len() + n <= LOOK_OUTPUT => kept.extend_from_slice(&chunk[..n]),
+                Ok(_) | Err(_) => break None,
+            }
+        };
+        let _ = said.send(read);
+    });
+    heard
+}
+
+/// Takes one read from `heard` into `slot` once it arrives.
+fn poll(heard: &std::sync::mpsc::Receiver<Option<String>>, slot: &mut Option<Option<String>>) {
+    if slot.is_some() {
+        return;
+    }
+    match heard.try_recv() {
+        Ok(read) => *slot = Some(read),
+        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => *slot = Some(None),
+    }
 }
 
 /// Installs Codex with OpenAI's own installer, or with `installer` when it is given.
