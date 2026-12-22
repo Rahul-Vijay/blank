@@ -4,13 +4,21 @@
 #![expect(dead_code, reason = "the model list starts the line in later commits")]
 
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStderr, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
     time::Duration,
 };
+
+use serde_json::Value;
+use tokio::sync::{oneshot, watch};
 
 /// The name Blank gives Codex in its environment, so Codex's own logs and its model catalog
 /// know which program is driving it.
@@ -24,6 +32,17 @@ const WATCH_WAIT: Duration = Duration::from_millis(200);
 
 /// The most characters of one line of Codex's error output kept in Blank's log.
 const LOG_MOST: usize = 200;
+
+/// Why a request on the line to Codex did not give an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WireError {
+    /// Codex answered with this error object, as its `error` field held it.
+    Refused(Value),
+    /// Codex gave no answer within the time allowed.
+    TookTooLong,
+    /// Codex has gone away, or the line to it is closed.
+    Gone,
+}
 
 /// A running `codex app-server` and the pipes that talk to it. Dropping it stops Codex,
 /// politely at first and then firmly.
@@ -88,6 +107,88 @@ impl CodexWire {
             exited: Some(exited),
             threads: vec![writer, reader, waiter],
         })
+    }
+}
+
+/// What the threads of the line share.
+struct Inner {
+    /// Where lines for Codex's standard input go. `None` once its input is closed.
+    to_codex: Mutex<Option<mpsc::Sender<String>>>,
+    /// The id the next request takes.
+    next_id: AtomicU64,
+    /// The requests that wait for an answer, by their id.
+    pending: Mutex<HashMap<u64, Waiter>>,
+    /// Whether Codex is known to have gone away.
+    gone: AtomicBool,
+    /// Told when Codex has gone away.
+    gone_tx: watch::Sender<bool>,
+}
+
+impl Inner {
+    /// Writes one message to Codex as a line. False when the line is closed.
+    fn send(&self, value: Value) -> bool {
+        // One message is one line ending in a newline. serde_json escapes every control
+        // character, and a Rust string is always valid Unicode, so a line never holds a raw
+        // line break or a lone surrogate that could hang Codex's parser.
+        let Ok(mut line) = serde_json::to_string(&value) else {
+            return false;
+        };
+        line.push('\n');
+        let sender = lock(&self.to_codex).clone();
+        sender.is_some_and(|sender| sender.send(line).is_ok())
+    }
+
+    /// Marks Codex as gone and tells every request that still waits.
+    fn mark_gone(&self) {
+        self.gone.store(true, Ordering::Release);
+        self.gone_tx.send_replace(true);
+        let mut pending = lock(&self.pending);
+        for (_, waiter) in pending.drain() {
+            waiter.send(Answer::Gone);
+        }
+    }
+}
+
+/// What a request waits for.
+enum Waiter {
+    /// A blocking caller waits on this channel.
+    Blocking(mpsc::SyncSender<Answer>),
+    /// An awaiting caller waits on this channel.
+    Async(oneshot::Sender<Answer>),
+}
+
+impl Waiter {
+    /// Hands `answer` over. Never blocks: each channel has room for it or is gone.
+    fn send(self, answer: Answer) {
+        match self {
+            Waiter::Blocking(tx) => {
+                let _ = tx.send(answer);
+            }
+            Waiter::Async(tx) => {
+                let _ = tx.send(answer);
+            }
+        }
+    }
+}
+
+/// What came back for a request.
+enum Answer {
+    /// Codex answered with this result.
+    Got(Value),
+    /// Codex answered with this error object.
+    Refused(Value),
+    /// Codex went away before it answered.
+    Gone,
+}
+
+impl Answer {
+    /// The public outcome of a request.
+    fn into_result(self) -> Result<Value, WireError> {
+        match self {
+            Answer::Got(value) => Ok(value),
+            Answer::Refused(error) => Err(WireError::Refused(error)),
+            Answer::Gone => Err(WireError::Gone),
+        }
     }
 }
 
