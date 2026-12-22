@@ -2960,7 +2960,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3347,7 +3347,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3383,7 +3383,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3462,13 +3462,13 @@ mod macos {
                 div()
                     .text_size(px(14.0))
                     .line_height(px(20.0))
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(words)
             };
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3552,7 +3552,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -3629,7 +3629,7 @@ mod macos {
 
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -4173,7 +4173,7 @@ mod macos {
             let colors = cx.theme().colors;
             div()
                 .size_full()
-                .bg(colors.window)
+                .bg(colors.bg)
                 .text_color(colors.ink)
                 .font_family(UI_FONT)
                 .text_size(px(14.0))
@@ -4199,7 +4199,7 @@ mod macos {
                             .items_center()
                             .gap(px(16.0))
                             .child(div().w(px(FIELD_WIDTH)).child(field.clone()))
-                            .child(div().text_meta().text_color(colors.ink_3).child(*label))
+                            .child(div().text_meta().text_color(colors.soft).child(*label))
                     }))
             }
         }
