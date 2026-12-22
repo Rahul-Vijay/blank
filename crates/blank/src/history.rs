@@ -319,8 +319,9 @@ pub(crate) fn section(
                 .child("Nothing has changed yet."),
         ),
         SectionLoad::Ready { entries, more } => {
-            for entry in entries {
-                body = body.child(entry_row(&entry, colors));
+            let last = entries.len().saturating_sub(1);
+            for (index, entry) in entries.iter().enumerate() {
+                body = body.child(entry_row(entry, index < last, colors));
             }
             if snapshot.more_failed {
                 body = body.child(
@@ -406,39 +407,43 @@ fn heading(colors: ThemeColors) -> Div {
         .child(div().text_strong().text_color(colors.ink).child("History"))
 }
 
-/// One history line: when, who and what.
-fn entry_row(entry: &HistoryEntry, colors: ThemeColors) -> Div {
-    div()
-        .flex_none()
+/// One history entry: its date in a small column, then who did it and what changed.
+fn entry_row(entry: &HistoryEntry, line: bool, colors: ThemeColors) -> Div {
+    let mut row = div()
         .flex()
         .items_start()
-        .gap(px(16.0))
-        .py(px(10.0))
-        .px(px(24.0))
-        .border_t_1()
-        .border_color(colors.hairline)
-        .text_body()
+        .gap(px(10.0))
+        .py(px(9.0))
+        .pb(px(10.0))
         .child(
             div()
                 .flex_none()
-                .w(px(128.0))
-                .text_color(colors.ink_3)
+                .w(px(44.0))
+                .text_body()
+                .text_color(colors.soft)
                 .child(entry.at.clone()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .w(px(200.0))
-                .text_color(colors.ink_3)
-                .child(who_words(entry)),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_color(colors.ink_2)
-                .child(what_words(entry)),
-        )
+                .child(
+                    div()
+                        .text_strong()
+                        .text_color(colors.ink)
+                        .child(who_words(entry)),
+                )
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(what_words(entry)),
+                ),
+        );
+    if line {
+        row = row.border_b_1().border_color(colors.line);
+    }
+    row
 }
 
 /// The words for who did it.
