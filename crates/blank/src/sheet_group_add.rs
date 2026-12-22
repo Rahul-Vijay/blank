@@ -275,6 +275,7 @@ impl SheetView {
             cx.notify();
             return;
         };
+        let layout = page.columns.iter().find_map(|column| column.form.clone());
         let Some(edit) = page.edit.filter(|edit| edit.can_add) else {
             self.group_add.error = Some(failed());
             cx.notify();
@@ -306,16 +307,27 @@ impl SheetView {
         }
         let list = add.list.clone();
         let form = cx.new(|cx| {
-            NewRowForm::new(
-                window,
-                Origin::Sheet { at },
-                edit.table,
-                fields,
-                Some(store),
-                cx,
-            )
-            .with_options_origin(Origin::List { list })
-            .with_fixed(fixed)
+            let form = match layout {
+                Some(layout) => NewRowForm::new_with_layout(
+                    window,
+                    Origin::Sheet { at },
+                    edit.table,
+                    fields,
+                    layout,
+                    Some(store),
+                    cx,
+                ),
+                None => NewRowForm::new(
+                    window,
+                    Origin::Sheet { at },
+                    edit.table,
+                    fields,
+                    Some(store),
+                    cx,
+                ),
+            };
+            form.with_options_origin(Origin::List { list })
+                .with_fixed(fixed)
         });
         let events =
             cx.subscribe(
