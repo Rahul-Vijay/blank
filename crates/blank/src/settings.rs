@@ -292,6 +292,10 @@ pub struct SettingsView {
     offered: Vec<AiStanding>,
     /// The adapter name of the AI in use.
     chosen: Option<String>,
+    /// Whether a pick of another AI is under way.
+    picking: bool,
+    /// The adapter name of the AI being picked, while its pick is on its way.
+    picking_adapter: Option<String>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -355,6 +359,8 @@ impl SettingsView {
             focus_placed: false,
             offered: Vec::new(),
             chosen: None,
+            picking: false,
+            picking_adapter: None,
         }
     }
 
@@ -373,19 +379,63 @@ impl SettingsView {
         let Some(store) = Store::shared(cx) else {
             return;
         };
-        let (offered, chosen) = {
+        let (offered, chosen, picking) = {
             let store = store.read(cx);
-            (store.ais().to_vec(), store.chosen_ai().map(str::to_string))
+            (
+                store.ais().to_vec(),
+                store.chosen_ai().map(str::to_string),
+                store.is_picking_ai(),
+            )
         };
         self.offered = offered;
         self.chosen = chosen;
+        self.picking = picking;
     }
 
-    /// Shows the AIs offered and which one is in use, for a picture or a view without a
-    /// store.
-    pub fn show_offered(&mut self, ais: Vec<AiStanding>, chosen: &str, cx: &mut Context<Self>) {
+    /// Shows the AIs offered, which one is in use and, when a pick is on its way, the
+    /// adapter it is for, for a picture or a view without a store.
+    pub fn show_offered(
+        &mut self,
+        ais: Vec<AiStanding>,
+        chosen: &str,
+        picking: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         self.offered = ais;
         self.chosen = Some(chosen.to_string());
+        self.picking = picking.is_some();
+        self.picking_adapter = picking.map(str::to_string);
+        cx.notify();
+    }
+
+    /// Whether a pick of another AI is on its way.
+    fn picking_active(&self) -> bool {
+        self.picking || self.picking_adapter.is_some()
+    }
+
+    /// Whether a set-up of the AI in use is running or about to.
+    fn setup_running(&self) -> bool {
+        self.values.setup.is_some() || self.values.starting || self.values.cancelling
+    }
+
+    /// Asks the server to use the AI named `adapter`.
+    fn start_pick(&mut self, adapter: String, cx: &mut Context<Self>) {
+        if self.picking_active() || self.setup_running() {
+            return;
+        }
+        let Some(store) = Store::shared(cx) else {
+            return;
+        };
+        if store.read(cx).is_picking_ai() {
+            return;
+        }
+        self.picking = true;
+        self.picking_adapter = Some(adapter.clone());
+        store.update(cx, |store, cx| store.pick_ai(&adapter, cx));
+        if !store.read(cx).is_picking_ai() {
+            self.picking = false;
+            self.picking_adapter = None;
+        }
         cx.notify();
     }
 
@@ -501,7 +551,7 @@ impl SettingsView {
 
     /// Picks `model` and sends both choices to the server.
     fn choose_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
-        if self.saving.is_some() {
+        if self.saving.is_some() || self.picking_active() {
             self.sync_model_control(cx);
             return;
         }
@@ -534,7 +584,7 @@ impl SettingsView {
 
     /// Picks `effort` and sends both choices to the server.
     fn choose_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
-        if self.saving.is_some() {
+        if self.saving.is_some() || self.picking_active() {
             self.sync_effort_control(cx);
             return;
         }
@@ -792,15 +842,18 @@ impl SettingsView {
         )
         .plain()
         .working(self.values.checking)
+        .disabled(self.picking_active())
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckAgain)))
     }
 
     /// The button that opens the AI's setup page.
     fn open_setup_page(&self, address: &str, cx: &mut Context<Self>) -> Button {
         let address = address.to_string();
-        Button::new("settings-open-setup-page", "Open the setup page").on_click(
-            cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::OpenSetupPage(address.clone()))),
-        )
+        Button::new("settings-open-setup-page", "Open the setup page")
+            .disabled(self.picking_active())
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(SettingsEvent::OpenSetupPage(address.clone()))
+            }))
     }
 
     /// The `Set up` or `Sign in` button, whichever `label` names. It is the main button.
@@ -815,6 +868,7 @@ impl SettingsView {
             },
         )
         .working(self.values.starting)
+        .disabled(self.picking_active())
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SetUp)))
     }
 
@@ -831,6 +885,7 @@ impl SettingsView {
         )
         .quiet()
         .working(self.values.cancelling)
+        .disabled(self.picking_active())
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Cancel)))
     }
 
@@ -1183,22 +1238,38 @@ impl SettingsView {
         row
     }
 
-    /// One row for each offered AI other than the one in use: its name and how it stands.
+    /// One row for each offered AI other than the one in use: its name, how it stands and
+    /// the button that picks it.
     fn other_ai_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let colors = cx.theme().colors;
         let Some(chosen) = self.in_use_adapter() else {
             return Vec::new();
         };
+        let blocked = self.setup_running() || self.picking_active();
         self.offered
             .iter()
-            .filter(|ai| ai.adapter != chosen)
-            .map(|ai| {
+            .enumerate()
+            .filter(|(_, ai)| ai.adapter != chosen)
+            .map(|(index, ai)| {
                 let name = ai.name.clone();
                 let line_colour = if ai.state == AiState::Unknown {
                     colors.bad
                 } else {
                     colors.ink
                 };
+                let this_picking = self.picking_adapter.as_deref() == Some(ai.adapter.as_str());
+                let mut button =
+                    Button::new(("settings-use-ai", index), format!("Use {name}")).plain();
+                if this_picking {
+                    button = button.working(true);
+                } else if blocked {
+                    button = button.disabled(true);
+                } else {
+                    let adapter = ai.adapter.clone();
+                    button = button.on_click(cx.listener(move |this, _, _, cx| {
+                        this.start_pick(adapter.clone(), cx);
+                    }));
+                }
                 div()
                     .flex_none()
                     .flex()
@@ -1228,6 +1299,17 @@ impl SettingsView {
                                     .text_color(line_colour)
                                     .child(state_line(&name, ai.state)),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_end()
+                            .min_w(px(104.0))
+                            .self_start()
+                            .mt(px(4.0))
+                            .child(button),
                     )
             })
             .collect()
