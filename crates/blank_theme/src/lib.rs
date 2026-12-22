@@ -61,14 +61,6 @@ pub fn write_look(folder: &Path, mode: ThemeMode) -> io::Result<()> {
 pub struct ThemeColors {
     /// Main text.
     pub ink: Hsla,
-    /// The button under the pointer. On its way out; use `now`.
-    pub ink_hover: Hsla,
-    /// Secondary text, the button while pressed. On its way out; use `soft_on`.
-    pub ink_2: Hsla,
-    /// Quiet text: labels, meta, column names. On its way out; use `soft`.
-    pub ink_3: Hsla,
-    /// Disabled text only. On its way out; use `off`.
-    pub ink_4: Hsla,
     /// Anything the AI prepared that nobody has approved yet. On its way out; use `wait`.
     pub pencil: Hsla,
     /// Dashed line under an AI-prepared value. On its way out; use `wait_line`.
@@ -210,10 +202,6 @@ impl ThemeColors {
     pub fn dark() -> Self {
         Self {
             ink: rgb(0xe6e8eb).into(),
-            ink_hover: rgb(0xb9bfc7).into(),
-            ink_2: rgb(0xaab0b8).into(),
-            ink_3: rgb(0xa0a6ae).into(),
-            ink_4: rgb(0x676c73).into(),
             pencil: rgb(0x8fb9e8).into(),
             pencil_line: rgb(0x3a5473).into(),
             pencil_wash: rgb(0x222f3f).into(),
@@ -288,10 +276,6 @@ impl ThemeColors {
     pub fn light() -> Self {
         Self {
             ink: rgb(0x222a34).into(),
-            ink_hover: rgb(0x2c3541).into(),
-            ink_2: rgb(0x55606d).into(),
-            ink_3: rgb(0x5c6674).into(),
-            ink_4: rgb(0xa2aab4).into(),
             pencil: rgb(0x2e6199).into(),
             pencil_line: rgb(0xb7cbe2).into(),
             pencil_wash: rgb(0xeef4fa).into(),
