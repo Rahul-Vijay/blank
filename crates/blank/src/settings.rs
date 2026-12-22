@@ -8,16 +8,12 @@ use blank_ui::{
 };
 use gpui::{
     Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, transparent_black,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
 /// label Settings has.
 const LABEL_COLUMN_WIDTH: f32 = 52.0;
-
-/// The room a choice's box leaves to the left of its words, from its border and side
-/// padding.
-const CHOICE_BOX_INSET: f32 = 9.0;
 
 /// A part of setting the AI up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +177,22 @@ fn ai_choice_entries(ai_name: &str, offered: &[Named]) -> Vec<PickChoice> {
     entries
 }
 
+/// The choices the light and dark control shows.
+fn look_choices() -> Vec<PickChoice> {
+    vec![
+        PickChoice::new("light", "Light"),
+        PickChoice::new("dark", "Dark"),
+    ]
+}
+
+/// The key of `mode` in the light and dark control.
+fn look_key(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Light => "light",
+        ThemeMode::Dark => "dark",
+    }
+}
+
 /// The setup address, only when it begins with `https://`. Anything else counts as none.
 fn setup_address(address: Option<&str>) -> Option<&str> {
     address.filter(|raw| raw.starts_with("https://"))
@@ -250,6 +262,9 @@ pub struct SettingsView {
     /// The choices of effort.
     effort: Entity<Segmented>,
     _effort_event: Subscription,
+    /// The choices of light or dark.
+    look: Entity<Segmented>,
+    _look_event: Subscription,
     /// Tab stops of the model choices, the first being the AI's own choice.
     model_handles: Vec<FocusHandle>,
     /// Tab stops of the effort choices, the first being the AI's own choice.
@@ -280,6 +295,19 @@ impl SettingsView {
             let value = (!key.is_empty()).then(|| key.to_string());
             this.choose_effort(value, cx);
         });
+        let look = cx.new(|cx| {
+            Segmented::new(cx)
+                .with_choices(look_choices())
+                .with_chosen(look_key(cx.theme().mode))
+        });
+        let look_event = cx.subscribe(&look, |this, _, event: &SegmentedEvent, cx| {
+            let SegmentedEvent::Picked(key) = event;
+            let mode = match key.as_ref() {
+                "dark" => ThemeMode::Dark,
+                _ => ThemeMode::Light,
+            };
+            this.choose_look(mode, cx);
+        });
         Self {
             back: back.into(),
             values: SettingsValues {
@@ -304,6 +332,8 @@ impl SettingsView {
             _model_event: model_event,
             effort,
             _effort_event: effort_event,
+            look,
+            _look_event: look_event,
             model_handles: Vec::new(),
             effort_handles: Vec::new(),
             look_handles: Vec::new(),
@@ -572,43 +602,6 @@ impl SettingsView {
             .child("Blank could not save that. Try again.")
     }
 
-    /// The words of one choice, with the 1 px ink line under it when it is `chosen`.
-    fn choice_words(&self, label: String, chosen: bool, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        div()
-            .border_b_1()
-            .border_color(if chosen {
-                colors.ink
-            } else {
-                transparent_black()
-            })
-            .child(label)
-    }
-
-    /// The box around one choice: the pick-list's focus border and colour when it holds the
-    /// keyboard, and no box at all otherwise. Its room above and below the words is equal,
-    /// counting the line under a chosen word.
-    fn choice_box(&self, chosen: bool, focused: bool, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .px(px(8.0))
-            .pt(px(5.0))
-            .pb(px(4.0))
-            .rounded(px(sizes::CORNER_CONTROL))
-            .border_1()
-            .border_color(if focused {
-                colors.focus
-            } else {
-                transparent_black()
-            })
-            .when(focused, |this| this.bg(colors.field))
-            .text_body()
-            .text_color(if chosen { colors.ink } else { colors.soft })
-    }
-
     /// Shows the model choices and chosen one in the model control.
     fn sync_model_control(&mut self, cx: &mut Context<Self>) {
         let Some(choices) = self.choices.clone() else {
@@ -667,65 +660,11 @@ impl SettingsView {
             .child(content)
     }
 
-    /// The `Window` row: two plain text choices, light and dark.
-    fn look_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        let current = cx.theme().mode;
-        let mut choices = div()
-            .flex()
-            .items_center()
-            .gap(px(16.0))
-            .ml(px(-CHOICE_BOX_INSET));
-        for (index, (mode, label)) in [(ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")]
-            .into_iter()
-            .enumerate()
-        {
-            let chosen = current == mode;
-            let handle = self.look_handles.get(index).cloned();
-            let focused = handle
-                .as_ref()
-                .is_some_and(|handle| handle.is_focused(window));
-            let mut element = self
-                .choice_box(chosen, focused, cx)
-                .id(("settings-look-choice", index))
-                .when(!chosen, |this| {
-                    this.hover(move |style| style.text_color(colors.ink))
-                })
-                .child(self.choice_words(label.to_string(), chosen, cx));
-            if let Some(handle) = handle.clone() {
-                let click_handle = handle.clone();
-                element = element
-                    .track_focus(&handle)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&click_handle, cx);
-                        this.choose_look(mode, cx);
-                    }))
-                    .on_key_down(cx.listener(
-                        move |this, event: &gpui::KeyDownEvent, window, cx| {
-                            let key = event.keystroke.key.as_str();
-                            if key == "tab" {
-                                cx.stop_propagation();
-                                if event.keystroke.modifiers.shift {
-                                    window.focus_prev(cx);
-                                } else {
-                                    window.focus_next(cx);
-                                }
-                            } else if key == "enter"
-                                || key == "space"
-                                || event.keystroke.key_char.as_deref() == Some(" ")
-                            {
-                                cx.stop_propagation();
-                                this.choose_look(mode, cx);
-                            }
-                        },
-                    ));
-            }
-            choices = choices.child(element);
-        }
+    /// The `Window` row: light or dark.
+    fn look_row(&self, cx: &mut Context<Self>) -> Div {
         self.choice_row_base(cx)
             .child(self.choice_row_label("Window", cx))
-            .child(choices)
+            .child(self.look.clone())
     }
 
     /// The `Blank` row: the version of Blank this window is talking to.
@@ -1306,7 +1245,7 @@ impl Render for SettingsView {
             body = body.child(row);
         }
         let look_heading = self.part_heading("Look", cx);
-        let look_row = self.look_row(window, cx);
+        let look_row = self.look_row(cx);
         let about_heading = self.part_heading("About", cx);
         let about_row = self.about_row(cx);
         let account_heading = if self.values.account.is_some() {
