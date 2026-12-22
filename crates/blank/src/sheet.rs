@@ -3,14 +3,15 @@ use std::{collections::HashMap, time::Duration};
 use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, parse_json};
 use blank_protocol::{Changed, Options, RowValues};
 use blank_theme::ActiveTheme;
+use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, Mark,
     MarkKind, NumberField, NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput,
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
+    AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    Render, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px, relative,
     transparent_black,
 };
 
@@ -2023,30 +2024,30 @@ impl SheetView {
             Control::Text(input) => match editing.phase {
                 Phase::Editing => {
                     let focused = input.focus_handle(cx).is_focused(window);
+                    let mut box_ = div()
+                        .key_context("SheetText")
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .h(px(CONTROL_HEIGHT))
+                        .px(px(9.0))
+                        .rounded(px(CORNER_CONTROL))
+                        .border_1()
+                        .border_color(if focused { colors.focus } else { colors.edge })
+                        .bg(colors.field)
+                        .overflow_hidden()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(input.clone());
+                    if focused {
+                        box_ = box_.shadow(vec![
+                            BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                        ]);
+                    }
                     div()
                         .key_context("SheetEdit")
                         .w_full()
-                        .child(
-                            div()
-                                .key_context("SheetText")
-                                .flex()
-                                .items_center()
-                                .w_full()
-                                .h(px(32.0))
-                                .px(px(12.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(if focused {
-                                    colors.ink_3
-                                } else {
-                                    colors.hairline
-                                })
-                                .bg(colors.raised)
-                                .overflow_hidden()
-                                .text_body()
-                                .text_color(colors.ink)
-                                .child(input.clone()),
-                        )
+                        .child(box_)
                         .into_any_element()
                 }
                 Phase::Reading | Phase::Saving => {
@@ -2059,15 +2060,15 @@ impl SheetView {
                                 .flex()
                                 .items_center()
                                 .w_full()
-                                .h(px(32.0))
-                                .px(px(12.0))
-                                .rounded(px(6.0))
+                                .h(px(CONTROL_HEIGHT))
+                                .px(px(9.0))
+                                .rounded(px(CORNER_CONTROL))
                                 .border_1()
-                                .border_color(colors.hairline)
-                                .bg(colors.raised)
+                                .border_color(colors.edge)
+                                .bg(colors.field)
                                 .overflow_hidden()
                                 .text_body()
-                                .text_color(colors.ink_4)
+                                .text_color(colors.off)
                                 .child(text),
                         )
                         .into_any_element()
@@ -2098,25 +2099,28 @@ impl SheetView {
                 let time_box = match editing.phase {
                     Phase::Editing => {
                         let focused = time.focus_handle(cx).is_focused(window);
-                        div()
+                        let mut box_ = div()
                             .key_context("SheetText")
                             .flex()
                             .items_center()
                             .w(px(96.0))
-                            .h(px(32.0))
-                            .px(px(12.0))
-                            .rounded(px(6.0))
+                            .h(px(CONTROL_HEIGHT))
+                            .px(px(9.0))
+                            .rounded(px(CORNER_CONTROL))
                             .border_1()
-                            .border_color(if focused {
-                                colors.ink_3
-                            } else {
-                                colors.hairline
-                            })
-                            .bg(colors.raised)
+                            .border_color(if focused { colors.focus } else { colors.edge })
+                            .bg(colors.field)
                             .overflow_hidden()
                             .text_body()
                             .text_color(colors.ink)
-                            .child(time.clone())
+                            .child(time.clone());
+                        if focused {
+                            box_ = box_.shadow(vec![
+                                BoxShadow::new(px(0.0), px(0.0), colors.halo)
+                                    .spread_radius(px(3.0)),
+                            ]);
+                        }
+                        box_
                     }
                     Phase::Reading | Phase::Saving => {
                         let text = time.read(cx).text().to_string();
@@ -2124,15 +2128,15 @@ impl SheetView {
                             .flex()
                             .items_center()
                             .w(px(96.0))
-                            .h(px(32.0))
-                            .px(px(12.0))
-                            .rounded(px(6.0))
+                            .h(px(CONTROL_HEIGHT))
+                            .px(px(9.0))
+                            .rounded(px(CORNER_CONTROL))
                             .border_1()
-                            .border_color(colors.hairline)
-                            .bg(colors.raised)
+                            .border_color(colors.edge)
+                            .bg(colors.field)
                             .overflow_hidden()
                             .text_body()
-                            .text_color(colors.ink_4)
+                            .text_color(colors.off)
                             .child(text)
                     }
                 };
