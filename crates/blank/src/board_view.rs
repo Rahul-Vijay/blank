@@ -45,10 +45,8 @@ pub enum BoardEvent {
 const MIN_COLUMN_WIDTH: f32 = 240.0;
 /// How wide one column is at its widest.
 const MAX_COLUMN_WIDTH: f32 = 320.0;
-/// The gap between columns.
-const COLUMN_GAP: f32 = 12.0;
 /// The gap between cards in a column.
-const CARD_GAP: f32 = 8.0;
+const CARD_GAP: f32 = 7.0;
 
 /// A card's move menu from the board shown before, kept when the card is still there
 /// with the same columns to move to.
@@ -694,8 +692,9 @@ impl BoardView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .h(px(32.0))
+            .gap(px(7.0))
+            .px(px(4.0))
+            .pb(px(9.0))
             .child(
                 div()
                     .min_w_0()
@@ -708,7 +707,7 @@ impl BoardView {
                 div()
                     .flex_none()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child(column.cards.len().to_string()),
             );
 
@@ -719,9 +718,6 @@ impl BoardView {
             .gap(px(CARD_GAP))
             .flex_1()
             .min_h_0()
-            .p(px(8.0))
-            .rounded(px(6.0))
-            .bg(colors.raised)
             .overflow_y_scroll()
             .track_scroll(&self.column_scrolls[column_index]);
 
@@ -732,7 +728,7 @@ impl BoardView {
                     .py(px(12.0))
                     .text_center()
                     .text_meta()
-                    .text_color(colors.ink_3)
+                    .text_color(colors.soft)
                     .child("Nothing here."),
             );
         } else {
@@ -750,6 +746,12 @@ impl BoardView {
             .min_w(px(MIN_COLUMN_WIDTH))
             .max_w(px(MAX_COLUMN_WIDTH))
             .h_full()
+            .px(px(10.0))
+            .pt(px(12.0))
+            .pb(px(16.0))
+            .when(column_index > 0, |this| {
+                this.border_l_1().border_color(colors.line)
+            })
             .child(heading)
             .child(body)
             .into_any_element()
@@ -789,8 +791,9 @@ impl BoardView {
             .flex()
             .flex_col()
             .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
+            .px(px(10.0))
+            .pt(px(8.0))
+            .pb(px(9.0))
             .child(
                 div()
                     .min_w_0()
@@ -802,36 +805,28 @@ impl BoardView {
                     .child(card.name.clone()),
             );
 
-        if !card.detail.is_empty() || !card.amount.is_empty() {
-            let mut meta = div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .mt(px(4.0))
-                .when(card.detail.is_empty(), |this| this.justify_end());
-            if !card.detail.is_empty() {
-                meta = meta.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_meta()
-                        .text_color(colors.ink_3)
-                        .child(card.detail.clone()),
-                );
-            }
-            if !card.amount.is_empty() {
-                meta = meta.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .whitespace_nowrap()
-                        .text_meta()
-                        .text_color(colors.ink_2)
-                        .child(card.amount.clone()),
-                );
-            }
-            content = content.child(meta);
+        if !card.detail.is_empty() {
+            content = content.child(
+                div()
+                    .mt(px(1.0))
+                    .min_w_0()
+                    .truncate()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(card.detail.clone()),
+            );
+        }
+        if !card.amount.is_empty() {
+            content = content.child(
+                div()
+                    .mt(px(3.0))
+                    .min_w_0()
+                    .truncate()
+                    .whitespace_nowrap()
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child(card.amount.clone()),
+            );
         }
 
         let click_opens = opens.clone();
@@ -853,15 +848,9 @@ impl BoardView {
             .w_full()
             .rounded(px(6.0))
             .border_1()
-            .border_color(colors.hairline)
-            .bg(if is_cursor {
-                colors.pressed
-            } else {
-                colors.window
-            })
-            .when(opens.is_some(), |this| {
-                this.hover(move |style| style.border_color(colors.hairline_strong))
-            })
+            .border_color(colors.edge)
+            .bg(if is_cursor { colors.pick } else { colors.tile })
+            .hover(move |style| style.border_color(colors.edge_over))
             .child(content)
             .when_some(menu, |this, menu| {
                 this.child(div().absolute().top(px(6.0)).right(px(6.0)).child(menu))
@@ -947,7 +936,6 @@ impl Render for BoardView {
             .flex()
             .flex_row()
             .items_stretch()
-            .gap(px(COLUMN_GAP))
             .flex_1()
             .min_h_0()
             .min_w_0()
