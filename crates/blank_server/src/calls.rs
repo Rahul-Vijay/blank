@@ -5,8 +5,8 @@ use std::sync::Arc;
 use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
-    Ask, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice, RowsOf, SheetFound,
-    SignInCode, SignInRedirect, TodayRows, call, code,
+    Ask, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice, PictureAnswer, RowsOf,
+    SheetFound, SignInCode, SignInRedirect, TodayRows, call, code,
 };
 use serde_json::Value;
 
@@ -39,6 +39,13 @@ pub(crate) async fn answer(
             reply::<call::Look, _, _>(params, |_: Nothing| async move {
                 shared.look_again().await;
                 Ok(shared.status())
+            })
+            .await
+        }
+        name if name == call::Picture::NAME => {
+            reply::<call::Picture, _, _>(params, |answer: PictureAnswer| async move {
+                shared.picture_answer(answer);
+                Ok(Nothing {})
             })
             .await
         }

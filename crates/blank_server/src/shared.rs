@@ -1,6 +1,7 @@
 //! What every connection to the server shares.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Condvar, Mutex, RwLock},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -12,11 +13,11 @@ use blank_core::{
 };
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
-    AccountStanding, Failure, Notice, SignInCode, SignInService, SignInUrl, Status, WorkspacePhase,
-    code,
+    AccountStanding, Failure, Notice, PictureAnswer, SignInCode, SignInService, SignInUrl, Status,
+    WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::{sign_in::SignIn, tried::TriedChanges};
 
@@ -129,6 +130,8 @@ pub(crate) struct Shared {
     tool_passes: Mutex<Vec<ToolPass>>,
     /// The changes that passed their trial, kept for a short time.
     tried: TriedChanges,
+    /// The pictures the server waits for a window to draw, by request id.
+    pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
 }
 
 impl Shared {
@@ -158,12 +161,22 @@ impl Shared {
             nudges,
             tool_passes: Mutex::new(Vec::new()),
             tried: TriedChanges::new(),
+            pictures: Mutex::new(HashMap::new()),
         }
     }
 
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
         &self.tried
+    }
+
+    /// Takes a window's answer to a picture the server asked for. An answer to a request
+    /// that already gave up is dropped.
+    pub(crate) fn picture_answer(&self, answer: PictureAnswer) {
+        let waiting = self.pictures.lock().unwrap().remove(&answer.id);
+        if let Some(waiting) = waiting {
+            let _ = waiting.send(answer);
+        }
     }
 
     /// Begins signing in: answers where the browser should go, or fails plainly when this
