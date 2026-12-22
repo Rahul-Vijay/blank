@@ -41,6 +41,8 @@ enum BarState {
     /// The field is shown.
     Ready,
     Working {
+        /// What the person sent, on one line.
+        sent: SharedString,
         status: SharedString,
     },
     Done {
@@ -127,16 +129,18 @@ impl Bar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let sent = one_line(self.field.read(cx).text()).into();
         self.state = BarState::Working {
+            sent,
             status: status.into(),
         };
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
-    /// Changes the few words shown at the right while work is under way.
+    /// Changes the few words shown under the sent words while work is under way.
     pub fn set_status(&mut self, status: impl Into<SharedString>, cx: &mut Context<Self>) {
-        if let BarState::Working { status: shown } = &mut self.state {
+        if let BarState::Working { status: shown, .. } = &mut self.state {
             *shown = status.into();
             cx.notify();
         }
@@ -242,10 +246,10 @@ impl Bar {
         matches!(self.state, BarState::Done { .. })
     }
 
-    /// The few words shown at the right while work is under way.
+    /// The few words shown under the sent words while work is under way.
     pub fn working_status(&self) -> Option<&str> {
         match &self.state {
-            BarState::Working { status } => Some(status.as_ref()),
+            BarState::Working { status, .. } => Some(status.as_ref()),
             _ => None,
         }
     }
@@ -515,14 +519,15 @@ impl Render for Bar {
                     .into_any_element()
             }
             BarState::Ready => self.field_row(window, cx).into_any_element(),
-            BarState::Working { status } => {
+            BarState::Working { sent, status } => {
+                let sent = sent.clone();
                 let status = status.clone();
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .h(px(BAR_FIELD_HEIGHT))
+                    .py(px(8.0))
                     .pl(px(12.0))
                     .pr(px(5.0))
                     .rounded(px(CORNER_CONTAINER))
@@ -531,18 +536,32 @@ impl Render for Bar {
                     .bg(colors.field)
                     .child(
                         div()
-                            .flex_none()
-                            .text_color(colors.soft)
-                            .child(WorkingRing::new(WorkingRingSize::Large)),
-                    )
-                    .child(
-                        div()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_body()
-                            .text_color(colors.ink)
-                            .child(status),
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_body()
+                                    .text_color(colors.ink)
+                                    .child(sent),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_body()
+                                    .text_color(colors.ink)
+                                    .child(WorkingRing::new(WorkingRingSize::Large))
+                                    .child(div().flex_1().min_w_0().truncate().child(status)),
+                            ),
                     )
                     .child(
                         Button::new(("bar-stop", entity), "Stop")
