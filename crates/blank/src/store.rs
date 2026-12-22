@@ -686,6 +686,34 @@ impl Store {
         cx.notify();
     }
 
+    /// Asks the server to pick `adapter`, then asks it to set the picked AI up once the pick
+    /// went through. Does nothing while a pick or a set-up is already under way or while
+    /// there is no connection to the server.
+    pub fn pick_ai_and_set_up(&mut self, adapter: &str, cx: &mut Context<Self>) {
+        if self.picking_ai.is_some() || self.setting_up.is_some() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let asked = link.call::<call::PickAi>(AiPick {
+            adapter: adapter.to_string(),
+        });
+        let named = adapter.to_string();
+        self.picking_ai = Some(cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            let picked = result.is_ok();
+            this.update(cx, |store: &mut Store, cx| {
+                store.picked_ai(named, result, cx);
+                if picked {
+                    store.set_up(cx);
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     /// Takes the server's answer to picking an AI.
     fn picked_ai(
         &mut self,
