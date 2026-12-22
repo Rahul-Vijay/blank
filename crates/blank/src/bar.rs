@@ -1,17 +1,14 @@
 use blank_theme::ActiveTheme;
-use blank_ui::{
-    Button, KeyHint, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize, field_box,
-};
+use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
+use blank_ui::{Button, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Pixels,
-    Render, ScrollHandle, SharedString, Subscription, Window, canvas, div, fill, point, prelude::*,
-    px, size,
+    App, Bounds, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Window, canvas, div,
+    fill, point, prelude::*, px, size,
 };
-
-const BAR_HEIGHT: f32 = 56.0;
 
 /// The height of one line of the reply and of what was asked.
-const REPLY_LINE_HEIGHT: f32 = 20.0;
+const REPLY_LINE_HEIGHT: f32 = 18.0;
 /// The tallest the reply may be: twelve and a half lines.
 const REPLY_MAX_HEIGHT: f32 = 250.0;
 /// The width of the mark that shows how far a long reply is scrolled.
@@ -23,6 +20,12 @@ const REPLY_MARK_MIN_HEIGHT: f32 = 24.0;
 
 const PLACEHOLDER: &str = "Type what you want changed, or paste an email, a note or a CSV";
 
+/// The arrow that sends what is in the field: 16 px, pointing up.
+const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+/// The cross that puts the reply away: 16 px.
+const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
 /// What the bar tells the window.
 #[derive(Clone, PartialEq, Eq)]
 pub enum BarEvent {
@@ -30,13 +33,14 @@ pub enum BarEvent {
     Sent(String),
     /// Review was clicked in the reply. Carries the row on Today to mark.
     Review(i64),
+    /// Stop was clicked while the AI works.
+    Stopped,
 }
 
 enum BarState {
     /// The field is shown.
     Ready,
     Working {
-        sent: SharedString,
         status: SharedString,
     },
     Done {
@@ -123,9 +127,7 @@ impl Bar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sent = self.field.read(cx).text().to_owned().into();
         self.state = BarState::Working {
-            sent,
             status: status.into(),
         };
         self.focus_handle.focus(window, cx);
@@ -134,7 +136,7 @@ impl Bar {
 
     /// Changes the few words shown at the right while work is under way.
     pub fn set_status(&mut self, status: impl Into<SharedString>, cx: &mut Context<Self>) {
-        if let BarState::Working { status: shown, .. } = &mut self.state {
+        if let BarState::Working { status: shown } = &mut self.state {
             *shown = status.into();
             cx.notify();
         }
@@ -148,6 +150,7 @@ impl Bar {
         cx: &mut Context<Self>,
     ) {
         let asked = one_line(self.field.read(cx).text()).into();
+        self.field.update(cx, |field, cx| field.clear(cx));
         self.state = BarState::Done {
             asked,
             summary: summary.into(),
@@ -187,6 +190,7 @@ impl Bar {
     ) {
         let sent = self.field.read(cx).text().to_owned();
         let asked = one_line(&sent).into();
+        self.field.update(cx, |field, cx| field.clear(cx));
         self.state = BarState::Done {
             asked,
             summary: summary.into(),
@@ -201,6 +205,18 @@ impl Bar {
     /// Tells the window that Review was clicked, with the row it reviews.
     fn review(&mut self, row: i64, cx: &mut Context<Self>) {
         cx.emit(BarEvent::Review(row));
+    }
+
+    /// Tells the window that what is typed in the field is ready to send.
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, BarState::Ready) {
+            return;
+        }
+        let text = self.field.read(cx).text().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        cx.emit(BarEvent::Sent(text));
     }
 
     /// Brings the field back with the text that was sent, its caret at the end. Does nothing
@@ -229,7 +245,7 @@ impl Bar {
     /// The few words shown at the right while work is under way.
     pub fn working_status(&self) -> Option<&str> {
         match &self.state {
-            BarState::Working { status, .. } => Some(status.as_ref()),
+            BarState::Working { status } => Some(status.as_ref()),
             _ => None,
         }
     }
@@ -294,6 +310,37 @@ impl Bar {
         self.focus_field(window, cx);
         cx.notify();
     }
+
+    /// The field at rest, with its send arrow at the right end.
+    fn field_row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let focused =
+            matches!(self.state, BarState::Ready) && self.field.focus_handle(cx).is_focused(window);
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .h(px(BAR_FIELD_HEIGHT))
+            .pl(px(12.0))
+            .pr(px(5.0))
+            .rounded(px(CORNER_CONTAINER))
+            .border_1()
+            .border_color(if focused { colors.focus } else { colors.edge })
+            .bg(colors.field)
+            .when(focused, |this| {
+                this.shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                ])
+            })
+            .child(self.field.clone())
+            .child(
+                Button::new(("bar-send", cx.entity_id()), "")
+                    .icon_only(ARROW_UP)
+                    .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+            )
+    }
 }
 
 /// Words on one line: line breaks become spaces.
@@ -344,7 +391,7 @@ impl EventEmitter<BarEvent> for Bar {}
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let done = matches!(self.state, BarState::Done { .. });
+        let entity = cx.entity_id();
 
         let content = match &self.state {
             BarState::Done {
@@ -358,24 +405,26 @@ impl Render for Bar {
                 let review = *review;
                 let limit = px(reply_limit(f32::from(window.viewport_size().height)));
                 let mark_scroll = self.reply_scroll.clone();
-                let mark_color = colors.hairline_strong;
-                field_box(cx)
+                let mark_color = colors.edge;
+
+                let reply = div()
+                    .relative()
+                    .flex()
                     .flex_col()
-                    .items_start()
-                    .gap(px(8.0))
-                    .h_auto()
                     .w_full()
                     .min_w_0()
-                    .pt(px(9.0))
-                    .pb(px(9.0))
-                    .id(("bar-done", cx.entity_id()))
+                    .pt(px(4.0))
+                    .pl(px(13.0))
+                    .pr(px(40.0))
+                    .pb(px(12.0))
+                    .id(("bar-done", entity))
                     .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(16.0))
                             .w_full()
                             .min_w_0()
                             .child(
@@ -384,37 +433,29 @@ impl Render for Bar {
                                     .min_w_0()
                                     .truncate()
                                     .text_body()
-                                    .text_color(colors.ink_3)
+                                    .text_color(colors.soft)
                                     .child(asked),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(16.0))
-                                    .when_some(review, |this, row| {
-                                        this.child(
-                                            Button::new(("bar-review", cx.entity_id()), "Review")
-                                                .text()
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.review(row, cx);
-                                                })),
-                                        )
-                                    })
-                                    .child(KeyHint::new("Esc")),
-                            ),
+                            .when_some(review, |this, row| {
+                                this.child(
+                                    Button::new(("bar-review", entity), "Review")
+                                        .quiet()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.review(row, cx);
+                                        })),
+                                )
+                            }),
                     )
                     .child(
                         div()
-                            .id(("bar-reply", cx.entity_id()))
+                            .id(("bar-reply", entity))
                             .flex()
                             .flex_col()
                             .flex_none()
                             .w_full()
-                            .max_w(px(720.0))
                             .min_w_0()
+                            .mt(px(3.0))
                             .max_h(limit)
                             .overflow_x_hidden()
                             .overflow_y_scroll()
@@ -430,6 +471,17 @@ impl Render for Bar {
                             ),
                     )
                     .child(
+                        div().absolute().top(px(2.0)).right(px(4.0)).child(
+                            Button::new(("bar-close", entity), "")
+                                .quiet()
+                                .icon_only(CLOSE)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.dismiss(window, cx);
+                                })),
+                        ),
+                    )
+                    .child(
                         canvas(
                             |_, _, _| (),
                             move |bounds, (), window, _| {
@@ -441,67 +493,77 @@ impl Render for Bar {
                         .right(px(REPLY_MARK_INSET))
                         .w(px(REPLY_MARK_WIDTH))
                         .h(px(REPLY_MARK_WIDTH)),
+                    );
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .child(reply)
+                    .child(
+                        div()
+                            .id(("bar-done-field", entity))
+                            .flex()
+                            .w_full()
+                            .min_w_0()
+                            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
+                            .child(self.field_row(window, cx)),
                     )
                     .into_any_element()
             }
-            BarState::Ready => {
-                let typing = self.field.focus_handle(cx).is_focused(window)
-                    && !self.field.read(cx).is_empty();
-
-                let mut box_element = field_box(cx).flex_1().min_w_0();
-                if typing {
-                    box_element = box_element.border_color(colors.ink_3);
-                }
-                box_element = box_element.child(self.field.clone());
-                if typing {
-                    box_element = box_element.child(KeyHint::new("Enter"));
-                }
-                box_element.into_any_element()
-            }
-            BarState::Working { sent, status } => {
-                let sent = sent.clone();
+            BarState::Ready => self.field_row(window, cx).into_any_element(),
+            BarState::Working { status } => {
                 let status = status.clone();
-                field_box(cx)
-                    .flex_1()
-                    .min_w_0()
-                    .child(WorkingRing::new(WorkingRingSize::Large))
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .h(px(BAR_FIELD_HEIGHT))
+                    .pl(px(12.0))
+                    .pr(px(5.0))
+                    .rounded(px(CORNER_CONTAINER))
+                    .border_1()
+                    .border_color(colors.edge)
+                    .bg(colors.field)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(colors.soft)
+                            .child(WorkingRing::new(WorkingRingSize::Large)),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(colors.ink_2)
-                            .child(sent),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .text_meta()
-                            .text_color(colors.ink_3)
+                            .text_body()
+                            .text_color(colors.ink)
                             .child(status),
                     )
-                    .child(KeyHint::new("Esc"))
+                    .child(
+                        Button::new(("bar-stop", entity), "Stop")
+                            .plain()
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::Stopped))),
+                    )
                     .into_any_element()
             }
         };
 
-        let mut root = div()
+        div()
             .flex()
-            .items_center()
+            .flex_col()
             .flex_none()
             .track_focus(&self.focus_handle)
             .w_full()
-            .bg(colors.window)
+            .bg(colors.bg)
             .border_t_1()
-            .border_color(colors.hairline)
-            .px(px(24.0));
-        if done {
-            root = root.flex_col().pt(px(7.0)).pb(px(8.0));
-        } else {
-            root = root.flex_row().h(px(BAR_HEIGHT));
-        }
-        root.child(content)
+            .border_color(colors.line)
+            .px(px(16.0))
+            .pt(px(8.0))
+            .pb(px(12.0))
+            .child(content)
     }
 }
 
@@ -513,9 +575,9 @@ mod tests {
     #[test]
     fn reply_limit_follows_the_window() {
         assert_eq!(reply_limit(900.0), 250.0);
-        assert_eq!(reply_limit(590.0), 230.0);
-        assert_eq!(reply_limit(430.0), 170.0);
-        assert_eq!(reply_limit(420.0), 150.0);
-        assert_eq!(reply_limit(100.0), 50.0);
+        assert_eq!(reply_limit(590.0), 225.0);
+        assert_eq!(reply_limit(430.0), 171.0);
+        assert_eq!(reply_limit(420.0), 153.0);
+        assert_eq!(reply_limit(100.0), 45.0);
     }
 }

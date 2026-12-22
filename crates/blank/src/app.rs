@@ -1093,6 +1093,10 @@ impl BlankWindow {
                 self.reveal_today_row(row, cx);
                 return;
             }
+            BarEvent::Stopped => {
+                self.dismiss(&Dismiss, window, cx);
+                return;
+            }
         };
         if text.trim().is_empty() {
             return;
