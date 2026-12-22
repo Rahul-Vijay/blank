@@ -133,7 +133,7 @@ impl RenderOnce for ViewHeader {
                         .items_end()
                         .gap(px(22.0))
                         .min_w_0()
-                        .overflow_hidden()
+                        .overflow_x_hidden()
                         .pb(px(SCOPE_LIFT))
                         .children(scopes)
                         .when(has_scopes && has_views, |this| {
