@@ -237,11 +237,11 @@ pub(crate) async fn list_columns_and_edit(
 pub(crate) async fn read_list_summaries(
     conn: &mut PgConnection,
 ) -> anyhow::Result<Vec<ListSummary>> {
-        // One row for each list and process. A list that is not split has one row.
-        // What a list says about all of it is worked out once, not once for each
-        // of its processes.
-        let rows: Vec<ListRow> = sqlx::query_as(
-            "WITH l AS MATERIALIZED ( \
+    // One row for each list and process. A list that is not split has one row.
+    // What a list says about all of it is worked out once, not once for each
+    // of its processes.
+    let rows: Vec<ListRow> = sqlx::query_as(
+        "WITH l AS MATERIALIZED ( \
                  SELECT f.id, f.name, f.row_count, f.place, blank.list_aside(f.id) AS aside \
                    FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)) \
              SELECT l.id, l.name, l.row_count, l.aside, s.name, s.row_count, \
@@ -250,33 +250,33 @@ pub(crate) async fn read_list_summaries(
                LEFT JOIN LATERAL blank.list_scopes(l.id) WITH ORDINALITY \
                     AS s(name, row_count, place) ON true \
               ORDER BY l.place, s.place",
-        )
-        .fetch_all(&mut *conn)
-        .await?;
-        let mut lists: Vec<ListSummary> = Vec::new();
-        for (id, name, count, aside, scope, scope_count, scope_aside) in rows {
-            if lists.last().is_none_or(|list| list.id != id) {
-                lists.push(ListSummary {
-                    id,
-                    name,
-                    count: count.and_then(|count| u64::try_from(count).ok()),
-                    aside,
-                    scopes: Vec::new(),
-                    tiles: Vec::new(),
-                    views: Vec::new(),
-                });
-            }
-            if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
-                list.scopes.push(ListScope {
-                    name,
-                    count: scope_count
-                        .and_then(|count| u64::try_from(count).ok())
-                        .unwrap_or(0),
-                    aside: scope_aside,
-                    tiles: Vec::new(),
-                });
-            }
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut lists: Vec<ListSummary> = Vec::new();
+    for (id, name, count, aside, scope, scope_count, scope_aside) in rows {
+        if lists.last().is_none_or(|list| list.id != id) {
+            lists.push(ListSummary {
+                id,
+                name,
+                count: count.and_then(|count| u64::try_from(count).ok()),
+                aside,
+                scopes: Vec::new(),
+                tiles: Vec::new(),
+                views: Vec::new(),
+            });
         }
+        if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
+            list.scopes.push(ListScope {
+                name,
+                count: scope_count
+                    .and_then(|count| u64::try_from(count).ok())
+                    .unwrap_or(0),
+                aside: scope_aside,
+                tiles: Vec::new(),
+            });
+        }
+    }
     Ok(lists)
 }
 
@@ -291,48 +291,44 @@ pub(crate) async fn read_lists(conn: &mut PgConnection) -> anyhow::Result<Vec<Li
 /// workspace's sheets still have.
 async fn add_list_details(
     conn: &mut PgConnection,
-    lists: &mut Vec<ListSummary>,
+    lists: &mut [ListSummary],
 ) -> anyhow::Result<()> {
-        let kinds = sheet_kinds(&mut *conn).await?;
-        for list in lists.iter_mut() {
-            let id = list.id.clone();
-            if let Some(whole) = tiles_of(&mut *conn, &id, None).await? {
-                list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
-            }
-            let shown: Vec<String> =
-                sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
-                    .bind(&id)
-                    .fetch_all(&mut *conn)
-                    .await?;
-            let views: Option<String> =
-                sqlx::query_scalar("SELECT blank.list_views($1)::text")
-                    .bind(&id)
-                    .fetch_one(&mut *conn)
-                    .await?;
-            let views = views.as_deref().and_then(blank_core::parse_json);
-            list.views = blank_core::SavedView::read_all(views.as_ref(), &shown);
-            let scopes: Vec<String> =
-                list.scopes.iter().map(|scope| scope.name.clone()).collect();
-            for scope in scopes {
-                if let Some(scope_tiles) = tiles_of(&mut *conn, &id, Some(&scope)).await?
-                    && let Some(part) =
-                        list.scopes.iter_mut().find(|part| part.name == scope)
-                {
-                    part.tiles = blank_core::Block::tiles_from_json(Some(&scope_tiles));
-                }
+    let kinds = sheet_kinds(&mut *conn).await?;
+    for list in lists.iter_mut() {
+        let id = list.id.clone();
+        if let Some(whole) = tiles_of(&mut *conn, &id, None).await? {
+            list.tiles = blank_core::Block::tiles_from_json(Some(&whole));
+        }
+        let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+            .bind(&id)
+            .fetch_all(&mut *conn)
+            .await?;
+        let views: Option<String> = sqlx::query_scalar("SELECT blank.list_views($1)::text")
+            .bind(&id)
+            .fetch_one(&mut *conn)
+            .await?;
+        let views = views.as_deref().and_then(blank_core::parse_json);
+        list.views = blank_core::SavedView::read_all(views.as_ref(), &shown);
+        let scopes: Vec<String> = list.scopes.iter().map(|scope| scope.name.clone()).collect();
+        for scope in scopes {
+            if let Some(scope_tiles) = tiles_of(&mut *conn, &id, Some(&scope)).await?
+                && let Some(part) = list.scopes.iter_mut().find(|part| part.name == scope)
+            {
+                part.tiles = blank_core::Block::tiles_from_json(Some(&scope_tiles));
             }
         }
-        let list_ids: Vec<String> = lists.iter().map(|list| list.id.clone()).collect();
-        for list in lists.iter_mut() {
-            for tile in &mut list.tiles {
+    }
+    let list_ids: Vec<String> = lists.iter().map(|list| list.id.clone()).collect();
+    for list in lists.iter_mut() {
+        for tile in &mut list.tiles {
+            tile.keep_links_to(&kinds, &list_ids);
+        }
+        for part in &mut list.scopes {
+            for tile in &mut part.tiles {
                 tile.keep_links_to(&kinds, &list_ids);
             }
-            for part in &mut list.scopes {
-                for tile in &mut part.tiles {
-                    tile.keep_links_to(&kinds, &list_ids);
-                }
-            }
         }
+    }
     Ok(())
 }
 
@@ -360,15 +356,14 @@ pub(crate) async fn read_list_page(
     let limit = i32::try_from(limit).unwrap_or(i32::MAX);
     let offset = i32::try_from(offset).unwrap_or(i32::MAX);
     let read_columns = list_columns_and_edit(&mut *conn, id).await?;
-    let read: Vec<PageRow> = sqlx::query_as(
-        "SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)",
-    )
-    .bind(id)
-    .bind(limit)
-    .bind(offset)
-    .bind(scope)
-    .fetch_all(&mut *conn)
-    .await?;
+    let read: Vec<PageRow> =
+        sqlx::query_as("SELECT cells, keys, row_key::text FROM blank.list_rows($1, $2, $3, $4)")
+            .bind(id)
+            .bind(limit)
+            .bind(offset)
+            .bind(scope)
+            .fetch_all(&mut *conn)
+            .await?;
     let mut rows = Vec::with_capacity(read.len());
     let mut keys = Vec::with_capacity(read.len());
     let mut row_keys = Vec::with_capacity(read.len());
