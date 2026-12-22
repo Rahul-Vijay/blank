@@ -2949,7 +2949,62 @@ impl SheetView {
                                 None
                             }
                         } else {
-                            None
+                            let mut content = div().flex().flex_col().gap(px(6.0)).w_full();
+                            let mut any = false;
+                            for field_row in &part.rows {
+                                let line_index = line_seq;
+                                let line_group: SharedString =
+                                    format!("sheet-field-line-{}", line_index).into();
+                                let mut field_line = div()
+                                    .id(("sheet-field-line", line_index))
+                                    .group(line_group.clone())
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_start()
+                                    .gap(px(18.0))
+                                    .w_full();
+                                let mut count = 0usize;
+                                for place in field_row {
+                                    let found = sheet
+                                        .fields
+                                        .iter()
+                                        .enumerate()
+                                        .find(|(index, field)| {
+                                            !used[*index] && field.label == place.label
+                                        })
+                                        .map(|(index, _)| index);
+                                    let Some(index) = found else {
+                                        continue;
+                                    };
+                                    used[index] = true;
+                                    let mut cell = self.field_cell(
+                                        index,
+                                        &sheet.fields[index],
+                                        line_group.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                    if let Some(fixed) = place.width {
+                                        cell = cell.flex_none().w(px(fixed.value()));
+                                    } else {
+                                        let grow =
+                                            place.grow.map(|span| span.value()).unwrap_or(1.0);
+                                        cell = cell
+                                            .flex_grow(grow)
+                                            .flex_shrink(1.0)
+                                            .flex_basis(relative(0.0));
+                                    }
+                                    field_line = field_line.child(cell);
+                                    count += 1;
+                                }
+                                if count > 0 {
+                                    line_seq += 1;
+                                    content = content.child(field_line);
+                                    any = true;
+                                }
+                            }
+                            if any { Some(content) } else { None }
                         }
                     }
                     _ => None,
