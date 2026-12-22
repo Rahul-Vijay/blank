@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin, Sheet, SheetRef, parse_json};
 use blank_protocol::{Changed, Options, RowValues};
-use blank_theme::ActiveTheme;
+use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, Mark,
@@ -10,9 +10,9 @@ use blank_ui::{
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    IntoElement, Render, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, relative, transparent_black,
+    AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, IntoElement, Render, ScrollHandle, SharedString, Subscription, Task, Window, div,
+    prelude::*, px, relative, transparent_black,
 };
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
@@ -2420,6 +2420,53 @@ impl SheetView {
     }
 }
 
+impl SheetView {
+    /// The captured words as a list of entries, each under its day.
+    fn memory_entries(&self, sheet: &Sheet, cx: &App, colors: ThemeColors) -> Div {
+        let mut list = div().flex().flex_col();
+        let last = sheet.memory.len().saturating_sub(1);
+        for (index, memory) in sheet.memory.iter().enumerate() {
+            let mut row = div()
+                .flex()
+                .items_start()
+                .gap(px(10.0))
+                .py(px(9.0))
+                .pb(px(10.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w(px(44.0))
+                        .whitespace_nowrap()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(memory.day.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_strong()
+                                .text_color(colors.ink)
+                                .child(memory.source.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.soft)
+                                .child(quoted(&memory.quote, cx)),
+                        ),
+                );
+            if index < last {
+                row = row.border_b_1().border_color(colors.line);
+            }
+            list = list.child(row);
+        }
+        list
+    }
+}
+
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -2904,30 +2951,7 @@ impl Render for SheetView {
                                     .child(sheet.memory.len().to_string()),
                             ),
                     );
-                    for memory in &sheet.memory {
-                        main = main.child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_start()
-                                .gap(px(16.0))
-                                .py(px(10.0))
-                                .px(px(24.0))
-                                .border_t_1()
-                                .border_color(colors.hairline)
-                                .text_body()
-                                .text_color(colors.ink_3)
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .min_w(px(56.0))
-                                        .whitespace_nowrap()
-                                        .child(memory.day.clone()),
-                                )
-                                .child(div().flex_none().w(px(128.0)).child(memory.source.clone()))
-                                .child(div().flex_1().min_w_0().child(quoted(&memory.quote, cx))),
-                        );
-                    }
+                    main = main.child(self.memory_entries(sheet, cx, colors));
                 }
 
                 let body = div()
