@@ -2,7 +2,9 @@ use crate::Database;
 use crate::org_schema::{self, SchemaItem};
 use crate::workspace::{MOST_ROW_CHARS, ReadRows, cut_rows, trimmed_query};
 use anyhow::Context;
-use blank_core::{ListPage, ListSummary, Page, PageSummary, Sheet, TodayItem};
+use blank_core::{
+    History, ListPage, ListSummary, Origin, Page, PageSummary, Sheet, SheetRef, TodayItem,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgDatabaseError;
 use sqlx::{AssertSqlSafe, PgConnection};
@@ -41,7 +43,10 @@ pub enum ScreenView {
         summary: ListSummary,
         page: ListPage,
     },
-    Sheet(Sheet),
+    Sheet {
+        sheet: Sheet,
+        history: Option<History>,
+    },
     Page(Page),
 }
 
@@ -851,6 +856,9 @@ async fn restore_sequences(
 /// How many rows of a list a picture reads at first.
 const SCREEN_ROWS: u32 = 500;
 
+/// How many lines of a record's history a picture reads at first.
+const SCREEN_HISTORY: u32 = 20;
+
 /// Loads one screen on `conn`, as the person the workspace is open as sees it.
 async fn load_screen(
     db: &Database,
@@ -894,7 +902,28 @@ async fn load_screen(
                 }));
             };
             crate::sheets::add_memory(db, &mut sheet, kind, key).await?;
-            ScreenView::Sheet(sheet)
+            let history = match &sheet.row {
+                Some(row) => {
+                    let from = Origin::Sheet {
+                        at: SheetRef {
+                            kind: kind.clone(),
+                            key: key.clone(),
+                        },
+                    };
+                    match db.history(from, row.clone(), SCREEN_HISTORY, 0).await {
+                        Ok(history) => Some(history),
+                        Err(error) => {
+                            tracing::warn!(
+                                reason = %format!("{error:#}"),
+                                "the history could not be read for a look"
+                            );
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
+            ScreenView::Sheet { sheet, history }
         }
         Screen::Page { page } => {
             let Some(found) = crate::pages::read_page(&mut *conn, page).await? else {

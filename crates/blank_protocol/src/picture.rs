@@ -1,6 +1,6 @@
 //! What the server and the app say to ask for a picture of a screen and answer it.
 
-use blank_core::{ListPage, ListSummary, Page, PageSummary, Sheet, TodayItem};
+use blank_core::{History, ListPage, ListSummary, Page, PageSummary, Sheet, TodayItem};
 use serde::{Deserialize, Serialize};
 
 /// Which screen a picture shows.
@@ -62,6 +62,9 @@ pub enum LookView {
     },
     Sheet {
         sheet: Sheet,
+        /// The record's history when it has been read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        history: Option<History>,
     },
     Page {
         page: Page,

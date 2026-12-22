@@ -1499,7 +1499,7 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         view: match loaded.view {
             ScreenView::Today(items) => LookView::Today { items },
             ScreenView::List { summary, page } => LookView::List { summary, page },
-            ScreenView::Sheet(sheet) => LookView::Sheet { sheet },
+            ScreenView::Sheet { sheet, history } => LookView::Sheet { sheet, history },
             ScreenView::Page(page) => LookView::Page { page },
         },
     };
@@ -1542,7 +1542,7 @@ fn picture_shows(screen: &LookAt, content: &LookContent) -> String {
         }
         LookAt::Sheet { kind, key } => {
             let title = match &content.view {
-                LookView::Sheet { sheet } => sheet.title.trim().to_string(),
+                LookView::Sheet { sheet, .. } => sheet.title.trim().to_string(),
                 _ => String::new(),
             };
             if title.is_empty() {
