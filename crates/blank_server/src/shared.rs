@@ -119,8 +119,9 @@ pub(crate) struct Shared {
     /// The work asked of the AI, as the app is told it: what is not over and the last of
     /// what is, oldest first.
     turns: Mutex<Vec<Turn>>,
-    /// How the AI stands, as the last look found it. `None` until the first look is over.
-    ai: Mutex<Option<AiStanding>>,
+    /// How each offered AI stands, as the last look found it. An AI is missing until it
+    /// was looked at.
+    ais: Mutex<HashMap<String, AiStanding>>,
     /// Whether a look at how the AI stands is under way, and wakes whoever waits for it.
     looking: Mutex<bool>,
     /// Wakes whoever waits for a look that is under way to end.
@@ -180,7 +181,7 @@ impl Shared {
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
-            ai: Mutex::new(None),
+            ais: Mutex::new(HashMap::new()),
             looking: Mutex::new(false),
             look_cond: Condvar::new(),
             looks,
@@ -443,13 +444,20 @@ impl Shared {
         self.chosen.lock().unwrap().clone()
     }
 
-    /// Whether the last look found the AI ready. False before a look has said so.
-    pub(crate) fn ai_ready(&self) -> bool {
-        self.ai
-            .lock()
-            .unwrap()
-            .as_ref()
+    /// How the AI named `agent` stands, as the last look found it.
+    pub(crate) fn standing_of(&self, agent: &str) -> Option<AiStanding> {
+        self.ais.lock().unwrap().get(agent).cloned()
+    }
+
+    /// Whether the last look found `agent` ready. False before a look has said so.
+    fn standing_ready(&self, agent: &str) -> bool {
+        self.standing_of(agent)
             .is_some_and(|standing| standing.state == AiState::Ready)
+    }
+
+    /// Whether the last look found the chosen AI ready. False before a look has said so.
+    pub(crate) fn ai_ready(&self) -> bool {
+        self.standing_ready(&self.agent())
     }
 
     /// Takes the database that was started and the turns it holds, or the reason the
@@ -559,7 +567,8 @@ impl Shared {
                 true,
             ),
         };
-        let offered = offers(&self.agent());
+        let agent = self.agent();
+        let offered = offers(&agent);
         let (step, failed) = {
             let setup = self.setup.lock().unwrap();
             (setup.step, setup.failed)
@@ -567,7 +576,7 @@ impl Shared {
         Status {
             workspace,
             turns: self.turns.lock().unwrap().clone(),
-            ai: self.ai.lock().unwrap().clone(),
+            ai: self.standing_of(&agent),
             setup: AiSetup {
                 can_install: offered.install,
                 can_sign_in: offered.sign_in,
@@ -583,7 +592,7 @@ impl Shared {
     /// Sets the AI up when Blank knows what is needed and can do it, and answers at once
     /// with where the server stands. The work itself runs on a thread of its own.
     pub(crate) fn set_up(self: &Arc<Self>) -> Status {
-        let known = self.ai.lock().unwrap().clone();
+        let known = self.standing_of(&self.agent());
         let offered = offers(&self.agent());
         let mut setup = self.setup.lock().unwrap();
         if setup.underway {
@@ -803,10 +812,7 @@ impl Shared {
         if stop.stopped() || self.look_stop.stopped() {
             return None;
         }
-        self.ai
-            .lock()
-            .unwrap()
-            .as_ref()
+        self.standing_of(&self.agent())
             .map(|standing| standing.state)
     }
 
@@ -947,16 +953,20 @@ impl Shared {
     /// A look that finds the AI ready clears what the last set-up did not get through.
     pub(crate) fn found(&self, standing: AiStanding) {
         let ready = standing.state == AiState::Ready;
+        let adapter = standing.adapter.clone();
+        let state = standing.state;
         tracing::info!(
-            agent = %standing.adapter,
-            state = standing.state.code(),
+            agent = %adapter,
+            state = state.code(),
             "how the AI stands"
         );
-        let mut ai = self.ai.lock().unwrap();
-        let changed = ai.as_ref() != Some(&standing);
-        *ai = Some(standing);
-        drop(ai);
-        let cleared = if ready {
+        let changed = {
+            let mut ais = self.ais.lock().unwrap();
+            let changed = ais.get(&adapter) != Some(&standing);
+            ais.insert(adapter.clone(), standing);
+            changed
+        };
+        let cleared = if ready && adapter == self.agent() {
             let mut setup = self.setup.lock().unwrap();
             setup.failed.take().is_some()
         } else {
@@ -1149,14 +1159,19 @@ pub(crate) fn probe(agent: &str, stop: &LookStop) -> Option<AiStanding> {
     if stop.stopped() {
         return None;
     }
-    Some(found.unwrap_or_else(|| AiStanding {
+    Some(found.unwrap_or_else(|| unknown_standing(agent)))
+}
+
+/// How an AI whose standing is not known stands: unknown, named by its adapter.
+fn unknown_standing(agent: &str) -> AiStanding {
+    AiStanding {
         adapter: agent.to_string(),
         name: agent.to_string(),
         state: AiState::Unknown,
         version: None,
         sign_in: None,
         setup_page: None,
-    }))
+    }
 }
 
 /// How far along a turn is: it waits, it runs, it is over.
