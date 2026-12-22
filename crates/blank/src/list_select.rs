@@ -6,7 +6,7 @@ use std::time::Duration;
 use blank_core::{FieldKind, FieldSpec, Json, JsonMap, Origin};
 use blank_protocol::Options;
 use blank_theme::ActiveTheme;
-use blank_ui::{PickChoice, PickList, PickListEvent, TextStyles};
+use blank_ui::{Button, PickChoice, PickList, PickListEvent, TextStyles};
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, Render, Subscription, Window, div, prelude::*, px,
 };
@@ -396,35 +396,42 @@ impl Render for SelectionBar {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(40.0))
-            .px(px(24.0))
-            .bg(colors.raised)
+            .mx(px(16.0))
+            .h(px(44.0))
+            .pl(px(10.0))
+            .pr(px(8.0))
+            .bg(colors.band)
+            .border_t_1()
+            .border_b_1()
+            .border_color(colors.edge)
             .text_body()
+            .text_color(colors.ink)
             .on_action(cx.listener(Self::on_closed_pick_escape))
             .child(
                 div()
                     .flex()
                     .flex_1()
+                    .min_w_0()
                     .items_center()
-                    .gap(px(16.0))
-                    .text_color(colors.ink)
-                    .child(selected_words(self.count))
-                    .children(
-                        self.fields
-                            .iter()
-                            .map(|field| div().w(px(168.0)).child(field.pick.clone())),
-                    ),
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(selected_words(self.count)),
+                    )
+                    .children(self.fields.iter().map(|field| {
+                        let words = format!("Set {}", field.spec.column.to_lowercase());
+                        let width = (words.chars().count() as f32 * 6.5 + 52.0).clamp(104.0, 240.0);
+                        div().flex_none().w(px(width)).child(field.pick.clone())
+                    })),
             )
             .when(self.can_delete, |this| {
                 this.child(
-                    div()
-                        .id("list-selection-delete")
-                        .text_body()
-                        .text_color(colors.red)
-                        .cursor_pointer()
-                        .hover(move |style| style.underline())
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SelectionEvent::Delete)))
-                        .child("Delete"),
+                    Button::new("list-selection-delete", "Delete")
+                        .danger()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SelectionEvent::Delete))),
                 )
             })
     }
