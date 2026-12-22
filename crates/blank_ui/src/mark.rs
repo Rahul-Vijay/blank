@@ -25,11 +25,18 @@ pub enum MarkKind {
 #[derive(IntoElement)]
 pub struct Mark {
     kind: MarkKind,
+    size: f32,
 }
 
 impl Mark {
     pub fn new(kind: MarkKind) -> Self {
-        Self { kind }
+        Self { kind, size: 12.0 }
+    }
+
+    /// Draws the mark at `size` pixels across instead of the usual 12.
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
     }
 }
 
@@ -47,7 +54,7 @@ impl RenderOnce for Mark {
         svg()
             .data(bytes)
             .flex_none()
-            .size(px(12.0))
+            .size(px(self.size))
             .text_color(colour)
     }
 }

@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Context, EventEmitter, IntoElement, Render,
-    SharedString, Task, Window, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, EventEmitter, IntoElement,
+    Render, SharedString, Task, Window, div, prelude::*, px,
 };
 
 use crate::{Button, Mark, MarkKind, TextStyles};
@@ -18,14 +18,14 @@ const STAY_WITH_ACTION: Duration = Duration::from_millis(8000);
 const FADE: Duration = Duration::from_millis(200);
 /// How many toasts stand in the stack at once.
 const MAX_SHOWN: usize = 3;
-/// The smallest width of a toast.
-const MIN_WIDTH: f32 = 240.0;
 /// The largest width of a toast.
 const MAX_WIDTH: f32 = 480.0;
 /// How far apart the toasts in the stack stand.
 const STACK_GAP: f32 = 8.0;
 /// How far a tone mark stands from the words.
-const MARK_GAP: f32 = 8.0;
+const MARK_GAP: f32 = 9.0;
+/// How large the check or mark in front of the words is.
+const MARK_SIZE: f32 = 16.0;
 /// How far an action stands from the words.
 const ACTION_GAP: f32 = 16.0;
 
@@ -308,7 +308,7 @@ impl Render for ToastHolder {
 
                 let mut words_row = div().flex().items_center().gap(px(MARK_GAP)).min_w_0();
                 if let Some(kind) = mark {
-                    words_row = words_row.child(Mark::new(kind));
+                    words_row = words_row.child(Mark::new(kind).size(MARK_SIZE));
                 }
                 words_row = words_row.child(
                     div()
@@ -325,22 +325,23 @@ impl Render for ToastHolder {
                     .items_center()
                     .justify_between()
                     .gap(px(ACTION_GAP))
-                    .min_w(px(MIN_WIDTH))
                     .max_w(px(MAX_WIDTH))
-                    .h(px(40.0))
-                    .py(px(10.0))
-                    .pl(px(12.0))
-                    .pr(if has_action { px(16.0) } else { px(12.0) })
-                    .rounded(px(6.0))
+                    .h(px(36.0))
+                    .pl(px(11.0))
+                    .pr(if has_action { px(4.0) } else { px(11.0) })
+                    .rounded(px(8.0))
                     .border_1()
-                    .border_color(colors.hairline_strong)
-                    .bg(colors.raised)
+                    .border_color(colors.edge)
+                    .bg(colors.raise)
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+                    ])
                     .child(words_row);
 
                 if let Some(label) = action {
                     let button =
                         Button::new(("toast-action", id), label)
-                            .text()
+                            .quiet()
                             .on_click(cx.listener(
                                 move |this, _event: &ClickEvent, _window, cx| {
                                     this.dismiss(id, cx);
@@ -365,7 +366,7 @@ impl Render for ToastHolder {
             .w_full()
             .flex()
             .flex_col()
-            .items_center()
+            .items_end()
             .gap(px(STACK_GAP))
             .children(toasts)
     }
