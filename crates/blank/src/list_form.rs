@@ -844,26 +844,28 @@ impl NewRowForm {
     }
 }
 
-/// Draws the box a one-line field sits in, 32 high.
+/// Draws the box a one-line field sits in, the quiet control height.
 fn text_box(cx: &App, focused: bool, disabled: bool) -> Div {
     let colors = cx.theme().colors;
-    div()
+    let mut field = div()
         .flex()
         .items_center()
         .gap(px(10.0))
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .h(px(sizes::CONTROL_HEIGHT))
+        .px(px(9.0))
+        .rounded(px(sizes::CORNER_CONTROL))
         .border_1()
-        .border_color(if focused {
-            colors.ink_3
-        } else {
-            colors.hairline
-        })
-        .bg(colors.raised)
+        .border_color(if focused { colors.focus } else { colors.edge })
+        .bg(colors.field)
         .overflow_hidden()
         .text_body()
-        .text_color(if disabled { colors.ink_4 } else { colors.ink })
+        .text_color(if disabled { colors.off } else { colors.ink });
+    if focused {
+        field = field.shadow(vec![
+            gpui::BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+        ]);
+    }
+    field
 }
 
 /// Draws the control a field's kind uses, in the compact size.
@@ -913,7 +915,7 @@ fn control_element(field: &FormField, window: &Window, cx: &App, disabled: bool)
         FormControl::Flag { tick } => div()
             .flex()
             .items_center()
-            .h(px(32.0))
+            .h(px(sizes::CONTROL_HEIGHT))
             .child(tick.clone())
             .into_any_element(),
         FormControl::Choice { pick } | FormControl::Link { pick, .. } => {
