@@ -91,17 +91,17 @@ pub struct ThemeColors {
     pub amber: Hsla,
     /// Failed. On its way out; use `bad`.
     pub red: Hsla,
-    /// First chart series colour.
+    /// First chart series colour. On its way out; use `now`.
     pub chart_1: Hsla,
-    /// Second chart series colour.
+    /// Second chart series colour. On its way out; use `then`.
     pub chart_2: Hsla,
-    /// Third chart series colour.
+    /// Third chart series colour. On its way out; use `mid`.
     pub chart_3: Hsla,
-    /// Fourth chart series colour.
+    /// Fourth chart series colour. On its way out; use `past`.
     pub chart_4: Hsla,
-    /// Fifth chart series colour.
+    /// Fifth chart series colour. On its way out; use `wait_mark`.
     pub chart_5: Hsla,
-    /// Sixth chart series colour.
+    /// Sixth chart series colour. On its way out; use `wait_line`.
     pub chart_6: Hsla,
     /// The window.
     pub bg: Hsla,
@@ -235,12 +235,12 @@ impl ThemeColors {
             emerald: rgb(0x3fb374).into(),
             amber: rgb(0xe3a233).into(),
             red: rgb(0xf2938a).into(),
-            chart_1: rgb(0x8fa2e8).into(),
-            chart_2: rgb(0x4fc4c4).into(),
-            chart_3: rgb(0xe0b54a).into(),
-            chart_4: rgb(0xc88bd0).into(),
-            chart_5: rgb(0xa8c85a).into(),
-            chart_6: rgb(0x9aa5a0).into(),
+            chart_1: rgb(0xb9bfc7).into(),
+            chart_2: rgb(0x666d76).into(),
+            chart_3: rgb(0x858c95).into(),
+            chart_4: rgb(0x495058).into(),
+            chart_5: rgb(0x6c9acd).into(),
+            chart_6: rgb(0x3a5473).into(),
             bg: rgb(0x19212b).into(),
             raise: rgb(0x272e38).into(),
             field: rgb(0x202831).into(),
@@ -318,12 +318,12 @@ impl ThemeColors {
             emerald: rgb(0x1d9753).into(),
             amber: rgb(0xdc8e00).into(),
             red: rgb(0xb5291d).into(),
-            chart_1: rgb(0x3f4f8c).into(),
-            chart_2: rgb(0x1f8a8a).into(),
-            chart_3: rgb(0xb8860b).into(),
-            chart_4: rgb(0x8e4a8e).into(),
-            chart_5: rgb(0x6b8e23).into(),
-            chart_6: rgb(0x7a8480).into(),
+            chart_1: rgb(0x2c3541).into(),
+            chart_2: rgb(0xa0a8b2).into(),
+            chart_3: rgb(0x677181).into(),
+            chart_4: rgb(0xcdd3da).into(),
+            chart_5: rgb(0x83a9d4).into(),
+            chart_6: rgb(0xb7cbe2).into(),
             bg: rgb(0xfafbfc).into(),
             raise: rgb(0xfefeff).into(),
             field: rgb(0xfefeff).into(),
