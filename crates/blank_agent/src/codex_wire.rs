@@ -96,6 +96,7 @@ impl CodexWire {
             command.current_dir(folder);
         }
         command.env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", ORIGINATOR);
+        crate::setup::add_program_folder(&mut command, program);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
