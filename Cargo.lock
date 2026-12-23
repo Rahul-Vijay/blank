@@ -742,6 +742,7 @@ version = "0.1.0"
 dependencies = [
  "blank_core",
  "blank_editor_wire",
+ "flate2",
  "reqwest",
  "serde",
  "serde_json",

@@ -3,6 +3,6 @@
 pub mod fetch;
 
 pub use fetch::{
-    EditorOffer, FetchOutcome, available_editor, current_target, installed, list_address,
+    EditorOffer, FetchOutcome, available_editor, current_target, get, installed, list_address,
     offers_from_list,
 };

@@ -56,13 +56,17 @@
 //! update check's last time is kept in `<kind>/checked-at` as Unix seconds.
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::Read;
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, WIRE_VERSION};
+use flate2::read::GzDecoder;
 use reqwest::Url;
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
@@ -82,6 +86,12 @@ const MAX_LIST_BYTES: u64 = 1024 * 1024;
 
 /// The largest download Blank will accept, in bytes (256 MiB).
 const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The largest unpacked program Blank will write, in bytes (512 MiB).
+const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Counter that keeps temporary file names apart within one process.
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The most redirects Blank follows for one request.
 const MAX_REDIRECTS: usize = 10;
@@ -104,6 +114,8 @@ pub enum FetchOutcome {
     /// The person cancelled the download.
     Cancelled,
 }
+
+use self::FetchOutcome::{BrokenOff, Done, NoConnection, NoEditor, WriteFailed};
 
 /// The Rust target triple of the system this copy of Blank runs on, if it is one of the
 /// systems editors are built for.
@@ -412,4 +424,100 @@ fn remove_older_builds(root: &std::path::Path, best: u64) {
             tracing::debug!(?error, "could not remove old editor build yet");
         }
     }
+}
+
+struct TempPath(PathBuf);
+
+impl Drop for TempPath {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn temp_file(folder: &Path, tag: &str) -> io::Result<(TempPath, File)> {
+    let serial = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = folder.join(format!(".{tag}.{}.{serial}.tmp", std::process::id()));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    Ok((TempPath(path), file))
+}
+
+fn failed(outcome: FetchOutcome, error: impl std::fmt::Debug, what: &str) -> FetchOutcome {
+    tracing::warn!(?error, "{what}");
+    outcome
+}
+
+fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOutcome> {
+    let final_path = folder.join(entry.kind.program_file());
+    if final_path.is_file() && speaks_this_wire(folder) {
+        return Ok(final_path);
+    }
+    let url = Url::parse(&entry.url).map_err(|_| NoEditor)?;
+    let (_, rule) = HostRule::from_env()?;
+    let client = client_for(&rule).ok_or(NoConnection)?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|e| failed(NoConnection, e, "could not reach the download"))?;
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the editor download failed");
+        return Err(BrokenOff);
+    }
+    let (gz, mut gz_file) = temp_file(folder, "download")
+        .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
+    let copied = io::copy(&mut response.take(entry.size + 1), &mut gz_file)
+        .map_err(|e| failed(BrokenOff, e, "the download stopped early"))?;
+    if copied != entry.size {
+        return Err(BrokenOff);
+    }
+    drop(gz_file);
+    let decoder = GzDecoder::new(
+        File::open(&gz.0).map_err(|e| failed(WriteFailed, e, "could not read an editor"))?,
+    );
+    let (program, mut program_file) = temp_file(folder, "program")
+        .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
+    let unpacked = io::copy(&mut decoder.take(MAX_UNPACKED_BYTES + 1), &mut program_file)
+        .map_err(|e| failed(BrokenOff, e, "the editor is not good gzip"))?;
+    if unpacked > MAX_UNPACKED_BYTES {
+        return Err(BrokenOff);
+    }
+    drop(program_file);
+    #[cfg(unix)]
+    fs::set_permissions(&program.0, fs::Permissions::from_mode(0o755))
+        .map_err(|e| failed(WriteFailed, e, "could not mark an editor"))?;
+    let marker = format!("{{\"wire_version\":{WIRE_VERSION}}}\n");
+    fs::write(folder.join(MARKER_FILE), marker)
+        .map_err(|e| failed(WriteFailed, e, "could not write an editor marker"))?;
+    match fs::hard_link(&program.0, &final_path) {
+        Ok(()) => Ok(final_path),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(final_path),
+        Err(error) => Err(failed(WriteFailed, error, "could not place an editor")),
+    }
+}
+
+pub fn get(kind: FileKind) -> FetchOutcome {
+    let Some(editors) = editors_folder() else {
+        return WriteFailed;
+    };
+    let entry = match available_editor(kind) {
+        Ok(entry) => entry,
+        Err(outcome) => return outcome,
+    };
+    let kind_folder = editors.join(kind.key());
+    let folder = kind_folder.join(entry.build.to_string());
+    if let Err(error) = fs::create_dir_all(&folder) {
+        return failed(WriteFailed, error, "could not make an editor folder");
+    }
+    let outcome = match download_entry(&entry, &folder) {
+        Ok(path) => Done(path),
+        Err(outcome) => outcome,
+    };
+    if !matches!(outcome, Done(_)) {
+        let _ = fs::remove_file(folder.join(MARKER_FILE));
+        let _ = fs::remove_dir(&folder);
+        let _ = fs::remove_dir(&kind_folder);
+    }
+    outcome
 }
