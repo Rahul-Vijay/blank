@@ -6,8 +6,8 @@ use blank_editor_wire::FileKind;
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString, Window, div,
-    prelude::*, px,
+    Context, Div, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString, Window,
+    div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -15,6 +15,45 @@ use gpui::{
 pub enum FileEvent {
     /// The back link was clicked.
     Back,
+}
+
+/// Why downloading an editor program did not finish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadFailure {
+    /// There was no connection, the download broke off, or it did not match.
+    Connection,
+    /// The editor list has nothing for this kind of file on this computer.
+    NoEditor,
+    /// The downloaded program could not be written to disk.
+    WriteFailed,
+}
+
+/// Why a file could not be opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// The editor program could not open the file.
+    Failed,
+    /// The file is not on this computer.
+    NotFound,
+    /// Blank has no editor for this kind of file.
+    Unsupported,
+}
+
+/// What the file view is showing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileState {
+    /// The editor program is starting.
+    Starting,
+    /// The editor program is being downloaded, with bytes done and bytes in all.
+    Downloading { done: u64, of: u64 },
+    /// The editor program could not be downloaded.
+    DownloadFailed(DownloadFailure),
+    /// The editor is open.
+    Open,
+    /// The file could not be opened.
+    CouldNotOpen(OpenFailure),
+    /// The editor program went away by itself.
+    Stopped,
 }
 
 /// The view that shows one file in its editor program.
@@ -25,6 +64,7 @@ pub struct FileView {
     file_name: SharedString,
     /// The kind of file this is, when Blank has an editor for it.
     kind: Option<FileKind>,
+    state: FileState,
     focus_handle: FocusHandle,
 }
 
@@ -43,6 +83,7 @@ impl FileView {
             path: path.to_path_buf(),
             file_name: file_name.into(),
             kind: FileKind::from_path(path),
+            state: FileState::Starting,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -88,19 +129,23 @@ impl Render for FileView {
                     .text_color(colors.ink)
                     .child(self.file_name.clone()),
             );
-        let body = div()
-            .flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .child(WorkingRing::new(WorkingRingSize::Small))
-            .child(
+        let body = match &self.state {
+            FileState::Starting => centered(
                 div()
-                    .text_body()
-                    .text_color(colors.soft)
-                    .child("Opening the file."),
-            );
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(WorkingRing::new(WorkingRingSize::Small))
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child("Opening the file."),
+                    ),
+            ),
+            _ => div().flex_1(),
+        };
         div()
             .flex()
             .flex_col()
@@ -110,4 +155,14 @@ impl Render for FileView {
             .child(header)
             .child(body)
     }
+}
+
+fn centered(child: Div) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .px(px(26.0))
+        .child(child)
 }
