@@ -57,7 +57,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -71,6 +71,7 @@ use reqwest::Url;
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 /// The file beside a program that records which wire version it speaks.
 const MARKER_FILE: &str = "editor.json";
@@ -115,7 +116,7 @@ pub enum FetchOutcome {
     Cancelled,
 }
 
-use self::FetchOutcome::{BrokenOff, Done, NoConnection, NoEditor, WriteFailed};
+use self::FetchOutcome::{BrokenOff, Done, NoConnection, NoEditor, WriteFailed, WrongHash};
 
 /// The Rust target triple of the system this copy of Blank runs on, if it is one of the
 /// systems editors are built for.
@@ -457,7 +458,7 @@ fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOu
     let url = Url::parse(&entry.url).map_err(|_| NoEditor)?;
     let (_, rule) = HostRule::from_env()?;
     let client = client_for(&rule).ok_or(NoConnection)?;
-    let response = client
+    let mut response = client
         .get(url)
         .send()
         .map_err(|e| failed(NoConnection, e, "could not reach the download"))?;
@@ -467,10 +468,35 @@ fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOu
     }
     let (gz, mut gz_file) = temp_file(folder, "download")
         .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
-    let copied = io::copy(&mut response.take(entry.size + 1), &mut gz_file)
-        .map_err(|e| failed(BrokenOff, e, "the download stopped early"))?;
-    if copied != entry.size {
+    let mut hasher = Sha256::new();
+    let mut done = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = match response.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) => return Err(failed(BrokenOff, error, "the download stopped early")),
+        };
+        done = done.saturating_add(count as u64);
+        if done > entry.size {
+            return Err(BrokenOff);
+        }
+        gz_file
+            .write_all(&buffer[..count])
+            .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
+        hasher.update(&buffer[..count]);
+    }
+    if done != entry.size {
         return Err(BrokenOff);
+    }
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if digest != entry.sha256 {
+        tracing::warn!("the editor download did not match its SHA-256");
+        return Err(WrongHash);
     }
     drop(gz_file);
     let decoder = GzDecoder::new(
