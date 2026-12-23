@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Child;
@@ -495,5 +496,99 @@ impl Output {
     pub fn tail_text(&self) -> String {
         let tail = lock(&self.tail);
         tail.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+
+    fn reader_done(&self) {
+        let mut readers = lock(&self.readers);
+        *readers = readers.saturating_sub(1);
+        if *readers == 0 {
+            self.readers_done.notify_all();
+        }
+    }
+
+    fn push_error(&self, line: String) {
+        let mut tail = lock(&self.tail);
+        tail.push_back(line);
+        while tail.len() > TAIL_LINES {
+            tail.pop_front();
+        }
+    }
+}
+
+/// How many lines of an editor program's error output are kept for its ending.
+const TAIL_LINES: usize = 6;
+
+/// How many characters of one output line are kept or logged.
+const LINE_CHARS: usize = 200;
+
+/// The most bytes of one output line are held while waiting for its newline.
+const LINE_BYTES: usize = 1024;
+
+/// Starts draining one of an editor program's output pipes on a thread of its own, so the
+/// program can never block on a full pipe.
+pub fn start_output(pipe: impl Read + Send + 'static, is_error: bool, output: Arc<Output>) {
+    let reader_output = output.clone();
+    let name = if is_error {
+        "blank-editor-err"
+    } else {
+        "blank-editor-out"
+    };
+    let spawned = thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || read_output(pipe, is_error, reader_output));
+    if spawned.is_err() {
+        output.reader_done();
+    }
+}
+
+fn read_output(mut pipe: impl Read, is_error: bool, output: Arc<Output>) {
+    let mut line = Vec::new();
+    let mut cut = false;
+    let mut buffer = [0u8; 4096];
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => {
+                flush_line(&mut line, &mut cut, is_error, &output);
+                break;
+            }
+            Ok(count) => {
+                for &byte in &buffer[..count] {
+                    if byte == b'\n' {
+                        flush_line(&mut line, &mut cut, is_error, &output);
+                    } else if byte != b'\r' {
+                        if line.len() < LINE_BYTES {
+                            line.push(byte);
+                        } else {
+                            cut = true;
+                        }
+                    }
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => {
+                tracing::debug!(%error, "could not read an editor program's output");
+                flush_line(&mut line, &mut cut, is_error, &output);
+                break;
+            }
+        }
+    }
+    output.reader_done();
+}
+
+fn flush_line(line: &mut Vec<u8>, cut: &mut bool, is_error: bool, output: &Output) {
+    if line.is_empty() && !*cut {
+        return;
+    }
+    let raw = String::from_utf8_lossy(line);
+    let mut text: String = raw.chars().take(LINE_CHARS).collect();
+    if *cut || raw.chars().count() > LINE_CHARS {
+        text.push_str("...");
+    }
+    line.clear();
+    *cut = false;
+    let stream = if is_error { "error" } else { "output" };
+    tracing::debug!(stream, line = %text, "an editor program wrote a line");
+    if is_error {
+        output.push_error(text);
     }
 }
