@@ -27,6 +27,7 @@ use crate::{
     },
     attention,
     bar::{Bar, BarEvent},
+    file_view::{FileEvent, FileView},
     first_run::{
         ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunEvent,
         FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
@@ -83,6 +84,12 @@ struct OpenSheet {
 /// Settings the window has open.
 struct ShownSettings {
     view: Entity<SettingsView>,
+    _events: Subscription,
+}
+
+/// A file the window has open in its editor view.
+struct ShownFile {
+    view: Entity<FileView>,
     _events: Subscription,
 }
 
@@ -163,6 +170,8 @@ pub struct BlankWindow {
     sheets: Vec<OpenSheet>,
     /// Settings, when it is open over what the window shows.
     settings: Option<ShownSettings>,
+    /// The file shown in the editor view, when one is.
+    file: Option<ShownFile>,
     /// The sign-in screen shown in place of the whole window while nobody is signed in.
     sign_in: Entity<SignInView>,
     /// The sign-in screen the picture tool put a window without a store on.
@@ -313,6 +322,7 @@ impl BlankWindow {
             list_notices: None,
             sheets: Vec::new(),
             settings: None,
+            file: None,
             sign_in,
             sign_in_preview: None,
             _sign_in_events: sign_in_events,
@@ -616,6 +626,7 @@ impl BlankWindow {
             return;
         };
         self.settings = None;
+        self.file = None;
         if self.sign_in.read(cx).screen() != &screen {
             self.sign_in.update(cx, |view, cx| view.show(screen, cx));
         }
@@ -1051,6 +1062,41 @@ impl BlankWindow {
         if self.settings.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Shows the file at `path` in the window's editor view. Does nothing when this window
+    /// already shows that file.
+    pub fn show_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        if self
+            .file
+            .as_ref()
+            .is_some_and(|open| open.view.read(cx).path() == path)
+        {
+            return;
+        }
+        tracing::info!("a file opened in the editor view");
+        let back = self.back_title(cx);
+        let view = cx.new(|cx| FileView::new(back, path, cx));
+        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
+            FileEvent::Back => this.close_file(cx),
+        });
+        self.file = Some(ShownFile {
+            view,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// Closes the file shown in the editor view, when one is shown.
+    pub fn close_file(&mut self, cx: &mut Context<Self>) {
+        if self.file.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The file view, when a file is shown in the window.
+    pub fn file(&self) -> Option<&Entity<FileView>> {
+        self.file.as_ref().map(|open| &open.view)
     }
 
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
@@ -1491,7 +1537,10 @@ impl BlankWindow {
 
     /// Whether the window is showing Today with nothing open over it.
     fn showing_today(&self) -> bool {
-        self.current_place() == Place::Today && self.sheets.is_empty() && self.settings.is_none()
+        self.current_place() == Place::Today
+            && self.sheets.is_empty()
+            && self.settings.is_none()
+            && self.file.is_none()
     }
 
     /// Goes to Today and marks the row with `row`, scrolled into view.
@@ -1570,6 +1619,7 @@ impl BlankWindow {
     /// Opens Today, one of the pages or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
+        self.file = None;
         self.sheets.clear();
         self.list
             .update(cx, |list, cx| list.set_picked_row(None, cx));
@@ -2105,7 +2155,7 @@ impl BlankWindow {
             SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             SheetEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
             SheetEvent::OpenAddress { kind, value } => this.open_address(*kind, value, cx),
-            SheetEvent::OpenFile { path } => this.open_file(path),
+            SheetEvent::OpenFile { path } => this.open_file(path, cx),
         });
         self.sheets.push(OpenSheet {
             at,
@@ -2211,26 +2261,9 @@ impl BlankWindow {
         }
     }
 
-    /// Opens a file a sheet asked to open with the system's own program, for now.
-    fn open_file(&mut self, path: &std::path::Path) {
-        let program = if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(target_os = "windows") {
-            "explorer"
-        } else {
-            "xdg-open"
-        };
-        match std::process::Command::new(program)
-            .arg(path)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(mut child) => {
-                std::thread::spawn(move || child.wait().ok());
-            }
-            Err(error) => tracing::warn!(%error, "could not open a file with the system's program"),
-        }
+    /// Opens a file a sheet asked to open in Blank's own editor view.
+    fn open_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        self.show_file(path, cx);
     }
 
     /// Cmd+Z takes the last hand change back, unless a text field is being edited.
@@ -2513,7 +2546,7 @@ impl BlankWindow {
     /// Moves the keyboard's row in the view that is showing. A sheet that takes the whole
     /// view and Settings have none.
     fn move_cursor(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
             return;
         }
         match self.current_place() {
@@ -2526,7 +2559,7 @@ impl BlankWindow {
     /// Moves the keyboard's row a screenful in the view that is showing. A sheet that takes
     /// the whole view and Settings have none.
     fn move_cursor_page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
             return;
         }
         match self.current_place() {
@@ -2543,7 +2576,7 @@ impl BlankWindow {
     /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
     /// that takes the whole view and Settings have none.
     fn move_cursor_to_end(&mut self, last: bool, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
             return;
         }
         match self.current_place() {
@@ -2565,7 +2598,7 @@ impl BlankWindow {
             self.reveal_today_row(row, cx);
             return;
         }
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() {
+        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
             return;
         }
         match self.current_place() {
@@ -2947,7 +2980,7 @@ impl Render for BlankWindow {
                 };
                 top_bar = top_bar.mark(mark);
             }
-            if self.settings.is_none() && self.notice_needed(cx) {
+            if self.settings.is_none() && self.file.is_none() && self.notice_needed(cx) {
                 top_bar = top_bar.notice(
                     TopBarNotice::new("top-bar-notice", "Connect your AI")
                         .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
@@ -2956,6 +2989,7 @@ impl Render for BlankWindow {
             if matches!(&place, Place::Today)
                 && self.sheets.is_empty()
                 && self.settings.is_none()
+                && self.file.is_none()
                 && let Some(day) = self.aside()
             {
                 top_bar = top_bar.aside(day);
@@ -3036,6 +3070,8 @@ impl Render for BlankWindow {
         }
         let settings = self.settings.as_ref().map(|open| open.view.clone());
         let settings_open = settings.is_some();
+        let file = self.file.as_ref().map(|open| open.view.clone());
+        let file_open = file.is_some();
         let pane_sheet = match (&place, self.sheets.last()) {
             (Place::List(_), Some(open))
                 if open.from_list && f32::from(window.viewport_size().width) >= 1000.0 =>
@@ -3061,7 +3097,10 @@ impl Render for BlankWindow {
                             .flex_1()
                             .min_h_0()
                             .when_some(settings, |this, view| this.child(view))
-                    .when(!settings_open, |this| {
+                            .when(!settings_open, |this| {
+                                this.when_some(file, |this, view| this.child(view))
+                            })
+                    .when(!settings_open && !file_open, |this| {
                         if first_run_showing {
                             this.child(self.first_run.clone())
                         } else if let Some(pane) = pane_sheet {
