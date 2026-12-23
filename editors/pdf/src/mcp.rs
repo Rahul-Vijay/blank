@@ -169,33 +169,26 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if roots.is_empty() {
         return Err("This program needs a folder with --root <folder>.".to_string());
     }
-    if roots.len() > 1 {
-        return Err("Only one folder can be given with --root.".to_string());
+    let mut limits = Vec::new();
+    for folder in &mut roots {
+        let limit = AutomationRoots::new(Some(folder.as_path()), Some(folder.as_path()))
+            .map_err(|error| format!("The folder {} cannot be used: {error}", folder.display()))?
+            .ok_or_else(|| format!("The folder {} cannot be used.", folder.display()))?;
+        *folder = limit
+            .read_root()
+            .ok_or_else(|| format!("The folder {} cannot be used.", folder.display()))?
+            .to_path_buf();
+        limits.push(limit);
     }
-    let folder = &roots[0];
-    let root = std::fs::canonicalize(folder)
-        .map_err(|error| format!("The folder {} cannot be used: {error}", folder.display()))?;
-    if !root.is_dir() {
-        return Err(format!(
-            "The folder {} cannot be used: it is not a folder.",
-            folder.display()
-        ));
-    }
-    let limit = AutomationRoots::new(Some(&root), Some(&root))
-        .map_err(|error| format!("The folder {} cannot be used: {error}", folder.display()))?
-        .ok_or_else(|| format!("The folder {} cannot be used.", folder.display()))?;
-    let automation = Automation::new()
-        .with_root(&root)
-        .map_err(|error| format!("The folder {} cannot be used: {error}", folder.display()))?;
     let routing = Arc::new(Mutex::new(Routing {
-        roots: vec![root],
-        limits: vec![limit],
+        roots,
+        limits,
         active: 0,
     }));
     let folders = Folders {
         routing: Arc::clone(&routing),
-        automation: Some(automation),
-        current: Some(0),
+        automation: Some(Automation::new()),
+        current: None,
     };
     let mut server = McpServer::routed(folders).with_compact(true);
     let input = RoutedInput {
