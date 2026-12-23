@@ -83,7 +83,7 @@ impl Editor for Word {
     }
 
     fn reload(&mut self, _ctx: &egui::Context, path: &str) -> Result<(), String> {
-        self.app.run("file.close", json!({"force": true}))?;
+        self.app.execute("file.close", json!({"force": true}))?;
         self.app.open_from_platform(path, None)?;
         Ok(())
     }
