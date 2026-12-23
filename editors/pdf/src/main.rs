@@ -4,6 +4,7 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use blank_editor_host::{Editor, HostSink};
 use blank_editor_wire::{FileKind, ToBlank};
@@ -149,6 +150,8 @@ impl ClipboardBackend for BlankClipboard {
 struct Pdf {
     app: PdfCraftApp,
     frame: eframe::Frame,
+    ctx: egui::Context,
+    dirty: Arc<AtomicBool>,
 }
 
 impl Pdf {
@@ -195,10 +198,17 @@ impl Editor for Pdf {
         let mut app = PdfCraftApp::with_host(Arc::new(host), services);
         app.embedded = true;
         app.ask_to_lock_signatures = false;
+        let dirty = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&dirty);
+        app.host_dirty = Some(Box::new(move |is_dirty| {
+            flag.store(is_dirty, Ordering::Relaxed)
+        }));
         Pdf::open_document(ctx, &mut app, path)?;
         Ok(Self {
             app,
             frame: eframe::Frame::_new_kittest(),
+            ctx: ctx.clone(),
+            dirty,
         })
     }
 
@@ -215,11 +225,22 @@ impl Editor for Pdf {
     }
 
     fn dirty(&self) -> bool {
-        false
+        self.dirty.load(Ordering::Relaxed)
     }
 
     fn save(&mut self, _commit_drafts: bool) -> Result<bool, String> {
-        Ok(false)
+        if !self.dirty() {
+            return Ok(false);
+        }
+        if self
+            .app
+            .save_active(&self.ctx, pdfcraft_ui_egui::SaveTarget::InPlace)
+        {
+            self.dirty.store(false, Ordering::Relaxed);
+            Ok(true)
+        } else {
+            Err("The file could not be saved.".into())
+        }
     }
 
     fn reload(&mut self, _ctx: &egui::Context, _path: &str) -> Result<(), String> {
