@@ -20,7 +20,7 @@ mod macos {
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
-    use blank::update::UpdateStatus;
+    use blank::update::{UpdatePhase, UpdateStatus};
     use blank_core::{
         ActionButton, AiSetup, AiStanding, AiState, AskField, ColumnKind, Fact, FailedSetup,
         FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListPage, ListScope,
@@ -2008,6 +2008,35 @@ mod macos {
     fn settings_scene(cx: &mut App, values: SettingsValues) -> AnyView {
         let settings = settings_view(cx, values);
         cx.new(|_| SettingsScene { settings }).into()
+    }
+
+    /// A Settings view showing how updating stands in `phase`.
+    fn settings_update_scene(cx: &mut App, phase: UpdatePhase) -> AnyView {
+        let mut values = connected_ai(
+            AiState::Ready,
+            "Claude Code",
+            Some("2.1.348"),
+            None,
+            None,
+            false,
+        );
+        values.update = UpdateStatus {
+            phase,
+            restarting: false,
+        };
+        settings_scene(cx, values)
+    }
+
+    fn settings_update_version(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::NotInstalled)
+    }
+
+    fn settings_update_check(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::Idle)
+    }
+
+    fn settings_update_checking(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::Checking)
     }
 
     fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -8061,6 +8090,24 @@ mod macos {
                 size: (1440.0, 400.0),
                 build: settings_set_up,
                 hover: Some((1380.0, 160.0)),
+            },
+            Scene {
+                name: "settings-update-version",
+                size: (1440.0, 520.0),
+                build: settings_update_version,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-check",
+                size: (1440.0, 520.0),
+                build: settings_update_check,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-checking",
+                size: (1440.0, 520.0),
+                build: settings_update_checking,
+                hover: None,
             },
             Scene {
                 name: "settings-installing",
