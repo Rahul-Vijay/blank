@@ -73,7 +73,11 @@ pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), 
     {
         windows::install(download, reopen)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::install(download, reopen)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (download, reopen);
         Err(InstallError::NotInstalled)
