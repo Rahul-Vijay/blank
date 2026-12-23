@@ -4,5 +4,7 @@
 //! use this crate for the handshake, the message types and the length-prefixed codec.
 
 mod kind;
+mod protocol;
 
 pub use kind::FileKind;
+pub use protocol::{EDIT_MODE, MCP_MODE, PORT_ENV, SECRET_ENV, WIRE_VERSION};
