@@ -142,39 +142,47 @@ pub fn current_target() -> Option<&'static str> {
     }
 }
 
-/// The address of the editor list, and whether a developer set it with `BLANK_EDITORS_URL`.
-fn resolve_list_url() -> Result<(Url, bool), FetchOutcome> {
-    let override_url = non_empty_var(LIST_URL_ENV);
+/// Resolve a list's address, allowing an environment value to replace it.
+///
+/// The default address must be `https`; a replaced address may also be plain `http` on
+/// `127.0.0.1` or `localhost`. Returns the address and whether it was replaced.
+pub fn resolve_list_url(default_url: &str, env_name: &str) -> Result<(Url, bool), FetchOutcome> {
+    let override_url = non_empty_var(env_name);
     let from_override = override_url.is_some();
     let text = match override_url {
         Some(value) => value.to_string_lossy().into_owned(),
-        None => LIST_URL.to_string(),
+        None => default_url.to_string(),
     };
     let Ok(url) = Url::parse(&text) else {
-        tracing::warn!("the editor list address is not a web address");
+        tracing::warn!("the list address is not a web address");
         return Err(FetchOutcome::NoConnection);
     };
     let Some(host) = url.host_str() else {
-        tracing::warn!("the editor list address has no host");
+        tracing::warn!("the list address has no host");
         return Err(FetchOutcome::NoConnection);
     };
     let local_http =
         from_override && url.scheme() == "http" && matches!(host, "127.0.0.1" | "localhost");
     if url.scheme() != "https" && !local_http {
-        tracing::warn!("the editor list address must use https");
+        tracing::warn!("the list address must use https");
         return Err(FetchOutcome::NoConnection);
     }
     Ok((url, from_override))
 }
 
+/// The address of the editor list, and whether a developer set it with `BLANK_EDITORS_URL`.
+fn editor_list_url() -> Result<(Url, bool), FetchOutcome> {
+    resolve_list_url(LIST_URL, LIST_URL_ENV)
+}
+
 /// The address Blank currently reads the editor list from.
 pub fn list_address() -> Result<String, FetchOutcome> {
-    resolve_list_url().map(|(url, _)| url.to_string())
+    editor_list_url().map(|(url, _)| url.to_string())
 }
 
 /// Which download hosts the list may name.
 #[derive(Clone)]
-struct HostRule {
+pub struct HostRule {
     /// The host of a list address a developer gave, which may also serve its downloads.
     dev_host: Option<String>,
     /// Whether that developer address is plain `http` on this computer.
@@ -182,21 +190,26 @@ struct HostRule {
 }
 
 impl HostRule {
+    /// The rule for a list at `url`, which a developer gave when `overridden` is true.
+    pub fn for_list(url: &Url, overridden: bool) -> Self {
+        Self {
+            dev_host: overridden.then(|| url.host_str().unwrap_or_default().to_ascii_lowercase()),
+            dev_http: overridden && url.scheme() == "http",
+        }
+    }
+
     fn from_list_url() -> Result<Self, FetchOutcome> {
         Self::from_env().map(|(_, rule)| rule)
     }
 
     fn from_env() -> Result<(Url, Self), FetchOutcome> {
-        let (url, overridden) = resolve_list_url()?;
-        let rule = Self {
-            dev_host: overridden.then(|| url.host_str().unwrap_or_default().to_ascii_lowercase()),
-            dev_http: overridden && url.scheme() == "http",
-        };
+        let (url, overridden) = editor_list_url()?;
+        let rule = Self::for_list(&url, overridden);
         Ok((url, rule))
     }
 
-    /// Whether `url` is an address Blank may download an editor from.
-    fn allows(&self, url: &Url) -> bool {
+    /// Whether `url` is an address Blank may download a program from.
+    pub fn allows(&self, url: &Url) -> bool {
         let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
             return false;
         };
@@ -294,7 +307,7 @@ fn parse_offers(list_json: &str, rule: &HostRule) -> Result<Vec<EditorOffer>, Fe
 }
 
 /// A client that follows redirects only where the host rule allows them.
-fn client_for(rule: &HostRule) -> Option<Client> {
+pub fn web_client(rule: &HostRule) -> Option<Client> {
     let rule = rule.clone();
     let policy = Policy::custom(move |attempt| {
         if attempt.previous().len() > MAX_REDIRECTS || !rule.allows(attempt.url()) {
@@ -320,7 +333,7 @@ fn client_for(rule: &HostRule) -> Option<Client> {
 /// The newest editor program the list offers for `kind` on this computer.
 pub fn available_editor(kind: FileKind) -> Result<EditorOffer, FetchOutcome> {
     let (url, rule) = HostRule::from_env()?;
-    let client = client_for(&rule).ok_or(FetchOutcome::NoConnection)?;
+    let client = web_client(&rule).ok_or(FetchOutcome::NoConnection)?;
     let response = match client.get(url).timeout(Duration::from_secs(30)).send() {
         Ok(response) => response,
         Err(error) => {
@@ -486,7 +499,7 @@ fn download_entry(
     }
     let url = Url::parse(&entry.url).map_err(|_| NoEditor)?;
     let (_, rule) = HostRule::from_env()?;
-    let client = client_for(&rule).ok_or(NoConnection)?;
+    let client = web_client(&rule).ok_or(NoConnection)?;
     let mut response = client
         .get(url)
         .send()
