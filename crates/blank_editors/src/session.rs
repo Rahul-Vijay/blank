@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
-use blank_editor_wire::{FileKind, ToBlank, ToEditor, write_to_editor};
+use blank_editor_wire::{FileKind, ToBlank, ToEditor, read_from_editor, write_to_editor};
 
 /// What the window tells a session to open and how the editor's area looks.
 #[derive(Clone, Debug)]
@@ -721,4 +721,92 @@ fn write_loop(mut stream: TcpStream, control: &Control) {
             return;
         }
     }
+}
+
+/// How long a program gets to end by itself after its connection is gone.
+const DISCONNECT_GRACE: Duration = Duration::from_secs(1);
+
+/// How long a program gets to end after it was ended firmly.
+const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// How long the output readers get to finish after the program ended.
+const OUTPUT_GRACE: Duration = Duration::from_millis(200);
+
+/// Starts reading the editor's messages on a thread of its own.
+pub fn start_reader(stream: TcpStream, control: Arc<Control>) -> bool {
+    let reader_control = control.clone();
+    let spawned = thread::Builder::new()
+        .name("blank-editor-reader".to_string())
+        .spawn(move || read_loop(stream, &reader_control));
+    if spawned.is_err() {
+        let _ = control.socket.shutdown(Shutdown::Both);
+        return false;
+    }
+    true
+}
+
+fn read_loop(mut stream: TcpStream, control: &Control) {
+    loop {
+        match read_from_editor(&mut stream) {
+            Ok(ToBlank::Hello { .. }) => {
+                tracing::debug!("an editor program sent hello again");
+            }
+            Ok(ToBlank::Saved) => {
+                control.saved.store(true, Ordering::SeqCst);
+                control.events.send(Event::Message(ToBlank::Saved));
+            }
+            Ok(ToBlank::Closed) => control.signals.mark_closed(),
+            Ok(message) => control.events.send(Event::Message(message)),
+            Err(error) => {
+                tracing::debug!(%error, "an editor connection ended");
+                break;
+            }
+        }
+    }
+    control.signals.mark_connection_lost();
+    if control.claim_finish() {
+        finish_went_away(control);
+    }
+}
+
+/// Ends a session whose connection went away without Blank asking it to close.
+fn finish_went_away(control: &Control) {
+    let _ = control.socket.shutdown(Shutdown::Both);
+    control.seal_outbound(true);
+    let code = match control.process.wait_exit(DISCONNECT_GRACE) {
+        Some(code) => code,
+        None => kill_and_wait(&control.process),
+    };
+    control.output.wait(OUTPUT_GRACE);
+    let output = control.output.tail_text();
+    let ending = if control.close_asked.load(Ordering::SeqCst) && control.signals.closed_said() {
+        Ending::Closed
+    } else {
+        Ending::WentAway { code, output }
+    };
+    complete(control, ending);
+}
+
+/// Ends the program now and gives its exit code, if it had one.
+fn kill_and_wait(process: &Process) -> Option<i32> {
+    if let Some(code) = process.exited() {
+        return code;
+    }
+    process.kill();
+    process.wait_exit(KILL_WAIT).flatten()
+}
+
+/// Finishes a session once: drops the kept copy when no save came, closes the window's
+/// events and marks the session done.
+fn complete(control: &Control, ending: Ending) {
+    if !control.saved.load(Ordering::SeqCst)
+        && let Some(kept) = &control.kept
+    {
+        discard_copy(kept);
+    }
+    let _ = control.socket.shutdown(Shutdown::Both);
+    control.seal_outbound(true);
+    control.events.send(Event::Ended(ending));
+    control.events.close();
+    control.signals.finish();
 }
