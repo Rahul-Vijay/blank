@@ -8,65 +8,108 @@
 </p>
 
 <p align="center">
-  The AI workspace that starts blank and becomes the software your business runs on.
+  <strong>The AI workspace that starts blank and becomes the software your business runs on.</strong>
+</p>
+
+<p align="center">
+  Open-source, local-first desktop workspace for macOS, Windows and Linux.<br>
+  Built in Rust on GPUI with a private PostgreSQL database, native Excel, Word and PDF editors, and your own Claude Code or OpenAI Codex plan.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/runblank/blank?style=flat-square&color=106ba5" alt="AGPL-3.0 License"></a>
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-141a18?style=flat-square" alt="Platforms: macOS, Windows, Linux">
+  <a href="https://gpui.rs"><img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-141a18?style=flat-square" alt="Built with Rust and GPUI"></a>
+  <img src="https://img.shields.io/badge/database-PostgreSQL-141a18?style=flat-square" alt="Database: PostgreSQL">
+  <img src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex-106ba5?style=flat-square" alt="AI: Claude Code and OpenAI Codex">
 </p>
 
 <p align="center">
   <a href="https://runblank.com">Website</a> ·
-  <a href="#run-it-from-source">Run it</a> ·
-  <a href="#contributing">Contributing</a> ·
-  <a href="LICENSE">AGPL-3.0</a>
+  <a href="https://runblank.com/docs">Docs</a> ·
+  <a href="https://runblank.com/calculator">SaaS Cost Calculator</a> ·
+  <a href="https://runblank.com/blog">SMB Research</a> ·
+  <a href="https://runblank.com/#pricing">Pricing</a> ·
+  <a href="#run-it-from-source">Run from source</a>
 </p>
 
 <p align="center">
   <img src=".github/assets/blank-window.png" alt="A list of leads in the Blank window" width="900">
 </p>
 
-> **Beta.** Blank is under active development. Expect rough edges, and keep a copy of
-> anything you cannot afford to lose.
+> **Early beta.** Blank is under active development. Expect rough edges, and keep a copy
+> of anything you cannot afford to lose.
 
 ## What Blank is
 
-Blank is a desktop app for small businesses. It opens empty. You describe your business
-and the tools you use today, and your AI builds the workspace for it: the lists, the
-records, the pages and the rules. There are no templates to pick and nothing to
-configure, and nothing about a particular kind of business is built in.
+Blank is a desktop workspace for small businesses. It opens empty. You describe how your
+business runs and the tools you use today, and your AI builds the workspace around it:
+the lists, record sheets, boards, calendars, charts, pages and rules. There are no
+templates to pick, and nothing about a particular kind of business is hardcoded into the
+app.
 
-After that, Blank works the way software should:
+After that, Blank works like real software:
 
-- **You look at your work directly.** Lists, records, boards, calendars and charts are
-  real screens you open and edit by hand. You never have to ask an AI to show you
-  something.
-- **Excel, Word and PDF files open in Blank.** Blank downloads an editor the first
-  time you open one of those files and saves your changes in place. The editors are
-  built from the open source GridCraft, WordCraft and PdfCraft projects by the ArtCraft
+- **You look at your work directly.** Lists, record sheets, boards, calendars and charts
+  are native screens you open and edit by hand. You never have to ask an AI just to see
+  your data.
+- **Excel, Word and PDF files open inside Blank.** Any row can attach files inside the
+  workspace `files` folder, and Excel, Word and PDF files open and save in place inside
+  Blank's window. Your AI can read and edit those files directly too. The editors are
+  built from the open-source GridCraft, WordCraft and PdfCraft projects by the ArtCraft
   team.
 - **You hand work to the AI in one sentence.** Type what you want changed, or paste an
   email, a note or a CSV. The AI prepares the change and puts it on Today.
-- **Nothing happens until you approve it.** Every change the AI prepares waits for your
-  approval, shows exactly what it will do, and can be undone afterwards.
-- **You bring your own AI.** Blank runs the AI you already pay for on your own
-  computer. Claude Code is supported today, and more are planned.
-- **Your data stays with you.** A workspace is a private PostgreSQL database on your
-  computer. Blank is free and open source.
+- **Nothing happens until you approve it.** Every change the AI prepares waits on Today,
+  shows exactly what it will touch, and can be undone afterwards.
+- **You bring your own AI plan.** Blank runs the AI you already pay for on your own
+  computer. Both [Claude Code](https://www.anthropic.com/claude-code) and
+  [OpenAI Codex](https://openai.com/codex) (ChatGPT) are supported today, and one AI plan
+  covers the whole team.
+- **Your data stays yours.** Every workspace is a standard PostgreSQL database (schema
+  `org`) on your own computer. Any Postgres client can read, query or back it up directly.
+  Blank is free and open source under AGPL-3.0.
 
 ## Status
 
 | | |
 |---|---|
-| Platforms | macOS today. Windows and Linux are planned. |
-| AI | [Claude Code](https://www.anthropic.com/claude-code). Blank installs it and starts its sign-in for you. |
+| Platforms | macOS, Windows and Linux |
+| AI | [Claude Code](https://www.anthropic.com/claude-code) and [OpenAI Codex](https://openai.com/codex) (ChatGPT). Blank installs them and starts sign-in for you. |
+| Office files | Built-in Excel, Word and PDF editors, plus file attachments on rows. |
 | Account | A free Blank account. You sign in once in your browser. |
-| Downloads | No packaged download yet. For now, run Blank from source as described below. |
+| Downloads | Packaged releases are rolling out via [GitHub Releases](https://github.com/runblank/blank/releases); run from source below today. |
 
-A hosted, always-on Blank is planned for teams that do not want to run their own
-computer. See [runblank.com](https://runblank.com).
+Blank is free to run locally on your own computer. For hosted team workspaces (Blank Cloud), done-for-you setup and current pricing, see [runblank.com/#pricing](https://runblank.com/#pricing) or estimate your stack in the [SaaS cost calculator](https://runblank.com/calculator).
+
+## What Blank does not do yet
+
+Blank keeps internal records, rules and files. Today it cannot:
+
+- send email, SMS, chat messages or notifications
+- take, refund or move money, or run payroll
+- connect to outside apps or publish public web forms or customer portals
+- run scheduled reminders, timers or recurring tasks by itself
+- print, or open file types other than Excel, Word and PDF inside its own editors (rows can still hold any file)
+- give other people their own sign-in on a Local workspace, or run on a phone or tablet
+
+Keep your card processor, till, email tool or payroll provider alongside Blank.
 
 ## Run it from source
 
-You need a Mac, the Xcode command line tools (`xcode-select --install`) and
-[Rust](https://rustup.rs) (the stable toolchain; `rustup` picks it up from
-`rust-toolchain.toml`).
+Install [Rust](https://rustup.rs) (the stable toolchain; `rustup` reads `rust-toolchain.toml`) and the platform build tools for your OS:
+
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+- **Windows:** Visual Studio Build Tools (C++ workload / MSVC)
+- **Linux (Debian/Ubuntu):**
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+    pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+    libxrandr-dev libxi-dev libgtk-3-dev libfontconfig1-dev libfreetype-dev \
+    libgl1-mesa-dev mesa-vulkan-drivers
+  ```
+
+Then clone and run:
 
 ```bash
 git clone https://github.com/runblank/blank.git
@@ -75,18 +118,19 @@ cargo run
 ```
 
 The first build takes a few minutes. The first start also downloads PostgreSQL for the
-workspace, which takes a few more.
+workspace, and opening an Excel, Word or PDF file downloads its editor on first use.
 
 Then, in the window:
 
-1. **Sign in.** Your browser opens. Create a Blank account or sign in, and come back.
-2. **Connect your AI.** Blank sets up Claude Code and starts its own sign-in.
-3. **Describe your business.** Say what you do and which tools you use now. Blank shows
-   you the workspace it built. Approve it and start working.
+1. **Sign in.** Your browser opens. Create a free Blank account or sign in, and come back.
+2. **Connect your AI.** Pick Claude Code or OpenAI Codex (ChatGPT). Blank installs it and
+   starts sign-in for you.
+3. **Describe your business.** Say what you do and what you want to track. Blank shows
+   the workspace it prepared. Approve it on Today and start working.
 
-Settings are behind the gear at the top right, or `Cmd+,`.
+Settings are behind the gear at the top right, or `Cmd+,` (`Ctrl+,` on Windows/Linux).
 
-To try Blank without touching your real workspace, give it a folder of its own:
+To try Blank without touching your real workspace, point it at a separate folder:
 
 ```bash
 BLANK_STATE_DIR=/tmp/blank-try cargo run
@@ -94,43 +138,32 @@ BLANK_STATE_DIR=/tmp/blank-try cargo run
 
 ## How it is built
 
-Blank is a native Rust app on [GPUI](https://gpui.rs), with no web view. The window
-talks to a small Blank server that owns the workspace database and runs the AI. On your
-own computer the server is the same program, started by the app.
+Blank is a native Rust desktop app on [GPUI](https://gpui.rs), with no web view. The
+window talks to a small Blank server that owns the PostgreSQL database and runs the AI.
+On your own computer the server runs inside the same program, started by the app.
 
 ```text
 crates/
-├── blank/           The desktop app: window, views, menus and key bindings
-├── blank_ui/        The UI kit: every control is drawn here, GPUI ships none
-├── blank_theme/     Light and dark colours and metrics
-├── blank_core/      Plain Rust types shared by everything, no GPUI
-├── blank_protocol/  What the app and the Blank server say to each other
-├── blank_client/    The app's side of the protocol, and the browser sign-in
-├── blank_server/    The Blank server: answers the app, runs turns, serves the AI's tools
-├── blank_agent/     One adapter per AI. Claude Code today
-└── blank_db/        The workspace's private PostgreSQL and everything read from it
+├── blank/              The desktop app: window, views, menus and key bindings
+├── blank_ui/           The UI kit: every control is drawn here, GPUI ships none
+├── blank_theme/        Light and dark colours and metrics
+├── blank_core/         Plain Rust types shared by everything, no GPUI
+├── blank_protocol/     What the app and the Blank server say to each other
+├── blank_client/       The app's side of the protocol, and the browser sign-in
+├── blank_server/       The Blank server: answers the app, runs turns, serves the AI's tools
+├── blank_agent/        One adapter per AI (Claude Code and OpenAI Codex)
+├── blank_db/           The workspace's private PostgreSQL and everything read from it
+├── blank_editors/      Downloading, launching and talking to the Excel, Word and PDF editors
+└── blank_editor_wire/  Wire protocol between Blank and its editor programs
 ```
 
-## Contributing
+## Learn more on runblank.com
 
-Issues and pull requests are welcome. Before you write code, read
-[AGENTS.md](AGENTS.md): it holds the rules every change follows, for people and for
-coding agents alike. In short:
-
-- One small, meaningful change per commit, named for what it does.
-- `cargo clippy --workspace --all-targets` with no warnings, and `cargo fmt --all --check`.
-- No new dependencies without a reason, and nothing about a particular business in code.
-
-Two tools help while you work:
-
-```bash
-# Build a sample workspace with data in a new folder, then open Blank on it
-cargo run -q -p blank_db --example demo -- /tmp/blank-sample
-BLANK_STATE_DIR=/tmp/blank-sample cargo run
-
-# Save pictures of every screen to target/shots without opening a window (macOS)
-cargo run -p blank --features shots --bin blank-shots
-```
+- [Documentation and getting started](https://runblank.com/docs/getting-started)
+- [Small business SaaS cost calculator](https://runblank.com/calculator): compare 20 tools against Blank
+- [Q4 2026 SMB software complaints study](https://runblank.com/blog/small-business-software-complaints-2026): 3,004 owners and 2,440 verified complaints
+- [What happens when small businesses build software with AI (73 cases)](https://runblank.com/blog/small-businesses-building-software-with-ai)
+- [Blank as an Airtable alternative](https://runblank.com/alternatives/airtable) and [Claude CRM guide](https://runblank.com/claude-crm)
 
 ## License
 
