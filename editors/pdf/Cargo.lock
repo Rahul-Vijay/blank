@@ -595,6 +595,7 @@ dependencies = [
  "craft",
  "eframe",
  "egui",
+ "pdfcraft-automation",
  "pdfcraft-ui-egui",
 ]
 
@@ -1872,6 +1873,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-jsonrpc"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3d597d241e1480be136940bfa5b5ec39f19d73ee#3d597d241e1480be136940bfa5b5ec39f19d73ee"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "craft-keymap"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3d597d241e1480be136940bfa5b5ec39f19d73ee#3d597d241e1480be136940bfa5b5ec39f19d73ee"
@@ -1904,6 +1913,14 @@ dependencies = [
  "craft-xml",
  "roxmltree 0.21.3",
  "serde",
+]
+
+[[package]]
+name = "craft-mcp-server"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3d597d241e1480be136940bfa5b5ec39f19d73ee#3d597d241e1480be136940bfa5b5ec39f19d73ee"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -2145,6 +2162,15 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "thiserror 2.0.23",
+]
+
+[[package]]
+name = "craft-prc"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3d597d241e1480be136940bfa5b5ec39f19d73ee#3d597d241e1480be136940bfa5b5ec39f19d73ee"
+dependencies = [
+ "flate2",
  "thiserror 2.0.23",
 ]
 
@@ -6331,6 +6357,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfcraft-automation"
+version = "0.23.1"
+source = "git+https://github.com/storytold/pdfcraft?rev=49dcfc2a199cd62210abc943724a771302f913a5#49dcfc2a199cd62210abc943724a771302f913a5"
+dependencies = [
+ "base64 0.23.1",
+ "craft",
+ "craft-jsonrpc",
+ "craft-mcp-server",
+ "craft-prc",
+ "pdfcraft-cos",
+ "pdfcraft-engine",
+ "pdfcraft-organize",
+ "pdfcraft-platform",
+ "pdfcraft-prc-render",
+ "pdfcraft-render",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+]
+
+[[package]]
 name = "pdfcraft-compare"
 version = "0.23.1"
 source = "git+https://github.com/storytold/pdfcraft?rev=49dcfc2a199cd62210abc943724a771302f913a5#49dcfc2a199cd62210abc943724a771302f913a5"
@@ -6573,6 +6620,15 @@ dependencies = [
  "log",
  "rustix 1.1.7",
  "zbus",
+]
+
+[[package]]
+name = "pdfcraft-prc-render"
+version = "0.23.1"
+source = "git+https://github.com/storytold/pdfcraft?rev=49dcfc2a199cd62210abc943724a771302f913a5#49dcfc2a199cd62210abc943724a771302f913a5"
+dependencies = [
+ "craft-prc",
+ "thiserror 2.0.23",
 ]
 
 [[package]]
