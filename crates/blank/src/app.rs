@@ -3382,6 +3382,12 @@ pub fn install_menus(cx: &mut App) {
 
 /// Opens a new `blank` window with centered bounds and native titlebar chrome.
 pub fn open_blank_window(cx: &mut App) {
+    open_blank_window_with(cx, None);
+}
+
+/// Opens a new `blank` window with centered bounds and native titlebar chrome, showing the
+/// file at `opening` in it when given.
+pub fn open_blank_window_with(cx: &mut App, opening: Option<PathBuf>) {
     let window_number = WindowCounter::next_number(cx);
     let session = WorkspaceSession::new(window_number);
     let title = session.window_title();
@@ -3414,6 +3420,9 @@ pub fn open_blank_window(cx: &mut App) {
             Some(store) => cx.new(|cx| BlankWindow::with_store(store, window, cx)),
             None => cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx)),
         };
+        if let Some(path) = &opening {
+            view.update(cx, |this, cx| this.open_file_from_outside(path, cx));
+        }
         view.focus_handle(cx).focus(window, cx);
         view
     })

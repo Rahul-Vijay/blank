@@ -1,10 +1,15 @@
+use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use tracing_subscriber::EnvFilter;
 
 fn main() -> ExitCode {
+    let first = std::env::args_os().nth(1);
     // The app starts this same program again as its Blank server.
-    if let Some(ended) = blank_server::run_if_asked() {
+    if first.as_deref() == Some(OsStr::new(blank_protocol::SERVER_FLAG))
+        && let Some(ended) = blank_server::run_if_asked()
+    {
         return ended;
     }
 
@@ -13,6 +18,13 @@ fn main() -> ExitCode {
 
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
-    blank::run();
+    let opening = first.map(PathBuf::from).map(|path| {
+        if path.is_absolute() {
+            path
+        } else {
+            std::path::absolute(&path).unwrap_or(path)
+        }
+    });
+    blank::run(opening);
     ExitCode::SUCCESS
 }

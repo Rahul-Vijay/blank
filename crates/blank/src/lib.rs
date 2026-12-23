@@ -32,16 +32,18 @@ pub mod sign_in;
 pub mod store;
 pub mod today;
 
+use std::path::PathBuf;
+
 use blank_theme::{Theme, ThemeMode};
 use gpui::App;
 
 use crate::{
     actions::{NewWindow, Quit, bind_default_keys},
-    app::{install_menus, open_blank_window},
+    app::{install_menus, open_blank_window, open_blank_window_with},
 };
 
-/// Launches the `blank` GPUI desktop application.
-pub fn run() {
+/// Launches the `blank` GPUI desktop application, showing the file at `opening` when given.
+pub fn run(opening: Option<PathBuf>) {
     gpui_platform::application().run(|cx: &mut App| {
         #[cfg(target_os = "macos")]
         dock_icon::show();
@@ -73,7 +75,7 @@ pub fn run() {
 
         store::open_shared(cx, Some(blank_client::blank_sign_in()));
         install_menus(cx);
-        open_blank_window(cx);
+        open_blank_window_with(cx, opening);
         cx.activate(true);
     });
 }
