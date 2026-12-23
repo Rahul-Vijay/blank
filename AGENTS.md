@@ -54,9 +54,10 @@ For a change in one of them, run inside its folder: `cargo clippy --all-targets`
 `cargo fmt --all --check`. Their build folders are large; remove them when done.
 
 To run Blank with editors built on this computer, build a program with
-`cargo build --release --locked` in its folder and gzip it to `editors-local/`. Put an
-`editors.json` there too (fields in `crates/blank_editors/src/fetch.rs`) whose entries
-point at those `.gz` files on the same local address, with their `size` and `sha256`.
+`cargo build --locked` in its folder (never `--release`, as above) and gzip it from
+`target/debug/` to `editors-local/`. Put an `editors.json` there too (fields in
+`crates/blank_editors/src/fetch.rs`) whose entries point at those `.gz` files on the
+same local address, with their `size` and `sha256`.
 Serve that folder on loopback and point `BLANK_EDITORS_URL` at the list; plain `http`
 is allowed only on `127.0.0.1` or `localhost`:
 
