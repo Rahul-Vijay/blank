@@ -10,7 +10,10 @@ use gpui::{
     IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, svg,
 };
 
-use crate::{ai_logo::ai_logo, bar::Bar};
+use crate::{
+    ai_logo::{ai_logo, ai_name},
+    bar::Bar,
+};
 
 /// The hint in the field while the first run asks the person to describe the business.
 pub const DESCRIBE_HINT: &str = "What you do, and the apps you pay for today.";
@@ -389,6 +392,7 @@ impl FirstRunView {
                     BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
                 ]);
             }
+            let shown_name = ai_name(&row.adapter).unwrap_or(row.name.as_str());
             rows = rows.child(
                 item.child(ai_logo(&row.adapter, px(20.0), colors))
                     .child(
@@ -398,7 +402,7 @@ impl FirstRunView {
                             .truncate()
                             .text_body()
                             .text_color(colors.ink)
-                            .child(row.name.clone()),
+                            .child(shown_name.to_string()),
                     )
                     .child(
                         div()
@@ -411,10 +415,11 @@ impl FirstRunView {
             );
         }
 
+        let name = ai_name(&choice.chosen).unwrap_or(choice.name.as_str());
         let label = match choice.action {
-            ChooseAction::Continue => format!("Continue with {}", choice.name),
-            ChooseAction::Connect => format!("Connect {}", choice.name),
-            ChooseAction::SignIn => format!("Sign in to {}", choice.name),
+            ChooseAction::Continue => format!("Continue with {name}"),
+            ChooseAction::Connect => format!("Connect {name}"),
+            ChooseAction::SignIn => format!("Sign in to {name}"),
         };
         let action = choice.action;
         let button = Button::new("first-run-connect", label)
