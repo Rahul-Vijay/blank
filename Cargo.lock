@@ -666,6 +666,7 @@ dependencies = [
  "anyhow",
  "blank_client",
  "blank_core",
+ "blank_editor_wire",
  "blank_protocol",
  "blank_server",
  "blank_theme",

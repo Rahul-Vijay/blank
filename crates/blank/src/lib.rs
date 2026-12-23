@@ -10,6 +10,7 @@ pub mod calendar_view;
 #[cfg(target_os = "macos")]
 mod dock_icon;
 pub mod file_field;
+pub mod file_view;
 pub mod first_run;
 mod history;
 pub mod list;
