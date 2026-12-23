@@ -334,12 +334,14 @@ impl RenderOnce for TopBar {
     }
 }
 
-/// One clickable notice at the right end of the [`TopBar`]: a look mark and a few words.
+/// One clickable notice at the right end of the [`TopBar`]: a look mark, a few words and
+/// an optional button beside them.
 #[derive(IntoElement)]
 pub struct TopBarNotice {
     id: ElementId,
     words: SharedString,
     on_click: Option<ClickHandler>,
+    button: Option<Button>,
 }
 
 impl TopBarNotice {
@@ -349,6 +351,7 @@ impl TopBarNotice {
             id: id.into(),
             words: words.into(),
             on_click: None,
+            button: None,
         }
     }
 
@@ -360,6 +363,12 @@ impl TopBarNotice {
         self.on_click = Some(Box::new(handler));
         self
     }
+
+    /// Puts a button beside the notice's words.
+    pub fn button(mut self, button: Button) -> Self {
+        self.button = Some(button);
+        self
+    }
 }
 
 impl RenderOnce for TopBarNotice {
@@ -369,6 +378,7 @@ impl RenderOnce for TopBarNotice {
             id,
             words,
             on_click,
+            button,
         } = self;
 
         div()
@@ -390,6 +400,7 @@ impl RenderOnce for TopBarNotice {
             })
             .child(Mark::new(MarkKind::Look))
             .child(div().flex_none().child(words))
+            .when_some(button, |this, button| this.child(button))
     }
 }
 
