@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::io::{ErrorKind, Read};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Child;
@@ -948,4 +948,88 @@ pub fn handshake(
         Ok(_) => tracing::debug!("an editor connection did not start with hello"),
         Err(error) => tracing::debug!(%error, "an editor connection failed before hello"),
     }
+}
+
+/// How long an editor program gets to connect and say hello after it starts.
+const CONNECT_WAIT: Duration = Duration::from_secs(15);
+
+/// How long a connection that arrived gets to send its hello.
+const HELLO_WAIT: Duration = Duration::from_secs(2);
+
+/// How long accepting waits between checks for an arrival or the program's end.
+const ACCEPT_STEP: Duration = Duration::from_millis(5);
+
+/// Why starting a session did not get as far as a connection.
+pub enum StartFailure {
+    /// The program connected but speaks another wire version or edits another kind.
+    Refused(Refusal),
+    /// The program did not connect before the time limit or ended before it did.
+    NeverConnected,
+    /// The listener could not be made ready.
+    NotStarted(String),
+}
+
+/// Accepts connections until one sends the right secret first and a matching wire version
+/// and file kind, within [`CONNECT_WAIT`], then stops listening.
+pub fn connect(
+    listener: TcpListener,
+    secret: &str,
+    kind: FileKind,
+    process: &Process,
+) -> Result<TcpStream, StartFailure> {
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| StartFailure::NotStarted(error.to_string()))?;
+    let deadline = Instant::now() + CONNECT_WAIT;
+    let (sender, results) = mpsc::channel::<Handshake>();
+    loop {
+        if let Ok(result) = results.try_recv() {
+            match result {
+                Handshake::Accepted(stream) => return Ok(ready_stream(stream)),
+                Handshake::Refused(refusal) => return Err(StartFailure::Refused(refusal)),
+            }
+        }
+        if process.exited().is_some() {
+            return match results.recv_timeout(Duration::from_millis(50)) {
+                Ok(Handshake::Accepted(stream)) => Ok(ready_stream(stream)),
+                Ok(Handshake::Refused(refusal)) => Err(StartFailure::Refused(refusal)),
+                Err(_) => Err(StartFailure::NeverConnected),
+            };
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(StartFailure::NeverConnected);
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let wait = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(HELLO_WAIT);
+                let sender = sender.clone();
+                let secret = secret.to_string();
+                let _ = thread::Builder::new()
+                    .name("blank-editor-hello".to_string())
+                    .spawn(move || handshake(stream, &secret, kind, wait, sender));
+            }
+            Err(error)
+                if error.kind() == ErrorKind::WouldBlock
+                    || error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => {
+                tracing::warn!(%error, "could not accept a connection from an editor");
+                return Err(StartFailure::NotStarted(error.to_string()));
+            }
+        }
+        let now = Instant::now();
+        if now < deadline {
+            thread::sleep(ACCEPT_STEP.min(deadline - now));
+        }
+    }
+}
+
+fn ready_stream(stream: TcpStream) -> TcpStream {
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    stream
 }
