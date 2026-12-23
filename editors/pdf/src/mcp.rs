@@ -61,8 +61,22 @@ impl<R: BufRead> Read for RoutedInput<R> {
     }
 }
 
+impl<R: BufRead> RoutedInput<R> {
+    fn end_line(&mut self) {
+        let line = std::mem::take(&mut self.line);
+        if !self.oversized
+            && let Ok(text) = std::str::from_utf8(&line)
+        {
+            route_line(text, &self.routing);
+        }
+    }
+}
+
 impl<R: BufRead> BufRead for RoutedInput<R> {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.inner.fill_buf()?.is_empty() {
+            self.end_line();
+        }
         self.inner.fill_buf()
     }
 
@@ -77,10 +91,7 @@ impl<R: BufRead> BufRead for RoutedInput<R> {
             if self.oversized {
                 self.oversized = byte != b'\n';
             } else if byte == b'\n' {
-                let line = std::mem::take(&mut self.line);
-                if let Ok(text) = std::str::from_utf8(&line) {
-                    route_line(text, &self.routing);
-                }
+                self.end_line();
             } else if self.line.len() >= MAX_LINE_BYTES {
                 self.line.clear();
                 self.oversized = true;
