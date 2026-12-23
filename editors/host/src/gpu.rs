@@ -1,20 +1,20 @@
 //! Drawing an egui frame off screen and reading its pixels back.
 
-pub struct Target {
-    pub width: u32,
-    pub height: u32,
-    pub row_bytes: u32,
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub buffer: wgpu::Buffer,
+pub(crate) struct Target {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) row_bytes: u32,
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) buffer: wgpu::Buffer,
 }
 
 /// The off-screen renderer.
 pub struct Graphics {
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-    pub renderer: egui_wgpu::Renderer,
-    pub target: Option<Target>,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) renderer: egui_wgpu::Renderer,
+    pub(crate) target: Option<Target>,
 }
 
 impl Graphics {
@@ -52,7 +52,7 @@ impl Graphics {
         Err("this computer has no graphics adapter".into())
     }
 
-    pub fn ensure_target(&mut self, width: u32, height: u32) -> Result<(), String> {
+    pub(crate) fn ensure_target(&mut self, width: u32, height: u32) -> Result<(), String> {
         if self
             .target
             .as_ref()
