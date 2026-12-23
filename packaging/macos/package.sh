@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turn a built blank program into a signed Blank.app.
+# Turn a built blank program into Blank.app, its disk image and its update zip.
 
 set -euo pipefail
 
@@ -16,22 +16,29 @@ fail() {
 usage() {
 	echo "Usage: packaging/macos/package.sh --binary <blank> --version <version> --out <folder>" >&2
 	echo "    [--sign <signing identity>]" >&2
+	echo "    [--notary-key <.p8 file> --notary-key-id <id> --notary-issuer <id>]" >&2
 }
 
 binary=""
 version=""
 out=""
 identity=""
+notary_key=""
+notary_key_id=""
+notary_issuer=""
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
-		--binary | --version | --out | --sign)
+		--binary | --version | --out | --sign | --notary-key | --notary-key-id | --notary-issuer)
 			[ "$#" -ge 2 ] && [ -n "$2" ] || fail "Missing value for $1."
 			case "$1" in
 				--binary) binary="$2" ;;
 				--version) version="$2" ;;
 				--out) out="$2" ;;
 				--sign) identity="$2" ;;
+				--notary-key) notary_key="$2" ;;
+				--notary-key-id) notary_key_id="$2" ;;
+				--notary-issuer) notary_issuer="$2" ;;
 			esac
 			shift 2
 			;;
@@ -60,6 +67,20 @@ esac
 
 [ -f "$template" ] || fail "The Info.plist template is missing: $template"
 [ -f "$icon_source" ] || fail "The app icon is missing: $icon_source"
+
+notary_values=0
+[ -n "$notary_key" ] && notary_values=$((notary_values + 1))
+[ -n "$notary_key_id" ] && notary_values=$((notary_values + 1))
+[ -n "$notary_issuer" ] && notary_values=$((notary_values + 1))
+if [ "$notary_values" -ne 0 ] && [ "$notary_values" -ne 3 ]; then
+	fail "The notary key, key id and issuer must be given together."
+fi
+if [ -n "$notary_key" ] && [ -z "$identity" ]; then
+	fail "The notary values can only be used with --sign."
+fi
+if [ -n "$notary_key" ] && [ ! -f "$notary_key" ]; then
+	fail "The notary key does not exist: $notary_key"
+fi
 
 if [ -e "$out" ] && [ ! -d "$out" ]; then
 	fail "The output path is not a folder: $out"
@@ -119,6 +140,24 @@ else
 	codesign --force --sign - "$app" || fail "Could not sign the app."
 fi
 
+notarize_and_staple() {
+	local target="$1" kind="$2" upload
+	if [ -z "$notary_key" ]; then
+		return 0
+	fi
+	if [ "$target" = "$app" ]; then
+		upload="$work/notary-app.zip"
+		ditto -c -k --sequesterRsrc --keepParent "$app" "$upload" || fail "Could not make the app archive for Apple's check."
+	else
+		upload="$target"
+	fi
+	xcrun notarytool submit "$upload" --key "$notary_key" --key-id "$notary_key_id" --issuer "$notary_issuer" --wait || fail "Apple did not accept the $kind."
+	xcrun stapler staple "$target" || fail "Could not staple Apple's answer to the $kind."
+	xcrun stapler validate "$target" || fail "Could not validate Apple's answer on the $kind."
+}
+
+notarize_and_staple "$app" app
+
 dmg_source="$work/dmg"
 mkdir -p "$dmg_source"
 ditto "$app" "$dmg_source/Blank.app" || fail "Could not prepare the disk image."
@@ -130,6 +169,8 @@ if [ -n "$identity" ]; then
 else
 	codesign --force --sign - "$dmg" || fail "Could not sign the disk image."
 fi
+
+notarize_and_staple "$dmg" "disk image"
 
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip" || fail "Could not make the update zip."
 
