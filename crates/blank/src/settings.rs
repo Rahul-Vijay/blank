@@ -11,6 +11,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
+use crate::ai_logo::ai_logo;
 use crate::store::Store;
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
@@ -1289,24 +1290,30 @@ impl SettingsView {
             );
         }
 
+        let state_mark = match kind {
+            RowMark::Still(kind) => Mark::new(kind).into_any_element(),
+            RowMark::Working => WorkingRing::new(WorkingRingSize::Small).into_any_element(),
+        };
         let mut text = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .child(line1)
-            .child(div().text_body().text_color(line_colour).child(line));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(state_mark)
+                    .child(div().text_body().text_color(line_colour).child(line)),
+            );
         if let Some(help) = help {
             text = text.child(help);
         }
 
-        let mark = match kind {
-            RowMark::Still(kind) => Mark::new(kind).into_any_element(),
-            RowMark::Working => WorkingRing::new(WorkingRingSize::Small).into_any_element(),
-        };
-        let mut row = base()
-            .child(div().flex_none().self_start().mt(px(4.0)).child(mark))
-            .child(text);
+        let logo = ai_logo(self.in_use_adapter().unwrap_or_default(), px(22.0), colors);
+        let mut row = base().child(logo).child(text);
         if let Some(button) = button {
             row = row.child(
                 div()
@@ -1371,6 +1378,21 @@ impl SettingsView {
                 this.start_pick(adapter.clone(), cx);
             }));
         }
+        let mark = match ai.state {
+            AiState::Ready => Some(MarkKind::Check),
+            AiState::NotSignedIn | AiState::NotInstalled => Some(MarkKind::Look),
+            AiState::Unknown => None,
+        };
+        let mut state = div().flex().items_center().gap(px(6.0));
+        if let Some(kind) = mark {
+            state = state.child(Mark::new(kind));
+        }
+        state = state.child(
+            div()
+                .text_body()
+                .text_color(line_colour)
+                .child(state_line(&name, ai.state)),
+        );
         div()
             .flex_none()
             .flex()
@@ -1381,7 +1403,7 @@ impl SettingsView {
             .px(px(26.0))
             .border_b_1()
             .border_color(colors.line)
-            .child(div().flex_none().self_start().mt(px(4.0)).size(px(12.0)))
+            .child(ai_logo(&ai.adapter, px(22.0), colors))
             .child(
                 div()
                     .flex()
@@ -1394,12 +1416,7 @@ impl SettingsView {
                             .text_color(colors.ink)
                             .child(name.clone()),
                     )
-                    .child(
-                        div()
-                            .text_body()
-                            .text_color(line_colour)
-                            .child(state_line(&name, ai.state)),
-                    ),
+                    .child(state),
             )
             .child(
                 div()
