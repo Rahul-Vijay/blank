@@ -18,6 +18,7 @@ const NAME: &str = "Codex";
 
 /// The line OpenAI publishes to install Codex. Nothing from outside the code is ever put
 /// into it.
+#[cfg(unix)]
 const INSTALL_LINE: &str =
     "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh";
 
@@ -317,6 +318,18 @@ pub(crate) fn program(given: Option<&Path>) -> Option<PathBuf> {
     if let Some(given) = given {
         return given.is_file().then(|| given.to_path_buf());
     }
+    program_here()
+}
+
+/// Finds Codex in the folders this system's installers put it in.
+#[cfg(windows)]
+fn program_here() -> Option<PathBuf> {
+    crate::windows::codex_program()
+}
+
+/// Finds Codex in the folders this system's installers put it in.
+#[cfg(not(windows))]
+fn program_here() -> Option<PathBuf> {
     for folder in folders() {
         let candidate = folder.join("codex");
         if candidate.is_file() {
@@ -329,6 +342,7 @@ pub(crate) fn program(given: Option<&Path>) -> Option<PathBuf> {
 /// The folders where `codex` may sit, in the order looked in: the search path, the
 /// usual places a program is installed, and where Node version managers, Homebrew and npm
 /// put global programs.
+#[cfg(not(windows))]
 fn folders() -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {

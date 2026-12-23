@@ -39,29 +39,84 @@ fn tool_folders() -> Vec<PathBuf> {
         // Older Claude Code local installs, and Codex's own folder.
         folders.push(home.join(".claude").join("local"));
         folders.push(home.join(".codex").join("bin"));
+        // Node version managers that put shims in the person's folder.
+        folders.push(home.join(".volta").join("bin"));
+        folders.push(home.join(".bun").join("bin"));
+        folders.push(home.join(".asdf").join("shims"));
+        folders.push(home.join("scoop").join("shims"));
     }
     if let Some(appdata) = env_folder("APPDATA") {
-        // npm's global folder on Windows.
+        // npm's global folder on Windows, and the Node managers that use it.
         folders.push(appdata.join("npm"));
+        folders.push(appdata.join("fnm").join("aliases").join("default"));
+        folders.extend(newest_folders(appdata.join("nvm")));
     }
     if let Some(local) = env_folder("LOCALAPPDATA") {
+        folders.push(local.join("pnpm"));
         folders.push(local.join("Microsoft").join("WinGet").join("Links"));
     }
+    if let Some(volta) = env_folder("VOLTA_HOME") {
+        folders.push(volta.join("bin"));
+    }
+    if let Some(bun) = env_folder("BUN_INSTALL") {
+        folders.push(bun.join("bin"));
+    }
+    if let Some(symlink) = env_folder("NVM_SYMLINK") {
+        folders.push(symlink);
+    }
+    if let Some(nvm) = env_folder("NVM_HOME") {
+        folders.extend(newest_folders(nvm));
+    }
+    folders
+}
+
+/// The folders under a Node version manager's folder, newest name first.
+fn newest_folders(folder: PathBuf) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path())
+        .collect();
+    folders.sort();
+    folders.reverse();
     folders
 }
 
 /// Finds Claude Code on Windows: on the search path, then where its own installer, npm,
 /// and the Node version managers put programs for one person.
 pub(crate) fn claude_program() -> Option<PathBuf> {
+    find_installed(&[], "claude").and_then(claude_target)
+}
+
+/// Finds Codex on Windows: on the search path, then where its own installer, npm, and the
+/// Node version managers put programs for one person.
+pub(crate) fn codex_program() -> Option<PathBuf> {
+    let mut extra = Vec::new();
+    if let Some(local) = env_folder("LOCALAPPDATA") {
+        // OpenAI's Windows installer puts Codex here.
+        extra.push(
+            local
+                .join("Programs")
+                .join("OpenAI")
+                .join("Codex")
+                .join("bin"),
+        );
+    }
+    find_installed(&extra, "codex")
+}
+
+/// Finds `name` on the search path, then in `extra`, then in the tool folders.
+fn find_installed(extra: &[PathBuf], name: &str) -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
         folders.extend(std::env::split_paths(&path));
     }
+    folders.extend(extra.iter().cloned());
     folders.extend(tool_folders());
-    folders
-        .iter()
-        .find_map(|folder| program_in(folder, "claude"))
-        .and_then(claude_target)
+    folders.iter().find_map(|folder| program_in(folder, name))
 }
 
 /// npm's Windows shim is a `.cmd` script beside the package's own program. Starting that

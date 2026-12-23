@@ -291,11 +291,21 @@ fn codex_home() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("CODEX_HOME") {
         let path = PathBuf::from(home);
         if let Ok(rest) = path.strip_prefix("~") {
+            #[cfg(windows)]
+            return crate::windows::home_folder().map(|home| home.join(rest));
+            #[cfg(not(windows))]
             return std::env::var_os("HOME").map(|home| PathBuf::from(home).join(rest));
         }
         return Some(path);
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex"))
+    #[cfg(windows)]
+    {
+        crate::windows::home_folder().map(|home| home.join(".codex"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex"))
+    }
 }
 
 /// When Codex last wrote its model catalog, in milliseconds since the Unix epoch.
