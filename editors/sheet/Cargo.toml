@@ -12,6 +12,7 @@ blank_editor_host = { path = "../host" }
 blank_editor_wire = { path = "../../crates/blank_editor_wire" }
 egui = { version = "0.37", default-features = false }
 gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "c69c968a3e53e4b52e2030fbda79f2b47fd29e51" }
+gridcraft-mcp = { git = "https://github.com/storytold/gridcraft", rev = "c69c968a3e53e4b52e2030fbda79f2b47fd29e51" }
 gridcraft-ui-egui = { git = "https://github.com/storytold/gridcraft", rev = "c69c968a3e53e4b52e2030fbda79f2b47fd29e51" }
 serde_json = "1"
 

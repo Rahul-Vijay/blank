@@ -1,11 +1,13 @@
 //! The Excel editor program.
 
 use blank_editor_host::{Editor, HostSink};
-use blank_editor_wire::{FileKind, ToBlank};
+use blank_editor_wire::{FileKind, MCP_MODE, ToBlank};
 use gridcraft_engine::Session;
 use gridcraft_ui_egui::{Chrome, Services, SheetApp, clean_error, framework};
 use serde_json::json;
+use std::ffi::OsStr;
 
+mod mcp;
 struct Sheet {
     app: SheetApp,
 }
@@ -124,5 +126,9 @@ impl Editor for Sheet {
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(OsStr::new(MCP_MODE)) {
+        std::process::exit(mcp::run(args));
+    }
     blank_editor_host::run::<Sheet>(FileKind::Sheet, env!("CARGO_PKG_VERSION"));
 }

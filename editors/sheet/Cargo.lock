@@ -357,6 +357,7 @@ dependencies = [
  "blank_editor_wire",
  "egui",
  "gridcraft-engine",
+ "gridcraft-mcp",
  "gridcraft-ui-egui",
  "serde_json",
 ]
@@ -1008,6 +1009,14 @@ dependencies = [
  "craft-xml",
  "roxmltree",
  "serde",
+]
+
+[[package]]
+name = "craft-mcp-server"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=d525cf04982a102cd219b437c96f4823b831d436#d525cf04982a102cd219b437c96f4823b831d436"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -2524,6 +2533,19 @@ dependencies = [
  "ratex-layout",
  "ratex-parser",
  "ratex-types",
+]
+
+[[package]]
+name = "gridcraft-mcp"
+version = "0.20.0"
+source = "git+https://github.com/storytold/gridcraft?rev=c69c968a3e53e4b52e2030fbda79f2b47fd29e51#c69c968a3e53e4b52e2030fbda79f2b47fd29e51"
+dependencies = [
+ "craft-automation",
+ "craft-control",
+ "craft-mcp-server",
+ "gridcraft-engine",
+ "log",
+ "serde_json",
 ]
 
 [[package]]
