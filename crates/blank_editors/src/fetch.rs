@@ -1,5 +1,46 @@
 //! Finding, downloading and keeping editor programs on this computer.
 //!
+//! # The list of editors
+//!
+//! Blank reads `editors.json` from
+//! `https://github.com/runblank/blank/releases/download/editors/editors.json`
+//! (or from `BLANK_EDITORS_URL` when that is set and not empty). It is a JSON object with
+//! an `editors` array; every entry has exactly these fields:
+//!
+//! ```json
+//! {
+//!   "editors": [
+//!     {
+//!       "kind": "sheet",
+//!       "target": "aarch64-apple-darwin",
+//!       "wire_version": 1,
+//!       "build": 3,
+//!       "url": "https://github.com/runblank/blank/releases/download/editors/sheet-aarch64-apple-darwin-3.gz",
+//!       "size": 24171234,
+//!       "sha256": "64 lowercase hex digits of the .gz file"
+//!     }
+//!   ]
+//! }
+//! ```
+//!
+//! `kind` is the wire crate's key (`sheet`, `word` or `pdf`), `target` one of
+//! `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`,
+//! `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `wire_version` the wire version
+//! the program speaks, `build` a number where higher is newer, `url` the gzip-compressed
+//! program file, `size` that download's exact byte count, and `sha256` its SHA-256.
+//! An entry with an unknown field, an unknown kind, another target or wire version, a bad
+//! size or hash, or an address not allowed below is skipped, never an error. For a kind
+//! Blank takes the matching entry with the highest `build`.
+//!
+//! The default list address must be `https`, and download addresses must be `https` on
+//! `github.com`, a host ending in `.github.com`, or a host ending in `.githubusercontent.com`;
+//! redirects follow only such addresses and at most ten hops. When `BLANK_EDITORS_URL` names
+//! a list, plain `http` is also allowed if its host is `127.0.0.1` or `localhost`, and
+//! downloads may then come from that same host.
+//!
+//! Limits: a list is refused above 1 MiB, a download above 256 MiB or not matching the
+//! entry's `size`, and an unpacked program above 512 MiB.
+//!
 //! # Where programs are kept
 //!
 //! Under Blank's own data folder, beside the workspace and Postgres:
@@ -9,7 +50,10 @@
 //! on Windows, and `$XDG_DATA_HOME` (when absolute) or `~/.local/share` on Linux.
 //!
 //! A build folder also holds `editor.json`, `{"wire_version":1}`, written before the program
-//! file appears, so a program left from another wire version is never used.
+//! file appears, so a program left from another wire version is never used. A download
+//! becomes visible under its final name only after its SHA-256 matches, it is unpacked to a
+//! temporary file, marked executable on macOS and Linux, and hard-linked into place. The
+//! update check's last time is kept in `<kind>/checked-at` as Unix seconds.
 
 use std::ffi::OsString;
 use std::fs;
