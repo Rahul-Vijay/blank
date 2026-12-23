@@ -1335,6 +1335,26 @@ impl BlankWindow {
             self.first_run_bar(step, text, window, cx);
             return Ok(());
         }
+        self.ask(text, window, cx)
+    }
+
+    /// Sends an ask at once, with what the person is looking at.
+    fn ask(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.ask_store(text, cx)?;
+        self.bar.update(cx, |bar, cx| {
+            bar.set_text(text, cx);
+            bar.set_working("Thinking", window, cx);
+        });
+        Ok(())
+    }
+
+    /// Sends an ask to the store with the context the person is looking at now.
+    fn ask_store(&mut self, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let context = self.context_items(cx);
         let Some(store) = self.store.clone() else {
             return Err(NOT_CONNECTED.to_string());
@@ -1346,10 +1366,6 @@ impl BlankWindow {
                 self.request = Some(request);
                 self.request_words = Some(text.to_string());
                 self.asking_before = before;
-                self.bar.update(cx, |bar, cx| {
-                    bar.set_text(text, cx);
-                    bar.set_working("Thinking", window, cx);
-                });
                 Ok(())
             }
             Err(reason) => Err(reason),
