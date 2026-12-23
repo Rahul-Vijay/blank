@@ -45,6 +45,18 @@ pub struct UpdateSteps {
     pub install: InstallStep,
 }
 
+impl UpdateSteps {
+    /// The real steps from `blank_update`.
+    pub fn real() -> Self {
+        Self {
+            can_update: blank_update::can_update_self(),
+            check: Arc::new(blank_update::check_for_update),
+            download: Arc::new(blank_update::download),
+            install: Arc::new(blank_update::install),
+        }
+    }
+}
+
 /// How checking for, downloading and keeping a newer Blank stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum UpdatePhase {
