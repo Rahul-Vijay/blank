@@ -7,15 +7,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use blank_editor_wire::{FileKind, Position, ToBlank, ToEditor};
+use blank_editor_wire::{
+    FileKind, Modifiers as WireModifiers, MouseButton as WireMouseButton, Position, ToBlank,
+    ToEditor,
+};
 use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, MouseExitEvent,
-    MouseMoveEvent, Render, RenderImage, SharedString, Subscription, Task, Window, canvas, div,
-    prelude::*, px,
+    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Render, RenderImage,
+    SharedString, Subscription, Task, Window, canvas, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -354,6 +357,17 @@ impl FileView {
         }
     }
 
+    /// The wire's modifier keys for GPUI's.
+    fn wire_modifiers(modifiers: &gpui::Modifiers) -> WireModifiers {
+        WireModifiers {
+            control: modifiers.control,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            platform: modifiers.platform,
+            function: modifiers.function,
+        }
+    }
+
     /// The keyboard came to the editor area or left it.
     fn editor_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
         if self.focused == focused {
@@ -388,6 +402,37 @@ impl FileView {
             self.send_input(ToEditor::PointerLeft);
             cx.notify();
         }
+    }
+
+    /// A mouse button went down in the editor area.
+    fn mouse_down(
+        &mut self,
+        button: WireMouseButton,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        self.send_input(ToEditor::MouseDown {
+            position: self.local(event.position),
+            button,
+            modifiers: Self::wire_modifiers(&event.modifiers),
+        });
+    }
+
+    /// A mouse button went up in the editor area.
+    fn mouse_up(
+        &mut self,
+        button: WireMouseButton,
+        event: &MouseUpEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        self.send_input(ToEditor::MouseUp {
+            position: self.local(event.position),
+            button,
+            modifiers: Self::wire_modifiers(&event.modifiers),
+        });
     }
 
     /// Tells the session the area's new size and theme and the picture, after a frame painted.
@@ -700,6 +745,42 @@ impl Render for FileView {
                     .key_context("FileEditor")
                     .on_mouse_move(cx.listener(Self::mouse_moved))
                     .on_mouse_exit(cx.listener(Self::mouse_left))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event, window, cx| {
+                            this.mouse_down(WireMouseButton::Left, event, window, cx)
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event, window, cx| {
+                            this.mouse_down(WireMouseButton::Right, event, window, cx)
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(|this, event, window, cx| {
+                            this.mouse_down(WireMouseButton::Middle, event, window, cx)
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event, window, cx| {
+                            this.mouse_up(WireMouseButton::Left, event, window, cx)
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(|this, event, window, cx| {
+                            this.mouse_up(WireMouseButton::Right, event, window, cx)
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(|this, event, window, cx| {
+                            this.mouse_up(WireMouseButton::Middle, event, window, cx)
+                        }),
+                    )
                     .child(body)
                     .child(picture_canvas),
             )
