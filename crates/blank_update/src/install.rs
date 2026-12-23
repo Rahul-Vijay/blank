@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use crate::CheckedDownload;
 
+#[cfg(target_os = "macos")]
+mod mac;
+
 /// Where this copy of Blank sits when it can update itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Install {
@@ -35,7 +38,14 @@ pub enum InstallError {
 
 /// Whether this copy of Blank can update itself, and how.
 pub fn can_update_self() -> SelfUpdate {
-    SelfUpdate::NotInstalled
+    #[cfg(target_os = "macos")]
+    {
+        mac::can_update_self()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        SelfUpdate::NotInstalled
+    }
 }
 
 /// Put the checked download in place and arrange for Blank to start again.
@@ -45,4 +55,28 @@ pub fn can_update_self() -> SelfUpdate {
 pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), InstallError> {
     let _ = (download, reopen);
     Err(InstallError::NotInstalled)
+}
+
+#[cfg(target_os = "macos")]
+fn is_writable(folder: &Path) -> bool {
+    use std::fs::OpenOptions;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..16 {
+        let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = folder.join(format!(
+            ".blank-write-check.{}.{serial}",
+            std::process::id()
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&path);
+                return true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
+    }
+    false
 }
