@@ -15,6 +15,7 @@ egui = { version = "0.37", default-features = false }
 serde_json = "1"
 wordcraft-doc = { git = "https://github.com/storytold/wordcraft", rev = "42b722dbadb9a3697cb2e2dae3f0e6033ab703d7" }
 wordcraft-engine = { git = "https://github.com/storytold/wordcraft", rev = "42b722dbadb9a3697cb2e2dae3f0e6033ab703d7" }
+wordcraft-mcp = { git = "https://github.com/storytold/wordcraft", rev = "42b722dbadb9a3697cb2e2dae3f0e6033ab703d7" }
 wordcraft-ui-egui = { git = "https://github.com/storytold/wordcraft", rev = "42b722dbadb9a3697cb2e2dae3f0e6033ab703d7" }
 
 [profile.dev]

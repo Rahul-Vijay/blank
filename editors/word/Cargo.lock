@@ -379,6 +379,7 @@ dependencies = [
  "serde_json",
  "wordcraft-doc",
  "wordcraft-engine",
+ "wordcraft-mcp",
  "wordcraft-ui-egui",
 ]
 
@@ -1427,6 +1428,14 @@ dependencies = [
  "craft-xml",
  "roxmltree",
  "serde",
+]
+
+[[package]]
+name = "craft-mcp-server"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -7175,6 +7184,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "wordcraft-control-key"
+version = "0.22.0"
+source = "git+https://github.com/storytold/wordcraft?rev=42b722dbadb9a3697cb2e2dae3f0e6033ab703d7#42b722dbadb9a3697cb2e2dae3f0e6033ab703d7"
+
+[[package]]
 name = "wordcraft-doc"
 version = "0.22.0"
 source = "git+https://github.com/storytold/wordcraft?rev=42b722dbadb9a3697cb2e2dae3f0e6033ab703d7#42b722dbadb9a3697cb2e2dae3f0e6033ab703d7"
@@ -7329,6 +7343,22 @@ dependencies = [
  "wordcraft-doc",
  "wordcraft-fonts",
  "wordcraft-geom",
+]
+
+[[package]]
+name = "wordcraft-mcp"
+version = "0.22.0"
+source = "git+https://github.com/storytold/wordcraft?rev=42b722dbadb9a3697cb2e2dae3f0e6033ab703d7#42b722dbadb9a3697cb2e2dae3f0e6033ab703d7"
+dependencies = [
+ "craft",
+ "craft-mcp-server",
+ "log",
+ "serde",
+ "serde_json",
+ "wordcraft-control-key",
+ "wordcraft-doc",
+ "wordcraft-engine",
+ "wordcraft-render",
 ]
 
 [[package]]

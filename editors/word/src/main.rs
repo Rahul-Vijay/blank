@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 use blank_editor_host::{Editor, HostSink};
-use blank_editor_wire::FileKind;
+use blank_editor_wire::{FileKind, MCP_MODE};
 use craft::ui::InstallSpec;
 use craft::ui::shell::embed;
 use craft::window::system::NoWindows;
@@ -15,6 +15,8 @@ use serde_json::json;
 use wordcraft_doc::Document;
 use wordcraft_engine::Session;
 use wordcraft_ui_egui::{Services, WordApp, i18n::Lang, theme};
+
+mod mcp;
 
 static DARK: AtomicBool = AtomicBool::new(false);
 static SETUP_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -96,5 +98,14 @@ impl Editor for Word {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(MCP_MODE) {
+        match mcp::serve(std::env::args().skip(2)) {
+            Ok(()) => std::process::exit(0),
+            Err((code, message)) => {
+                eprintln!("{message}");
+                std::process::exit(code);
+            }
+        }
+    }
     blank_editor_host::run::<Word>(FileKind::Word, env!("CARGO_PKG_VERSION"));
 }
