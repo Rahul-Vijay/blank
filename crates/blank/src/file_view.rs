@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use blank_editor_wire::FileKind;
+use blank_editor_wire::{FileKind, ToBlank};
 use blank_editors::fetch;
-use blank_editors::session::{Ending, OpenOptions, Session};
+use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
@@ -74,6 +74,8 @@ pub struct FileView {
     session_id: u64,
     session: Option<Session>,
     start_task: Option<Task<()>>,
+    events_task: Option<Task<()>>,
+    update_check: Option<Task<Option<PathBuf>>>,
 }
 
 /// What checking the file before opening it found.
@@ -107,6 +109,8 @@ impl FileView {
             session_id: 0,
             session: None,
             start_task: None,
+            events_task: None,
+            update_check: None,
         }
     }
 
@@ -153,7 +157,7 @@ impl FileView {
                     cx.notify();
                 }
                 Prepared::Installed(program) => {
-                    view.start_program(program, width, height, scale, cx);
+                    view.start_program(program, true, width, height, scale, cx);
                 }
             })
             .ok();
@@ -164,14 +168,15 @@ impl FileView {
     fn start_program(
         &mut self,
         program: PathBuf,
+        installed: bool,
         width: f32,
         height: f32,
         scale: f32,
         cx: &mut Context<Self>,
     ) {
-        if self.kind.is_none() {
+        let Some(kind) = self.kind else {
             return;
-        }
+        };
         self.state = FileState::Starting;
         cx.notify();
         let options = OpenOptions {
@@ -192,7 +197,15 @@ impl FileView {
                     return;
                 }
                 match opened {
-                    Ok((session, _events)) => view.session = Some(session),
+                    Ok((session, events)) => {
+                        view.session = Some(session);
+                        view.drain_events(events, session_id, cx);
+                        if installed {
+                            view.update_check = Some(
+                                cx.background_spawn(async move { fetch::check_for_update(kind) }),
+                            );
+                        }
+                    }
                     Err(ending) => view.finish(ending, cx),
                 }
             })
@@ -200,21 +213,72 @@ impl FileView {
         }));
     }
 
+    /// Takes every event from the connected editor program until its ending.
+    fn drain_events(&mut self, mut events: Events, session_id: u64, cx: &mut Context<Self>) {
+        self.events_task = Some(cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                let ended = matches!(event, Event::Ended(_));
+                let keep = this
+                    .update(cx, |view, cx| {
+                        if view.session_id != session_id {
+                            return false;
+                        }
+                        view.session_event(event, cx);
+                        !ended
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Takes one event from the editor program.
+    fn session_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Message(ToBlank::Picture { .. }) => {
+                self.state = FileState::Open;
+                cx.notify();
+            }
+            Event::Message(ToBlank::OpenFailed { message }) => {
+                tracing::warn!(%message, "the editor could not open the file");
+                self.session = None;
+                self.state = FileState::CouldNotOpen(OpenFailure::Failed);
+                cx.notify();
+            }
+            Event::Message(_) => {}
+            Event::Ended(ending) => self.finish(ending, cx),
+        }
+    }
+
     /// Takes how a session ended.
     fn finish(&mut self, ending: Ending, cx: &mut Context<Self>) {
         self.session = None;
-        if matches!(self.state, FileState::Starting | FileState::Open) {
-            self.state = match ending {
-                Ending::Closed => self.state.clone(),
-                Ending::WentAway { code, output } => {
-                    tracing::warn!(?code, %output, "the editor went away");
-                    FileState::Stopped
-                }
-                Ending::UnsupportedFile => FileState::CouldNotOpen(OpenFailure::Unsupported),
-                Ending::Refused(_) | Ending::NotStarted(_) | Ending::NeverConnected { .. } => {
-                    FileState::CouldNotOpen(OpenFailure::Failed)
-                }
-            };
+        let live = matches!(self.state, FileState::Starting | FileState::Open);
+        let next = match ending {
+            Ending::Closed => None,
+            Ending::Refused(Refusal::WireVersion { .. }) if live => {
+                Some(FileState::DownloadFailed(DownloadFailure::NoEditor))
+            }
+            Ending::Refused(_) if live => Some(FileState::CouldNotOpen(OpenFailure::Failed)),
+            Ending::Refused(_) => None,
+            Ending::UnsupportedFile => Some(FileState::CouldNotOpen(OpenFailure::Unsupported)),
+            Ending::NotStarted(reason) => {
+                tracing::warn!(%reason, "the editor could not be started");
+                live.then_some(FileState::CouldNotOpen(OpenFailure::Failed))
+            }
+            Ending::NeverConnected { code, output } => {
+                tracing::warn!(?code, %output, "the editor did not connect");
+                live.then_some(FileState::CouldNotOpen(OpenFailure::Failed))
+            }
+            Ending::WentAway { code, output } => {
+                tracing::warn!(?code, %output, "the editor went away");
+                live.then_some(FileState::Stopped)
+            }
+        };
+        if let Some(state) = next {
+            self.state = state;
         }
         cx.notify();
     }
