@@ -5,10 +5,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::io::{ErrorKind, Read};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
 use blank_editor_wire::{
-    FileKind, ToBlank, ToEditor, WIRE_VERSION, read_from_editor, write_to_editor,
+    EDIT_MODE, FileKind, PORT_ENV, SECRET_ENV, ToBlank, ToEditor, WIRE_VERSION, read_from_editor,
+    write_to_editor,
 };
 
 /// What the window tells a session to open and how the editor's area looks.
@@ -1032,4 +1033,117 @@ fn ready_stream(stream: TcpStream) -> TcpStream {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     stream
+}
+
+/// Environment values of an enclosing agent session that must not reach an editor program.
+const STRIPPED: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_CODE_TASK_LIST_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+];
+
+/// A fresh secret for one editor program, from the system's random source.
+fn new_secret() -> String {
+    format!(
+        "{:032x}{:032x}",
+        rand::random::<u128>(),
+        rand::random::<u128>()
+    )
+}
+
+/// Starts `command` without any console window showing on Windows.
+#[cfg(target_os = "windows")]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Starts `command` normally on systems without a console window flag.
+#[cfg(not(target_os = "windows"))]
+fn hide_console(_command: &mut Command) {}
+
+/// An editor program that was started, listened for and watched, before any connection came.
+pub struct Started {
+    pub listener: TcpListener,
+    pub secret: String,
+    pub kind: FileKind,
+    pub process: Arc<Process>,
+    pub output: Arc<Output>,
+    pub signals: Arc<Signals>,
+}
+
+/// Listens on a free port of 127.0.0.1 and starts the editor program in its edit mode,
+/// with the port and a fresh secret in its environment, its input held open and its
+/// output drained. The program is still waiting to connect.
+pub fn start_program(options: &OpenOptions) -> Result<Started, Ending> {
+    let kind = FileKind::from_path(&options.file).ok_or(Ending::UnsupportedFile)?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|error| {
+        tracing::warn!(%error, "could not listen for an editor program");
+        Ending::NotStarted(error.to_string())
+    })?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| Ending::NotStarted(error.to_string()))?
+        .port();
+    let secret = new_secret();
+    let mut command = Command::new(&options.program);
+    command.arg(EDIT_MODE);
+    for name in STRIPPED {
+        command.env_remove(name);
+    }
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("BLANK_") {
+            command.env_remove(&name);
+        }
+    }
+    command
+        .env(PORT_ENV, port.to_string())
+        .env(SECRET_ENV, &secret);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_console(&mut command);
+    let mut child = command.spawn().map_err(|error| {
+        tracing::warn!(%error, "could not start an editor program");
+        Ending::NotStarted(error.to_string())
+    })?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let readers = usize::from(stdout.is_some()) + usize::from(stderr.is_some());
+    let output = Output::new(readers);
+    if let Some(pipe) = stdout {
+        start_output(pipe, false, output.clone());
+    }
+    if let Some(pipe) = stderr {
+        start_output(pipe, true, output.clone());
+    }
+    let signals = Signals::new();
+    let Some(process) = Process::start(child, signals.clone()) else {
+        output.wait(OUTPUT_GRACE);
+        return Err(Ending::NotStarted(
+            "could not watch the editor program".to_string(),
+        ));
+    };
+    Ok(Started {
+        listener,
+        secret,
+        kind,
+        process,
+        output,
+        signals,
+    })
 }
