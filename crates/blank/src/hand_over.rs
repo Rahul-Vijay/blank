@@ -5,6 +5,7 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -18,6 +19,40 @@ const MOST_PATH_BYTES: usize = 1 << 20;
 const CONNECT_WAIT: Duration = Duration::from_millis(600);
 /// How long a hand-over connection may take.
 const IO_WAIT: Duration = Duration::from_secs(2);
+
+/// Files handed to this copy of Blank from outside, waiting for a window to show them.
+#[derive(Clone, Default)]
+pub struct Inbox {
+    files: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl Inbox {
+    /// Adds a file waiting to be shown.
+    pub fn push(&self, path: PathBuf) {
+        if let Ok(mut files) = self.files.lock() {
+            files.push(path);
+        }
+    }
+
+    /// Takes the files waiting to be shown.
+    pub fn take(&self) -> Vec<PathBuf> {
+        self.files
+            .lock()
+            .map(|mut files| std::mem::take(&mut *files))
+            .unwrap_or_default()
+    }
+}
+
+/// The address second starts use while this copy of Blank runs.
+pub struct Listening {
+    endpoint: PathBuf,
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.endpoint);
+    }
+}
 
 /// Hands `path` to the copy of Blank running on `state_folder`. Gives `true` when that copy
 /// took the file; when no copy is listening, gives `false`.
