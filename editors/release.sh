@@ -36,6 +36,7 @@ case "${1:-}" in
     if ! gh release view "$release" >/dev/null 2>&1; then
       gh release create "$release" \
         --title "Editors" \
+        --latest=false \
         --notes "Editor programs Blank downloads on first use."
     fi
     shopt -s nullglob
