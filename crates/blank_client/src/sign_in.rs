@@ -29,10 +29,13 @@ pub fn open_in_browser(address: &str) -> anyhow::Result<()> {
         "The sign-in address is not one Blank opens."
     );
     let program = opener();
-    let mut child = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .arg(address)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    hide_console(&mut command);
+    let mut child = command
         .spawn()
         .with_context(|| format!("start {program} to open the browser"))?;
     std::thread::spawn(move || {
@@ -62,6 +65,18 @@ fn opener() -> &'static str {
         "xdg-open"
     }
 }
+
+/// Starts `command` without any console window showing on Windows.
+#[cfg(target_os = "windows")]
+fn hide_console(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Starts `command` normally on systems without a console window flag.
+#[cfg(not(target_os = "windows"))]
+fn hide_console(_command: &mut std::process::Command) {}
 
 /// How long a catcher waits for the browser before it gives up by itself.
 const WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);

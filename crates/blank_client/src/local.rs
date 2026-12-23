@@ -21,6 +21,18 @@ use tokio::sync::watch;
 
 use crate::{Connection, Notices};
 
+/// Starts `command` without any console window showing on Windows.
+#[cfg(target_os = "windows")]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Starts `command` normally on systems without a console window flag.
+#[cfg(not(target_os = "windows"))]
+fn hide_console(_command: &mut Command) {}
+
 /// How long the server may take to say that it listens.
 const READY_WAIT: Duration = Duration::from_secs(10);
 
@@ -76,11 +88,14 @@ impl LocalServer {
     /// Starts `program` as a Blank server and waits until it listens, which takes a moment.
     /// The workspace itself opens afterwards, and the server says how that went.
     pub fn start(program: &Path, setup: Setup) -> anyhow::Result<LocalServer> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .arg(SERVER_FLAG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        hide_console(&mut command);
+        let mut child = command
             .spawn()
             .with_context(|| format!("start {}", program.display()))?;
         let stdin = child.stdin.take();
