@@ -17,6 +17,7 @@ use craft::platform::clipboard::{
 };
 use craft::platform::open::FileIntake;
 use craft::platform::watch::FileWatch;
+use craft::theme::ModeChoice;
 use craft::ui::InstallSpec;
 use craft::window::system::NoWindows;
 use pdfcraft_ui_egui::{APP_INFO, AppServices, PdfCraftApp, i18n};
@@ -243,11 +244,23 @@ impl Editor for Pdf {
         }
     }
 
-    fn reload(&mut self, _ctx: &egui::Context, _path: &str) -> Result<(), String> {
-        Ok(())
+    fn reload(&mut self, ctx: &egui::Context, path: &str) -> Result<(), String> {
+        self.app.close_tab(0);
+        self.dirty.store(false, Ordering::Relaxed);
+        let result = Pdf::open_document(ctx, &mut self.app, path);
+        if result.is_err() {
+            self.app.close_tab(0);
+        }
+        result
     }
 
-    fn set_dark(&mut self, _dark: bool) {}
+    fn set_dark(&mut self, dark: bool) {
+        self.app.set_theme_preference(if dark {
+            ModeChoice::Dark
+        } else {
+            ModeChoice::Light
+        });
+    }
 }
 
 fn main() {
