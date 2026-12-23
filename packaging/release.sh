@@ -12,7 +12,8 @@ fail() {
 usage() {
   printf '%s\n' 'Usage:' \
     '  packaging/release.sh mac <version> --sign "<signing identity>" --notary-key <.p8 file> --notary-key-id <id> --notary-issuer <id>' \
-    '  packaging/release.sh list <version> --key <private key file> --out <folder>' >&2
+    '  packaging/release.sh list <version> --key <private key file> --out <folder>' \
+    '  packaging/release.sh publish <version> --list <folder>' >&2
 }
 need_value() {
   [ "$#" -ge 2 ] && [ -n "$2" ] || fail "Missing a value for $1."
@@ -116,11 +117,49 @@ release_list() {
     fail "The updates list signature did not check against the public key from $key."
   echo "Wrote $out/updates.json and $out/updates.json.sig."
 }
+release_publish() {
+  require_gh
+  local tag="v$version" json="$list_dir/updates.json" sig="$list_dir/updates.json.sig" list_version
+  [ -d "$list_dir" ] || fail "The updates list folder does not exist: $list_dir"
+  [ -f "$json" ] || fail "The updates list file does not exist: $json"
+  [ -f "$sig" ] || fail "The updates signature file does not exist: $sig"
+  [ -r "$json" ] || fail "The updates list file cannot be read: $json"
+  [ -r "$sig" ] || fail "The updates signature file cannot be read: $sig"
+  list_version="$(python3 - "$json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as file:
+        value = json.load(file)["version"]
+except Exception:
+    raise SystemExit(1)
+if not isinstance(value, str):
+    raise SystemExit(1)
+print(value)
+PY
+)" || fail "Could not read the version from $json."
+  if [ "$list_version" != "$version" ]; then
+    fail "The updates list is for version $list_version, not $version. Nothing was published."
+  fi
+  if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+    fail "There is no release for tag $tag."
+  fi
+  gh release edit "$tag" --repo "$repo" --draft=false --prerelease=true --latest=false ||
+    fail "Could not make the release for tag $tag public."
+  if ! gh release view updates --repo "$repo" >/dev/null 2>&1; then
+    gh release create updates --repo "$repo" --title "Updates" --latest=false --notes "Blank's updates list." ||
+      fail "Could not make the updates release."
+  fi
+  gh release upload updates "$sig" --repo "$repo" --clobber ||
+    fail "Could not put updates.json.sig on the updates release."
+  gh release upload updates "$json" --repo "$repo" --clobber ||
+    fail "Could not put updates.json on the updates release."
+  echo "Published Blank $version and put the updates list on the updates release."
+}
 command="${1:-}"
 version="${2:-}"
 [ -n "$command" ] || { usage; exit 2; }
 case "$command" in
-  mac | list) ;;
+  mac | list | publish) ;;
   *) usage; exit 2 ;;
 esac
 [ -n "$version" ] || fail "Missing the version."
@@ -172,5 +211,21 @@ case "$command" in
     [ -r "$key" ] || fail "The private key file cannot be read: $key"
     if [ -e "$out" ] && [ ! -d "$out" ]; then fail "The output path is not a folder: $out"; fi
     release_list
+    ;;
+  publish)
+    list_dir=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --list)
+          need_value "$@"
+          list_dir="$2"
+          shift 2
+          ;;
+        -h | --help) usage; exit 0 ;;
+        *) fail "Unknown argument: $1" ;;
+      esac
+    done
+    [ -n "$list_dir" ] || fail "Missing --list."
+    release_publish
     ;;
 esac
