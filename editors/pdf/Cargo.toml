@@ -13,8 +13,8 @@ blank_editor_wire = { path = "../../crates/blank_editor_wire" }
 craft = { git = "https://github.com/storytold/craft-libs", rev = "3d597d241e1480be136940bfa5b5ec39f19d73ee", default-features = false, features = ["ui", "ui-app", "window", "settings", "platform", "platform-clipboard", "atomic", "automation"] }
 egui = { version = "0.37", default-features = false }
 eframe = { version = "0.37", default-features = false }
-pdfcraft-automation = { git = "https://github.com/storytold/pdfcraft", rev = "49dcfc2a199cd62210abc943724a771302f913a5" }
-pdfcraft-ui-egui = { git = "https://github.com/storytold/pdfcraft", rev = "49dcfc2a199cd62210abc943724a771302f913a5" }
+pdfcraft-automation = { git = "https://github.com/runblank/pdfcraft", rev = "81cc6b2ff2146f840d2c238e1f4b67a0b98073d9" }
+pdfcraft-ui-egui = { git = "https://github.com/runblank/pdfcraft", rev = "81cc6b2ff2146f840d2c238e1f4b67a0b98073d9" }
 
 [profile.dev]
 debug = 0
@@ -52,6 +52,6 @@ eframe = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb
 egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
-lopdf = { git = "https://github.com/storytold/pdfcraft", rev = "49dcfc2a199cd62210abc943724a771302f913a5" }
-vello_common = { git = "https://github.com/storytold/pdfcraft", rev = "49dcfc2a199cd62210abc943724a771302f913a5" }
-vello_cpu = { git = "https://github.com/storytold/pdfcraft", rev = "49dcfc2a199cd62210abc943724a771302f913a5" }
+lopdf = { git = "https://github.com/runblank/pdfcraft", rev = "81cc6b2ff2146f840d2c238e1f4b67a0b98073d9" }
+vello_common = { git = "https://github.com/runblank/pdfcraft", rev = "81cc6b2ff2146f840d2c238e1f4b67a0b98073d9" }
+vello_cpu = { git = "https://github.com/runblank/pdfcraft", rev = "81cc6b2ff2146f840d2c238e1f4b67a0b98073d9" }
