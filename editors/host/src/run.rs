@@ -14,6 +14,9 @@ use blank_editor_wire::{
 
 use crate::{Editor, HostSink, gpu::Graphics, input::Input};
 
+/// How long the person must stop changing things before the host saves by itself.
+const AUTOSAVE_DELAY: Duration = Duration::from_millis(1500);
+
 enum Step {
     Continue,
     Exit,
@@ -153,6 +156,9 @@ struct HostState<E: Editor> {
     last_cursor: Option<blank_editor_wire::CursorShape>,
     pending_events: Vec<egui::Event>,
     input: Input,
+    user_input: bool,
+    autosave_at: Option<Instant>,
+    dirty_reported: bool,
     started: Instant,
 }
 
@@ -176,12 +182,19 @@ impl<E: Editor> HostState<E> {
             last_cursor: None,
             pending_events: Vec::new(),
             input: Input::new(),
+            user_input: false,
+            autosave_at: None,
+            dirty_reported: false,
             started: Instant::now(),
         }
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.next_repaint
+        let mut deadline = self.next_repaint;
+        if let Some(save) = self.autosave_at {
+            deadline = Some(deadline.map_or(save, |current| current.min(save)));
+        }
+        deadline
     }
 
     fn service(&mut self, out: &mut TcpStream) -> Result<Step, ()> {
@@ -194,6 +207,10 @@ impl<E: Editor> HostState<E> {
             if !sent && self.awaiting_picture.is_none() {
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+        if self.autosave_at.is_some_and(|at| at <= Instant::now()) {
+            self.autosave_at = None;
+            self.autosave(out)?;
         }
         Ok(Step::Continue)
     }
@@ -258,7 +275,9 @@ impl<E: Editor> HostState<E> {
                 Ok(Step::Continue)
             }
             input_message => {
-                let _ = self.input.push(&input_message, &mut self.pending_events);
+                if self.input.push(&input_message, &mut self.pending_events) {
+                    self.user_input = true;
+                }
                 self.frame_wanted = true;
                 Ok(Step::Continue)
             }
@@ -316,6 +335,9 @@ impl<E: Editor> HostState<E> {
                 self.last_cursor = None;
                 self.pending_events.clear();
                 self.input = Input::new();
+                self.user_input = false;
+                self.autosave_at = None;
+                self.dirty_reported = false;
                 self.started = Instant::now();
                 self.flush_sink(out)?;
                 Ok(Step::Continue)
@@ -335,6 +357,7 @@ impl<E: Editor> HostState<E> {
             return Ok(false);
         }
         let events = std::mem::take(&mut self.pending_events);
+        let user_input = std::mem::take(&mut self.user_input);
         self.frame_wanted = false;
         let raw = crate::egui_compat::raw_input(
             self.size,
@@ -433,7 +456,60 @@ impl<E: Editor> HostState<E> {
             let at = Instant::now() + delay;
             self.next_repaint = Some(self.next_repaint.map_or(at, |current| current.min(at)));
         }
+
+        let dirty = self.editor.as_ref().is_some_and(|editor| editor.dirty());
+        let newly_dirty = dirty && !self.dirty_reported;
+        if dirty != self.dirty_reported {
+            write_out(out, &ToBlank::Dirty { dirty })?;
+            self.dirty_reported = dirty;
+        }
+        if dirty {
+            if user_input || newly_dirty {
+                self.autosave_at = Some(Instant::now() + AUTOSAVE_DELAY);
+            }
+        } else {
+            self.autosave_at = None;
+        }
         Ok(true)
+    }
+
+    fn autosave(&mut self, out: &mut TcpStream) -> Result<(), ()> {
+        let outcome = match self.editor.as_mut() {
+            Some(editor) if editor.dirty() => Some(editor.save(false)),
+            _ => None,
+        };
+        let Some(result) = outcome else {
+            return self.report_dirty(out);
+        };
+        self.flush_sink(out)?;
+        match result {
+            Ok(wrote) => {
+                if wrote {
+                    write_out(out, &ToBlank::Saved)?;
+                }
+            }
+            Err(reason) => {
+                write_out(
+                    out,
+                    &ToBlank::SaveFailed {
+                        message: one_sentence("Blank could not save the file", &reason),
+                    },
+                )?;
+            }
+        }
+        self.report_dirty(out)
+    }
+
+    fn report_dirty(&mut self, out: &mut TcpStream) -> Result<(), ()> {
+        let dirty = self.editor.as_ref().is_some_and(|editor| editor.dirty());
+        if dirty != self.dirty_reported {
+            write_out(out, &ToBlank::Dirty { dirty })?;
+            self.dirty_reported = dirty;
+        }
+        if !dirty {
+            self.autosave_at = None;
+        }
+        Ok(())
     }
 
     fn flush_sink(&mut self, out: &mut TcpStream) -> Result<(), ()> {
