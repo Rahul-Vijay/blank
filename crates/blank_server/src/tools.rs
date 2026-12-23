@@ -228,6 +228,15 @@ const TOOLS: &[Tool] = &[
                       downloads its editor, which can take a minute.",
         takes: file_tools_takes,
     },
+    Tool {
+        name: "file_tool",
+        description: "Runs one tool of the editor for a kind of file, by the name \
+                      file_tools gave, with the arguments that tool takes. Open the file \
+                      by its full path, read before you change, and save: nothing is in the \
+                      file until you save, and what you save is in the file at once, without \
+                      waiting on Today.",
+        takes: file_tool_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -272,6 +281,7 @@ pub(crate) async fn call(
         "fact" => fact(db, actor, given).await,
         "look" => look(db, given, tried, shared).await,
         "file_tools" => file_tools(given, shared, turn).await,
+        "file_tool" => file_tool(given, shared, turn).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -1645,6 +1655,65 @@ async fn file_tools(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
         Ok(Err(error)) => Said::no(editor_failed(kind, error)),
         Err(error) => {
             tracing::warn!(%error, "the file tools could not be listed");
+            Said::no(editor_stopped(kind))
+        }
+    }
+}
+
+/// What the `file_tool` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileToolAsked {
+    kind: String,
+    tool: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+fn file_tool_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["sheet", "word", "pdf"],
+                "description": "The kind of file: sheet for Excel, word for Word, pdf for PDF.",
+            },
+            "tool": {
+                "type": "string",
+                "description": "The tool's name, as file_tools gave it.",
+            },
+            "arguments": {
+                "type": "object",
+                "description": "The arguments the tool takes, as file_tools described them. Use {} when it takes none.",
+            },
+        },
+        "required": ["kind", "tool", "arguments"],
+        "additionalProperties": false,
+    })
+}
+
+/// Runs one tool of the editor for a kind of file and gives what it said.
+async fn file_tool(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
+    let asked: FileToolAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let kind = match kind_of(&asked.kind) {
+        Ok(kind) => kind,
+        Err(said) => return said,
+    };
+    let Some(state) = turn.and_then(|id| shared.file_turn(id)) else {
+        return Said::no(editor_stopped(kind));
+    };
+    let answer =
+        tokio::task::spawn_blocking(move || state.call_tool(kind, &asked.tool, asked.arguments))
+            .await;
+    match answer {
+        Ok(Ok(answer)) => Said::yes(answer.text),
+        Ok(Err(error)) => Said::no(editor_failed(kind, error)),
+        Err(error) => {
+            tracing::warn!(%error, "a file tool could not be called");
             Said::no(editor_stopped(kind))
         }
     }

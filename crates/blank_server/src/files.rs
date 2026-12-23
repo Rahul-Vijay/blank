@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use blank_editors::tools::{ToolClient, ToolError};
+use blank_editors::tools::{ToolAnswer, ToolClient, ToolError};
 use blank_editors::{FetchOutcome, FileKind};
 use blank_protocol::ContextItem;
 use serde_json::Value;
@@ -99,6 +99,17 @@ impl FileTurn {
     pub(crate) fn list_tools(&self, kind: FileKind) -> Result<Vec<Value>, FileError> {
         let client = self.ensure_editor(kind)?;
         client.list().map_err(error_of)
+    }
+
+    /// Runs one tool of the editor for `kind`, starting it when this request first needs it.
+    pub(crate) fn call_tool(
+        &self,
+        kind: FileKind,
+        tool: &str,
+        arguments: Value,
+    ) -> Result<ToolAnswer, FileError> {
+        let client = self.ensure_editor(kind)?;
+        client.call(tool, arguments).map_err(error_of)
     }
 
     /// The editor for `kind`, started on its first use and kept for the rest of the request.
