@@ -46,7 +46,7 @@ appimagetool_version=1.9.1
 runtime_version=20251108
 # Shared libraries to carry beside the program, because a desktop system is not sure
 # to have the same version of them.
-bundle=(libssl.so.3 libcrypto.so.3)
+bundle=(libssl.so.3 libcrypto.so.3 libxkbcommon-x11.so.0 libxcb-xkb.so.1)
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
