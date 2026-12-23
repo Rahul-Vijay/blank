@@ -146,8 +146,8 @@ pub fn current_target() -> Option<&'static str> {
 fn resolve_list_url() -> Result<(Url, bool), FetchOutcome> {
     let override_url = non_empty_var(LIST_URL_ENV);
     let from_override = override_url.is_some();
-    let text = match override_url.and_then(|value| value.into_string().ok()) {
-        Some(value) => value,
+    let text = match override_url {
+        Some(value) => value.to_string_lossy().into_owned(),
         None => LIST_URL.to_string(),
     };
     let Ok(url) = Url::parse(&text) else {
@@ -297,7 +297,7 @@ fn parse_offers(list_json: &str, rule: &HostRule) -> Result<Vec<EditorOffer>, Fe
 fn client_for(rule: &HostRule) -> Option<Client> {
     let rule = rule.clone();
     let policy = Policy::custom(move |attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS || !rule.allows(attempt.url()) {
+        if attempt.previous().len() > MAX_REDIRECTS || !rule.allows(attempt.url()) {
             tracing::warn!(url = %attempt.url(), "refusing an editor redirect");
             attempt.error("redirect not allowed")
         } else {
@@ -451,13 +451,19 @@ impl Drop for TempPath {
 }
 
 fn temp_file(folder: &Path, tag: &str) -> io::Result<(TempPath, File)> {
-    let serial = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = folder.join(format!(".{tag}.{}.{serial}.tmp", std::process::id()));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    Ok((TempPath(path), file))
+    for _ in 0..16 {
+        let serial = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = folder.join(format!(".{tag}.{}.{serial}.tmp", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((TempPath(path), file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free temporary file name",
+    ))
 }
 
 fn failed(outcome: FetchOutcome, error: impl std::fmt::Debug, what: &str) -> FetchOutcome {
@@ -532,12 +538,11 @@ fn download_entry(
         return Err(WrongHash);
     }
     drop(gz_file);
-    let decoder = GzDecoder::new(
+    let mut decoder = GzDecoder::new(
         File::open(&gz.0).map_err(|e| failed(WriteFailed, e, "could not read an editor"))?,
     );
     let (program, mut program_file) = temp_file(folder, "program")
         .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
-    let mut decoder = decoder;
     let mut unpacked = 0u64;
     loop {
         if cancel.load(Ordering::Relaxed) {
