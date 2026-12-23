@@ -32,3 +32,13 @@ pub fn ai_logo(adapter: &str, size: Pixels, colors: ThemeColors) -> AnyElement {
         .text_color(colour)
         .into_any_element()
 }
+
+/// The name a person knows the AI with the given adapter name by, if it has one:
+/// `Claude` for Claude Code and `ChatGPT` for Codex.
+pub fn ai_name(adapter: &str) -> Option<&'static str> {
+    match adapter {
+        "claude" => Some("Claude"),
+        "codex" => Some("ChatGPT"),
+        _ => None,
+    }
+}
