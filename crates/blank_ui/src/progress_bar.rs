@@ -68,6 +68,8 @@ impl RenderOnce for ProgressBar {
             0.0
         };
         let words = match unit {
+            // A size that is not known yet says nothing rather than "0 of 0".
+            Some(_) if of == 0.0 => String::new(),
             Some(unit) => format!("{} of {} {unit}", figure_text(shown_done), figure_text(of)),
             None => format!("{} of {}", figure_text(shown_done), figure_text(of)),
         };
