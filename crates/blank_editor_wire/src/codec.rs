@@ -221,3 +221,89 @@ pub fn read_from_editor<R: Read>(reader: &mut R) -> Result<ToBlank, ReadError> {
         return Ok(message);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{CursorShape, Modifiers, MouseButton, Position};
+
+    fn at() -> Position {
+        Position { x: 12.5, y: 24.0 }
+    }
+
+    fn held() -> Modifiers {
+        Modifiers {
+            control: true,
+            alt: false,
+            shift: true,
+            platform: false,
+            function: true,
+        }
+    }
+
+    #[test]
+    fn messages_to_editor_round_trip() {
+        let messages = [
+            ToEditor::Open {
+                path: "/tmp/notes.docx".into(),
+                width: 800.0,
+                height: 600.0,
+                scale: 2.0,
+                dark: true,
+            },
+            ToEditor::Resize {
+                width: 640.0,
+                height: 480.0,
+                scale: 1.0,
+            },
+            ToEditor::PointerMoved { position: at() },
+            ToEditor::PointerLeft,
+            ToEditor::MouseDown {
+                position: at(),
+                button: MouseButton::Left,
+                modifiers: held(),
+            },
+            ToEditor::MouseUp {
+                position: at(),
+                button: MouseButton::Middle,
+                modifiers: held(),
+            },
+            ToEditor::Scroll {
+                position: at(),
+                delta_x: 1.0,
+                delta_y: -30.0,
+                modifiers: held(),
+            },
+            ToEditor::Pinch {
+                position: at(),
+                factor: 1.5,
+            },
+            ToEditor::KeyDown {
+                key: "a".into(),
+                modifiers: held(),
+                repeat: true,
+            },
+            ToEditor::KeyUp {
+                key: "cmd".into(),
+                modifiers: held(),
+            },
+            ToEditor::TextInput { text: "hi".into() },
+            ToEditor::Copy,
+            ToEditor::Cut,
+            ToEditor::Paste { text: "x".into() },
+            ToEditor::Focus { focused: true },
+            ToEditor::Theme { dark: false },
+            ToEditor::PictureTaken { number: 4 },
+            ToEditor::Save,
+            ToEditor::Reload,
+            ToEditor::Close,
+        ];
+        for message in messages {
+            let mut buffer = Vec::new();
+            write_to_editor(&mut buffer, &message).unwrap();
+            let mut input = buffer.as_slice();
+            assert_eq!(read_from_blank(&mut input).unwrap(), message);
+            assert!(input.is_empty());
+        }
+    }
+}
