@@ -10,13 +10,16 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
-use blank_editor_wire::{FileKind, ToBlank, ToEditor, read_from_editor, write_to_editor};
+use blank_editor_wire::{
+    FileKind, ToBlank, ToEditor, WIRE_VERSION, read_from_editor, write_to_editor,
+};
 
 /// What the window tells a session to open and how the editor's area looks.
 #[derive(Clone, Debug)]
@@ -887,4 +890,62 @@ fn requested_shutdown(control: &Control) {
         Ending::WentAway { code, output }
     };
     complete(control, ending);
+}
+
+/// What a connection that arrived at a session turned out to be.
+pub enum Handshake {
+    /// It sent the right secret, wire version and kind; here is the connection.
+    Accepted(TcpStream),
+    /// It spoke another wire version or edits another kind of file.
+    Refused(Refusal),
+}
+
+/// Reads the first message on a connection that just arrived. Sends [`Handshake::Accepted`]
+/// or [`Handshake::Refused`] for the listener to act on; a wrong secret or a first message
+/// that is not hello is dropped quietly and nothing is sent.
+pub fn handshake(
+    mut stream: TcpStream,
+    secret: &str,
+    kind: FileKind,
+    wait: Duration,
+    results: mpsc::Sender<Handshake>,
+) {
+    if stream.set_nonblocking(false).is_err() || stream.set_read_timeout(Some(wait)).is_err() {
+        return;
+    }
+    let _ = stream.set_nodelay(true);
+    match read_from_editor(&mut stream) {
+        Ok(ToBlank::Hello {
+            secret: sent,
+            wire_version,
+            kind: sent_kind,
+            version,
+        }) => {
+            if sent.as_str() != secret {
+                tracing::debug!("an editor connection gave the wrong secret");
+                return;
+            }
+            if wire_version != WIRE_VERSION {
+                let _ = results.send(Handshake::Refused(Refusal::WireVersion {
+                    program: wire_version,
+                    expected: WIRE_VERSION,
+                }));
+                return;
+            }
+            if sent_kind != kind {
+                let _ = results.send(Handshake::Refused(Refusal::Kind {
+                    program: sent_kind,
+                    expected: kind,
+                }));
+                return;
+            }
+            if stream.set_read_timeout(None).is_err() {
+                return;
+            }
+            tracing::debug!(%version, "an editor connected");
+            let _ = results.send(Handshake::Accepted(stream));
+        }
+        Ok(_) => tracing::debug!("an editor connection did not start with hello"),
+        Err(error) => tracing::debug!(%error, "an editor connection failed before hello"),
+    }
 }
