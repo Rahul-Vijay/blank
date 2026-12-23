@@ -1,0 +1,8 @@
+//! The messages and shared names between Blank and its editor programs.
+//!
+//! Blank starts an editor program and connects to it over one local socket. Both sides
+//! use this crate for the handshake, the message types and the length-prefixed codec.
+
+mod kind;
+
+pub use kind::FileKind;
