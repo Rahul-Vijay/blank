@@ -57,11 +57,15 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, WIRE_VERSION};
 use reqwest::Url;
+use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
 use serde::Deserialize;
 
 /// The file beside a program that records which wire version it speaks.
@@ -73,8 +77,14 @@ const LIST_URL: &str = "https://github.com/runblank/blank/releases/download/edit
 /// A developer's replacement for the list's address, for editors built on this computer.
 const LIST_URL_ENV: &str = "BLANK_EDITORS_URL";
 
+/// The largest list Blank will read, in bytes (1 MiB).
+const MAX_LIST_BYTES: u64 = 1024 * 1024;
+
 /// The largest download Blank will accept, in bytes (256 MiB).
 const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The most redirects Blank follows for one request.
+const MAX_REDIRECTS: usize = 10;
 
 /// How a getting or checking for an editor ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,11 +159,16 @@ struct HostRule {
 
 impl HostRule {
     fn from_list_url() -> Result<Self, FetchOutcome> {
+        Self::from_env().map(|(_, rule)| rule)
+    }
+
+    fn from_env() -> Result<(Url, Self), FetchOutcome> {
         let (url, overridden) = resolve_list_url()?;
-        Ok(Self {
+        let rule = Self {
             dev_host: overridden.then(|| url.host_str().unwrap_or_default().to_ascii_lowercase()),
             dev_http: overridden && url.scheme() == "http",
-        })
+        };
+        Ok((url, rule))
     }
 
     /// Whether `url` is an address Blank may download an editor from.
@@ -232,7 +247,10 @@ fn valid_sha256(text: &str) -> bool {
 ///
 /// An entry that is not understood or carries a field not in the format is skipped.
 pub fn offers_from_list(list_json: &str) -> Result<Vec<EditorOffer>, FetchOutcome> {
-    let rule = HostRule::from_list_url()?;
+    parse_offers(list_json, &HostRule::from_list_url()?)
+}
+
+fn parse_offers(list_json: &str, rule: &HostRule) -> Result<Vec<EditorOffer>, FetchOutcome> {
     let Ok(list) = serde_json::from_str::<serde_json::Value>(list_json) else {
         tracing::warn!("the editor list is not JSON");
         return Err(FetchOutcome::NoEditor);
@@ -245,10 +263,69 @@ pub fn offers_from_list(list_json: &str) -> Result<Vec<EditorOffer>, FetchOutcom
         .iter()
         .filter_map(|entry| {
             let raw = serde_json::from_value::<RawEntry>(entry.clone()).ok()?;
-            raw.into_offer(&rule)
+            raw.into_offer(rule)
         })
         .collect();
     Ok(offers)
+}
+
+/// A client that follows redirects only where the host rule allows them.
+fn client_for(rule: &HostRule) -> Option<Client> {
+    let rule = rule.clone();
+    let policy = Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS || !rule.allows(attempt.url()) {
+            tracing::warn!(url = %attempt.url(), "refusing an editor redirect");
+            attempt.error("redirect not allowed")
+        } else {
+            attempt.follow()
+        }
+    });
+    match Client::builder()
+        .redirect(policy)
+        .connect_timeout(Duration::from_secs(20))
+        .build()
+    {
+        Ok(client) => Some(client),
+        Err(error) => {
+            tracing::warn!(?error, "could not build the web client");
+            None
+        }
+    }
+}
+
+/// The newest editor program the list offers for `kind` on this computer.
+pub fn available_editor(kind: FileKind) -> Result<EditorOffer, FetchOutcome> {
+    let (url, rule) = HostRule::from_env()?;
+    let client = client_for(&rule).ok_or(FetchOutcome::NoConnection)?;
+    let response = match client.get(url).timeout(Duration::from_secs(30)).send() {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(?error, "could not reach the editor list");
+            return Err(FetchOutcome::NoConnection);
+        }
+    };
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the editor list could not be read");
+        return Err(FetchOutcome::BrokenOff);
+    }
+    let mut body = Vec::new();
+    if let Err(error) = response.take(MAX_LIST_BYTES + 1).read_to_end(&mut body) {
+        tracing::warn!(?error, "could not read the editor list");
+        return Err(FetchOutcome::NoConnection);
+    }
+    if body.len() as u64 > MAX_LIST_BYTES {
+        tracing::warn!("the editor list is too large");
+        return Err(FetchOutcome::BrokenOff);
+    }
+    let Ok(text) = String::from_utf8(body) else {
+        return Err(FetchOutcome::NoEditor);
+    };
+    let offers = parse_offers(&text, &rule)?;
+    offers
+        .into_iter()
+        .filter(|offer| offer.kind == kind)
+        .max_by_key(|offer| offer.build)
+        .ok_or(FetchOutcome::NoEditor)
 }
 
 /// Blank's editor folder: `<app data>/<APP_ID>/editors`.
