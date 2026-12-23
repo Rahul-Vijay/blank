@@ -455,6 +455,12 @@ impl FileView {
         false
     }
 
+    /// Whether the file view takes no clicks, keys, paste or cut while the AI works or the
+    /// editor reads the file again.
+    fn hands_off(&self) -> bool {
+        self.ai_working || self.reloading
+    }
+
     /// A position in window points as a position in the editor's area.
     fn local(&self, position: gpui::Point<gpui::Pixels>) -> Position {
         let (left, top, _, _) = self.area_bounds.get();
@@ -520,6 +526,9 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hands_off() {
+            return;
+        }
         window.focus(&self.focus_handle, cx);
         self.send_input(ToEditor::MouseDown {
             position: self.local(event.position),
@@ -536,6 +545,9 @@ impl FileView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        if self.hands_off() {
+            return;
+        }
         self.send_input(ToEditor::MouseUp {
             position: self.local(event.position),
             button,
@@ -576,6 +588,9 @@ impl FileView {
 
     /// Sends what the system's clipboard holds to the editor as a paste.
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.hands_off() {
+            return;
+        }
         let text = cx
             .read_from_clipboard()
             .and_then(|item| item.text())
@@ -598,6 +613,9 @@ impl FileView {
             return;
         }
         cx.stop_propagation();
+        if self.hands_off() {
+            return;
+        }
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
         if Self::keeps_blank(&keystroke.modifiers, key) {
@@ -645,6 +663,9 @@ impl FileView {
             return;
         }
         cx.stop_propagation();
+        if self.hands_off() {
+            return;
+        }
         let keystroke = &event.keystroke;
         if Self::keeps_blank(&keystroke.modifiers, &keystroke.key) {
             return;
@@ -948,29 +969,33 @@ impl Render for FileView {
                     .child(self.file_name.clone()),
             );
         if matches!(self.state, FileState::Open) {
-            match self.save {
-                SaveStatus::Clean => {}
-                SaveStatus::Dirty => {
-                    header = header.child(status_words("Saving.", colors.soft));
-                }
-                SaveStatus::Saved => {
-                    header = header.child(status_words("Saved.", colors.soft));
-                }
-                SaveStatus::Failed => {
-                    header = header.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(status_words("Blank could not save this file.", colors.ink))
-                            .child(
-                                Button::new("file-save-again", "Try again")
-                                    .plain()
-                                    .on_click(cx.listener(|this, _, _, cx| this.save_now(cx))),
-                            ),
-                    );
+            if self.ai_working {
+                header = header.child(status_words("Your AI is working on a file.", colors.soft));
+            } else {
+                match self.save {
+                    SaveStatus::Clean => {}
+                    SaveStatus::Dirty => {
+                        header = header.child(status_words("Saving.", colors.soft));
+                    }
+                    SaveStatus::Saved => {
+                        header = header.child(status_words("Saved.", colors.soft));
+                    }
+                    SaveStatus::Failed => {
+                        header = header.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(status_words("Blank could not save this file.", colors.ink))
+                                .child(
+                                    Button::new("file-save-again", "Try again")
+                                        .plain()
+                                        .on_click(cx.listener(|this, _, _, cx| this.save_now(cx))),
+                                ),
+                        );
+                    }
                 }
             }
         }
