@@ -19,6 +19,7 @@ const AUTOSAVE_DELAY: Duration = Duration::from_millis(1500);
 
 enum Step {
     Continue,
+    Finish,
     Exit,
 }
 
@@ -96,7 +97,15 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
     loop {
         match host.service(&mut out) {
             Ok(Step::Continue) => {}
-            Ok(Step::Exit) | Err(()) => return Ok(()),
+            Ok(Step::Finish) => {
+                host.finish(&mut out);
+                return Ok(());
+            }
+            Ok(Step::Exit) => return Ok(()),
+            Err(()) => {
+                host.finish(&mut out);
+                return Ok(());
+            }
         }
         let deadline = host.deadline();
         let incoming = match deadline {
@@ -108,12 +117,18 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
                 match receiver.recv_timeout(deadline - now) {
                     Ok(event) => event,
                     Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                    Err(RecvTimeoutError::Disconnected) => {
+                        host.finish(&mut out);
+                        return Ok(());
+                    }
                 }
             }
             None => match receiver.recv() {
                 Ok(event) => event,
-                Err(_) => return Ok(()),
+                Err(_) => {
+                    host.finish(&mut out);
+                    return Ok(());
+                }
             },
         };
         let mut batch = vec![incoming];
@@ -125,10 +140,21 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
         }
         for event in batch {
             match event {
-                Incoming::StdinClosed | Incoming::Lost => return Ok(()),
+                Incoming::StdinClosed | Incoming::Lost => {
+                    host.finish(&mut out);
+                    return Ok(());
+                }
                 Incoming::Message(message) => match host.handle(message, &mut out) {
                     Ok(Step::Continue) => {}
-                    Ok(Step::Exit) | Err(()) => return Ok(()),
+                    Ok(Step::Finish) => {
+                        host.finish(&mut out);
+                        return Ok(());
+                    }
+                    Ok(Step::Exit) => return Ok(()),
+                    Err(()) => {
+                        host.finish(&mut out);
+                        return Ok(());
+                    }
                 },
             }
         }
@@ -226,10 +252,7 @@ impl<E: Editor> HostState<E> {
                 scale,
                 dark,
             } => self.open(path, width, height, scale, dark, out),
-            ToEditor::Close => {
-                let _ = write_out(out, &ToBlank::Closed);
-                Ok(Step::Exit)
-            }
+            ToEditor::Close => Ok(Step::Finish),
             ToEditor::Resize {
                 width,
                 height,
@@ -578,6 +601,27 @@ impl<E: Editor> HostState<E> {
             write_out(out, &message)?;
         }
         Ok(())
+    }
+
+    fn finish(&mut self, out: &mut TcpStream) {
+        if let Some(editor) = self.editor.as_mut() {
+            match editor.save(true) {
+                Ok(wrote) => {
+                    if wrote {
+                        let _ = write_to_blank(out, &ToBlank::Saved);
+                    }
+                }
+                Err(reason) => {
+                    let _ = write_to_blank(
+                        out,
+                        &ToBlank::SaveFailed {
+                            message: one_sentence("Blank could not save the file", &reason),
+                        },
+                    );
+                }
+            }
+        }
+        let _ = write_to_blank(out, &ToBlank::Closed);
     }
 }
 
