@@ -59,6 +59,10 @@ Blank chooses from the table column's own type. The long form of `"edit"` can sa
 - Text: one line of text. `"as": "long_text"` gives room for several lines.
   `"as": "email"`, `"phone"` or `"web"` makes the value something to click. With
   `"choices": ["Low", "Medium", "High"]` the person picks one of those words.
+- A file: a text column with `"as": "file"`. Blank shows the file's name and fills the
+  value when a person adds a file on the record. Never write a value into a file column by
+  hand. Leave it nullable so a row can be added without it; the new-row form leaves file
+  fields out.
 - A whole number or a `numeric`: a number. `"as": "money"` for an amount.
   `"as": "percent"` for a share of a hundred, kept as the figure a person reads: 15
   means 15%.
@@ -169,6 +173,8 @@ END $f$;
   when the person starts to change it.
 - A field with an `"edit"` is shown even when its value is empty, so the person can
   fill it in.
+- For a file column, give the stored value itself as the field's `"value"`, such as
+  `coalesce(j.contract, '')`; Blank shows the file's name from it.
 - A status or a stage that a person will want to change is a field of its own with an
   `"edit"`. Words in `"sub"` cannot be clicked: a status that stands only there cannot
   be changed by hand.

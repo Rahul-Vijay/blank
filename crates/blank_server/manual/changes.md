@@ -39,6 +39,9 @@ into what the change made, so that nothing a person entered is lost.
 - For a fixed set of choices make an enum, with its values written the way people read
   them: `CREATE TYPE org.job_stage AS ENUM ('New', 'Won', 'Lost')`.
 - Money is `numeric(12,2)`. A day is `date`. A moment is `timestamptz`.
+- A file is a text column marked with `"as": "file"` when a person changes it. Blank fills
+  it when a person adds a file; never write a value into it in a script, and leave it
+  nullable so a row can be added without it.
 - Comment what is not obvious: `COMMENT ON COLUMN org.jobs.price IS 'Before tax.'`.
 
 A new kind of thing is usually three pieces: its table, a list that shows it (the guide
@@ -72,7 +75,8 @@ DROP TABLE org.suppliers;
   script needs the old definition.
 - Adding a column: `ALTER TABLE org.jobs ADD COLUMN due_on date`, undone by `ALTER
   TABLE org.jobs DROP COLUMN due_on`. A list does not show a new column by itself:
-  change its view too.
+  change its view too. A file column is added the same way as `text`, with
+  `{"column": "contract", "as": "file"}` in its `"edit"`.
 - A view whose columns change must be dropped and made again. Whatever reads it must
   be dropped first and made again after it, in the same script. Set every comment
   again.
