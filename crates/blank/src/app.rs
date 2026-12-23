@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 
 use blank_core::{
     APP_ID, APP_NAME, AiSetup, AiStanding, AiState, BoardCard, FailedSetup, FieldKind, ItemState,
@@ -172,6 +173,8 @@ pub struct BlankWindow {
     settings: Option<ShownSettings>,
     /// The file shown in the editor view, when one is.
     file: Option<ShownFile>,
+    /// A file handed to the window on the sign-in screen, shown once the person is signed in.
+    waiting_file: Option<PathBuf>,
     /// The sign-in screen shown in place of the whole window while nobody is signed in.
     sign_in: Entity<SignInView>,
     /// The sign-in screen the picture tool put a window without a store on.
@@ -323,6 +326,7 @@ impl BlankWindow {
             sheets: Vec::new(),
             settings: None,
             file: None,
+            waiting_file: None,
             sign_in,
             sign_in_preview: None,
             _sign_in_events: sign_in_events,
@@ -620,9 +624,13 @@ impl BlankWindow {
             .and_then(|store| store.read(cx).sign_in_screen())
     }
 
-    /// Shows the sign-in screen for how the store stands now.
+    /// Shows the sign-in screen for how the store stands now, or shows a file that waited
+    /// for the person to sign in.
     fn refresh_sign_in(&mut self, cx: &mut Context<Self>) {
         let Some(screen) = self.sign_in_screen(cx) else {
+            if let Some(path) = self.waiting_file.take() {
+                self.open_file_from_outside(&path, cx);
+            }
             return;
         };
         self.settings = None;
@@ -1087,6 +1095,44 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Shows a file handed to this window from outside it: the menu, a drop, the command
+    /// line, Finder or a second start. A file that cannot be shown is told in a toast, and
+    /// a file handed over on the sign-in screen waits until the person is signed in.
+    pub fn open_file_from_outside(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.sign_in_screen(cx).is_some() {
+            self.waiting_file = Some(path.to_path_buf());
+            return;
+        }
+        let path = path.to_path_buf();
+        let check = cx.background_spawn(async move {
+            let is_file = std::fs::metadata(&path).is_ok_and(|meta| meta.is_file());
+            (path, is_file)
+        });
+        cx.spawn(async move |this, cx| {
+            let (path, is_file) = check.await;
+            this.update(cx, |this, cx| {
+                if this.sign_in_screen(cx).is_some() {
+                    this.waiting_file = Some(path);
+                    return;
+                }
+                if !is_file {
+                    this.show_toast("Blank could not find this file.", ToastTone::Bad, None, cx);
+                } else if blank_editor_wire::FileKind::from_path(&path).is_none() {
+                    this.show_toast(
+                        "Blank cannot open this kind of file yet.",
+                        ToastTone::Bad,
+                        None,
+                        cx,
+                    );
+                } else {
+                    this.show_file(&path, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Puts a window without an editor on `preview` of the file view. The picture tool uses
     /// this.
     pub fn set_file_preview(&mut self, preview: FilePreview, cx: &mut Context<Self>) {
@@ -1211,7 +1257,8 @@ impl BlankWindow {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            this.update(cx, |this, cx| this.show_file(&path, cx)).ok();
+            this.update(cx, |this, cx| this.open_file_from_outside(&path, cx))
+                .ok();
         })
         .detach();
     }
