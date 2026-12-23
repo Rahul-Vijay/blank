@@ -2,7 +2,8 @@
 
 Blank opens Excel (`.xlsx`), Word (`.docx`) and PDF (`.pdf`) files in its own window. The
 person reads them and changes them there. You can read and change these three kinds
-too, with the tools that come with Blank's editors.
+too, with the tools that come with Blank's editors. A CSV file (`.csv`) counts as Excel:
+the Excel editor opens it and saves it as CSV.
 
 ## Where files are
 
@@ -24,7 +25,7 @@ cannot open them. Say so in one plain sentence.
 
 ## The two tools
 
-- `file_tools` with `"kind"`: `"sheet"` for Excel, `"word"` for Word, `"pdf"` for PDF.
+- `file_tools` with `"kind"`: `"sheet"` for Excel and CSV, `"word"` for Word, `"pdf"` for PDF.
   It answers with the tools of that editor: each tool's name, what it does and what it
   takes, and the folders you may use. Call it once for a kind before you use that kind.
   The first time a kind is used on a computer, Blank downloads its editor, which can
