@@ -2,6 +2,7 @@
 
 use std::{
     collections::hash_map::RandomState,
+    ffi::OsString,
     fs::{self, OpenOptions},
     hash::{BuildHasher, Hasher},
     io::{Read, Write},
@@ -193,6 +194,17 @@ fn path_from_wire(bytes: Vec<u8>) -> Option<PathBuf> {
 #[cfg(not(any(unix, windows)))]
 fn path_from_wire(bytes: Vec<u8>) -> Option<PathBuf> {
     path_from_bytes(bytes)
+}
+
+/// The path a command-line argument names, read from the folder Blank started in when it is
+/// not absolute already.
+pub fn command_line_path(argument: OsString) -> PathBuf {
+    let path = PathBuf::from(argument);
+    if path.is_absolute() {
+        path
+    } else {
+        std::path::absolute(&path).unwrap_or(path)
+    }
 }
 
 /// Hands `path` to the copy of Blank running on `state_folder`. Gives `true` when that copy
