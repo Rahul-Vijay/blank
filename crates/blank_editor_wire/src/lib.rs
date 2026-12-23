@@ -5,10 +5,12 @@
 
 mod kind;
 mod protocol;
+mod to_blank;
 mod to_editor;
 mod types;
 
 pub use kind::FileKind;
 pub use protocol::{EDIT_MODE, MCP_MODE, PORT_ENV, SECRET_ENV, WIRE_VERSION};
+pub use to_blank::ToBlank;
 pub use to_editor::ToEditor;
 pub use types::{CursorShape, Modifiers, MouseButton, Position};
