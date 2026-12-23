@@ -1,11 +1,13 @@
 //! The screen that shows an Excel, Word or PDF file in Blank's window.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use blank_editor_wire::{FileKind, ToBlank};
+use blank_editor_wire::{FileKind, ToBlank, ToEditor};
 use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
@@ -80,8 +82,12 @@ pub struct FileView {
     image: Option<Arc<RenderImage>>,
     /// Pictures replaced by newer ones, waiting for GPUI to let them go.
     retired: Vec<Arc<RenderImage>>,
+    /// The area's left, top, width and height in the window, in points.
+    area_bounds: Rc<Cell<(f32, f32, f32, f32)>>,
     /// The area's width, height and screen scale, sent to the editor.
     area: (f32, f32, f32),
+    /// The size last sent to the open session.
+    reported_size: Option<(f32, f32, f32)>,
     start_task: Option<Task<()>>,
     download_cancel: Option<Arc<AtomicBool>>,
     download_task: Option<Task<()>>,
@@ -122,6 +128,8 @@ impl FileView {
             session: None,
             image: None,
             retired: Vec::new(),
+            area_bounds: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+            reported_size: None,
             start_task: None,
             download_cancel: None,
             download_task: None,
@@ -290,7 +298,9 @@ impl FileView {
                 match opened {
                     Ok((session, events)) => {
                         view.session = Some(session);
+                        view.reported_size = None;
                         view.drain_events(events, session_id, cx);
+                        cx.notify();
                         if installed {
                             view.update_check = Some(
                                 cx.background_spawn(async move { fetch::check_for_update(kind) }),
@@ -302,6 +312,27 @@ impl FileView {
             })
             .ok();
         }));
+    }
+
+    /// Tells the session the area's new size, after a frame painted.
+    fn after_paint(&mut self, bounds: (f32, f32, f32, f32), scale: f32) {
+        let width = bounds.2;
+        let height = bounds.3;
+        if width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        self.area = (width, height, scale);
+        let Some(session) = &self.session else {
+            return;
+        };
+        if self.reported_size != Some((width, height, scale)) {
+            session.send(ToEditor::Resize {
+                width,
+                height,
+                scale,
+            });
+            self.reported_size = Some((width, height, scale));
+        }
     }
 
     /// Puts the shown picture aside for GPUI to let go.
@@ -492,29 +523,7 @@ impl Render for FileView {
                     colors.ink,
                 )),
             },
-            FileState::Open => {
-                let picture = self.image.clone();
-                div().flex().flex_1().min_h_0().min_w_0().child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, _| {
-                            if let Some(picture) = picture {
-                                window
-                                    .paint_image(
-                                        bounds,
-                                        bounds,
-                                        Corners::default(),
-                                        picture,
-                                        0,
-                                        false,
-                                    )
-                                    .ok();
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-            }
+            FileState::Open => div(),
             FileState::CouldNotOpen(failure) => centered(notice(
                 match failure {
                     OpenFailure::Failed => "Blank could not open this file.",
@@ -528,6 +537,44 @@ impl Render for FileView {
                 colors.ink,
             )),
         };
+        let area_bounds = self.area_bounds.clone();
+        let picture = self.image.clone();
+        let view = cx.entity().downgrade();
+        let picture_canvas = canvas(
+            move |bounds, window, _cx| {
+                area_bounds.set((
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                ));
+                (bounds, window.scale_factor())
+            },
+            move |bounds, (layout, scale), window, cx| {
+                if let Some(picture) = picture {
+                    window
+                        .paint_image(bounds, bounds, Corners::default(), picture, 0, false)
+                        .ok();
+                }
+                let area = (
+                    f32::from(layout.origin.x),
+                    f32::from(layout.origin.y),
+                    f32::from(layout.size.width),
+                    f32::from(layout.size.height),
+                );
+                window.defer(cx, move |_window, cx| {
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |view, _cx| {
+                            view.after_paint(area, scale);
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         div()
             .flex()
             .flex_col()
@@ -535,7 +582,16 @@ impl Render for FileView {
             .min_h_0()
             .min_w_0()
             .child(header)
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(body)
+                    .child(picture_canvas),
+            )
     }
 }
 
