@@ -32,3 +32,19 @@ pub fn verify_signature(public_key: &str, message: &[u8], signature: &str) -> bo
         .verify_strict(message, &Signature::from_bytes(&signature))
         .is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_a_known_signature_and_refuses_changed_bytes() {
+        let signature = "WhwUS8EYJx3LBI5vnMm0iUpM/gNF2NB7iLE80NwXDp7PglelPs+IHzIJiWLTGiSJMDERoec+eEZoYFRS2+oSDA==";
+        assert!(verify_signature(PUBLIC_KEY, b"hello", signature));
+        assert!(!verify_signature(PUBLIC_KEY, b"hellp", signature));
+        let mut changed = signature.as_bytes().to_vec();
+        changed[0] = b'X';
+        let changed = std::str::from_utf8(&changed).unwrap();
+        assert!(!verify_signature(PUBLIC_KEY, b"hello", changed));
+    }
+}
