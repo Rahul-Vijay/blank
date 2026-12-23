@@ -36,14 +36,16 @@ def load(path):
         fail(f"could not read the earlier list {path}: {error}")
     if not isinstance(entries, list):
         fail(f"the earlier list {path} has no editors array")
+    normalized = []
     for entry in entries:
-        if not isinstance(entry, dict) or list(entry) != FIELDS:
+        if not isinstance(entry, dict) or set(entry) != set(FIELDS):
             fail(f"an entry in {path} does not have exactly the fields {', '.join(FIELDS)}")
         if entry["kind"] not in KINDS or entry["target"] not in TARGETS:
             fail(f"an entry in {path} names an unknown kind or system")
         if type(entry["build"]) is not int or entry["build"] < 0:
             fail(f"an entry in {path} has no build number")
-    return entries
+        normalized.append({field: entry[field] for field in FIELDS})
+    return normalized
 
 def check(build, entries):
     highest = max((entry["build"] for entry in entries), default=0)
