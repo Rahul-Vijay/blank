@@ -984,13 +984,29 @@ mod macos {
         view
     }
 
+    /// Opens Settings on `view` and tells it `standing` is the only AI offered, so a
+    /// window picture of Settings shows the AI's logo.
+    fn open_window_settings(view: &Entity<BlankWindow>, standing: &AiStanding, cx: &mut App) {
+        view.update(cx, |view, cx| {
+            view.open_settings(cx);
+            let settings = view.settings().cloned();
+            if let Some(settings) = settings {
+                let adapter = standing.adapter.clone();
+                settings.update(cx, |settings, cx| {
+                    settings.show_offered(vec![standing.clone()], &adapter, None, cx);
+                });
+            }
+        });
+    }
+
     /// A window without a store, holding `standing` with the keyboard on it.
     fn blank_window_standing_keys(
         standing: AiStanding,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        let view = blank_window_standing(standing, window, cx);
+        let view = blank_window_standing(standing.clone(), window, cx);
+        open_window_settings(&view, &standing, cx);
         view.focus_handle(cx).focus(window, cx);
         view.into()
     }
@@ -1032,8 +1048,9 @@ mod macos {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        let view = blank_window_standing(standing, window, cx);
+        let view = blank_window_standing(standing.clone(), window, cx);
         view.update(cx, |view, cx| view.set_setup(setup, cx));
+        open_window_settings(&view, &standing, cx);
         view.focus_handle(cx).focus(window, cx);
         view.into()
     }
@@ -1085,7 +1102,8 @@ mod macos {
     }
 
     fn blank_window_settings_over_sheet_keys(window: &mut Window, cx: &mut App) -> AnyView {
-        let view = blank_window_standing(claude_ready(), window, cx);
+        let standing = claude_ready();
+        let view = blank_window_standing(standing.clone(), window, cx);
         view.update(cx, |view, cx| {
             view.open_sheet(
                 SheetRef {
@@ -1098,6 +1116,7 @@ mod macos {
                 sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
             }
         });
+        open_window_settings(&view, &standing, cx);
         view.focus_handle(cx).focus(window, cx);
         view.into()
     }
