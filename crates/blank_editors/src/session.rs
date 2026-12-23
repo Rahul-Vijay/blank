@@ -824,6 +824,61 @@ pub struct Session {
 }
 
 impl Session {
+    /// Starts `options.program`, connects to it, keeps a copy of the file, and asks it to
+    /// open the file. Gives the session and where its events arrive, or how the attempt
+    /// ended before the file was opened.
+    pub fn open(options: OpenOptions) -> Result<(Session, Events), Ending> {
+        let Started {
+            listener,
+            secret,
+            kind,
+            process,
+            output,
+            signals,
+        } = start_program(&options)?;
+        let stream = match connect(listener, &secret, kind, &process) {
+            Ok(stream) => stream,
+            Err(failure) => return Err(fail_start(failure, &process, &output)),
+        };
+        let Ok(write_stream) = stream.try_clone() else {
+            let _ = stream.shutdown(Shutdown::Both);
+            kill_and_wait(&process);
+            return Err(Ending::NotStarted(
+                "could not share the editor connection".to_string(),
+            ));
+        };
+        let Ok(socket) = stream.try_clone() else {
+            let _ = write_stream.shutdown(Shutdown::Both);
+            kill_and_wait(&process);
+            return Err(Ending::NotStarted(
+                "could not share the editor connection".to_string(),
+            ));
+        };
+        let kept = keep_copy(&options.file);
+        let (sender, events) = Events::pair();
+        let control = Control::new(sender, process, output, socket, kept, signals);
+        control.push(ToEditor::Open {
+            path: options.file.to_string_lossy().into_owned(),
+            width: options.width,
+            height: options.height,
+            scale: options.scale,
+            dark: options.dark,
+        });
+        if !start_writer(write_stream, control.clone()) || !start_reader(stream, control.clone()) {
+            control.seal_outbound(true);
+            let _ = control.socket.shutdown(Shutdown::Both);
+            kill_and_wait(&control.process);
+            if let Some(kept) = &control.kept {
+                discard_copy(kept);
+            }
+            control.output.wait(OUTPUT_GRACE);
+            return Err(Ending::NotStarted(
+                "could not start the editor's threads".to_string(),
+            ));
+        }
+        Ok((Session { control }, events))
+    }
+
     /// Queues a message for the editor and returns at once. Mouse moves may be merged;
     /// every other message is sent in order. Gives `false` when the session has ended.
     pub fn send(&self, message: ToEditor) -> bool {
@@ -1146,4 +1201,25 @@ pub fn start_program(options: &OpenOptions) -> Result<Started, Ending> {
         output,
         signals,
     })
+}
+
+fn fail_start(failure: StartFailure, process: &Process, output: &Output) -> Ending {
+    match failure {
+        StartFailure::Refused(refusal) => {
+            kill_and_wait(process);
+            Ending::Refused(refusal)
+        }
+        StartFailure::NotStarted(message) => {
+            kill_and_wait(process);
+            Ending::NotStarted(message)
+        }
+        StartFailure::NeverConnected => {
+            let code = kill_and_wait(process);
+            output.wait(OUTPUT_GRACE);
+            Ending::NeverConnected {
+                code,
+                output: output.tail_text(),
+            }
+        }
+    }
 }
