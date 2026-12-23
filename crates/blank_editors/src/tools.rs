@@ -84,7 +84,7 @@ pub struct ToolAnswer {
 pub struct ToolClient {
     child: Mutex<Option<Child>>,
     writer: Mutex<Option<Sender<Vec<u8>>>>,
-    receiver: Receiver<Value>,
+    receiver: Mutex<Receiver<Value>>,
     next_id: AtomicU64,
     op: Mutex<()>,
 }
@@ -214,7 +214,7 @@ impl ToolClient {
         Ok(ToolClient {
             child: Mutex::new(Some(child)),
             writer: Mutex::new(Some(writer)),
-            receiver,
+            receiver: Mutex::new(receiver),
             next_id: AtomicU64::new(1),
             op: Mutex::new(()),
         })
@@ -239,6 +239,7 @@ impl ToolClient {
     /// Sends one request and waits for its answer, within [`REQUEST_WAIT`].
     fn request(&self, method: &str, params: Value) -> Result<Value, ToolError> {
         let _one_at_a_time = lock(&self.op);
+        let receiver = lock(&self.receiver);
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         self.send(&json!({
             "jsonrpc": "2.0",
@@ -252,7 +253,7 @@ impl ToolClient {
             if left.is_zero() {
                 return Err(ToolError::TimedOut);
             }
-            match self.receiver.recv_timeout(left) {
+            match receiver.recv_timeout(left) {
                 Ok(reply) => {
                     if reply.get("id").and_then(Value::as_u64) == Some(id) {
                         return Ok(reply);
