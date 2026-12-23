@@ -193,3 +193,37 @@ pub fn check_for_update() -> CheckOutcome {
         CheckOutcome::UpToDate
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orders_versions_and_never_offers_the_same_one() {
+        let older = Version::parse("0.1.0-beta.1").unwrap();
+        let newer = Version::parse("0.1.0-beta.2").unwrap();
+        let release = Version::parse("0.1.0").unwrap();
+        assert!(!is_newer_than_current(&older));
+        assert!(is_newer_than_current(&newer));
+        assert!(is_newer_than_current(&release));
+        assert!(!is_newer_than_current(&Version::parse("0.0.9").unwrap()));
+        assert!(older < newer && newer < release);
+    }
+
+    #[test]
+    fn picks_the_download_for_a_target_and_refuses_a_list_without_one() {
+        let sha = "a".repeat(64);
+        let json = format!(
+            r#"{{"version":"0.1.0-beta.2","unknown":true,"downloads":[
+              {{"target":"aarch64-apple-darwin","url":"https://github.com/runblank/blank/releases/download/updates/Blank-0.1.0-beta.2-mac.zip","size":123,"sha256":"{sha}"}},
+              {{"target":"x86_64-unknown-linux-gnu","url":"https://github.com/runblank/blank/releases/download/updates/Blank-0.1.0-beta.2-linux-x86_64.AppImage","size":456,"sha256":"{sha}"}}
+            ]}}"#
+        );
+        let offer = offer_from_list(&json, "aarch64-apple-darwin").unwrap();
+        assert_eq!(offer.version, Version::parse("0.1.0-beta.2").unwrap());
+        assert_eq!(offer.target, "aarch64-apple-darwin");
+        assert_eq!(offer.size, 123);
+        assert_eq!(offer.sha256, sha);
+        assert!(offer_from_list(&json, "x86_64-pc-windows-msvc").is_none());
+    }
+}
