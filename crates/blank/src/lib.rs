@@ -96,6 +96,7 @@ pub fn run(opening: Option<PathBuf>) {
         .detach();
 
         store::open_shared(cx, Some(blank_client::blank_sign_in()));
+        update::open_shared(cx, update::UpdateSteps::real());
         install_menus(cx);
         open_blank_window_with(cx, opening);
         watch_inbox(cx, inbox);

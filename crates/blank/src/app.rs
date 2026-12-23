@@ -45,7 +45,7 @@ use crate::{
     sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
-    update::{self, UpdateEvent, UpdateState, UpdateStatus},
+    update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -3392,11 +3392,28 @@ impl Render for BlankWindow {
                 };
                 top_bar = top_bar.mark(mark);
             }
-            if self.settings.is_none() && self.file.is_none() && self.notice_needed(cx) {
-                top_bar = top_bar.notice(
-                    TopBarNotice::new("top-bar-notice", "Connect your AI")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
-                );
+            if self.settings.is_none() && self.file.is_none() {
+                if self.notice_needed(cx) {
+                    top_bar = top_bar.notice(
+                        TopBarNotice::new("top-bar-notice", "Connect your AI")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                    );
+                } else {
+                    let update = self.update_status(cx);
+                    if let UpdatePhase::Ready { version } = update.phase {
+                        let restart = Button::new("top-bar-update-restart", "Restart")
+                            .plain()
+                            .disabled(update.restarting)
+                            .on_click(cx.listener(|this, _, _, cx| this.restart_into_update(cx)));
+                        top_bar = top_bar.notice(
+                            TopBarNotice::new(
+                                "top-bar-update-notice",
+                                format!("Blank {version} is ready."),
+                            )
+                            .button(restart),
+                        );
+                    }
+                }
             }
             if matches!(&place, Place::Today)
                 && self.sheets.is_empty()
