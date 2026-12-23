@@ -14,16 +14,16 @@ use blank_ui::{
 };
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent,
-    Menu, MenuItem, Stateful, Subscription, SystemMenuType, SystemNotification, Task,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, relative,
-    size,
+    Menu, MenuItem, PathPromptOptions, Stateful, Subscription, SystemMenuType, SystemNotification,
+    Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px,
+    relative, size,
 };
 
 use crate::{
     actions::{
         CloseWindow, Dismiss, FocusListSearch, FocusNext, FocusPrev, MoveDown, MovePageDown,
-        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenRow, OpenSettings, PasteInBar,
-        Quit, UndoHandChange,
+        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenFile, OpenRow, OpenSettings,
+        PasteInBar, Quit, UndoHandChange,
     },
     attention,
     bar::{Bar, BarEvent},
@@ -1194,6 +1194,26 @@ impl BlankWindow {
         cx: &mut Context<Self>,
     ) {
         self.open_settings(cx);
+    }
+
+    /// Command+O or the File menu asks the system for one file and shows it in this window.
+    fn open_file_action(&mut self, _: &OpenFile, _window: &mut Window, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = asked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| this.show_file(&path, cx)).ok();
+        })
+        .detach();
     }
 
     /// Enter was pressed in the bar: sends what was typed with what the person is looking at.
@@ -2898,6 +2918,7 @@ impl BlankWindow {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::open_settings_action))
+            .on_action(cx.listener(Self::open_file_action))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::paste_in_bar))
             .on_action(cx.listener(Self::move_down))
@@ -3286,6 +3307,7 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(format!("Quit {APP_NAME}"), Quit),
         ]),
+        Menu::new("File").items([MenuItem::action("Open file…", OpenFile)]),
         Menu::new("Window").items([
             MenuItem::action("New Window", NewWindow),
             MenuItem::action("Close Window", CloseWindow),

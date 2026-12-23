@@ -5,6 +5,7 @@ actions!(
     [
         Quit,
         NewWindow,
+        OpenFile,
         CloseWindow,
         OpenSettings,
         Dismiss,
@@ -39,6 +40,7 @@ pub fn bind_default_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewWindow, None),
+        KeyBinding::new("cmd-o", OpenFile, Some("BlankWindow")),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-,", OpenSettings, Some("BlankWindow")),
         KeyBinding::new("escape", Dismiss, Some("BlankWindow && !FileEditor")),
@@ -80,6 +82,7 @@ pub fn bind_default_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-n", NewWindow, None),
+        KeyBinding::new("ctrl-o", OpenFile, Some("BlankWindow")),
         KeyBinding::new("ctrl-w", CloseWindow, None),
         KeyBinding::new("ctrl-,", OpenSettings, Some("BlankWindow")),
         KeyBinding::new("escape", Dismiss, Some("BlankWindow && !FileEditor")),
