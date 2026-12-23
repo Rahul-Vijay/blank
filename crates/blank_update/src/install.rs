@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::CheckedDownload;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "windows")]
@@ -48,7 +50,11 @@ pub fn can_update_self() -> SelfUpdate {
     {
         windows::can_update_self()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::can_update_self()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         SelfUpdate::NotInstalled
     }
@@ -74,7 +80,7 @@ pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), 
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn is_writable(folder: &Path) -> bool {
     use std::fs::OpenOptions;
     use std::sync::atomic::{AtomicU64, Ordering};
