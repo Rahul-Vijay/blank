@@ -235,7 +235,8 @@ const TOOLS: &[Tool] = &[
                       file_tools gave, with the arguments that tool takes. Open the file \
                       by its full path, read before you change, and save: nothing is in the \
                       file until you save, and what you save is in the file at once, without \
-                      waiting on Today.",
+                      waiting on Today. Older kinds can be read but not saved in place: to \
+                      change one, save a copy as .xlsx or .docx beside it and say so.",
         takes: file_tool_takes,
     },
 ];
