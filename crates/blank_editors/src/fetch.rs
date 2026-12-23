@@ -345,11 +345,15 @@ pub fn available_editor(kind: FileKind) -> Result<EditorOffer, FetchOutcome> {
         return Err(FetchOutcome::NoEditor);
     };
     let offers = parse_offers(&text, &rule)?;
+    pick_offer(offers, kind).ok_or(FetchOutcome::NoEditor)
+}
+
+/// The matching offer with the highest build number.
+fn pick_offer(offers: Vec<EditorOffer>, kind: FileKind) -> Option<EditorOffer> {
     offers
         .into_iter()
         .filter(|offer| offer.kind == kind)
         .max_by_key(|offer| offer.build)
-        .ok_or(FetchOutcome::NoEditor)
 }
 
 /// Blank's editor folder: `<app data>/<APP_ID>/editors`.
@@ -674,5 +678,39 @@ pub fn check_for_update(kind: FileKind) -> Option<PathBuf> {
             let _ = fs::remove_dir(&folder);
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_highest_matching_offer_and_skips_bad_entries() {
+        let Some(target) = current_target() else {
+            return;
+        };
+        let sha = "a".repeat(64);
+        let json = format!(
+            r#"{{"editors":[
+              {{"kind":"sheet","target":"{target}","wire_version":{WIRE_VERSION},"build":2,"url":"https://github.com/runblank/blank/releases/download/a.gz","size":10,"sha256":"{sha}"}},
+              {{"kind":"sheet","target":"{target}","wire_version":{WIRE_VERSION},"build":5,"url":"https://github.com/runblank/blank/releases/download/b.gz","size":10,"sha256":"{sha}"}},
+              {{"kind":"sheet","target":"{target}","wire_version":{WIRE_VERSION},"build":9,"url":"https://github.com/runblank/blank/releases/download/c.gz","size":10,"sha256":"{sha}","extra":true}},
+              {{"kind":"word","target":"{target}","wire_version":{WIRE_VERSION},"build":7,"url":"https://github.com/runblank/blank/releases/download/d.gz","size":10,"sha256":"{sha}"}},
+              {{"kind":"sheet","target":"other","wire_version":{WIRE_VERSION},"build":8,"url":"https://github.com/runblank/blank/releases/download/e.gz","size":10,"sha256":"{sha}"}},
+              {{"kind":"sheet","target":"{target}","wire_version":{WIRE_VERSION},"build":10,"url":"http://github.com/e.gz","size":10,"sha256":"{sha}"}}
+            ]}}"#
+        );
+        let rule = HostRule {
+            dev_host: None,
+            dev_http: false,
+        };
+        let offers = parse_offers(&json, &rule).unwrap();
+        assert_eq!(offers.len(), 3);
+        assert_eq!(
+            pick_offer(offers.clone(), FileKind::Sheet).unwrap().build,
+            5
+        );
+        assert_eq!(pick_offer(offers, FileKind::Word).unwrap().build, 7);
     }
 }
