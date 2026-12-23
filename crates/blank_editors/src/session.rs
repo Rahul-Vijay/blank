@@ -453,6 +453,8 @@ fn watch_child(slot: Arc<Mutex<Option<Child>>>, process: Arc<Process>) {
             Ok(None) => thread::sleep(PROCESS_STEP),
             Err(error) => {
                 tracing::warn!(%error, "could not watch an editor program");
+                let _ = child.kill();
+                let _ = child.wait();
                 drop(child);
                 process.signals.update(|state| state.exit = Some(None));
                 return;
