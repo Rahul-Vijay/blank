@@ -15,7 +15,6 @@ use serde_json::Value;
 const FILES_FOLDER: &str = "files";
 
 /// Why a request's file work did not finish.
-#[expect(dead_code, reason = "used by the file tools in the next change")]
 pub(crate) enum FileError {
     /// The editor could not be downloaded.
     Download,
@@ -41,7 +40,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-#[expect(dead_code, reason = "used by the file tools in the next change")]
 impl FileTurn {
     /// The files one request may use: the workspace's `files` folder and the folder of each
     /// file the person had open. A path that is not absolute or whose folder is not there is
@@ -168,7 +166,6 @@ impl FileTurn {
     }
 }
 
-#[expect(dead_code, reason = "used by the file tools in the next change")]
 fn error_of(error: ToolError) -> FileError {
     match error {
         ToolError::Stopped => FileError::Stopped,

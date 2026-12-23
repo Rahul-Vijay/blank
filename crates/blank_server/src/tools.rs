@@ -5,10 +5,12 @@ use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, FactOutcome, MOST_READ_ROWS,
     MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen, ScreenView,
 };
+use blank_editors::FileKind;
 use blank_protocol::{LookAt, LookContent, LookSize, LookView, LookWorkspace};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::files::FileError;
 use crate::{manual, shared::Shared, tried::Tried, tried::TriedChanges};
 
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
@@ -216,6 +218,16 @@ const TOOLS: &[Tool] = &[
                       one costs a few seconds.",
         takes: look_takes,
     },
+    Tool {
+        name: "file_tools",
+        description: "Lists the tools of the editor for one kind of file: sheet for Excel, \
+                      word for Word, pdf for PDF. Each comes with its name, what it does and \
+                      what it takes, and the answer names the folders you may read and write \
+                      in. Call it once for a kind before you use file_tool with that kind. \
+                      Read the guide on files first. The first use of a kind on a computer \
+                      downloads its editor, which can take a minute.",
+        takes: file_tools_takes,
+    },
 ];
 
 /// The tools, as an AI's program is told of them.
@@ -246,6 +258,7 @@ pub(crate) async fn call(
     given: Value,
     tried: &TriedChanges,
     shared: &Shared,
+    turn: Option<i64>,
 ) -> Said {
     match name {
         "guide" => guide(given),
@@ -258,6 +271,7 @@ pub(crate) async fn call(
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
         "look" => look(db, given, tried, shared).await,
+        "file_tools" => file_tools(given, shared, turn).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -1576,4 +1590,94 @@ fn counted(count: usize, noun: &str) -> String {
     } else {
         format!("{count} {noun}s")
     }
+}
+
+/// What file_tools says about a kind of file Blank has no editor for.
+const UNKNOWN_KIND: &str = "Blank has editors for three kinds of file: sheet, word and pdf.";
+
+/// What the `file_tools` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileToolsAsked {
+    kind: String,
+}
+
+fn file_tools_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["sheet", "word", "pdf"],
+                "description": "The kind of file: sheet for Excel, word for Word, pdf for PDF.",
+            },
+        },
+        "required": ["kind"],
+        "additionalProperties": false,
+    })
+}
+
+/// Lists the editor's tools for one kind of file, and the folders the AI may use.
+async fn file_tools(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
+    let asked: FileToolsAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let kind = match kind_of(&asked.kind) {
+        Ok(kind) => kind,
+        Err(said) => return said,
+    };
+    let Some(state) = turn.and_then(|id| shared.file_turn(id)) else {
+        return Said::no(editor_stopped(kind));
+    };
+    let listing = tokio::task::spawn_blocking(move || {
+        let tools = state.list_tools(kind)?;
+        let folders: Vec<String> = state
+            .folders()
+            .iter()
+            .map(|folder| folder.display().to_string())
+            .collect();
+        Ok::<_, FileError>(json!({ "folders": folders, "tools": tools }))
+    })
+    .await;
+    match listing {
+        Ok(Ok(answer)) => Said::yes(answer.to_string()),
+        Ok(Err(error)) => Said::no(editor_failed(kind, error)),
+        Err(error) => {
+            tracing::warn!(%error, "the file tools could not be listed");
+            Said::no(editor_stopped(kind))
+        }
+    }
+}
+
+/// The kind for a key a file tool was given, or what to say about one Blank has no editor for.
+fn kind_of(key: &str) -> Result<FileKind, Said> {
+    FileKind::from_key(key.trim()).ok_or_else(|| Said::no(UNKNOWN_KIND))
+}
+
+/// What the AI is told when an editor could not list or call its tools.
+fn editor_failed(kind: FileKind, error: FileError) -> String {
+    match error {
+        FileError::Download => format!(
+            "The editor for {} files could not be downloaded. Check the internet connection \
+             and ask again.",
+            kind.label()
+        ),
+        FileError::NoEditor => {
+            format!(
+                "There is no editor for {} files for this computer yet.",
+                kind.label()
+            )
+        }
+        FileError::Stopped => editor_stopped(kind),
+        FileError::TimedOut => "The editor did not answer in time.".to_string(),
+    }
+}
+
+/// What the AI is told when an editor program did not start or stopped.
+fn editor_stopped(kind: FileKind) -> String {
+    format!(
+        "The editor for {} files stopped. Nothing after the last save is in the file.",
+        kind.label()
+    )
 }

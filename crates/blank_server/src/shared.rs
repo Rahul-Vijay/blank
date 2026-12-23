@@ -230,6 +230,11 @@ impl Shared {
             .insert(turn, Arc::new(state));
     }
 
+    /// The folders and editors of the request with this id, while it runs.
+    pub(crate) fn file_turn(&self, turn: i64) -> Option<Arc<FileTurn>> {
+        self.file_turns.lock().unwrap().get(&turn).cloned()
+    }
+
     /// Ends the editors of the request with this id, however it ended.
     pub(crate) fn end_file_turn(&self, turn: i64) {
         let state = self.file_turns.lock().unwrap().remove(&turn);

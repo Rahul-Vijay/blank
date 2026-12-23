@@ -133,7 +133,7 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
         .actor_of_tools(shown)
         .unwrap_or_else(|| format!("ai:{}", shared.agent()));
     let said = match begin(shared, turn, name).await {
-        Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared).await,
+        Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared, turn).await,
         Err(why) => Said::no(why),
     };
     if said.changed {
