@@ -4,12 +4,15 @@ set -euo pipefail
 
 repo="runblank/blank"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/.." && pwd)"
 fail() {
   printf 'Releasing Blank: %s\n' "$*" >&2
   exit 1
 }
 usage() {
-  printf '%s\n' 'Usage:' '  packaging/release.sh mac <version> --sign "<signing identity>" --notary-key <.p8 file> --notary-key-id <id> --notary-issuer <id>' >&2
+  printf '%s\n' 'Usage:' \
+    '  packaging/release.sh mac <version> --sign "<signing identity>" --notary-key <.p8 file> --notary-key-id <id> --notary-issuer <id>' \
+    '  packaging/release.sh list <version> --key <private key file> --out <folder>' >&2
 }
 need_value() {
   [ "$#" -ge 2 ] && [ -n "$2" ] || fail "Missing a value for $1."
@@ -79,11 +82,45 @@ if runs:
     fail "Could not put the Mac files on the draft release for tag $tag."
   echo "Put Blank-$version-mac.dmg and Blank-$version-mac.zip on the draft release for tag $tag."
 }
+release_list() {
+  require_gh
+  local tag="v$version" openssl work files list
+  if [ -x /opt/homebrew/opt/openssl@3/bin/openssl ]; then
+    openssl=/opt/homebrew/opt/openssl@3/bin/openssl
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl="$(command -v openssl)"
+  else
+    fail "No OpenSSL program was found. Install OpenSSL 3 so the updates list can be signed with Ed25519."
+  fi
+  if ! gh release view "$tag" --repo "$repo" --json isDraft >/dev/null 2>&1; then
+    fail "There is no release for tag $tag."
+  fi
+  work="$(mktemp -d)" || fail "Could not make a work folder."
+  trap cleanup_work EXIT
+  files="$work/files"
+  mkdir -p "$files"
+  gh release download "$tag" --repo "$repo" --dir "$files" --clobber ||
+    fail "Could not download the files on the release for tag $tag."
+  python3 "$root/packaging/updates_list.py" --version "$version" --files "$files" --out "$out"
+  list="$out/updates.json"
+  [ -f "$list" ] || fail "No updates list was written to $list."
+  "$openssl" pkeyutl -sign -rawin -inkey "$key" -in "$list" -out "$work/signature.bin" ||
+    fail "Could not sign the updates list with $openssl. The key must be Ed25519 and OpenSSL 3 is needed."
+  "$openssl" pkey -in "$key" -pubout -out "$work/public.pem" ||
+    fail "Could not derive the public key from the key file: $key"
+  base64 < "$work/signature.bin" | tr -d '[:space:]' > "$out/updates.json.sig"
+  printf '\n' >> "$out/updates.json.sig"
+  "$openssl" base64 -d -in "$out/updates.json.sig" -out "$work/decoded.bin" ||
+    fail "Could not read back the signature in $out/updates.json.sig."
+  "$openssl" pkeyutl -verify -rawin -pubin -inkey "$work/public.pem" -in "$list" -sigfile "$work/decoded.bin" >/dev/null ||
+    fail "The updates list signature did not check against the public key from $key."
+  echo "Wrote $out/updates.json and $out/updates.json.sig."
+}
 command="${1:-}"
 version="${2:-}"
 [ -n "$command" ] || { usage; exit 2; }
 case "$command" in
-  mac) ;;
+  mac | list) ;;
   *) usage; exit 2 ;;
 esac
 [ -n "$version" ] || fail "Missing the version."
@@ -115,5 +152,25 @@ case "$command" in
     [ -f "$notary_key" ] || fail "The notary key file does not exist: $notary_key"
     [ -r "$notary_key" ] || fail "The notary key file cannot be read: $notary_key"
     release_mac
+    ;;
+  list)
+    key="" out=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --key | --out)
+          need_value "$@"
+          if [ "$1" = "--key" ]; then key="$2"; else out="$2"; fi
+          shift 2
+          ;;
+        -h | --help) usage; exit 0 ;;
+        *) fail "Unknown argument: $1" ;;
+      esac
+    done
+    [ -n "$key" ] || fail "Missing --key."
+    [ -n "$out" ] || fail "Missing --out."
+    [ -f "$key" ] || fail "The private key file does not exist: $key"
+    [ -r "$key" ] || fail "The private key file cannot be read: $key"
+    if [ -e "$out" ] && [ ! -d "$out" ]; then fail "The output path is not a folder: $out"; fi
+    release_list
     ;;
 esac
