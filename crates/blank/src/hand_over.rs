@@ -1,12 +1,14 @@
 //! Ways a file reaches Blank from outside its own screens.
 
 use std::{
-    fs,
+    collections::hash_map::RandomState,
+    fs::{self, OpenOptions},
+    hash::{BuildHasher, Hasher},
     io::{Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// The file in the workspace folder holding where a running copy of Blank listens.
@@ -52,6 +54,118 @@ impl Drop for Listening {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.endpoint);
     }
+}
+
+/// Listens on this computer for a file a second start hands over, adds each to `inbox`, and
+/// writes the address in `state_folder`. Gives `None` when it cannot.
+pub fn listen(state_folder: &Path, inbox: Inbox) -> Option<Listening> {
+    fs::create_dir_all(state_folder).ok()?;
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::warn!(%error, "could not listen for a handed over file");
+            return None;
+        }
+    };
+    let port = listener.local_addr().ok()?.port();
+    let secret = new_secret();
+    let endpoint = state_folder.join(ENDPOINT_FILE);
+    if let Err(error) = write_endpoint(&endpoint, port, &secret) {
+        tracing::warn!(%error, "could not write the hand-over address");
+        return None;
+    }
+    let expected = secret;
+    if let Err(error) = std::thread::Builder::new()
+        .name("blank-open".to_string())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if let Some(path) = read_request(stream, &expected) {
+                    inbox.push(path);
+                }
+            }
+        })
+    {
+        tracing::warn!(%error, "could not start the hand-over listener");
+        let _ = fs::remove_file(&endpoint);
+        return None;
+    }
+    Some(Listening { endpoint })
+}
+
+/// Writes the address a second start reads, readable only by this person.
+fn write_endpoint(path: &Path, port: u16, secret: &str) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    writeln!(file, "{port}\n{secret}")?;
+    file.flush()
+}
+
+/// Hex text for this run, kept in the address file that only this person can read.
+fn new_secret() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u128(now);
+    hasher.write_u32(std::process::id());
+    let first = hasher.finish();
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u64(first);
+    hasher.write_u128(now);
+    format!("{first:016x}{:016x}", hasher.finish())
+}
+
+/// Reads one handed over path from `stream` after checking the secret; says it was taken.
+fn read_request(mut stream: TcpStream, expected: &str) -> Option<PathBuf> {
+    stream.set_read_timeout(Some(IO_WAIT)).ok()?;
+    stream.set_write_timeout(Some(IO_WAIT)).ok()?;
+    let mut head = [0u8; 4 + SECRET_LEN + 4];
+    stream.read_exact(&mut head).ok()?;
+    if &head[..4] != b"BOF1" || &head[4..4 + SECRET_LEN] != expected.as_bytes() {
+        return None;
+    }
+    let len = u32::from_be_bytes(head[4 + SECRET_LEN..].try_into().ok()?) as usize;
+    if len == 0 || len > MOST_PATH_BYTES {
+        return None;
+    }
+    let mut bytes = vec![0u8; len];
+    stream.read_exact(&mut bytes).ok()?;
+    let path = path_from_wire(bytes)?;
+    stream.write_all(&[1]).ok()?;
+    Some(path)
+}
+
+/// A path from the bytes carried by a hand-over request.
+#[cfg(unix)]
+fn path_from_wire(bytes: Vec<u8>) -> Option<PathBuf> {
+    path_from_bytes(bytes)
+}
+
+/// A path from the bytes carried by a hand-over request.
+#[cfg(windows)]
+fn path_from_wire(bytes: Vec<u8>) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    let wide: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+}
+
+/// A path from the bytes carried by a hand-over request.
+#[cfg(not(any(unix, windows)))]
+fn path_from_wire(bytes: Vec<u8>) -> Option<PathBuf> {
+    path_from_bytes(bytes)
 }
 
 /// Hands `path` to the copy of Blank running on `state_folder`. Gives `true` when that copy
