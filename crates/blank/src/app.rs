@@ -1402,6 +1402,8 @@ impl BlankWindow {
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
         match event {
             SettingsEvent::Back => self.close_settings(cx),
+            SettingsEvent::CheckForUpdates => self.check_for_updates(cx),
+            SettingsEvent::Restart => self.restart_into_update(cx),
             SettingsEvent::CheckAgain => {
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.look_again(cx));

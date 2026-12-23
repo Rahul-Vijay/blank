@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::ai_logo::ai_logo;
 use crate::store::Store;
-use crate::update::UpdateStatus;
+use crate::update::{UpdatePhase, UpdateStatus};
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
 /// label Settings has.
@@ -67,6 +67,10 @@ pub enum SettingsEvent {
     SetAi(AiChoice),
     /// `Light` or `Dark` was chosen.
     ChooseLook(ThemeMode),
+    /// `Check for updates` was clicked.
+    CheckForUpdates,
+    /// `Restart` was clicked.
+    Restart,
 }
 
 /// A small bordered label shown beside a name or version.
@@ -886,6 +890,90 @@ impl SettingsView {
             )
     }
 
+    /// The `Version` row: this copy's version, how updating stands, and its action.
+    fn update_row(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let update = &self.values.update;
+        let (words, button): (Option<String>, Option<Button>) = match &update.phase {
+            UpdatePhase::NotInstalled => (None, None),
+            UpdatePhase::NotWritable => (
+                Some(if cfg!(target_os = "macos") {
+                    "Move Blank to the Applications folder to get updates.".to_string()
+                } else {
+                    "Move Blank to a folder you can write to, to get updates.".to_string()
+                }),
+                None,
+            ),
+            UpdatePhase::Idle => (None, Some(self.check_for_updates_button(cx))),
+            UpdatePhase::Checking => (Some("Checking for updates…".to_string()), None),
+            UpdatePhase::UpToDate => (
+                Some("Blank is up to date.".to_string()),
+                Some(self.check_for_updates_button(cx)),
+            ),
+            UpdatePhase::Downloading { version } => {
+                (Some(format!("Downloading Blank {version}…")), None)
+            }
+            UpdatePhase::Ready { version } => (
+                Some(format!("Blank {version} is ready.")),
+                Some(
+                    Button::new("settings-update-restart", "Restart")
+                        .plain()
+                        .disabled(update.restarting)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Restart))),
+                ),
+            ),
+            UpdatePhase::CheckUnreachable => (
+                Some(
+                    "Blank could not check for updates. Check your internet connection and try again."
+                        .to_string(),
+                ),
+                Some(self.check_for_updates_button(cx)),
+            ),
+            UpdatePhase::CheckFailed => (
+                Some("Blank could not check for updates. Try again later.".to_string()),
+                Some(self.check_for_updates_button(cx)),
+            ),
+        };
+        let mut details = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(16.0))
+            .min_h(px(32.0))
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child(APP_VERSION.to_string()),
+            );
+        if let Some(words) = words {
+            details = details.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(words),
+            );
+        }
+        if let Some(button) = button {
+            details = details.child(div().flex_none().child(button));
+        }
+        self.choice_row_base(cx)
+            .child(self.choice_row_label("Version", cx))
+            .child(details)
+    }
+
+    /// The quiet `Check for updates` button.
+    fn check_for_updates_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("settings-update-check", "Check for updates")
+            .plain()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckForUpdates)))
+    }
+
     /// The `Account` section: the signed-in account's email and name, and `Sign out`.
     fn account_section(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
@@ -1624,6 +1712,7 @@ impl Render for SettingsView {
         let look_row = self.look_row(cx);
         let about_heading = self.part_heading("About", cx);
         let about_row = self.about_row(cx);
+        let update_row = self.update_row(cx);
         let account_heading = if self.values.account.is_some() {
             Some(self.part_heading("Account", cx))
         } else {
@@ -1634,7 +1723,8 @@ impl Render for SettingsView {
             .child(look_heading)
             .child(look_row)
             .child(about_heading)
-            .child(about_row);
+            .child(about_row)
+            .child(update_row);
         if let Some(heading) = account_heading {
             body = body.child(heading).child(account_row);
         }
