@@ -1575,7 +1575,17 @@ impl ListView {
             let is_name = self.name_column == Some(index);
             let side = column_side(column);
             let value = row.get(index).and_then(|cell| cell.as_deref());
-            let text = shown_text(column.kind, value);
+            let file_field = page
+                .edit
+                .as_ref()
+                .and_then(|edit| edit.fields.get(index))
+                .and_then(|field| field.as_ref())
+                .is_some_and(|spec| spec.kind == FieldKind::File);
+            let text = if file_field {
+                crate::file_field::file_name(value.unwrap_or_default())
+            } else {
+                shown_text(column.kind, value)
+            };
             let mut row_cell = cell(room, is_name, side);
             if is_name {
                 row_cell = row_cell.text_name().text_color(colors.ink);
