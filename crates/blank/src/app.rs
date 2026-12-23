@@ -2478,7 +2478,7 @@ impl BlankWindow {
             || self
                 .file
                 .as_ref()
-                .is_some_and(|open| open.view.read(cx).has_keyboard())
+                .is_some_and(|open| open.view.read(cx).has_keyboard(window))
         {
             return;
         }

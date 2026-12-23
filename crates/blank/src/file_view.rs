@@ -211,9 +211,9 @@ impl FileView {
         self.kind
     }
 
-    /// Whether the editor has the keyboard.
-    pub fn has_keyboard(&self) -> bool {
-        self.focused
+    /// Whether the editor has the keyboard in `window`.
+    pub fn has_keyboard(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
     }
 
     /// Starts looking at the file once the view has its window.
@@ -561,8 +561,8 @@ impl FileView {
     }
 
     /// A key went down while the editor has the keyboard.
-    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focused {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focused && !self.focus_handle.is_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -608,8 +608,8 @@ impl FileView {
     }
 
     /// A key went up while the editor has the keyboard.
-    fn key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focused {
+    fn key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focused && !self.focus_handle.is_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -839,6 +839,13 @@ impl Render for FileView {
                 this.editor_focused(false, cx)
             });
             self.focus_subs = Some((gain, lost));
+        }
+        let focused = self.focus_handle.is_focused(window);
+        if self.focused != focused {
+            self.focused = focused;
+            if let Some(session) = &self.session {
+                session.send(ToEditor::Focus { focused });
+            }
         }
         let back = BackLink::new("file-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FileEvent::Back)));
