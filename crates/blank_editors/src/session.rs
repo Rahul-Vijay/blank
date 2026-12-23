@@ -6,8 +6,12 @@ use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, ToBlank};
@@ -346,5 +350,107 @@ impl Signals {
         let mut state = self.lock();
         change(&mut state);
         self.changed.notify_all();
+    }
+
+    fn wait_until<T>(
+        &self,
+        deadline: Instant,
+        mut ready: impl FnMut(&SignalsState) -> Option<T>,
+    ) -> Option<T> {
+        let mut state = self.lock();
+        loop {
+            if let Some(value) = ready(&state) {
+                return Some(value);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let remained = deadline.saturating_duration_since(now);
+            let (next, _) = self
+                .changed
+                .wait_timeout(state, remained)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = next;
+        }
+    }
+}
+
+/// How often a started program is checked for having ended.
+const PROCESS_STEP: Duration = Duration::from_millis(10);
+
+/// A started editor program, watched until it ends and asked firmly to end when needed.
+pub struct Process {
+    kill: AtomicBool,
+    signals: Arc<Signals>,
+}
+
+impl Process {
+    /// Starts watching `child` on a thread of its own. Gives `None` when no thread could
+    /// be started, after ending the child.
+    pub fn start(child: Child, signals: Arc<Signals>) -> Option<Arc<Process>> {
+        let process = Arc::new(Process {
+            kill: AtomicBool::new(false),
+            signals,
+        });
+        let slot = Arc::new(Mutex::new(Some(child)));
+        let watched_slot = slot.clone();
+        let watched_process = process.clone();
+        let spawned = thread::Builder::new()
+            .name("blank-editor-process".to_string())
+            .spawn(move || watch_child(watched_slot, watched_process));
+        if spawned.is_err() {
+            let child = lock(&slot).take();
+            if let Some(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return None;
+        }
+        Some(process)
+    }
+
+    /// Asks the program to end, now rather than after its save.
+    pub fn kill(&self) {
+        self.kill.store(true, Ordering::SeqCst);
+    }
+
+    /// The program's exit code when it has ended, or `None` while it still runs.
+    pub fn exited(&self) -> Option<Option<i32>> {
+        self.signals.exit()
+    }
+
+    /// Waits up to `wait` for the program to end, giving its exit code when it does.
+    pub fn wait_exit(&self, wait: Duration) -> Option<Option<i32>> {
+        let deadline = Instant::now() + wait;
+        self.signals.wait_until(deadline, |state| state.exit)
+    }
+}
+
+fn watch_child(slot: Arc<Mutex<Option<Child>>>, process: Arc<Process>) {
+    let Some(mut child) = lock(&slot).take() else {
+        return;
+    };
+    let mut killed = false;
+    loop {
+        if process.kill.load(Ordering::SeqCst) && !killed {
+            let _ = child.kill();
+            killed = true;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let code = status.code();
+                drop(child);
+                process.signals.update(|state| state.exit = Some(code));
+                return;
+            }
+            Ok(None) => thread::sleep(PROCESS_STEP),
+            Err(error) => {
+                tracing::warn!(%error, "could not watch an editor program");
+                drop(child);
+                process.signals.update(|state| state.exit = Some(None));
+                return;
+            }
+        }
     }
 }
