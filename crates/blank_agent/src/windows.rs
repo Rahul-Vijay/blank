@@ -2,14 +2,26 @@
 //! running installers and sign-ins, and ending a started program with its children.
 
 use std::{
+    io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    time::{Duration, Instant},
 };
+
+use crate::{LookStop, SetupEnd};
 
 /// The endings a program may have on Windows, in the order looked for: a real program
 /// first, then a batch script. The extensionless file npm also writes is a shell script,
 /// which Windows cannot start, so it is never chosen.
 const ENDINGS: [&str; 3] = [".exe", ".cmd", ".bat"];
+
+/// How long an installer may take.
+const INSTALL_WAIT: Duration = Duration::from_secs(15 * 60);
+
+const STEP: Duration = Duration::from_millis(10);
+
+/// The line Anthropic publishes to install Claude Code on Windows.
+const CLAUDE_INSTALL_LINE: &str = "irm https://claude.ai/install.ps1 | iex";
 
 /// The folder the person's own programs and settings are kept in.
 pub(crate) fn home_folder() -> Option<PathBuf> {
@@ -158,4 +170,106 @@ pub(crate) fn end_program(child: &mut Child) {
     crate::setup::hide_console(&mut kill);
     let _ = kill.status();
     let _ = child.kill();
+}
+
+/// Runs `program` with no input until it ends, its tree is ended, `wait` is up, or `stop` says to give up.
+fn run(
+    program: &Path,
+    args: &[&str],
+    folder: Option<&Path>,
+    wait: Duration,
+    stop: &LookStop,
+) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let mut command = Command::new(program);
+    command.args(args);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    for name in crate::claude::STRIPPED {
+        command.env_remove(name);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::setup::add_program_folder(&mut command, program);
+    crate::setup::hide_console(&mut command);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => return SetupEnd::NotStarted,
+    };
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        end_tree(&mut child);
+        return SetupEnd::NotStarted;
+    };
+    discard(stdout);
+    discard(stderr);
+    let deadline = Instant::now() + wait;
+    loop {
+        if stop.stopped() {
+            end_tree(&mut child);
+            return SetupEnd::Stopped;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    SetupEnd::Done
+                } else {
+                    SetupEnd::Failed
+                };
+            }
+            Ok(None) => {}
+            Err(_) => {
+                end_tree(&mut child);
+                return SetupEnd::Failed;
+            }
+        }
+        if Instant::now() >= deadline {
+            end_tree(&mut child);
+            return SetupEnd::TookTooLong;
+        }
+        std::thread::sleep(STEP);
+    }
+}
+
+/// Ends a program with everything it started and collects its exit status.
+fn end_tree(child: &mut Child) {
+    end_program(child);
+    let _ = child.wait();
+}
+
+/// Reads `stream` to its end and throws away what it says.
+fn discard(mut stream: impl Read + Send + 'static) {
+    drop(std::thread::spawn(move || {
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
+    }));
+}
+
+/// Installs Claude Code with Anthropic's own Windows installer.
+pub(crate) fn claude_install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let home = home_folder();
+    match installer {
+        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop),
+        None => run(
+            Path::new("powershell.exe"),
+            &[
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                CLAUDE_INSTALL_LINE,
+            ],
+            home.as_deref(),
+            INSTALL_WAIT,
+            stop,
+        ),
+    }
 }

@@ -186,9 +186,9 @@ fn claude_install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
 }
 
 /// Installs Claude Code with its maker's own installer.
-#[cfg(not(unix))]
-fn claude_install(_installer: Option<&Path>, _stop: &LookStop) -> SetupEnd {
-    SetupEnd::NotStarted
+#[cfg(windows)]
+fn claude_install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    crate::windows::claude_install(installer, stop)
 }
 
 /// Starts Claude Code's own sign-in.
