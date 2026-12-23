@@ -12,7 +12,8 @@ mod to_editor;
 mod types;
 
 pub use codec::{
-    MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE, write_to_blank, write_to_editor,
+    MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE, read_from_blank, write_to_blank,
+    write_to_editor,
 };
 pub use error::{ReadError, WriteError};
 pub use kind::FileKind;

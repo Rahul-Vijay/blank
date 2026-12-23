@@ -1,10 +1,12 @@
 //! Writing and reading messages: a four byte big-endian length, then JSON, then any pixels.
 
-use std::io::Write;
+use std::io::{Read, Write};
 
 use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-use crate::error::WriteError;
+use crate::error::{ReadError, WriteError};
 use crate::to_blank::ToBlank;
 use crate::to_editor::ToEditor;
 
@@ -76,4 +78,104 @@ fn picture_byte_len(width: u32, height: u32) -> Result<usize, String> {
         ));
     }
     Ok(bytes as usize)
+}
+
+/// The `type` names of every message Blank sends.
+const TO_EDITOR_TYPES: &[&str] = &[
+    "open",
+    "resize",
+    "pointer_moved",
+    "pointer_left",
+    "mouse_down",
+    "mouse_up",
+    "scroll",
+    "pinch",
+    "key_down",
+    "key_up",
+    "text_input",
+    "copy",
+    "cut",
+    "paste",
+    "focus",
+    "theme",
+    "picture_taken",
+    "save",
+    "reload",
+    "close",
+];
+
+/// Read one message Blank sent to `reader`. Unknown message kinds from a newer peer are skipped.
+pub fn read_from_blank<R: Read>(reader: &mut R) -> Result<ToEditor, ReadError> {
+    read_known(reader, TO_EDITOR_TYPES)
+}
+
+fn read_known<R: Read, M: DeserializeOwned>(
+    reader: &mut R,
+    types: &[&str],
+) -> Result<M, ReadError> {
+    loop {
+        let value = read_value(reader)?;
+        if types.contains(&message_type(&value)?) {
+            return Ok(serde_json::from_value(value)?);
+        }
+    }
+}
+
+fn read_value<R: Read>(reader: &mut R) -> Result<Value, ReadError> {
+    let length = read_length(reader)?;
+    if length > MAX_MESSAGE_BYTES {
+        return Err(ReadError::TooLarge {
+            size: length,
+            limit: MAX_MESSAGE_BYTES,
+        });
+    }
+    let mut body = vec![0u8; length];
+    read_exact(reader, &mut body)?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+fn message_type(value: &Value) -> Result<&str, ReadError> {
+    value
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ReadError::Invalid("a message has no type".into()))
+}
+
+fn read_length<R: Read>(reader: &mut R) -> Result<usize, ReadError> {
+    let mut bytes = [0u8; 4];
+    read_prefix(reader, &mut bytes)?;
+    Ok(u32::from_be_bytes(bytes) as usize)
+}
+
+/// Read exactly `buffer.len()` bytes, reporting a clean end as [`ReadError::Closed`].
+fn read_prefix<R: Read>(reader: &mut R, buffer: &mut [u8]) -> Result<(), ReadError> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match reader.read(&mut buffer[filled..]) {
+            Ok(0) if filled == 0 => return Err(ReadError::Closed),
+            Ok(0) => return Err(truncated()),
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ReadError::Io(error)),
+        }
+    }
+    Ok(())
+}
+
+/// Read exactly `buffer.len()` bytes, treating an early end as a broken message.
+fn read_exact<R: Read>(reader: &mut R, buffer: &mut [u8]) -> Result<(), ReadError> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match reader.read(&mut buffer[filled..]) {
+            Ok(0) => return Err(truncated()),
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ReadError::Io(error)),
+        }
+    }
+    Ok(())
+}
+
+fn truncated() -> ReadError {
+    ReadError::Invalid("the connection ended in the middle of a message".into())
 }
