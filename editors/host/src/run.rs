@@ -217,6 +217,13 @@ impl<E: Editor> HostState<E> {
         }
     }
 
+    /// Whether the file is one Blank reads only, so the program never writes it.
+    fn read_only(&self) -> bool {
+        self.path
+            .as_deref()
+            .is_some_and(|path| !FileKind::saves_path(path))
+    }
+
     fn deadline(&self) -> Option<Instant> {
         let mut deadline = self.next_repaint;
         if let Some(save) = self.autosave_at {
@@ -493,7 +500,7 @@ impl<E: Editor> HostState<E> {
             self.next_repaint = Some(self.next_repaint.map_or(at, |current| current.min(at)));
         }
 
-        let dirty = self.editor.as_ref().is_some_and(|editor| editor.dirty());
+        let dirty = !self.read_only() && self.editor.as_ref().is_some_and(|editor| editor.dirty());
         let newly_dirty = dirty && !self.dirty_reported;
         if dirty != self.dirty_reported {
             write_out(out, &ToBlank::Dirty { dirty })?;
@@ -510,9 +517,13 @@ impl<E: Editor> HostState<E> {
     }
 
     fn autosave(&mut self, out: &mut TcpStream) -> Result<(), ()> {
-        let outcome = match self.editor.as_mut() {
-            Some(editor) if editor.dirty() => Some(editor.save(false)),
-            _ => None,
+        let outcome = if self.read_only() {
+            None
+        } else {
+            match self.editor.as_mut() {
+                Some(editor) if editor.dirty() => Some(editor.save(false)),
+                _ => None,
+            }
         };
         let Some(result) = outcome else {
             return self.report_dirty(out);
@@ -537,7 +548,7 @@ impl<E: Editor> HostState<E> {
     }
 
     fn report_dirty(&mut self, out: &mut TcpStream) -> Result<(), ()> {
-        let dirty = self.editor.as_ref().is_some_and(|editor| editor.dirty());
+        let dirty = !self.read_only() && self.editor.as_ref().is_some_and(|editor| editor.dirty());
         if dirty != self.dirty_reported {
             write_out(out, &ToBlank::Dirty { dirty })?;
             self.dirty_reported = dirty;
@@ -550,6 +561,19 @@ impl<E: Editor> HostState<E> {
 
     fn save_now(&mut self, out: &mut TcpStream) -> Result<(), ()> {
         self.autosave_at = None;
+        if self.read_only() {
+            self.frame_wanted = true;
+            write_out(
+                out,
+                &ToBlank::SaveFailed {
+                    message: one_sentence(
+                        "Blank could not save the file",
+                        "this kind of file is reading only",
+                    ),
+                },
+            )?;
+            return self.report_dirty(out);
+        }
         let result = match self.editor.as_mut() {
             Some(editor) => editor.save(true),
             None => return Ok(()),
@@ -604,7 +628,9 @@ impl<E: Editor> HostState<E> {
     }
 
     fn finish(&mut self, out: &mut TcpStream) {
-        if let Some(editor) = self.editor.as_mut() {
+        if !self.read_only()
+            && let Some(editor) = self.editor.as_mut()
+        {
             match editor.save(true) {
                 Ok(wrote) => {
                     if wrote {
