@@ -31,25 +31,10 @@ cleanup_work() {
 release_mac() {
   require_gh
   command -v lipo >/dev/null 2>&1 || fail "The lipo program is needed to check the Mac program, and it is not on this computer."
-  local tag="v$version" runs run_info run_id status conclusion rest is_draft work binary archs
+  local tag="v$version" is_draft work binary archs lowest target
   local has_arm64=0 has_x86_64=0 arch dmg zip
   local -a arch_list=()
-  runs="$(gh run list --repo "$repo" --workflow release.yml --event push --limit 50 --json databaseId,status,conclusion,headBranch,createdAt)" ||
-    fail "Could not ask GitHub for the release build of $tag."
-  run_info="$(printf '%s' "$runs" | python3 -c '
-import json, sys
-runs = [run for run in json.load(sys.stdin) if run.get("headBranch") == sys.argv[1]]
-runs.sort(key=lambda run: run.get("createdAt") or "", reverse=True)
-if runs:
-    print("%s\t%s\t%s" % (runs[0].get("databaseId", ""), runs[0].get("status", ""), runs[0].get("conclusion") or ""))
-' "$tag")" || fail "Could not read the release build list for $tag."
-  [ -n "$run_info" ] || fail "There is no release build for tag $tag."
-  run_id="${run_info%%$'\t'*}"
-  rest="${run_info#*$'\t'}"
-  status="${rest%%$'\t'*}"
-  conclusion="${rest#*$'\t'}"
-  [ "$status" = "completed" ] || fail "The release build for tag $tag has not finished yet."
-  [ "$conclusion" = "success" ] || fail "The release build for tag $tag did not succeed."
+  command -v cargo >/dev/null 2>&1 || fail "The cargo program is needed to build Blank, and it is not on this computer."
   if ! gh release view "$tag" --repo "$repo" --json isDraft >/dev/null 2>&1; then
     fail "There is no draft release for tag $tag."
   fi
@@ -58,11 +43,17 @@ if runs:
   [ "$is_draft" = "true" ] || fail "The release for tag $tag is not a draft."
   work="$(mktemp -d)" || fail "Could not make a work folder."
   trap cleanup_work EXIT
-  mkdir -p "$work/run" "$work/out"
-  gh run download "$run_id" --repo "$repo" --name blank-mac --dir "$work/run" ||
-    fail "The release build for tag $tag has no blank-mac program to fetch."
-  binary="$(find "$work/run" -type f -name blank-mac -print -quit)"
-  [ -n "$binary" ] && [ -f "$binary" ] || fail "The release build for tag $tag has no blank-mac program to fetch."
+  mkdir -p "$work/out"
+  lowest="$(plutil -extract LSMinimumSystemVersion raw "$here/macos/Info.plist.template")" ||
+    fail "Could not read the lowest macOS from the Info.plist template."
+  for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    (cd "$root" && MACOSX_DEPLOYMENT_TARGET="$lowest" CARGO_INCREMENTAL=0 \
+      cargo build --release --locked -p blank --target "$target") ||
+      fail "Could not build Blank for $target. If the target is missing, add it with: rustup target add $target"
+  done
+  binary="$work/blank-mac"
+  lipo -create "$root/target/aarch64-apple-darwin/release/blank" "$root/target/x86_64-apple-darwin/release/blank" \
+    -output "$binary" || fail "Could not join the two Mac programs into one."
   archs="$(lipo -archs "$binary" 2>/dev/null || true)"
   read -r -a arch_list <<<"$archs"
   for arch in "${arch_list[@]}"; do
@@ -72,7 +63,7 @@ if runs:
     esac
   done
   if [ "$has_arm64" -ne 1 ] || [ "$has_x86_64" -ne 1 ]; then
-    fail "The fetched program is not for both Mac chips (lipo found: ${archs:-none})."
+    fail "The built program is not for both Mac chips (lipo found: ${archs:-none})."
   fi
   bash "$here/macos/package.sh" --binary "$binary" --version "$version" --out "$work/out" \
     --sign "$identity" --notary-key "$notary_key" --notary-key-id "$notary_key_id" --notary-issuer "$notary_issuer"
