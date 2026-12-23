@@ -149,6 +149,7 @@ struct HostState<E: Editor> {
     failed: bool,
     focused: bool,
     opened: bool,
+    path: Option<String>,
     frame_wanted: bool,
     next_repaint: Option<Instant>,
     awaiting_picture: Option<u64>,
@@ -175,6 +176,7 @@ impl<E: Editor> HostState<E> {
             failed: false,
             focused: true,
             opened: false,
+            path: None,
             frame_wanted: false,
             next_repaint: None,
             awaiting_picture: None,
@@ -268,6 +270,14 @@ impl<E: Editor> HostState<E> {
                 self.frame_wanted = true;
                 Ok(Step::Continue)
             }
+            ToEditor::Save => {
+                self.save_now(out)?;
+                Ok(Step::Continue)
+            }
+            ToEditor::Reload => {
+                self.reload(out)?;
+                Ok(Step::Continue)
+            }
             ToEditor::PictureTaken { number } => {
                 if self.awaiting_picture == Some(number) {
                     self.awaiting_picture = None;
@@ -306,6 +316,7 @@ impl<E: Editor> HostState<E> {
             self.scale = scale;
         }
         self.dark = dark;
+        self.path = Some(path.clone());
         let graphics = match Graphics::new() {
             Ok(graphics) => graphics,
             Err(reason) => {
@@ -346,6 +357,8 @@ impl<E: Editor> HostState<E> {
                 let message = one_sentence("Blank could not open the file", &reason);
                 write_out(out, &ToBlank::OpenFailed { message })?;
                 self.failed = true;
+                self.ctx = None;
+                self.graphics = None;
                 Ok(Step::Continue)
             }
         }
@@ -508,6 +521,54 @@ impl<E: Editor> HostState<E> {
         }
         if !dirty {
             self.autosave_at = None;
+        }
+        Ok(())
+    }
+
+    fn save_now(&mut self, out: &mut TcpStream) -> Result<(), ()> {
+        self.autosave_at = None;
+        let result = match self.editor.as_mut() {
+            Some(editor) => editor.save(true),
+            None => return Ok(()),
+        };
+        self.frame_wanted = true;
+        self.flush_sink(out)?;
+        match result {
+            Ok(_) => write_out(out, &ToBlank::Saved)?,
+            Err(reason) => write_out(
+                out,
+                &ToBlank::SaveFailed {
+                    message: one_sentence("Blank could not save the file", &reason),
+                },
+            )?,
+        }
+        self.report_dirty(out)
+    }
+
+    fn reload(&mut self, out: &mut TcpStream) -> Result<(), ()> {
+        let Some(editor) = self.editor.as_mut() else {
+            return Ok(());
+        };
+        let ctx = self.ctx.as_ref().expect("an open editor has a context");
+        let Some(path) = self.path.clone() else {
+            return Ok(());
+        };
+        let result = editor.reload(ctx, &path);
+        self.autosave_at = None;
+        self.flush_sink(out)?;
+        match result {
+            Ok(()) => {
+                self.frame_wanted = true;
+                self.report_dirty(out)?;
+            }
+            Err(reason) => {
+                write_out(
+                    out,
+                    &ToBlank::OpenFailed {
+                        message: one_sentence("Blank could not open the file", &reason),
+                    },
+                )?;
+            }
         }
         Ok(())
     }
