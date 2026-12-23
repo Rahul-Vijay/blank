@@ -21,7 +21,8 @@ These rules apply to every change, by a person or by a coding agent.
 
 Builds are large. Keep them from multiplying:
 
-- Never run `cargo build --release`, `cargo doc`, `cargo clean` or `cargo install`.
+- Never run `cargo build --release`, `cargo doc`, `cargo clean` or `cargo install`. The one
+  exception is `packaging/release.sh mac`, which builds the Mac download for a release.
 - Never set `CARGO_TARGET_DIR` or pass `--target-dir`.
 - Check your work with exactly these:
   - `cargo clippy --workspace --all-targets` (no warnings allowed)
