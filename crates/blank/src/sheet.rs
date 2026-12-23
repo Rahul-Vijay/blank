@@ -2907,6 +2907,7 @@ impl SheetView {
             if has_file {
                 row = row.child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_body()
