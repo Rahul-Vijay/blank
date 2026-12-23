@@ -618,6 +618,7 @@ pub fn get(
     if !matches!(outcome, Done(_)) {
         let _ = fs::remove_dir(&folder);
         let _ = fs::remove_dir(&kind_folder);
+        let _ = fs::remove_dir(&editors);
     }
     outcome
 }
