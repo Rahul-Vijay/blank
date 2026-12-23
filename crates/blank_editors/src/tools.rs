@@ -10,11 +10,26 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use blank_editor_wire::MCP_MODE;
 use serde_json::{Value, json};
 
+/// The note left where a picture in an answer was.
+const PICTURE_NOTE: &str = "(A picture in the answer was left out.)";
+
+/// The note left where another kind of block in an answer was.
+const OTHER_NOTE: &str = "(Part of the answer was left out.)";
+
 /// Why a request to an editor program did not finish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolError {
     /// The program did not start, went away, or said an answer that was not the protocol's.
     Stopped,
+}
+
+/// What one tool of an editor program said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolAnswer {
+    /// The text of the tool's answer, with pictures left out.
+    pub text: String,
+    /// Whether the tool itself reported an error.
+    pub is_error: bool,
 }
 
 /// A running editor program in its `mcp` mode, with its tools.
@@ -55,6 +70,43 @@ impl ToolClient {
             return Err(error);
         }
         Ok(client)
+    }
+
+    /// Lists the tools the editor program offers, as the program lists them.
+    pub fn list(&mut self) -> Result<Vec<Value>, ToolError> {
+        let reply = self.request("tools/list", json!({}))?;
+        let result = reply.get("result").ok_or(ToolError::Stopped)?;
+        let tools = result
+            .get("tools")
+            .and_then(Value::as_array)
+            .ok_or(ToolError::Stopped)?;
+        Ok(tools.clone())
+    }
+
+    /// Runs one tool of the editor program and gives what it said.
+    pub fn call(&mut self, tool: &str, arguments: Value) -> Result<ToolAnswer, ToolError> {
+        let arguments = if arguments.is_null() {
+            json!({})
+        } else {
+            arguments
+        };
+        let reply = self.request(
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        )?;
+        if let Some(error) = reply.get("error") {
+            let text = error
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| error.to_string());
+            return Ok(ToolAnswer {
+                text,
+                is_error: true,
+            });
+        }
+        let result = reply.get("result").ok_or(ToolError::Stopped)?;
+        Ok(answer_of(result))
     }
 
     /// Ends the editor program.
@@ -128,5 +180,42 @@ impl ToolClient {
 impl Drop for ToolClient {
     fn drop(&mut self) {
         self.end();
+    }
+}
+
+/// Turns one `tools/call` result into the text the AI reads.
+fn answer_of(result: &Value) -> ToolAnswer {
+    let is_error = result
+        .get("isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut parts = Vec::new();
+    if let Some(content) = result.get("content").and_then(Value::as_array) {
+        for block in content {
+            let block_type = block
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let picture = block_type == "image"
+                || block
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .is_some_and(|mime| mime.starts_with("image/"));
+            if picture {
+                parts.push(PICTURE_NOTE.to_string());
+            } else if let Some(text) = block.get("text").and_then(Value::as_str) {
+                parts.push(text.to_string());
+            } else {
+                parts.push(OTHER_NOTE.to_string());
+            }
+        }
+    } else if let Some(structured) = result.get("structuredContent") {
+        parts.push(structured.to_string());
+    } else if !result.is_null() {
+        parts.push(result.to_string());
+    }
+    ToolAnswer {
+        text: parts.join("\n"),
+        is_error,
     }
 }
