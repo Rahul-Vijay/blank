@@ -7,14 +7,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use blank_editor_wire::{FileKind, ToBlank, ToEditor};
+use blank_editor_wire::{FileKind, Position, ToBlank, ToEditor};
 use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Render,
-    RenderImage, SharedString, Task, Window, canvas, div, prelude::*, px,
+    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, MouseExitEvent,
+    MouseMoveEvent, Render, RenderImage, SharedString, Subscription, Task, Window, canvas, div,
+    prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -92,6 +93,12 @@ pub struct FileView {
     reported_size: Option<(f32, f32, f32)>,
     /// Whether the last theme sent to the open session was dark.
     reported_dark: Option<bool>,
+    /// The focus listeners on the editor area, once the view has a window.
+    focus_subs: Option<(Subscription, Subscription)>,
+    /// Whether the editor area has the keyboard.
+    focused: bool,
+    /// Whether the pointer is over the editor area.
+    pointer_inside: bool,
     start_task: Option<Task<()>>,
     download_cancel: Option<Arc<AtomicBool>>,
     download_task: Option<Task<()>>,
@@ -136,6 +143,9 @@ impl FileView {
             area_bounds: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
             reported_size: None,
             reported_dark: None,
+            focus_subs: None,
+            focused: false,
+            pointer_inside: false,
             start_task: None,
             download_cancel: None,
             download_task: None,
@@ -306,6 +316,11 @@ impl FileView {
                         view.session = Some(session);
                         view.reported_size = None;
                         view.reported_dark = None;
+                        if view.focused
+                            && let Some(session) = &view.session
+                        {
+                            session.send(ToEditor::Focus { focused: true });
+                        }
                         view.drain_events(events, session_id, cx);
                         cx.notify();
                         if installed {
@@ -319,6 +334,60 @@ impl FileView {
             })
             .ok();
         }));
+    }
+
+    /// Sends a message to the open editor, if one is ready for input.
+    fn send_input(&self, message: ToEditor) {
+        if matches!(self.state, FileState::Starting | FileState::Open)
+            && let Some(session) = &self.session
+        {
+            session.send(message);
+        }
+    }
+
+    /// A position in window points as a position in the editor's area.
+    fn local(&self, position: gpui::Point<gpui::Pixels>) -> Position {
+        let (left, top, _, _) = self.area_bounds.get();
+        Position {
+            x: f32::from(position.x) - left,
+            y: f32::from(position.y) - top,
+        }
+    }
+
+    /// The keyboard came to the editor area or left it.
+    fn editor_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if self.focused == focused {
+            return;
+        }
+        self.focused = focused;
+        if let Some(session) = &self.session {
+            session.send(ToEditor::Focus { focused });
+        }
+        cx.notify();
+    }
+
+    /// The pointer moved over the editor area.
+    fn mouse_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if !self.pointer_inside {
+            self.pointer_inside = true;
+        }
+        self.send_input(ToEditor::PointerMoved {
+            position: self.local(event.position),
+        });
+    }
+
+    /// The pointer left the editor area.
+    fn mouse_left(&mut self, _: &MouseExitEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.pointer_inside {
+            self.pointer_inside = false;
+            self.send_input(ToEditor::PointerLeft);
+            cx.notify();
+        }
     }
 
     /// Tells the session the area's new size and theme and the picture, after a frame painted.
@@ -479,6 +548,15 @@ impl Render for FileView {
             self.started = true;
             self.begin(window, cx);
         }
+        if self.focus_subs.is_none() {
+            let gain = cx.on_focus(&self.focus_handle, window, |this, _, cx| {
+                this.editor_focused(true, cx)
+            });
+            let lost = cx.on_blur(&self.focus_handle, window, |this, _, cx| {
+                this.editor_focused(false, cx)
+            });
+            self.focus_subs = Some((gain, lost));
+        }
         let back = BackLink::new("file-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FileEvent::Back)));
         let header = div()
@@ -618,6 +696,10 @@ impl Render for FileView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
+                    .track_focus(&self.focus_handle)
+                    .key_context("FileEditor")
+                    .on_mouse_move(cx.listener(Self::mouse_moved))
+                    .on_mouse_exit(cx.listener(Self::mouse_left))
                     .child(body)
                     .child(picture_canvas),
             )
