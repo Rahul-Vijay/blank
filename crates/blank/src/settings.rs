@@ -867,31 +867,9 @@ impl SettingsView {
             .child(self.look.clone())
     }
 
-    /// The `Blank` row: the version of Blank this window is talking to.
+    /// The `Blank` row: the version of Blank this window is talking to, how updating
+    /// stands, and its action.
     fn about_row(&self, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        let version = self
-            .choices
-            .as_ref()
-            .and_then(|choices| choices.version.as_deref())
-            .unwrap_or(APP_VERSION);
-        self.choice_row_base(cx)
-            .child(self.choice_row_label("Blank", cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .min_h(px(32.0))
-                    .text_body()
-                    .text_color(colors.ink)
-                    .child(format!("Version {version}"))
-                    .child(early_beta_label(colors)),
-            )
-    }
-
-    /// The `Version` row: this copy's version, how updating stands, and its action.
-    fn update_row(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let update = &self.values.update;
         let (words, button): (Option<String>, Option<Button>) = match &update.phase {
@@ -934,6 +912,11 @@ impl SettingsView {
                 Some(self.check_for_updates_button(cx)),
             ),
         };
+        let version = self
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.version.as_deref())
+            .unwrap_or(APP_VERSION);
         let mut details = div()
             .flex()
             .flex_1()
@@ -943,11 +926,15 @@ impl SettingsView {
             .min_h(px(32.0))
             .child(
                 div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
                     .whitespace_nowrap()
                     .text_body()
                     .text_color(colors.ink)
-                    .child(APP_VERSION.to_string()),
+                    .child(format!("Version {version}"))
+                    .child(early_beta_label(colors)),
             );
         if let Some(words) = words {
             details = details.child(
@@ -963,7 +950,7 @@ impl SettingsView {
             details = details.child(div().flex_none().child(button));
         }
         self.choice_row_base(cx)
-            .child(self.choice_row_label("Version", cx))
+            .child(self.choice_row_label("Blank", cx))
             .child(details)
     }
 
@@ -1712,7 +1699,6 @@ impl Render for SettingsView {
         let look_row = self.look_row(cx);
         let about_heading = self.part_heading("About", cx);
         let about_row = self.about_row(cx);
-        let update_row = self.update_row(cx);
         let account_heading = if self.values.account.is_some() {
             Some(self.part_heading("Account", cx))
         } else {
@@ -1723,8 +1709,7 @@ impl Render for SettingsView {
             .child(look_heading)
             .child(look_row)
             .child(about_heading)
-            .child(about_row)
-            .child(update_row);
+            .child(about_row);
         if let Some(heading) = account_heading {
             body = body.child(heading).child(account_row);
         }
