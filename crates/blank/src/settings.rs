@@ -803,9 +803,16 @@ impl SettingsView {
         });
     }
 
-    /// A choice row inside the block of the AI in use, lined up under its name.
+    /// A choice row inside the block of the AI in use, lined up under its name. When the
+    /// controls do not fit beside the label, they wrap onto the next line.
     fn ai_choice_row(&self) -> Div {
-        div().flex().items_start().gap(px(24.0)).pt(px(14.0))
+        div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_x(px(24.0))
+            .gap_y(px(8.0))
+            .pt(px(14.0))
     }
 
     /// The `Model` row: the AI's own choice first, then each model it offers.
@@ -816,8 +823,7 @@ impl SettingsView {
         let mut content = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
+            .flex_none()
             .gap(px(4.0))
             .child(self.model.clone());
         if self.failed == Some(ChoiceRow::Model) {
@@ -931,8 +937,7 @@ impl SettingsView {
         let mut content = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
+            .flex_none()
             .gap(px(4.0))
             .child(self.effort.clone())
             .child(
