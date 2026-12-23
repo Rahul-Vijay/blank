@@ -1,3 +1,34 @@
 //! Finding, downloading and putting in place a newer Blank.
 //!
 //! Nothing here uses GPUI: the window runs these blocking calls off its thread.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use ed25519_dalek::{Signature, VerifyingKey};
+
+/// Blank's public key for the updates list, in base64.
+pub const PUBLIC_KEY: &str = "XsDaeEPN46OV0h8ImZH133Or2KXw1C2CXh0Qf5yUU7U=";
+
+/// Whether `signature` is a good Ed25519 signature of `message` under `public_key`.
+///
+/// The public key and signature are base64 text; surrounding white space is ignored.
+pub fn verify_signature(public_key: &str, message: &[u8], signature: &str) -> bool {
+    let Ok(key) = STANDARD.decode(public_key.trim()) else {
+        return false;
+    };
+    let Ok(key) = <[u8; 32]>::try_from(key) else {
+        return false;
+    };
+    let Ok(verifying_key) = VerifyingKey::from_bytes(&key) else {
+        return false;
+    };
+    let Ok(signature) = STANDARD.decode(signature.trim()) else {
+        return false;
+    };
+    let Ok(signature) = <[u8; 64]>::try_from(signature) else {
+        return false;
+    };
+    verifying_key
+        .verify_strict(message, &Signature::from_bytes(&signature))
+        .is_ok()
+}
