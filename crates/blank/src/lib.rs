@@ -40,12 +40,15 @@ use gpui::App;
 
 use crate::{
     actions::{NewWindow, Quit, bind_default_keys},
-    app::{install_menus, open_blank_window, open_blank_window_with},
+    app::{install_menus, open_blank_window, open_blank_window_with, watch_inbox},
 };
 
 /// Launches the `blank` GPUI desktop application, showing the file at `opening` when given.
 pub fn run(opening: Option<PathBuf>) {
-    gpui_platform::application().run(|cx: &mut App| {
+    let inbox = hand_over::Inbox::default();
+    let _listening =
+        store::state_folder().and_then(|folder| hand_over::listen(&folder, inbox.clone()));
+    gpui_platform::application().run(move |cx: &mut App| {
         #[cfg(target_os = "macos")]
         dock_icon::show();
         cx.set_app_identity("dev.blank.app", "Blank");
@@ -77,6 +80,7 @@ pub fn run(opening: Option<PathBuf>) {
         store::open_shared(cx, Some(blank_client::blank_sign_in()));
         install_menus(cx);
         open_blank_window_with(cx, opening);
+        watch_inbox(cx, inbox);
         cx.activate(true);
     });
 }

@@ -3362,6 +3362,46 @@ impl Render for BlankWindow {
     }
 }
 
+/// Takes files handed to Blank from outside as they arrive and shows each in the window in
+/// front, opening a window for it when Blank has none.
+pub fn watch_inbox(cx: &mut App, inbox: crate::hand_over::Inbox) {
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        loop {
+            let paths = inbox.take();
+            if !paths.is_empty() {
+                cx.update(|cx| {
+                    for path in &paths {
+                        open_file_in_front(cx, path);
+                    }
+                });
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+        }
+    })
+    .detach();
+}
+
+/// Shows `path` in the window in front, opening a window for it when Blank has none, and
+/// brings that window to the front.
+pub fn open_file_in_front(cx: &mut App, path: &std::path::Path) {
+    let handle = cx
+        .active_window()
+        .or_else(|| cx.window_stack().and_then(|stack| stack.into_iter().next()))
+        .or_else(|| cx.windows().into_iter().next());
+    if let Some(handle) = handle
+        && let Ok(view) = handle.read::<BlankWindow, _, _>(&*cx, |view, _| view)
+    {
+        view.update(cx, |this, cx| this.open_file_from_outside(path, cx));
+        cx.activate(true);
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    open_blank_window_with(cx, Some(path.to_path_buf()));
+    cx.activate(true);
+}
+
 /// Installs native OS application menus.
 pub fn install_menus(cx: &mut App) {
     cx.set_menus([

@@ -25,6 +25,12 @@ fn main() -> ExitCode {
             std::path::absolute(&path).unwrap_or(path)
         }
     });
+    if let Some(path) = &opening
+        && let Some(folder) = blank::store::state_folder()
+        && blank::hand_over::hand_over(&folder, path)
+    {
+        return ExitCode::SUCCESS;
+    }
     blank::run(opening);
     ExitCode::SUCCESS
 }
