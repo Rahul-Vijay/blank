@@ -43,3 +43,24 @@ Builds are large. Keep them from multiplying:
 - Nothing about a particular business is hardcoded. List names, columns and labels come
   from the workspace's database, never from Rust code.
 - Text on screen is plain sentence case, with no emoji.
+
+## Editors
+
+`editors/` holds one program per kind of file (`sheet`, `word`, `pdf`), each its own
+Cargo workspace and never part of `cargo clippy --workspace`. Blank downloads them on
+first use and runs them beside itself, never linked into Blank.
+
+For a change in one of them, run inside its folder: `cargo clippy --all-targets` and
+`cargo fmt --all --check`. Their build folders are large; remove them when done.
+
+To run Blank with editors built on this computer, build a program with
+`cargo build --release --locked` in its folder and gzip it to `editors-local/`. Put an
+`editors.json` there too (fields in `crates/blank_editors/src/fetch.rs`) whose entries
+point at those `.gz` files on the same local address, with their `size` and `sha256`.
+Serve that folder on loopback and point `BLANK_EDITORS_URL` at the list; plain `http`
+is allowed only on `127.0.0.1` or `localhost`:
+
+```bash
+python3 -m http.server 8000 --bind 127.0.0.1 --directory editors-local
+BLANK_EDITORS_URL=http://127.0.0.1:8000/editors.json cargo run
+```
