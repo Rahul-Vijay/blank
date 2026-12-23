@@ -13,6 +13,11 @@ use blank_editor_wire::{
 
 use crate::{Editor, HostSink};
 
+enum Step {
+    Continue,
+    Exit,
+}
+
 enum Incoming {
     Message(ToEditor),
     Lost,
@@ -83,8 +88,12 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
         let _ = sender.send(Incoming::StdinClosed);
     });
 
-    let sink = HostSink::new();
+    let mut host = HostState::<E>::new();
     loop {
+        match host.service(&mut out) {
+            Ok(Step::Continue) => {}
+            Ok(Step::Exit) | Err(()) => return Ok(()),
+        }
         let Ok(incoming) = receiver.recv() else {
             return Ok(());
         };
@@ -92,23 +101,109 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
         loop {
             match receiver.try_recv() {
                 Ok(event) => batch.push(event),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
         for event in batch {
             match event {
                 Incoming::StdinClosed | Incoming::Lost => return Ok(()),
-                Incoming::Message(ToEditor::Close) => {
-                    let _ = write_to_blank(&mut out, &ToBlank::Closed);
-                    return Ok(());
-                }
-                Incoming::Message(_) => {}
+                Incoming::Message(message) => match host.handle(message, &mut out) {
+                    Ok(Step::Continue) => {}
+                    Ok(Step::Exit) | Err(()) => return Ok(()),
+                },
             }
         }
-        for message in sink.drain() {
-            write_to_blank(&mut out, &message)
-                .map_err(|error| format!("could not send a message: {error}"))?;
+        if let Err(()) = host.flush_sink(&mut out) {
+            return Ok(());
         }
+    }
+}
+
+struct HostState<E: Editor> {
+    editor: Option<E>,
+    ctx: Option<egui::Context>,
+    sink: HostSink,
+    failed: bool,
+}
+
+impl<E: Editor> HostState<E> {
+    fn new() -> Self {
+        Self {
+            editor: None,
+            ctx: None,
+            sink: HostSink::new(),
+            failed: false,
+        }
+    }
+
+    fn service(&mut self, _out: &mut TcpStream) -> Result<Step, ()> {
+        Ok(Step::Continue)
+    }
+
+    fn handle(&mut self, message: ToEditor, out: &mut TcpStream) -> Result<Step, ()> {
+        match message {
+            ToEditor::Open {
+                path,
+                width: _width,
+                height: _height,
+                scale: _scale,
+                dark,
+            } => self.open(path, dark, out),
+            ToEditor::Close => {
+                let _ = write_out(out, &ToBlank::Closed);
+                Ok(Step::Exit)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    fn open(&mut self, path: String, dark: bool, out: &mut TcpStream) -> Result<Step, ()> {
+        if self.editor.is_some() || self.failed {
+            return Ok(Step::Continue);
+        }
+        let ctx = egui::Context::default();
+        E::setup(&ctx, dark);
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        match E::open(&ctx, &path, &self.sink) {
+            Ok(editor) => {
+                self.editor = Some(editor);
+                self.ctx = Some(ctx);
+                self.flush_sink(out)?;
+                Ok(Step::Continue)
+            }
+            Err(reason) => {
+                let message = one_sentence("Blank could not open the file", &reason);
+                write_out(out, &ToBlank::OpenFailed { message })?;
+                self.failed = true;
+                Ok(Step::Continue)
+            }
+        }
+    }
+
+    fn flush_sink(&mut self, out: &mut TcpStream) -> Result<(), ()> {
+        for message in self.sink.drain() {
+            write_out(out, &message)?;
+        }
+        Ok(())
+    }
+}
+
+fn write_out(out: &mut TcpStream, message: &ToBlank) -> Result<(), ()> {
+    write_to_blank(out, message).map_err(|error| {
+        eprintln!("Blank editor could not send a message: {error}");
+    })
+}
+
+fn one_sentence(prefix: &str, reason: &str) -> String {
+    let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    let reason = reason.trim_end_matches('.');
+    if reason.is_empty() {
+        format!("{prefix}.")
+    } else {
+        format!("{prefix}: {reason}.")
     }
 }
