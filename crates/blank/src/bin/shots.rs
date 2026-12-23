@@ -35,6 +35,7 @@ mod macos {
         TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
         ui_font_features,
     };
+    use blank_update::Version;
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
         Modifiers, Render, VisualTestAppContext, Window, div, point, prelude::*, px, size,
@@ -2010,6 +2011,14 @@ mod macos {
         cx.new(|_| SettingsScene { settings }).into()
     }
 
+    /// The newer Blank version shown in the update pictures.
+    const SAMPLE_UPDATE_VERSION: &str = "0.1.0-beta.2";
+
+    /// The newer Blank version shown in the update pictures.
+    fn sample_update_version() -> Version {
+        Version::parse(SAMPLE_UPDATE_VERSION).expect("a sample version")
+    }
+
     /// A Settings view showing how updating stands in `phase`.
     fn settings_update_scene(cx: &mut App, phase: UpdatePhase) -> AnyView {
         let mut values = connected_ai(
@@ -2037,6 +2046,40 @@ mod macos {
 
     fn settings_update_checking(_window: &mut Window, cx: &mut App) -> AnyView {
         settings_update_scene(cx, UpdatePhase::Checking)
+    }
+
+    fn settings_update_up_to_date(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::UpToDate)
+    }
+
+    fn settings_update_downloading(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(
+            cx,
+            UpdatePhase::Downloading {
+                version: sample_update_version(),
+            },
+        )
+    }
+
+    fn settings_update_ready(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(
+            cx,
+            UpdatePhase::Ready {
+                version: sample_update_version(),
+            },
+        )
+    }
+
+    fn settings_update_unreachable(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::CheckUnreachable)
+    }
+
+    fn settings_update_failed(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::CheckFailed)
+    }
+
+    fn settings_update_not_writable(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_update_scene(cx, UpdatePhase::NotWritable)
     }
 
     fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -8107,6 +8150,42 @@ mod macos {
                 name: "settings-update-checking",
                 size: (1440.0, 520.0),
                 build: settings_update_checking,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-up-to-date",
+                size: (1440.0, 520.0),
+                build: settings_update_up_to_date,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-downloading",
+                size: (1440.0, 520.0),
+                build: settings_update_downloading,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-ready",
+                size: (1440.0, 520.0),
+                build: settings_update_ready,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-unreachable",
+                size: (1440.0, 520.0),
+                build: settings_update_unreachable,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-failed",
+                size: (1440.0, 520.0),
+                build: settings_update_failed,
+                hover: None,
+            },
+            Scene {
+                name: "settings-update-not-writable",
+                size: (1440.0, 520.0),
+                build: settings_update_not_writable,
                 hover: None,
             },
             Scene {
