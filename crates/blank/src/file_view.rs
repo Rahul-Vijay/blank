@@ -7,7 +7,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Render, SharedString,
-    Window, div, prelude::*, px,
+    Task, Window, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -66,6 +66,9 @@ pub struct FileView {
     kind: Option<FileKind>,
     state: FileState,
     focus_handle: FocusHandle,
+    /// Whether the first look at the file has started.
+    started: bool,
+    start_task: Option<Task<()>>,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -85,6 +88,8 @@ impl FileView {
             kind: FileKind::from_path(path),
             state: FileState::Starting,
             focus_handle: cx.focus_handle(),
+            started: false,
+            start_task: None,
         }
     }
 
@@ -97,6 +102,27 @@ impl FileView {
     pub fn kind(&self) -> Option<FileKind> {
         self.kind
     }
+
+    /// Starts looking at the file once the view has its window.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        if self.kind.is_none() {
+            self.state = FileState::CouldNotOpen(OpenFailure::Unsupported);
+            cx.notify();
+            return;
+        }
+        let path = self.path.clone();
+        let check = cx.background_spawn(async move { path.is_file() });
+        self.start_task = Some(cx.spawn(async move |this, cx| {
+            let found = check.await;
+            this.update(cx, |view, cx| {
+                if !found {
+                    view.state = FileState::CouldNotOpen(OpenFailure::NotFound);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
 }
 
 impl Focusable for FileView {
@@ -108,6 +134,10 @@ impl Focusable for FileView {
 impl Render for FileView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        if !self.started {
+            self.started = true;
+            self.begin(cx);
+        }
         let back = BackLink::new("file-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FileEvent::Back)));
         let header = div()
