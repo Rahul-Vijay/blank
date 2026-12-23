@@ -107,7 +107,7 @@ pub struct Recv<'a> {
 }
 
 /// The sending side of an [`Events`], held by a session's threads.
-pub struct EventSender {
+struct EventSender {
     queue: Arc<EventQueue>,
 }
 
@@ -123,7 +123,7 @@ struct QueueState {
 
 impl Events {
     /// Makes a sender and the events it sends to.
-    pub fn pair() -> (EventSender, Events) {
+    fn pair() -> (EventSender, Events) {
         let queue = Arc::new(EventQueue {
             state: Mutex::new(QueueState {
                 events: VecDeque::new(),
@@ -148,7 +148,7 @@ impl Events {
 
 impl EventSender {
     /// Hands an event to the window in order and wakes it if it is waiting.
-    pub fn send(&self, event: Event) {
+    fn send(&self, event: Event) {
         let waker = {
             let mut state = lock(&self.queue.state);
             if state.closed {
@@ -163,7 +163,7 @@ impl EventSender {
     }
 
     /// Marks the events finished after everything already sent, and wakes the window.
-    pub fn close(&self) {
+    fn close(&self) {
         let waker = {
             let mut state = lock(&self.queue.state);
             state.closed = true;
@@ -199,7 +199,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Where a copy of `file` as it is now is kept until a session reports a save.
-pub fn kept_path(file: &Path) -> Option<PathBuf> {
+fn kept_path(file: &Path) -> Option<PathBuf> {
     let full = fs::canonicalize(file).unwrap_or_else(|_| {
         if file.is_absolute() {
             file.to_path_buf()
@@ -225,7 +225,7 @@ pub fn kept_path(file: &Path) -> Option<PathBuf> {
 
 /// Copies `file` to its kept place. Gives the copy's path, or `None` when it could not
 /// be made and the file should still be opened.
-pub fn keep_copy(file: &Path) -> Option<PathBuf> {
+fn keep_copy(file: &Path) -> Option<PathBuf> {
     let kept = kept_path(file)?;
     let parent = kept.parent()?;
     if let Err(error) = fs::create_dir_all(parent) {
@@ -248,7 +248,7 @@ pub fn keep_copy(file: &Path) -> Option<PathBuf> {
 }
 
 /// Removes a kept copy that a session made and that no save kept.
-pub fn discard_copy(kept: &Path) {
+fn discard_copy(kept: &Path) {
     if let Err(error) = fs::remove_file(kept)
         && error.kind() != std::io::ErrorKind::NotFound
     {
@@ -280,7 +280,7 @@ fn non_empty_var(name: &str) -> Option<OsString> {
 }
 
 /// What a session's threads tell each other and whoever waits for its ending.
-pub struct Signals {
+struct Signals {
     state: Mutex<SignalsState>,
     changed: Condvar,
 }
@@ -295,7 +295,7 @@ struct SignalsState {
 
 impl Signals {
     /// Fresh signals: the program is running, has not closed and has not ended.
-    pub fn new() -> Arc<Signals> {
+    fn new() -> Arc<Signals> {
         Arc::new(Signals {
             state: Mutex::new(SignalsState::default()),
             changed: Condvar::new(),
@@ -307,42 +307,42 @@ impl Signals {
     }
 
     /// Whether the program said it closed.
-    pub fn closed_said(&self) -> bool {
+    fn closed_said(&self) -> bool {
         self.lock().closed_said
     }
 
     /// Remember that the program said it closed.
-    pub fn mark_closed(&self) {
+    fn mark_closed(&self) {
         self.update(|state| state.closed_said = true);
     }
 
     /// Whether the connection to the program was lost.
-    pub fn connection_lost(&self) -> bool {
+    fn connection_lost(&self) -> bool {
         self.lock().connection_lost
     }
 
     /// Remember that the connection to the program was lost.
-    pub fn mark_connection_lost(&self) {
+    fn mark_connection_lost(&self) {
         self.update(|state| state.connection_lost = true);
     }
 
     /// The program's exit code once it ended, or `None` while it still runs.
-    pub fn exit(&self) -> Option<Option<i32>> {
+    fn exit(&self) -> Option<Option<i32>> {
         self.lock().exit
     }
 
     /// Whether the session's ending was handed to the window.
-    pub fn is_done(&self) -> bool {
+    fn is_done(&self) -> bool {
         self.lock().done
     }
 
     /// Remember that the session's ending was handed to the window.
-    pub fn finish(&self) {
+    fn finish(&self) {
         self.update(|state| state.done = true);
     }
 
     /// Waits until the session's ending was handed to the window.
-    pub fn wait_done(&self) {
+    fn wait_done(&self) {
         let mut state = self.lock();
         while !state.done {
             state = self
@@ -386,7 +386,7 @@ impl Signals {
 const PROCESS_STEP: Duration = Duration::from_millis(10);
 
 /// A started editor program, watched until it ends and asked firmly to end when needed.
-pub struct Process {
+struct Process {
     kill: AtomicBool,
     signals: Arc<Signals>,
 }
@@ -394,7 +394,7 @@ pub struct Process {
 impl Process {
     /// Starts watching `child` on a thread of its own. Gives `None` when no thread could
     /// be started, after ending the child.
-    pub fn start(child: Child, signals: Arc<Signals>) -> Option<Arc<Process>> {
+    fn start(child: Child, signals: Arc<Signals>) -> Option<Arc<Process>> {
         let process = Arc::new(Process {
             kill: AtomicBool::new(false),
             signals,
@@ -417,17 +417,17 @@ impl Process {
     }
 
     /// Asks the program to end, now rather than after its save.
-    pub fn kill(&self) {
+    fn kill(&self) {
         self.kill.store(true, Ordering::SeqCst);
     }
 
     /// The program's exit code when it has ended, or `None` while it still runs.
-    pub fn exited(&self) -> Option<Option<i32>> {
+    fn exited(&self) -> Option<Option<i32>> {
         self.signals.exit()
     }
 
     /// Waits up to `wait` for the program to end, giving its exit code when it does.
-    pub fn wait_exit(&self, wait: Duration) -> Option<Option<i32>> {
+    fn wait_exit(&self, wait: Duration) -> Option<Option<i32>> {
         let deadline = Instant::now() + wait;
         self.signals.wait_until(deadline, |state| state.exit)
     }
@@ -463,7 +463,7 @@ fn watch_child(slot: Arc<Mutex<Option<Child>>>, process: Arc<Process>) {
 
 /// What an editor program writes to its standard output and error output: the last lines
 /// of its error output for the ending, and how many readers are still draining its pipes.
-pub struct Output {
+struct Output {
     tail: Mutex<VecDeque<String>>,
     readers: Mutex<usize>,
     readers_done: Condvar,
@@ -471,7 +471,7 @@ pub struct Output {
 
 impl Output {
     /// Makes a place for `readers` output pipes to drain into.
-    pub fn new(readers: usize) -> Arc<Output> {
+    fn new(readers: usize) -> Arc<Output> {
         Arc::new(Output {
             tail: Mutex::new(VecDeque::new()),
             readers: Mutex::new(readers),
@@ -480,7 +480,7 @@ impl Output {
     }
 
     /// Waits up to `wait` for the output pipes to close and their readers to finish.
-    pub fn wait(&self, wait: Duration) {
+    fn wait(&self, wait: Duration) {
         let deadline = Instant::now() + wait;
         let mut readers = lock(&self.readers);
         while *readers > 0 {
@@ -498,7 +498,7 @@ impl Output {
     }
 
     /// The last lines of error output, shortened, joined by newlines.
-    pub fn tail_text(&self) -> String {
+    fn tail_text(&self) -> String {
         let tail = lock(&self.tail);
         tail.iter().cloned().collect::<Vec<_>>().join("\n")
     }
@@ -531,7 +531,7 @@ const LINE_BYTES: usize = 1024;
 
 /// Starts draining one of an editor program's output pipes on a thread of its own, so the
 /// program can never block on a full pipe.
-pub fn start_output(pipe: impl Read + Send + 'static, is_error: bool, output: Arc<Output>) {
+fn start_output(pipe: impl Read + Send + 'static, is_error: bool, output: Arc<Output>) {
     let reader_output = output.clone();
     let name = if is_error {
         "blank-editor-err"
@@ -600,28 +600,28 @@ fn flush_line(line: &mut Vec<u8>, cut: &mut bool, is_error: bool, output: &Outpu
 
 /// What the window and the session's threads share: what to send, what is happening and
 /// who is ending the session.
-pub struct Control {
-    pub outbound: Mutex<Outbound>,
-    pub outbound_cv: Condvar,
-    pub events: EventSender,
-    pub process: Arc<Process>,
-    pub output: Arc<Output>,
-    pub socket: TcpStream,
-    pub kept: Option<PathBuf>,
-    pub saved: AtomicBool,
-    pub close_asked: AtomicBool,
-    pub signals: Arc<Signals>,
-    pub finish_claimed: AtomicBool,
+struct Control {
+    outbound: Mutex<Outbound>,
+    outbound_cv: Condvar,
+    events: EventSender,
+    process: Arc<Process>,
+    output: Arc<Output>,
+    socket: TcpStream,
+    kept: Option<PathBuf>,
+    saved: AtomicBool,
+    close_asked: AtomicBool,
+    signals: Arc<Signals>,
+    finish_claimed: AtomicBool,
 }
 
-pub struct Outbound {
-    pub queue: VecDeque<ToEditor>,
-    pub sealed: bool,
+struct Outbound {
+    queue: VecDeque<ToEditor>,
+    sealed: bool,
 }
 
 impl Control {
     /// Makes the shared state of one session.
-    pub fn new(
+    fn new(
         events: EventSender,
         process: Arc<Process>,
         output: Arc<Output>,
@@ -650,7 +650,7 @@ impl Control {
     /// Queues a message for the editor without waiting for the connection. A pointer move
     /// may replace the pointer move already waiting at the end of the queue; every other
     /// message is kept in order. Gives `false` when no more messages can be sent.
-    pub fn push(&self, message: ToEditor) -> bool {
+    fn push(&self, message: ToEditor) -> bool {
         if matches!(&message, ToEditor::Close) {
             self.close_asked.store(true, Ordering::SeqCst);
         }
@@ -670,7 +670,7 @@ impl Control {
     }
 
     /// Sends nothing more. Messages already waiting are sent in order unless `drop_queued`.
-    pub fn seal_outbound(&self, drop_queued: bool) {
+    fn seal_outbound(&self, drop_queued: bool) {
         let mut outbound = lock(&self.outbound);
         outbound.sealed = true;
         if drop_queued {
@@ -681,13 +681,13 @@ impl Control {
     }
 
     /// Claims the one ending of this session; `false` when someone else already claimed it.
-    pub fn claim_finish(&self) -> bool {
+    fn claim_finish(&self) -> bool {
         !self.finish_claimed.swap(true, Ordering::SeqCst)
     }
 }
 
 /// Starts sending queued messages to the editor on a thread of its own.
-pub fn start_writer(write_stream: TcpStream, control: Arc<Control>) -> bool {
+fn start_writer(write_stream: TcpStream, control: Arc<Control>) -> bool {
     let writer_control = control.clone();
     let spawned = thread::Builder::new()
         .name("blank-editor-writer".to_string())
@@ -737,7 +737,7 @@ const KILL_WAIT: Duration = Duration::from_secs(2);
 const OUTPUT_GRACE: Duration = Duration::from_millis(200);
 
 /// Starts reading the editor's messages on a thread of its own.
-pub fn start_reader(stream: TcpStream, control: Arc<Control>) -> bool {
+fn start_reader(stream: TcpStream, control: Arc<Control>) -> bool {
     let reader_control = control.clone();
     let spawned = thread::Builder::new()
         .name("blank-editor-reader".to_string())
@@ -949,7 +949,7 @@ fn requested_shutdown(control: &Control) {
 }
 
 /// What a connection that arrived at a session turned out to be.
-pub enum Handshake {
+enum Handshake {
     /// It sent the right secret, wire version and kind; here is the connection.
     Accepted(TcpStream),
     /// It spoke another wire version or edits another kind of file.
@@ -959,7 +959,7 @@ pub enum Handshake {
 /// Reads the first message on a connection that just arrived. Sends [`Handshake::Accepted`]
 /// or [`Handshake::Refused`] for the listener to act on; a wrong secret or a first message
 /// that is not hello is dropped quietly and nothing is sent.
-pub fn handshake(
+fn handshake(
     mut stream: TcpStream,
     secret: &str,
     kind: FileKind,
@@ -1016,7 +1016,7 @@ const HELLO_WAIT: Duration = Duration::from_secs(2);
 const ACCEPT_STEP: Duration = Duration::from_millis(5);
 
 /// Why starting a session did not get as far as a connection.
-pub enum StartFailure {
+enum StartFailure {
     /// The program connected but speaks another wire version or edits another kind.
     Refused(Refusal),
     /// The program did not connect before the time limit or ended before it did.
@@ -1027,7 +1027,7 @@ pub enum StartFailure {
 
 /// Accepts connections until one sends the right secret first and a matching wire version
 /// and file kind, within [`CONNECT_WAIT`], then stops listening.
-pub fn connect(
+fn connect(
     listener: TcpListener,
     secret: &str,
     kind: FileKind,
@@ -1131,19 +1131,19 @@ fn hide_console(command: &mut Command) {
 fn hide_console(_command: &mut Command) {}
 
 /// An editor program that was started, listened for and watched, before any connection came.
-pub struct Started {
-    pub listener: TcpListener,
-    pub secret: String,
-    pub kind: FileKind,
-    pub process: Arc<Process>,
-    pub output: Arc<Output>,
-    pub signals: Arc<Signals>,
+struct Started {
+    listener: TcpListener,
+    secret: String,
+    kind: FileKind,
+    process: Arc<Process>,
+    output: Arc<Output>,
+    signals: Arc<Signals>,
 }
 
 /// Listens on a free port of 127.0.0.1 and starts the editor program in its edit mode,
 /// with the port and a fresh secret in its environment, its input held open and its
 /// output drained. The program is still waiting to connect.
-pub fn start_program(options: &OpenOptions) -> Result<Started, Ending> {
+fn start_program(options: &OpenOptions) -> Result<Started, Ending> {
     let kind = FileKind::from_path(&options.file).ok_or(Ending::UnsupportedFile)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|error| {
         tracing::warn!(%error, "could not listen for an editor program");
