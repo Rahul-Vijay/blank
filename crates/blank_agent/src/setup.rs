@@ -133,8 +133,8 @@ pub fn offers(agent: &str) -> Offers {
     }
     match agent {
         crate::CLAUDE | crate::CODEX => Offers {
-            install: cfg!(unix),
-            sign_in: cfg!(unix),
+            install: cfg!(any(unix, windows)),
+            sign_in: cfg!(any(unix, windows)),
         },
         _ => Offers {
             install: false,

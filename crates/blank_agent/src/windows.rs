@@ -26,6 +26,11 @@ const CLAUDE_INSTALL_LINE: &str = "irm https://claude.ai/install.ps1 | iex";
 /// How long an AI's own sign-in may take.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(10 * 60);
 
+/// The line PowerShell runs to install Codex, with OpenAI's own non-interactive switch so
+/// it asks nothing and starts nothing.
+const CODEX_INSTALL_LINE: &str =
+    "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex";
+
 /// The folder the person's own programs and settings are kept in.
 pub(crate) fn home_folder() -> Option<PathBuf> {
     env_folder("USERPROFILE").or_else(|| env_folder("HOME"))
@@ -274,23 +279,28 @@ pub(crate) fn claude_install(installer: Option<&Path>, stop: &LookStop) -> Setup
     let home = home_folder();
     match installer {
         Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
-        None => run(
-            Path::new("powershell.exe"),
-            &[
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                CLAUDE_INSTALL_LINE,
-            ],
-            home.as_deref(),
-            INSTALL_WAIT,
-            stop,
-            false,
-        ),
+        None => run_powershell(CLAUDE_INSTALL_LINE, home.as_deref(), INSTALL_WAIT, stop),
     }
+}
+
+/// Runs PowerShell with `line`, with no profile or execution policy in the way.
+fn run_powershell(line: &str, home: Option<&Path>, wait: Duration, stop: &LookStop) -> SetupEnd {
+    run(
+        Path::new("powershell.exe"),
+        &[
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            line,
+        ],
+        home,
+        wait,
+        stop,
+        false,
+    )
 }
 
 /// Makes a new empty folder named for `kind` under the system's folder for temporary files.
@@ -331,6 +341,36 @@ pub(crate) fn claude_sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd 
         stop,
         true,
     );
+    let _ = std::fs::remove_dir_all(&folder);
+    ended
+}
+
+/// Installs Codex with OpenAI's own Windows installer, or with `installer` when it is
+/// given. Blocks.
+pub(crate) fn codex_install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let home = home_folder();
+    match installer {
+        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
+        None => run_powershell(CODEX_INSTALL_LINE, home.as_deref(), INSTALL_WAIT, stop),
+    }
+}
+
+/// Starts Codex's own sign-in in a new empty folder of its own, and removes that folder
+/// when the run is over however it ended. Blocks.
+pub(crate) fn codex_sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let Some(path) = crate::setup::codex_program(given) else {
+        return SetupEnd::NotStarted;
+    };
+    let Some(folder) = new_run_folder("codex-sign-in") else {
+        return SetupEnd::NotStarted;
+    };
+    let ended = run(&path, &["login"], Some(&folder), SIGN_IN_WAIT, stop, true);
     let _ = std::fs::remove_dir_all(&folder);
     ended
 }

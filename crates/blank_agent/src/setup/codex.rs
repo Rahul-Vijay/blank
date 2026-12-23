@@ -283,9 +283,9 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
 }
 
 /// Installs Codex with OpenAI's own installer.
-#[cfg(not(unix))]
-pub(crate) fn install(_installer: Option<&Path>, _stop: &LookStop) -> SetupEnd {
-    SetupEnd::NotStarted
+#[cfg(windows)]
+pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    crate::windows::codex_install(installer, stop)
 }
 
 /// Starts Codex's own sign-in in a new empty folder of its own, and removes that folder
@@ -307,9 +307,9 @@ pub(crate) fn sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
 }
 
 /// Starts Codex's own sign-in.
-#[cfg(not(unix))]
-pub(crate) fn sign_in(_given: Option<&Path>, _stop: &LookStop) -> SetupEnd {
-    SetupEnd::NotStarted
+#[cfg(windows)]
+pub(crate) fn sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    crate::windows::codex_sign_in(given, stop)
 }
 
 /// The path of the `codex` program, or `None` when this computer has none. `given` names the

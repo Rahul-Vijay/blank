@@ -542,8 +542,8 @@ mod tests {
 
         // Claude Code offers both parts on this computer, and a name nobody knows neither.
         let offered = offers(CLAUDE);
-        assert_eq!(offered.install, cfg!(unix));
-        assert_eq!(offered.sign_in, cfg!(unix));
+        assert_eq!(offered.install, cfg!(any(unix, windows)));
+        assert_eq!(offered.sign_in, cfg!(any(unix, windows)));
         let offered = offers("not-an-adapter-blank-knows");
         assert!(!offered.install && !offered.sign_in);
     }
