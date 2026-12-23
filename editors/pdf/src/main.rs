@@ -1,12 +1,29 @@
 //! The PDF editor program.
 
+use std::sync::Arc;
+
 use blank_editor_host::{Editor, HostSink};
 use blank_editor_wire::FileKind;
+use craft::ui::InstallSpec;
+use craft::window::system::NoWindows;
+use pdfcraft_ui_egui::i18n;
 
 struct Pdf;
 
 impl Editor for Pdf {
-    fn setup(_ctx: &egui::Context, _dark: bool) {}
+    fn setup(ctx: &egui::Context, _dark: bool) {
+        let spec = InstallSpec::new(
+            craft::host::target::ShellInfo::default(),
+            Arc::new(NoWindows),
+        );
+        if let Err(error) = craft::ui::shell::embed::install(
+            ctx,
+            spec,
+            &pdfcraft_ui_egui::fonts::ui_fonts(i18n::Lang::EN),
+        ) {
+            eprintln!("The PDF editor could not set up its screen: {error}");
+        }
+    }
 
     fn open(_ctx: &egui::Context, _path: &str, _host: &HostSink) -> Result<Self, String> {
         Err("The PDF editor is not ready yet.".into())
