@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use blank_editor_wire::{EDIT_MODE, FileKind, MCP_MODE, ToBlank, WIRE_VERSION};
 
 pub mod egui_compat;
+pub mod keys;
 mod run;
 
 /// What an editor program gives the host.
