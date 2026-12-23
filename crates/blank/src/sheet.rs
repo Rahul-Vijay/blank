@@ -297,6 +297,16 @@ struct FileFieldState {
     missing: bool,
 }
 
+/// What is needed to save a file field's new stored value.
+struct FileChange {
+    index: usize,
+    old_value: String,
+    new_value: String,
+    column: String,
+    row: blank_core::RowRef,
+    at: SheetRef,
+}
+
 /// What one save asks the workspace to change.
 struct SaveAsk {
     id: u64,
@@ -2425,6 +2435,104 @@ impl SheetView {
         }
     }
 
+    fn save_file_value(&mut self, change: FileChange, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return self.file_save_failed(cx);
+        };
+        let mut set = JsonMap::new();
+        set.insert(
+            change.column.clone(),
+            Json::String(change.new_value.clone()),
+        );
+        let mut update = JsonMap::new();
+        update.insert("op".to_string(), Json::String("update".to_string()));
+        update.insert("table".to_string(), Json::String(change.row.table.clone()));
+        update.insert("key".to_string(), change.row.key.clone());
+        update.insert("set".to_string(), Json::Object(set));
+        let update = Json::Object(update);
+        tracing::info!(table = %change.row.table, "changing a file on a sheet by hand");
+        let Some(task) = store.read(cx).change(
+            Origin::Sheet {
+                at: change.at.clone(),
+            },
+            vec![update],
+            cx,
+        ) else {
+            return self.file_save_failed(cx);
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.file_saved(&change, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn file_saved(
+        &mut self,
+        change: &FileChange,
+        result: anyhow::Result<Changed>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(Changed {
+                done: true,
+                change: undo,
+                ..
+            }) => {
+                if change.new_value != change.old_value {
+                    self.overrides.insert(
+                        change.index,
+                        ShownOverride {
+                            old: change.old_value.clone(),
+                            new: change.new_value.clone(),
+                        },
+                    );
+                }
+                if let Some(state) = self.files.get_mut(&change.index) {
+                    state.missing = !change.new_value.is_empty()
+                        && crate::file_field::is_missing(&change.new_value);
+                }
+                cx.emit(SheetEvent::Told {
+                    words: "Saved.".to_string(),
+                    tone: ToastTone::Good,
+                    undo,
+                });
+                cx.notify();
+            }
+            _ => self.file_save_failed(cx),
+        }
+    }
+
+    fn file_save_failed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(SheetEvent::Told {
+            words: "Blank could not save this. Nothing was changed.".to_string(),
+            tone: ToastTone::Bad,
+            undo: None,
+        });
+    }
+
+    fn remove_file_field(&mut self, index: usize, cx: &mut Context<Self>) {
+        let change = (|| {
+            let sheet = self.shown()?;
+            let field = sheet.fields.get(index)?;
+            if field.value.is_empty() {
+                return None;
+            }
+            Some(FileChange {
+                index,
+                old_value: field.value.clone(),
+                new_value: String::new(),
+                column: field.edit.as_ref()?.column.clone(),
+                row: sheet.row.clone()?,
+                at: self.origin.clone()?,
+            })
+        })();
+        if let Some(change) = change {
+            self.save_file_value(change, cx);
+        }
+    }
+
     /// Opens the file of a file field with the system's program.
     fn open_file_field(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(value) = self
@@ -2735,6 +2843,12 @@ impl SheetView {
                         cx.listener(move |this, _, _, cx| this.open_file_field(index, cx)),
                     ));
                 }
+                row = row.child(Self::file_word(
+                    ("sheet-file-remove", index),
+                    "Remove",
+                    colors,
+                    cx.listener(move |this, _, _, cx| this.remove_file_field(index, cx)),
+                ));
                 value_col = value_col.child(row);
             }
         } else {
