@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 mod macos {
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
@@ -20,7 +21,7 @@ mod macos {
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
-    use blank::update::{UpdatePhase, UpdateStatus};
+    use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
     use blank_core::{
         ActionButton, AiSetup, AiStanding, AiState, AskField, ColumnKind, Fact, FailedSetup,
         FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListPage, ListScope,
@@ -35,7 +36,7 @@ mod macos {
         TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
         ui_font_features,
     };
-    use blank_update::Version;
+    use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
         Modifiers, Render, VisualTestAppContext, Window, div, point, prelude::*, px, size,
@@ -2080,6 +2081,42 @@ mod macos {
 
     fn settings_update_not_writable(_window: &mut Window, cx: &mut App) -> AnyView {
         settings_update_scene(cx, UpdatePhase::NotWritable)
+    }
+
+    /// Stand-in update steps that find and download a newer Blank without a network or an
+    /// install.
+    fn sample_update_steps() -> UpdateSteps {
+        UpdateSteps {
+            can_update: SelfUpdate::Possible(Install::Windows),
+            check: Arc::new(|| {
+                CheckOutcome::Available(UpdateOffer {
+                    version: sample_update_version(),
+                    target: "x86_64-pc-windows-msvc".to_string(),
+                    url: "https://example.invalid/Blank-update.exe".to_string(),
+                    size: 1,
+                    sha256: "a".repeat(64),
+                })
+            }),
+            download: Arc::new(|offer, _progress, _cancel| {
+                Ok(CheckedDownload {
+                    version: offer.version.clone(),
+                    target: offer.target.clone(),
+                    path: PathBuf::from("blank-update"),
+                    size: offer.size,
+                    sha256: offer.sha256.clone(),
+                })
+            }),
+            install: Arc::new(|_, _| Ok(())),
+        }
+    }
+
+    /// A window whose top bar shows the update notice for a downloaded newer Blank.
+    fn window_update_notice(window: &mut Window, cx: &mut App) -> AnyView {
+        let updates = cx.new(|cx| UpdateState::new(sample_update_steps(), cx));
+        updates.update(cx, |updates, cx| updates.check_now(cx));
+        let view = blank_window_standing(claude_ready(), window, cx);
+        view.update(cx, |view, cx| view.set_updates(updates, cx));
+        view.into()
     }
 
     fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -7977,6 +8014,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_notice,
                 hover: Some((1350.0, 22.0)),
+            },
+            Scene {
+                name: "window-update-notice",
+                size: (1440.0, 900.0),
+                build: window_update_notice,
+                hover: None,
             },
             Scene {
                 name: "window-notice-small",
