@@ -1027,6 +1027,17 @@ pub(crate) fn find_program(program: Option<&Path>) -> Option<PathBuf> {
     if let Some(program) = program {
         return program.is_file().then(|| program.to_path_buf());
     }
+    #[cfg(windows)]
+    {
+        return crate::windows::claude_program();
+    }
+    #[cfg(not(windows))]
+    find_program_here()
+}
+
+/// Finds Claude Code in the folders this system's installers put it in.
+#[cfg(not(windows))]
+fn find_program_here() -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
         folders.extend(std::env::split_paths(&path));

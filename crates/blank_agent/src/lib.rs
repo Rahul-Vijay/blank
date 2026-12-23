@@ -20,6 +20,8 @@ mod http;
 mod scripted;
 mod session;
 mod setup;
+#[cfg(windows)]
+mod windows;
 
 pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
 pub use setup::{Offers, SetupEnd, install_until, offers, sign_in_until};
