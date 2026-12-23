@@ -6,11 +6,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use blank_update::{
     CheckOutcome, CheckedDownload, DownloadError, InstallError, SelfUpdate, UpdateOffer, Version,
 };
-use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription};
+use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task};
+
+/// How long after Blank starts it checks for a newer version by itself.
+const FIRST_CHECK_AFTER: Duration = Duration::from_secs(2);
+
+/// How often Blank checks again while it stays open.
+const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What a window says when putting the new version in place failed.
 pub const RESTART_FAILED: &str = "Blank could not restart into the new version. Try again.";
@@ -110,6 +117,7 @@ pub struct UpdateState {
     phase: UpdatePhase,
     download: Option<CheckedDownload>,
     restarting: bool,
+    schedule: Option<Task<()>>,
 }
 
 impl UpdateState {
@@ -125,6 +133,7 @@ impl UpdateState {
             phase,
             download: None,
             restarting: false,
+            schedule: None,
         }
     }
 
@@ -139,6 +148,25 @@ impl UpdateState {
     /// Whether this copy of Blank can update itself.
     pub fn can_update(&self) -> bool {
         matches!(self.steps.can_update, SelfUpdate::Possible(_))
+    }
+
+    /// Checks shortly after Blank starts and again every 24 hours while it stays open.
+    pub fn start_automatic(&mut self, cx: &mut Context<Self>) {
+        if !self.can_update() || self.schedule.is_some() {
+            return;
+        }
+        self.schedule = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FIRST_CHECK_AFTER).await;
+            loop {
+                if this
+                    .update(cx, |state, cx| state.begin_check(false, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(CHECK_EVERY).await;
+            }
+        }));
     }
 
     /// Checks for a newer Blank because the person asked. Does nothing while a check,
@@ -305,6 +333,7 @@ impl UpdateState {
 /// Sets the updates state every window shares.
 pub fn open_shared(cx: &mut App, steps: UpdateSteps) {
     let updates = cx.new(|cx| UpdateState::new(steps, cx));
+    updates.update(cx, |updates, cx| updates.start_automatic(cx));
     let events = cx.subscribe(&updates, |_, event: &UpdateEvent, cx| {
         if matches!(event, UpdateEvent::Quit) {
             cx.quit();
