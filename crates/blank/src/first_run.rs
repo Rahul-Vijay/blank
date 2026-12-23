@@ -274,7 +274,7 @@ impl FirstRunView {
     /// The screens for connecting the AI.
     fn connect(&self, state: &ConnectState, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
-        let heading = title("Blank, your AI workspace.", colors, true);
+        let heading = title("Your AI workspace.", colors, true);
 
         match state {
             ConnectState::Checking => column()
