@@ -1978,9 +1978,6 @@ mod macos {
     /// The AI name used in the first-run pictures.
     const FIRST_RUN_AI: &str = "Stand-in";
 
-    /// The other AI name used in the first-run choice pictures.
-    const SECOND_RUN_AI: &str = "Claude Code";
-
     /// A FirstRunView holding `screen`.
     fn first_run_view(cx: &mut App, screen: FirstRunScreen) -> Entity<FirstRunView> {
         let view = cx.new(|_| FirstRunView::new());
@@ -2231,11 +2228,11 @@ mod macos {
             cx,
             FirstRunScreen::Connect(ConnectState::Choose(ChooseState {
                 ais: vec![
-                    first_run_choice("stand-in", FIRST_RUN_AI, "Ready"),
-                    first_run_choice("claude", SECOND_RUN_AI, "Not installed"),
+                    first_run_choice("claude", "Claude Code", "Ready"),
+                    first_run_choice("codex", "Codex", "Not installed"),
                 ],
-                chosen: "stand-in".to_string(),
-                name: FIRST_RUN_AI.to_string(),
+                chosen: "claude".to_string(),
+                name: "Claude Code".to_string(),
                 action: ChooseAction::Continue,
                 picking: false,
             })),
@@ -2248,11 +2245,11 @@ mod macos {
             cx,
             FirstRunScreen::Connect(ConnectState::Choose(ChooseState {
                 ais: vec![
-                    first_run_choice("stand-in", FIRST_RUN_AI, "Not signed in"),
-                    first_run_choice("claude", SECOND_RUN_AI, "Not installed"),
+                    first_run_choice("claude", "Claude Code", "Not signed in"),
+                    first_run_choice("codex", "Codex", "Not installed"),
                 ],
-                chosen: "stand-in".to_string(),
-                name: FIRST_RUN_AI.to_string(),
+                chosen: "claude".to_string(),
+                name: "Claude Code".to_string(),
                 action: ChooseAction::SignIn,
                 picking: false,
             })),
@@ -2265,11 +2262,11 @@ mod macos {
             cx,
             FirstRunScreen::Connect(ConnectState::Choose(ChooseState {
                 ais: vec![
-                    first_run_choice("stand-in", FIRST_RUN_AI, "Ready"),
-                    first_run_choice("claude", SECOND_RUN_AI, "Not installed"),
+                    first_run_choice("claude", "Claude Code", "Ready"),
+                    first_run_choice("codex", "Codex", "Not installed"),
                 ],
-                chosen: "claude".to_string(),
-                name: SECOND_RUN_AI.to_string(),
+                chosen: "codex".to_string(),
+                name: "Codex".to_string(),
                 action: ChooseAction::Connect,
                 picking: false,
             })),
