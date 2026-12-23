@@ -1,12 +1,15 @@
 //! Starting an editor program, talking to it and keeping the file safe.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::fs;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
+use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, ToBlank};
 
 /// What the window tells a session to open and how the editor's area looks.
@@ -183,4 +186,85 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Where a copy of `file` as it is now is kept until a session reports a save.
+pub fn kept_path(file: &Path) -> Option<PathBuf> {
+    let full = fs::canonicalize(file).unwrap_or_else(|_| {
+        if file.is_absolute() {
+            file.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|folder| folder.join(file))
+                .unwrap_or_else(|_| file.to_path_buf())
+        }
+    });
+    let name = full.file_name()?.to_os_string();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in full.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let folder = app_data_folder()?
+        .join(APP_ID)
+        .join("editors")
+        .join("kept")
+        .join(format!("{hash:016x}"));
+    Some(folder.join(name))
+}
+
+/// Copies `file` to its kept place. Gives the copy's path, or `None` when it could not
+/// be made and the file should still be opened.
+pub fn keep_copy(file: &Path) -> Option<PathBuf> {
+    let kept = kept_path(file)?;
+    let parent = kept.parent()?;
+    if let Err(error) = fs::create_dir_all(parent) {
+        tracing::warn!(%error, "could not make the folder for a file's kept copy");
+        return None;
+    }
+    let temp = parent.join(format!(
+        ".{}-{:016x}.tmp",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    match fs::copy(file, &temp).and_then(|_| fs::rename(&temp, &kept)) {
+        Ok(()) => Some(kept),
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            tracing::warn!(%error, "could not keep a copy of a file before opening it");
+            None
+        }
+    }
+}
+
+/// Removes a kept copy that a session made and that no save kept.
+pub fn discard_copy(kept: &Path) {
+    if let Err(error) = fs::remove_file(kept)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "could not remove a file's kept copy");
+    }
+}
+
+/// The computer's folder for app data, following the same rule as `blank`'s store.
+fn app_data_folder() -> Option<PathBuf> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        non_empty_var("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        non_empty_var("APPDATA").map(PathBuf::from)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
+    {
+        let xdg = non_empty_var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute());
+        xdg.or_else(|| non_empty_var("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    }
+}
+
+fn non_empty_var(name: &str) -> Option<OsString> {
+    std::env::var_os(name).filter(|value| !value.is_empty())
 }

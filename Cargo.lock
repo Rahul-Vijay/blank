@@ -743,6 +743,7 @@ dependencies = [
  "blank_core",
  "blank_editor_wire",
  "flate2",
+ "rand 0.10.5",
  "reqwest",
  "serde",
  "serde_json",
