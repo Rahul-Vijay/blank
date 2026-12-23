@@ -649,7 +649,7 @@ impl BlankWindow {
             return;
         };
         self.settings = None;
-        self.file = None;
+        self.close_file(cx);
         if self.sign_in.read(cx).screen() != &screen {
             self.sign_in.update(cx, |view, cx| view.show(screen, cx));
         }
@@ -1107,6 +1107,7 @@ impl BlankWindow {
             view,
             _events: events,
         });
+        self.send_waiting_ask(cx);
         cx.notify();
     }
 
@@ -1160,6 +1161,7 @@ impl BlankWindow {
             view,
             _events: events,
         });
+        self.send_waiting_ask(cx);
         cx.notify();
     }
 
@@ -1168,6 +1170,7 @@ impl BlankWindow {
         if self.file.take().is_some() {
             cx.notify();
         }
+        self.send_waiting_ask(cx);
     }
 
     /// Takes what the file view tells the window.
@@ -1841,7 +1844,7 @@ impl BlankWindow {
     /// Opens Today, one of the pages or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
-        self.file = None;
+        self.close_file(cx);
         self.sheets.clear();
         self.list
             .update(cx, |list, cx| list.set_picked_row(None, cx));
