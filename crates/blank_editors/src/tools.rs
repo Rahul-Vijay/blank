@@ -1,7 +1,8 @@
 //! Talking to an editor program's `mcp` mode: its tools, over standard input and output.
 //!
 //! The program is started with the folders it may read and write, and speaks one JSON-RPC
-//! message per line.
+//! message per line. Every wait has a time limit, its error output is drained and logged
+//! shortened, and it is ended when its client is dropped.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,15 @@ use serde_json::{Value, json};
 
 /// How long one request to an editor program may take.
 const REQUEST_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a program gets to end by itself after its standard input closes.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
+
+/// How long a program gets to end after it was ended firmly.
+const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// How often a started program is checked for having ended while it is ended.
+const END_STEP: Duration = Duration::from_millis(10);
 
 /// The most bytes of one standard output line are read.
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -109,14 +119,28 @@ impl ToolClient {
         Ok(answer_of(result))
     }
 
-    /// Ends the editor program.
+    /// Ends the editor program: closes its standard input, waits a moment for it to end by
+    /// itself, then ends it firmly. It is safe to call more than once.
     pub fn end(&self) {
         // Dropping the sender closes the program's standard input.
         let _ = lock(&self.writer).take();
+        if self.wait_exit(CLOSE_GRACE) {
+            return;
+        }
+        {
+            let mut child = lock(&self.child);
+            let Some(running) = child.as_mut() else {
+                return;
+            };
+            let _ = running.kill();
+        }
+        if self.wait_exit(KILL_WAIT) {
+            return;
+        }
         let mut child = lock(&self.child);
-        if let Some(mut child) = child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(mut last) = child.take() {
+            let _ = last.kill();
+            let _ = last.wait();
         }
     }
 
@@ -211,6 +235,34 @@ impl ToolClient {
             return Err(ToolError::Stopped);
         };
         writer.send(line).map_err(|_| ToolError::Stopped)
+    }
+
+    /// Waits up to `wait` for the program to end, reaping it when it does.
+    fn wait_exit(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        loop {
+            {
+                let mut child = lock(&self.child);
+                let Some(running) = child.as_mut() else {
+                    return true;
+                };
+                match running.try_wait() {
+                    Ok(Some(_)) => {
+                        *child = None;
+                        return true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "could not watch an editor program");
+                        return false;
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(END_STEP);
+        }
     }
 }
 
