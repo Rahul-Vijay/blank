@@ -62,7 +62,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, WIRE_VERSION};
@@ -96,6 +96,12 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The shortest time between two progress reports (twenty a second at most).
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How long Blank waits before asking the list for a newer editor again.
+const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
+/// The file beside a kind's builds holding the last completed check, in Unix seconds.
+const CHECK_FILE: &str = "checked-at";
 
 /// The most redirects Blank follows for one request.
 const MAX_REDIRECTS: usize = 10;
@@ -610,4 +616,63 @@ pub fn get(
         let _ = fs::remove_dir(&kind_folder);
     }
     outcome
+}
+
+/// Whether this kind was checked for a newer build within the last day.
+fn checked_recently(folder: &Path, now: u64) -> bool {
+    fs::read_to_string(folder.join(CHECK_FILE))
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .is_some_and(|then| now >= then && now - then < CHECK_INTERVAL_SECS)
+}
+
+/// Look for a newer build of `kind`'s editor, at most once a day for each kind.
+///
+/// Only does anything when a program for `kind` is already here. A newer build is
+/// downloaded quietly beside it and its path returned; the next file opened uses it.
+/// The old build's folder is removed the next time [`installed`] is asked.
+pub fn check_for_update(kind: FileKind) -> Option<PathBuf> {
+    let current = installed(kind)?;
+    let current_build = current
+        .parent()?
+        .file_name()?
+        .to_str()?
+        .parse::<u64>()
+        .ok()?;
+    let kind_folder = editors_folder()?.join(kind.key());
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    if checked_recently(&kind_folder, now) {
+        return None;
+    }
+    if let Err(error) = fs::write(kind_folder.join(CHECK_FILE), now.to_string()) {
+        tracing::debug!(?error, "could not remember the editor check time");
+    }
+    let entry = match available_editor(kind) {
+        Ok(entry) => entry,
+        Err(outcome) => {
+            tracing::debug!(?outcome, "could not check for a newer editor");
+            return None;
+        }
+    };
+    if entry.build <= current_build {
+        return None;
+    }
+    let folder = kind_folder.join(entry.build.to_string());
+    if let Err(error) = fs::create_dir_all(&folder) {
+        tracing::warn!(?error, "could not make a folder for a newer editor");
+        return None;
+    }
+    let mut ignore = |_: u64, _: u64| {};
+    let cancel = AtomicBool::new(false);
+    match download_entry(&entry, &folder, &mut ignore, &cancel) {
+        Ok(path) => Some(path),
+        Err(outcome) => {
+            tracing::warn!(?outcome, "could not download a newer editor");
+            let _ = fs::remove_dir(&folder);
+            None
+        }
+    }
 }
