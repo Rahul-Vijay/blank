@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use blank_core::{
     APP_ID, APP_NAME, AiSetup, AiStanding, AiState, BoardCard, FailedSetup, FieldKind, ItemState,
@@ -94,6 +95,14 @@ struct ShownFile {
     _events: Subscription,
 }
 
+/// An ask typed in the bar that waits for the open file to save before it is sent.
+struct PendingAsk {
+    /// The words the person asked.
+    words: String,
+    /// The number that tells this waiting ask from a later one.
+    wait: u64,
+}
+
 /// What a toast this window showed said, as the live pictures read it. It has no `Debug`,
 /// so that what a workspace or a person said is never printed by accident.
 pub struct ShownTell {
@@ -175,6 +184,10 @@ pub struct BlankWindow {
     file: Option<ShownFile>,
     /// A file handed to the window on the sign-in screen, shown once the person is signed in.
     waiting_file: Option<PathBuf>,
+    /// An ask waiting for the open file to save before it is sent.
+    pending_ask: Option<PendingAsk>,
+    /// The next number for an ask waiting for a save.
+    next_ask_wait: u64,
     /// The sign-in screen shown in place of the whole window while nobody is signed in.
     sign_in: Entity<SignInView>,
     /// The sign-in screen the picture tool put a window without a store on.
@@ -327,6 +340,8 @@ impl BlankWindow {
             settings: None,
             file: None,
             waiting_file: None,
+            pending_ask: None,
+            next_ask_wait: 0,
             sign_in,
             sign_in_preview: None,
             _sign_in_events: sign_in_events,
@@ -1085,9 +1100,8 @@ impl BlankWindow {
         tracing::info!("a file opened in the editor view");
         let back = self.back_title(cx);
         let view = cx.new(|cx| FileView::new(back, path, cx));
-        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
-            FileEvent::Back => this.close_file(cx),
-            FileEvent::SaveFinished { .. } => {}
+        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| {
+            this.file_event(event, cx);
         });
         self.file = Some(ShownFile {
             view,
@@ -1139,9 +1153,8 @@ impl BlankWindow {
     pub fn set_file_preview(&mut self, preview: FilePreview, cx: &mut Context<Self>) {
         let back = self.back_title(cx);
         let view = cx.new(|cx| FileView::preview(back, preview, cx));
-        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
-            FileEvent::Back => this.close_file(cx),
-            FileEvent::SaveFinished { .. } => {}
+        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| {
+            this.file_event(event, cx);
         });
         self.file = Some(ShownFile {
             view,
@@ -1154,6 +1167,63 @@ impl BlankWindow {
     pub fn close_file(&mut self, cx: &mut Context<Self>) {
         if self.file.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// Takes what the file view tells the window.
+    fn file_event(&mut self, event: &FileEvent, cx: &mut Context<Self>) {
+        match event {
+            FileEvent::Back => self.close_file(cx),
+            FileEvent::SaveFinished { saved } => self.file_save_finished(*saved, cx),
+        }
+    }
+
+    /// Takes the editor's answer to a save that an ask waited for.
+    fn file_save_finished(&mut self, saved: bool, cx: &mut Context<Self>) {
+        if self.pending_ask.is_none() {
+            return;
+        }
+        if saved {
+            self.send_waiting_ask(cx);
+        } else {
+            self.pending_ask = None;
+            cx.spawn(async move |this, cx| {
+                this.update_in(cx, |this, window, cx| {
+                    this.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Sends an ask that waited for the open file to save, with whatever is shown now.
+    fn send_waiting_ask(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_ask.take() else {
+            return;
+        };
+        if let Err(reason) = self.ask_store(&pending.words, cx) {
+            cx.spawn(async move |this, cx| {
+                this.update_in(cx, |this, window, cx| {
+                    this.request = None;
+                    this.request_words = None;
+                    this.bar
+                        .update(cx, |bar, cx| bar.set_failed(reason, window, cx));
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Sends an ask that waited for a save when the editor took too long to answer.
+    fn ask_save_timeout(&mut self, wait: u64, cx: &mut Context<Self>) {
+        if self
+            .pending_ask
+            .as_ref()
+            .is_some_and(|pending| pending.wait == wait)
+        {
+            self.send_waiting_ask(cx);
         }
     }
 
@@ -1333,6 +1403,33 @@ impl BlankWindow {
         tracing::info!(characters = text.chars().count(), "a request was sent");
         if let Some(step) = self.first_run_step(cx) {
             self.first_run_bar(step, text, window, cx);
+            return Ok(());
+        }
+        if self.store.is_none() {
+            return Err(NOT_CONNECTED.to_string());
+        }
+        let saving = self.file.as_ref().and_then(|open| {
+            let view = open.view.read(cx);
+            (view.is_open() && view.needs_save()).then(|| open.view.clone())
+        });
+        if let Some(view) = saving {
+            let wait = self.next_ask_wait;
+            self.next_ask_wait = self.next_ask_wait.wrapping_add(1);
+            self.pending_ask = Some(PendingAsk {
+                words: text.to_string(),
+                wait,
+            });
+            view.update(cx, |view, cx| view.save_now(cx));
+            self.bar.update(cx, |bar, cx| {
+                bar.set_text(text, cx);
+                bar.set_working("Thinking", window, cx);
+            });
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                this.update(cx, |this, cx| this.ask_save_timeout(wait, cx))
+                    .ok();
+            })
+            .detach();
             return Ok(());
         }
         self.ask(text, window, cx)
