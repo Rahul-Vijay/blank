@@ -32,12 +32,13 @@ impl FileKind {
         FileKind::ALL.into_iter().find(|kind| kind.key() == key)
     }
 
-    /// The ending of files of this kind, without the dot: `xlsx`, `docx` or `pdf`.
-    pub const fn extension(self) -> &'static str {
+    /// The endings of files of this kind, without the dot. The Excel editor also opens and
+    /// saves comma-separated text.
+    pub const fn extensions(self) -> &'static [&'static str] {
         match self {
-            FileKind::Sheet => "xlsx",
-            FileKind::Word => "docx",
-            FileKind::Pdf => "pdf",
+            FileKind::Sheet => &["xlsx", "csv"],
+            FileKind::Word => &["docx"],
+            FileKind::Pdf => &["pdf"],
         }
     }
 
@@ -67,8 +68,10 @@ impl FileKind {
     /// The kind for a path, judged by its ending without regard to case.
     pub fn from_path(path: impl AsRef<Path>) -> Option<FileKind> {
         let extension = path.as_ref().extension()?.to_str()?;
-        FileKind::ALL
-            .into_iter()
-            .find(|kind| kind.extension().eq_ignore_ascii_case(extension))
+        FileKind::ALL.into_iter().find(|kind| {
+            kind.extensions()
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
     }
 }
