@@ -11,8 +11,8 @@ use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Sessio
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Render, SharedString,
-    Task, Window, div, prelude::*, px,
+    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Render,
+    RenderImage, SharedString, Task, Window, canvas, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -76,6 +76,10 @@ pub struct FileView {
     /// The number of the last session this view started.
     session_id: u64,
     session: Option<Session>,
+    /// The picture the editor last sent.
+    image: Option<Arc<RenderImage>>,
+    /// Pictures replaced by newer ones, waiting for GPUI to let them go.
+    retired: Vec<Arc<RenderImage>>,
     /// The area's width, height and screen scale, sent to the editor.
     area: (f32, f32, f32),
     start_task: Option<Task<()>>,
@@ -116,6 +120,8 @@ impl FileView {
             area: (1.0, 1.0, 1.0),
             session_id: 0,
             session: None,
+            image: None,
+            retired: Vec::new(),
             start_task: None,
             download_cancel: None,
             download_task: None,
@@ -298,6 +304,13 @@ impl FileView {
         }));
     }
 
+    /// Puts the shown picture aside for GPUI to let go.
+    fn clear_picture(&mut self) {
+        if let Some(picture) = self.image.take() {
+            self.retired.push(picture);
+        }
+    }
+
     /// Takes every event from the connected editor program until its ending.
     fn drain_events(&mut self, mut events: Events, session_id: u64, cx: &mut Context<Self>) {
         self.events_task = Some(cx.spawn(async move |this, cx| {
@@ -322,13 +335,26 @@ impl FileView {
     /// Takes one event from the editor program.
     fn session_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Message(ToBlank::Picture { .. }) => {
+            Event::Message(ToBlank::Picture {
+                number: _,
+                width,
+                height,
+                pixels,
+            }) => {
+                let Some(buffer) = image::RgbaImage::from_raw(width, height, pixels) else {
+                    tracing::warn!(width, height, "the editor sent a picture of the wrong size");
+                    return;
+                };
+                let picture = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+                self.clear_picture();
+                self.image = Some(picture);
                 self.state = FileState::Open;
                 cx.notify();
             }
             Event::Message(ToBlank::OpenFailed { message }) => {
                 tracing::warn!(%message, "the editor could not open the file");
                 self.session = None;
+                self.clear_picture();
                 self.state = FileState::CouldNotOpen(OpenFailure::Failed);
                 cx.notify();
             }
@@ -363,6 +389,7 @@ impl FileView {
             }
         };
         if let Some(state) = next {
+            self.clear_picture();
             self.state = state;
         }
         cx.notify();
@@ -384,11 +411,14 @@ impl Focusable for FileView {
 }
 
 impl Render for FileView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        for old in self.retired.drain(..) {
+            window.drop_image(old).ok();
+        }
         if !self.started {
             self.started = true;
-            self.begin(_window, cx);
+            self.begin(window, cx);
         }
         let back = BackLink::new("file-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FileEvent::Back)));
@@ -462,7 +492,29 @@ impl Render for FileView {
                     colors.ink,
                 )),
             },
-            FileState::Open => div().flex_1(),
+            FileState::Open => {
+                let picture = self.image.clone();
+                div().flex().flex_1().min_h_0().min_w_0().child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            if let Some(picture) = picture {
+                                window
+                                    .paint_image(
+                                        bounds,
+                                        bounds,
+                                        Corners::default(),
+                                        picture,
+                                        0,
+                                        false,
+                                    )
+                                    .ok();
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+            }
             FileState::CouldNotOpen(failure) => centered(notice(
                 match failure {
                     OpenFailure::Failed => "Blank could not open this file.",
