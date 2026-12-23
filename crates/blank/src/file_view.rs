@@ -92,6 +92,8 @@ pub struct FilePreview {
     pub kind: FileKind,
     /// The state to show.
     pub state: FileState,
+    /// Whether to show the AI working on the file.
+    pub ai_working: bool,
 }
 
 /// The view that shows one file in its editor program.
@@ -208,6 +210,7 @@ impl FileView {
         let mut view = Self::new(back, Path::new(preview.file_name), cx);
         view.kind = Some(preview.kind);
         view.state = preview.state;
+        view.ai_working = preview.ai_working;
         view.started = true;
         view
     }

@@ -928,6 +928,7 @@ mod macos {
                     done: 12 * 1_048_576,
                     of: 40 * 1_048_576,
                 },
+                ai_working: false,
             },
             window,
             cx,
@@ -940,6 +941,7 @@ mod macos {
                 file_name: "budget.xlsx",
                 kind: FileKind::Sheet,
                 state: FileState::DownloadFailed(DownloadFailure::Connection),
+                ai_working: false,
             },
             window,
             cx,
@@ -952,6 +954,7 @@ mod macos {
                 file_name: "budget.xlsx",
                 kind: FileKind::Sheet,
                 state: FileState::Starting,
+                ai_working: false,
             },
             window,
             cx,
@@ -964,6 +967,7 @@ mod macos {
                 file_name: "budget.xlsx",
                 kind: FileKind::Sheet,
                 state: FileState::CouldNotOpen(OpenFailure::Failed),
+                ai_working: false,
             },
             window,
             cx,
@@ -976,6 +980,20 @@ mod macos {
                 file_name: "budget.xlsx",
                 kind: FileKind::Sheet,
                 state: FileState::Stopped,
+                ai_working: false,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn file_ai_working(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "budget.xlsx",
+                kind: FileKind::Sheet,
+                state: FileState::Open,
+                ai_working: true,
             },
             window,
             cx,
@@ -9105,6 +9123,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: file_stopped,
                 hover: Some((720.0, 500.0)),
+            },
+            Scene {
+                name: "window-file-ai-working",
+                size: (1440.0, 900.0),
+                build: file_ai_working,
+                hover: None,
             },
         ]
     }
