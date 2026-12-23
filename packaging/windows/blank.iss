@@ -75,9 +75,9 @@ Filename: "{app}\blank.exe"; Description: "Launch Blank"; WorkingDir: "{app}"; F
 [Code]
 function CreateFileW(lpFileName: String; dwDesiredAccess, dwShareMode: DWORD;
   lpSecurityAttributes, dwCreationDisposition, dwFlagsAndAttributes: DWORD;
-  hTemplateFile: NativeInt): NativeInt;
+  hTemplateFile: Cardinal): Cardinal;
   external 'CreateFileW@kernel32.dll stdcall';
-function CloseHandle(hObject: NativeInt): DWORD;
+function CloseHandle(hObject: Cardinal): DWORD;
   external 'CloseHandle@kernel32.dll stdcall';
 function GetLastError: DWORD;
   external 'GetLastError@kernel32.dll stdcall';
@@ -102,14 +102,14 @@ end;
 function BlankIsRunning: Boolean;
 var
   Path: String;
-  Handle: NativeInt;
+  Handle: Cardinal;
 begin
   Result := False;
   Path := ExpandConstant('{app}\blank.exe');
   if not FileExists(Path) then Exit;
   Handle := CreateFileW(Path, $40000000, 0, 0, 3, $80, 0);
-  if Handle = -1 then
-    Result := GetLastError() = 32
+  if Handle = $FFFFFFFF then
+    Result := GetLastError = 32
   else
     CloseHandle(Handle);
 end;
