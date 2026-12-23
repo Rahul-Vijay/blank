@@ -8,18 +8,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use blank_editor_wire::{
-    FileKind, Modifiers as WireModifiers, MouseButton as WireMouseButton, Position, ToBlank,
-    ToEditor,
+    CursorShape, FileKind, Modifiers as WireModifiers, MouseButton as WireMouseButton, Position,
+    ToBlank, ToEditor,
 };
 use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, Button, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    ClipboardItem, Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, PinchEvent, Render, RenderImage, ScrollEvent, SharedString, Subscription, Task,
-    Window, canvas, div, prelude::*, px,
+    ClipboardItem, Context, Corners, CursorStyle, Div, EventEmitter, FocusHandle, Focusable, Hsla,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, PinchEvent, Render, RenderImage, ScrollEvent, SharedString,
+    Subscription, Task, Window, canvas, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -92,6 +92,8 @@ pub struct FileView {
     state: FileState,
     /// How saving the open file stands.
     save: SaveStatus,
+    /// The pointer shape the editor asks for over its area.
+    cursor: CursorShape,
     focus_handle: FocusHandle,
     /// Whether the first look at the file has started.
     started: bool,
@@ -152,6 +154,7 @@ impl FileView {
             kind: FileKind::from_path(path),
             state: FileState::Starting,
             save: SaveStatus::Clean,
+            cursor: CursorShape::Arrow,
             focus_handle: cx.focus_handle(),
             started: false,
             area: (1.0, 1.0, 1.0),
@@ -408,10 +411,11 @@ impl FileView {
         &mut self,
         event: &MouseMoveEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         if !self.pointer_inside {
             self.pointer_inside = true;
+            cx.notify();
         }
         self.send_input(ToEditor::PointerMoved {
             position: self.local(event.position),
@@ -676,6 +680,24 @@ impl FileView {
                 self.state = FileState::CouldNotOpen(OpenFailure::Failed);
                 cx.notify();
             }
+            Event::Message(ToBlank::Cursor { shape }) => {
+                self.cursor = shape;
+                cx.notify();
+            }
+            Event::Message(ToBlank::OpenUrl { url }) => {
+                let address = url.trim();
+                let lower = address.to_ascii_lowercase();
+                let allowed = (lower.starts_with("http://") || lower.starts_with("https://"))
+                    && !address
+                        .chars()
+                        .any(|ch| ch.is_control() || ch.is_whitespace());
+                if allowed {
+                    tracing::info!("opening a web address from the editor");
+                    cx.open_url(address);
+                } else {
+                    tracing::warn!("dropped a web address from the editor");
+                }
+            }
             Event::Message(ToBlank::Dirty { dirty }) => {
                 if dirty {
                     self.save = SaveStatus::Dirty;
@@ -883,6 +905,8 @@ impl Render for FileView {
         };
         let area_bounds = self.area_bounds.clone();
         let picture = self.image.clone();
+        let cursor = (self.pointer_inside && matches!(self.state, FileState::Open))
+            .then(|| cursor_style(self.cursor));
         let pending_take = self.pending_take;
         let view = cx.entity().downgrade();
         let picture_canvas = canvas(
@@ -900,6 +924,9 @@ impl Render for FileView {
                     window
                         .paint_image(bounds, bounds, Corners::default(), picture, 0, false)
                         .ok();
+                }
+                if let Some(style) = cursor {
+                    window.set_window_cursor_style(style);
                 }
                 let area = (
                     f32::from(layout.origin.x),
@@ -981,6 +1008,22 @@ impl Render for FileView {
                     .child(body)
                     .child(picture_canvas),
             )
+    }
+}
+
+fn cursor_style(shape: CursorShape) -> CursorStyle {
+    match shape {
+        CursorShape::Arrow | CursorShape::Wait => CursorStyle::Arrow,
+        CursorShape::Text => CursorStyle::IBeam,
+        CursorShape::PointingHand => CursorStyle::PointingHand,
+        CursorShape::Grab => CursorStyle::OpenHand,
+        CursorShape::Grabbing => CursorStyle::ClosedHand,
+        CursorShape::Crosshair => CursorStyle::Crosshair,
+        CursorShape::NotAllowed => CursorStyle::OperationNotAllowed,
+        CursorShape::ResizeHorizontal => CursorStyle::ResizeLeftRight,
+        CursorShape::ResizeVertical => CursorStyle::ResizeUpDown,
+        CursorShape::ResizeNwSe => CursorStyle::ResizeUpLeftDownRight,
+        CursorShape::ResizeNeSw => CursorStyle::ResizeUpRightDownLeft,
     }
 }
 
