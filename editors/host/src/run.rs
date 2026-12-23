@@ -127,6 +127,7 @@ struct HostState<E: Editor> {
     sink: HostSink,
     size: (f32, f32),
     scale: f32,
+    dark: bool,
     failed: bool,
     focused: bool,
     opened: bool,
@@ -147,6 +148,7 @@ impl<E: Editor> HostState<E> {
             sink: HostSink::new(),
             size: (1.0, 1.0),
             scale: 1.0,
+            dark: false,
             failed: false,
             focused: true,
             opened: false,
@@ -181,6 +183,38 @@ impl<E: Editor> HostState<E> {
             ToEditor::Close => {
                 let _ = write_out(out, &ToBlank::Closed);
                 Ok(Step::Exit)
+            }
+            ToEditor::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                if width.is_finite() && width > 0.0 {
+                    self.size.0 = width;
+                }
+                if height.is_finite() && height > 0.0 {
+                    self.size.1 = height;
+                }
+                if scale.is_finite() && scale > 0.0 {
+                    self.scale = scale;
+                }
+                self.frame_wanted = true;
+                Ok(Step::Continue)
+            }
+            ToEditor::Theme { dark } => {
+                self.dark = dark;
+                if let Some(ctx) = &self.ctx {
+                    ctx.set_theme(if dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                }
+                if let Some(editor) = self.editor.as_mut() {
+                    editor.set_dark(dark);
+                }
+                self.frame_wanted = true;
+                Ok(Step::Continue)
             }
             ToEditor::Focus { focused } => {
                 self.focused = focused;
@@ -225,6 +259,7 @@ impl<E: Editor> HostState<E> {
         if scale.is_finite() && scale > 0.0 {
             self.scale = scale;
         }
+        self.dark = dark;
         let graphics = match Graphics::new() {
             Ok(graphics) => graphics,
             Err(reason) => {
