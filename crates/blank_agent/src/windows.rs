@@ -211,7 +211,12 @@ fn run(
         command.stdin(Stdio::null());
     }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    crate::setup::add_program_folder(&mut command, program);
+    if program
+        .parent()
+        .is_some_and(|folder| !folder.as_os_str().is_empty())
+    {
+        crate::setup::add_program_folder(&mut command, program);
+    }
     crate::setup::hide_console(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
