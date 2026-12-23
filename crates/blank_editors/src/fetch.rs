@@ -484,6 +484,56 @@ fn failed(outcome: FetchOutcome, error: impl std::fmt::Debug, what: &str) -> Fet
     outcome
 }
 
+/// One file Blank may download: where it comes from, where it goes, and what it must hold.
+pub struct DownloadRequest<'a> {
+    pub url: &'a str,
+    pub path: &'a Path,
+    pub size: u64,
+    pub sha256: &'a str,
+    pub limit: u64,
+}
+
+/// Download one file, checking its exact size and SHA-256.
+///
+/// Addresses are checked against `rule`, and redirects follow only allowed addresses.
+/// The bytes are written to a temporary file beside `request.path` and moved into place
+/// only when all of them arrived and matched `request.sha256`. `progress` receives bytes
+/// done and bytes in all, at most twenty times a second. Setting `cancel` from another
+/// thread stops the download and leaves nothing behind.
+pub fn download_file(
+    rule: &HostRule,
+    request: &DownloadRequest<'_>,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<(), FetchOutcome> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Cancelled);
+    }
+    let url = Url::parse(request.url).map_err(|_| BrokenOff)?;
+    if !rule.allows(&url) {
+        tracing::warn!(
+            url = request.url,
+            "refusing a download from a disallowed address"
+        );
+        return Err(BrokenOff);
+    }
+    let folder = request
+        .path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let client = web_client(rule).ok_or(NoConnection)?;
+    let check = DownloadCheck {
+        size: request.size,
+        sha256: request.sha256,
+        limit: request.limit,
+    };
+    let temp = download_to_temp(&client, url, folder, check, progress, cancel)?;
+    fs::rename(&temp.0, request.path)
+        .map_err(|e| failed(WriteFailed, e, "could not place the download"))?;
+    Ok(())
+}
+
 struct DownloadCheck<'a> {
     size: u64,
     sha256: &'a str,
