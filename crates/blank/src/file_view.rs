@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use blank_editor_wire::FileKind;
+use blank_editors::fetch;
+use blank_editors::session::{Ending, OpenOptions, Session};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
@@ -68,7 +70,20 @@ pub struct FileView {
     focus_handle: FocusHandle,
     /// Whether the first look at the file has started.
     started: bool,
+    /// The number of the last session this view started.
+    session_id: u64,
+    session: Option<Session>,
     start_task: Option<Task<()>>,
+}
+
+/// What checking the file before opening it found.
+enum Prepared {
+    /// The file is not on this computer.
+    NotFound,
+    /// An editor program is on this computer.
+    Installed(PathBuf),
+    /// Blank has no editor program for this computer yet.
+    Missing,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -89,6 +104,8 @@ impl FileView {
             state: FileState::Starting,
             focus_handle: cx.focus_handle(),
             started: false,
+            session_id: 0,
+            session: None,
             start_task: None,
         }
     }
@@ -104,24 +121,102 @@ impl FileView {
     }
 
     /// Starts looking at the file once the view has its window.
-    fn begin(&mut self, cx: &mut Context<Self>) {
-        if self.kind.is_none() {
+    fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kind) = self.kind else {
             self.state = FileState::CouldNotOpen(OpenFailure::Unsupported);
             cx.notify();
             return;
-        }
+        };
+        let size = window.viewport_size();
+        let width = f32::from(size.width).max(1.0);
+        let height = (f32::from(size.height) - 100.0).max(1.0);
+        let scale = window.scale_factor();
         let path = self.path.clone();
-        let check = cx.background_spawn(async move { path.is_file() });
+        let check = cx.background_spawn(async move {
+            if !path.is_file() {
+                return Prepared::NotFound;
+            }
+            match fetch::installed(kind) {
+                Some(program) => Prepared::Installed(program),
+                None => Prepared::Missing,
+            }
+        });
         self.start_task = Some(cx.spawn(async move |this, cx| {
-            let found = check.await;
-            this.update(cx, |view, cx| {
-                if !found {
+            let prepared = check.await;
+            this.update(cx, |view, cx| match prepared {
+                Prepared::NotFound => {
                     view.state = FileState::CouldNotOpen(OpenFailure::NotFound);
                     cx.notify();
+                }
+                Prepared::Missing => {
+                    view.state = FileState::DownloadFailed(DownloadFailure::NoEditor);
+                    cx.notify();
+                }
+                Prepared::Installed(program) => {
+                    view.start_program(program, width, height, scale, cx);
                 }
             })
             .ok();
         }));
+    }
+
+    /// Starts the editor program for this file.
+    fn start_program(
+        &mut self,
+        program: PathBuf,
+        width: f32,
+        height: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind.is_none() {
+            return;
+        }
+        self.state = FileState::Starting;
+        cx.notify();
+        let options = OpenOptions {
+            program,
+            file: self.path.clone(),
+            width,
+            height,
+            scale,
+            dark: cx.theme().mode == blank_theme::ThemeMode::Dark,
+        };
+        self.session_id = self.session_id.wrapping_add(1);
+        let session_id = self.session_id;
+        let opening = cx.background_spawn(async move { Session::open(options) });
+        self.start_task = Some(cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            this.update(cx, |view, cx| {
+                if view.session_id != session_id {
+                    return;
+                }
+                match opened {
+                    Ok((session, _events)) => view.session = Some(session),
+                    Err(ending) => view.finish(ending, cx),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Takes how a session ended.
+    fn finish(&mut self, ending: Ending, cx: &mut Context<Self>) {
+        self.session = None;
+        if matches!(self.state, FileState::Starting | FileState::Open) {
+            self.state = match ending {
+                Ending::Closed => self.state.clone(),
+                Ending::WentAway { code, output } => {
+                    tracing::warn!(?code, %output, "the editor went away");
+                    FileState::Stopped
+                }
+                Ending::UnsupportedFile => FileState::CouldNotOpen(OpenFailure::Unsupported),
+                Ending::Refused(_) | Ending::NotStarted(_) | Ending::NeverConnected { .. } => {
+                    FileState::CouldNotOpen(OpenFailure::Failed)
+                }
+            };
+        }
+        cx.notify();
     }
 }
 
@@ -136,7 +231,7 @@ impl Render for FileView {
         let colors = cx.theme().colors;
         if !self.started {
             self.started = true;
-            self.begin(cx);
+            self.begin(_window, cx);
         }
         let back = BackLink::new("file-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FileEvent::Back)));

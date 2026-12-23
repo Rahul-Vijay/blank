@@ -16,6 +16,7 @@ blank_server = { workspace = true }
 blank_theme = { workspace = true }
 blank_ui = { workspace = true }
 blank_editor_wire = { workspace = true }
+blank_editors = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 image = { workspace = true }
