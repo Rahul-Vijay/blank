@@ -16,10 +16,10 @@ use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Sessio
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent,
-    KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Render, RenderImage, ScrollEvent, SharedString, Subscription, Task, Window, canvas,
-    div, prelude::*, px,
+    ClipboardItem, Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, PinchEvent, Render, RenderImage, ScrollEvent, SharedString, Subscription, Task,
+    Window, canvas, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -472,6 +472,15 @@ impl FileView {
         }
     }
 
+    /// Sends what the system's clipboard holds to the editor as a paste.
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        self.send_input(ToEditor::Paste { text });
+    }
+
     /// Whether the key is one of the window's own shortcuts, which the editor leaves alone.
     fn keeps_blank(modifiers: &gpui::Modifiers, key: &str) -> bool {
         Self::primary(modifiers)
@@ -491,6 +500,27 @@ impl FileView {
         let key = keystroke.key.as_str();
         if Self::keeps_blank(&keystroke.modifiers, key) {
             return;
+        }
+        if Self::primary(&keystroke.modifiers)
+            && !keystroke.modifiers.shift
+            && !keystroke.modifiers.alt
+            && !keystroke.modifiers.function
+        {
+            match key.to_ascii_lowercase().as_str() {
+                "c" => {
+                    self.send_input(ToEditor::Copy);
+                    return;
+                }
+                "x" => {
+                    self.send_input(ToEditor::Cut);
+                    return;
+                }
+                "v" => {
+                    self.paste_clipboard(cx);
+                    return;
+                }
+                _ => {}
+            }
         }
         self.send_input(ToEditor::KeyDown {
             key: key.to_string(),
@@ -619,6 +649,10 @@ impl FileView {
                 self.state = FileState::CouldNotOpen(OpenFailure::Failed);
                 cx.notify();
             }
+            Event::Message(ToBlank::Clipboard { text }) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            Event::Message(ToBlank::RequestPaste) => self.paste_clipboard(cx),
             Event::Message(_) => {}
             Event::Ended(ending) => self.finish(ending, cx),
         }
