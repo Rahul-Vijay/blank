@@ -81,6 +81,17 @@ pub enum FileState {
     Stopped,
 }
 
+/// A state the picture tool shows the file view in without a real editor.
+#[derive(Clone, Debug)]
+pub struct FilePreview {
+    /// The file name the header shows.
+    pub file_name: &'static str,
+    /// The kind of file, which names its editor.
+    pub kind: FileKind,
+    /// The state to show.
+    pub state: FileState,
+}
+
 /// The view that shows one file in its editor program.
 pub struct FileView {
     /// The name of the place the back link returns to.
@@ -175,6 +186,19 @@ impl FileView {
             events_task: None,
             update_check: None,
         }
+    }
+
+    /// A view showing `preview` without starting an editor. The picture tool uses this.
+    pub fn preview(
+        back: impl Into<SharedString>,
+        preview: FilePreview,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(back, Path::new(preview.file_name), cx);
+        view.kind = Some(preview.kind);
+        view.state = preview.state;
+        view.started = true;
+        view
     }
 
     /// The path of the file this view shows.

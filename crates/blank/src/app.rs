@@ -27,7 +27,7 @@ use crate::{
     },
     attention,
     bar::{Bar, BarEvent},
-    file_view::{FileEvent, FileView},
+    file_view::{FileEvent, FilePreview, FileView},
     first_run::{
         ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunEvent,
         FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
@@ -1077,6 +1077,21 @@ impl BlankWindow {
         tracing::info!("a file opened in the editor view");
         let back = self.back_title(cx);
         let view = cx.new(|cx| FileView::new(back, path, cx));
+        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
+            FileEvent::Back => this.close_file(cx),
+        });
+        self.file = Some(ShownFile {
+            view,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// Puts a window without an editor on `preview` of the file view. The picture tool uses
+    /// this.
+    pub fn set_file_preview(&mut self, preview: FilePreview, cx: &mut Context<Self>) {
+        let back = self.back_title(cx);
+        let view = cx.new(|cx| FileView::preview(back, preview, cx));
         let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
             FileEvent::Back => this.close_file(cx),
         });
