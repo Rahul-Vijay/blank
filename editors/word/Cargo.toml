@@ -1,0 +1,25 @@
+[package]
+name = "blank-editor-word"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+blank_editor_host = { path = "../host" }
+blank_editor_wire = { path = "../../crates/blank_editor_wire" }
+egui = { version = "0.37", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
