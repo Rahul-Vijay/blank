@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::io::{ErrorKind, Read};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Child;
@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
-use blank_editor_wire::{FileKind, ToBlank, ToEditor};
+use blank_editor_wire::{FileKind, ToBlank, ToEditor, write_to_editor};
 
 /// What the window tells a session to open and how the editor's area looks.
 #[derive(Clone, Debug)]
@@ -679,5 +679,46 @@ impl Control {
     /// Claims the one ending of this session; `false` when someone else already claimed it.
     pub fn claim_finish(&self) -> bool {
         !self.finish_claimed.swap(true, Ordering::SeqCst)
+    }
+}
+
+/// Starts sending queued messages to the editor on a thread of its own.
+pub fn start_writer(write_stream: TcpStream, control: Arc<Control>) -> bool {
+    let writer_control = control.clone();
+    let spawned = thread::Builder::new()
+        .name("blank-editor-writer".to_string())
+        .spawn(move || write_loop(write_stream, &writer_control));
+    if spawned.is_err() {
+        let _ = control.socket.shutdown(Shutdown::Both);
+        return false;
+    }
+    true
+}
+
+fn write_loop(mut stream: TcpStream, control: &Control) {
+    loop {
+        let message = {
+            let mut outbound = lock(&control.outbound);
+            loop {
+                if let Some(message) = outbound.queue.pop_front() {
+                    break Some(message);
+                }
+                if outbound.sealed {
+                    break None;
+                }
+                outbound = control
+                    .outbound_cv
+                    .wait(outbound)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        };
+        let Some(message) = message else {
+            let _ = stream.shutdown(Shutdown::Write);
+            return;
+        };
+        if write_to_editor(&mut stream, &message).is_err() {
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
+        }
     }
 }
