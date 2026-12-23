@@ -96,7 +96,7 @@ fn route_line(line: &str, routing: &Mutex<Routing>) {
     let Ok(mut routing) = routing.lock() else {
         return;
     };
-    for path in path_values(line) {
+    for path in json_strings(line) {
         if let Some(index) = routing
             .limits
             .iter()
@@ -108,40 +108,81 @@ fn route_line(line: &str, routing: &Mutex<Routing>) {
     }
 }
 
-/// Every string the request gives under a `"path"` key.
-fn path_values(line: &str) -> Vec<String> {
+/// Every string in the request, unescaped.
+fn json_strings(line: &str) -> Vec<String> {
+    let bytes = line.as_bytes();
     let mut values = Vec::new();
-    let mut rest = line;
-    while let Some(at) = rest.find("\"path\"") {
-        rest = &rest[at + 6..];
-        let Some(value) = rest
-            .trim_start()
-            .strip_prefix(':')
-            .and_then(|v| v.trim_start().strip_prefix('"'))
-        else {
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'"'
+            && let Some((text, next)) = json_string(bytes, at)
+        {
+            values.push(text);
+            at = next;
             continue;
-        };
-        let mut text = String::new();
-        let mut chars = value.chars();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '"' => break,
-                '\\' => match chars.next() {
-                    Some('\\') => text.push('\\'),
-                    Some('"') => text.push('"'),
-                    Some('/') => text.push('/'),
-                    Some('n') => text.push('\n'),
-                    Some('r') => text.push('\r'),
-                    Some('t') => text.push('\t'),
-                    Some(_) => {}
-                    None => break,
-                },
-                ch => text.push(ch),
-            }
         }
-        values.push(text);
+        at += 1;
     }
     values
+}
+
+/// The text of the JSON string at `start`, and the index after its closing quote.
+fn json_string(bytes: &[u8], start: usize) -> Option<(String, usize)> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut raw = Vec::new();
+    let mut at = start + 1;
+    loop {
+        let byte = *bytes.get(at)?;
+        at += 1;
+        match byte {
+            b'"' => return Some((String::from_utf8(raw).ok()?, at)),
+            b'\\' => {
+                let escaped = *bytes.get(at)?;
+                at += 1;
+                match escaped {
+                    b'"' | b'\\' | b'/' => raw.push(escaped),
+                    b'b' => raw.push(8),
+                    b'f' => raw.push(12),
+                    b'n' => raw.push(b'\n'),
+                    b'r' => raw.push(b'\r'),
+                    b't' => raw.push(b'\t'),
+                    b'u' => {
+                        let code = hex4(bytes, &mut at)?;
+                        let scalar = if (0xD800..0xDC00).contains(&code) {
+                            if bytes.get(at..at + 2)? != b"\\u" {
+                                return None;
+                            }
+                            at += 2;
+                            let low = hex4(bytes, &mut at)?;
+                            if !(0xDC00..0xE000).contains(&low) {
+                                return None;
+                            }
+                            0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                        } else {
+                            code
+                        };
+                        let mut buffer = [0u8; 4];
+                        raw.extend_from_slice(
+                            char::from_u32(scalar)?.encode_utf8(&mut buffer).as_bytes(),
+                        );
+                    }
+                    _ => return None,
+                }
+            }
+            byte if byte < 0x20 => return None,
+            byte => raw.push(byte),
+        }
+    }
+}
+
+fn hex4(bytes: &[u8], at: &mut usize) -> Option<u32> {
+    let digits = bytes.get(*at..*at + 4)?;
+    *at += 4;
+    digits.iter().try_fold(0, |code, digit| {
+        Some(code * 16 + (*digit as char).to_digit(16)?)
+    })
 }
 
 /// Serve the editor's AI tools over standard input and output.
