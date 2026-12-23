@@ -61,8 +61,8 @@ Blank chooses from the table column's own type. The long form of `"edit"` can sa
   `"choices": ["Low", "Medium", "High"]` the person picks one of those words.
 - A file: a text column with `"as": "file"`. Blank shows the file's name and fills the
   value when a person adds a file on the record. Never write a value into a file column by
-  hand. Leave it nullable so a row can be added without it; the new-row form leaves file
-  fields out.
+  hand. The one exception is a file you made yourself (the topic `files`). Leave it
+  nullable so a row can be added without it; the new-row form leaves file fields out.
 - A whole number or a `numeric`: a number. `"as": "money"` for an amount.
   `"as": "percent"` for a share of a hundred, kept as the figure a person reads: 15
   means 15%.

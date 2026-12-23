@@ -41,7 +41,8 @@ into what the change made, so that nothing a person entered is lost.
 - Money is `numeric(12,2)`. A day is `date`. A moment is `timestamptz`.
 - A file is a text column marked with `"as": "file"` when a person changes it. Blank fills
   it when a person adds a file; never write a value into it in a script, and leave it
-  nullable so a row can be added without it.
+  nullable so a row can be added without it. The one exception is a file you made yourself
+  (the topic `files`).
 - Comment what is not obvious: `COMMENT ON COLUMN org.jobs.price IS 'Before tax.'`.
 
 A new kind of thing is usually three pieces: its table, a list that shows it (the guide
