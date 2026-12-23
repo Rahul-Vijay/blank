@@ -291,6 +291,12 @@ struct FlagState {
     read_seq: u64,
 }
 
+/// One editable file field as the sheet last read it.
+struct FileFieldState {
+    /// The file named by the field's value is not in the files folder.
+    missing: bool,
+}
+
 /// What one save asks the workspace to change.
 struct SaveAsk {
     id: u64,
@@ -345,6 +351,8 @@ pub struct SheetView {
     overrides: HashMap<usize, ShownOverride>,
     /// The tick boxes of editable flag fields, by field index.
     flags: HashMap<usize, FlagState>,
+    /// The state of editable file fields, by field index.
+    files: HashMap<usize, FileFieldState>,
     /// Sentences shown under fields at rest after an edit could not start.
     field_errors: HashMap<usize, String>,
     /// The actions the sheet offers and what is open for them.
@@ -372,6 +380,7 @@ impl SheetView {
             next_edit: 0,
             overrides: HashMap::new(),
             flags: HashMap::new(),
+            files: HashMap::new(),
             field_errors: HashMap::new(),
             actions: crate::sheet_actions::SheetActions::new(),
             group_add: crate::sheet_group_add::SheetGroupAdd::new(),
@@ -492,6 +501,26 @@ impl SheetView {
                 flag_reads.push((index, 1, column));
             }
         }
+        let file_indices: Vec<usize> = sheet
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| {
+                field
+                    .edit
+                    .as_ref()
+                    .is_some_and(|spec| spec.kind == FieldKind::File)
+                    .then_some(index)
+            })
+            .collect();
+        self.files.retain(|index, _| file_indices.contains(index));
+        for &index in &file_indices {
+            let missing = crate::file_field::is_missing(&sheet.fields[index].value);
+            self.files
+                .entry(index)
+                .and_modify(|state| state.missing = missing)
+                .or_insert(FileFieldState { missing });
+        }
         let row = sheet.row.clone();
         let offered = sheet.actions.clone();
         self.actions.sync(&offered, cx);
@@ -564,6 +593,14 @@ impl SheetView {
                 tick.set_ticked(stored, cx);
                 tick.set_disabled(false, cx);
             });
+            cx.notify();
+        }
+    }
+
+    /// Lets a picture's file field count its file as present without a server.
+    pub fn preview_file_present(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(state) = self.files.get_mut(&index) {
+            state.missing = false;
             cx.notify();
         }
     }
@@ -2388,6 +2425,27 @@ impl SheetView {
         }
     }
 
+    /// Opens the file of a file field with the system's program.
+    fn open_file_field(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(value) = self
+            .shown()
+            .and_then(|sheet| sheet.fields.get(index))
+            .map(|field| field.value.clone())
+        else {
+            return;
+        };
+        match crate::file_field::path_for(&value) {
+            Some(path) if path.is_file() => cx.emit(SheetEvent::OpenFile { path }),
+            _ if !value.is_empty() => {
+                if let Some(state) = self.files.get_mut(&index) {
+                    state.missing = true;
+                }
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
     /// Says under the open control why the value cannot be saved and keeps it open.
     fn show_edit_message(&mut self, message: &str, cx: &mut Context<Self>) {
         self.pending_start = None;
@@ -2534,6 +2592,30 @@ impl SheetView {
 }
 
 impl SheetView {
+    /// A small word button inside a sheet field, such as `Open` or `Remove`.
+    fn file_word(
+        id: (&'static str, usize),
+        label: &'static str,
+        colors: ThemeColors,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .flex_none()
+            .px(px(4.0))
+            .py(px(1.0))
+            .my(px(-2.0))
+            .rounded(px(CORNER_SMALL))
+            .cursor_pointer()
+            .text_meta()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colors.soft)
+            .hover(move |style| style.bg(colors.fill).text_color(colors.ink))
+            .on_click(on_click)
+            .child(label)
+            .into_any_element()
+    }
+
     /// One labelled field with its value, its open editor or its tick box.
     fn field_cell(
         &self,
@@ -2620,6 +2702,40 @@ impl SheetView {
                             .child(message.clone()),
                     );
                 }
+            }
+        } else if field
+            .edit
+            .as_ref()
+            .is_some_and(|spec| spec.kind == FieldKind::File)
+        {
+            let name = crate::file_field::file_name(&field.value);
+            if !name.is_empty() {
+                let missing = self.files.get(&index).is_some_and(|state| state.missing);
+                let mut row = div().flex().items_center().gap(px(8.0)).min_w_0().child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(name),
+                );
+                if missing {
+                    row = row.child(
+                        div()
+                            .flex_none()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child("This file is missing."),
+                    );
+                } else {
+                    row = row.child(Self::file_word(
+                        ("sheet-file-open", index),
+                        "Open",
+                        colors,
+                        cx.listener(move |this, _, _, cx| this.open_file_field(index, cx)),
+                    ));
+                }
+                value_col = value_col.child(row);
             }
         } else {
             let mut value_row = div().flex().items_center().min_w_0();
