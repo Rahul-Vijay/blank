@@ -890,7 +890,9 @@ impl ListView {
         let mut fields = Vec::new();
         let mut field_of_column = Vec::new();
         for (index, column) in page.columns.iter().enumerate() {
-            if let Some(Some(spec)) = edit.fields.get(index) {
+            if let Some(Some(spec)) = edit.fields.get(index)
+                && spec.kind != FieldKind::File
+            {
                 field_of_column.push(Some(fields.len()));
                 fields.push((column.name.clone(), spec.clone()));
             } else {

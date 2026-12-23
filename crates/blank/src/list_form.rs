@@ -335,6 +335,10 @@ impl NewRowForm {
         store: Option<Entity<Store>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let fields: Vec<(String, FieldSpec)> = fields
+            .into_iter()
+            .filter(|(_, spec)| spec.kind != FieldKind::File)
+            .collect();
         let today = store
             .as_ref()
             .and_then(|store| store.read(cx).date().map(str::to_string))

@@ -326,6 +326,10 @@ impl ActionForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let today = today_utc();
+        let ask: Vec<AskField> = ask
+            .into_iter()
+            .filter(|entry| entry.kind != FieldKind::File)
+            .collect();
         let mut form = Self {
             label: label.into(),
             fields: Vec::with_capacity(ask.len()),
