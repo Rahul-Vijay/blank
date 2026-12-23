@@ -92,6 +92,44 @@ fn single_app(folder: &Path) -> Option<PathBuf> {
     if apps.len() == 1 { apps.pop() } else { None }
 }
 
+fn codesign_verifies(app: &Path) -> bool {
+    match Command::new("/usr/bin/codesign")
+        .arg("--verify")
+        .arg("--deep")
+        .arg("--strict")
+        .arg(app)
+        .status()
+    {
+        Ok(status) => status.success(),
+        Err(error) => {
+            tracing::warn!(?error, "could not start codesign");
+            false
+        }
+    }
+}
+
+fn team_identifier(app: &Path) -> Option<String> {
+    let output = Command::new("/usr/bin/codesign")
+        .arg("-dv")
+        .arg(app)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stderr.lines().chain(stdout.lines()) {
+        if let Some(value) = line.strip_prefix("TeamIdentifier=") {
+            let value = value.trim();
+            if !value.is_empty() && value != "not set" {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn aside_path(parent: &Path) -> Option<PathBuf> {
     for _ in 0..16 {
         let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -135,6 +173,16 @@ pub fn install(download: &CheckedDownload, _reopen: Option<&Path>) -> Result<(),
         tracing::warn!("the new Blank's zip does not hold exactly one app");
         InstallError::UnpackFailed
     })?;
+    if !codesign_verifies(&new_app) {
+        tracing::warn!("the new Blank's signature is not good");
+        return Err(InstallError::BadSignature);
+    }
+    if let Some(team) = team_identifier(&app)
+        && team_identifier(&new_app).as_deref() != Some(team.as_str())
+    {
+        tracing::warn!("the new Blank is signed by another team");
+        return Err(InstallError::TeamMismatch);
+    }
     let old_aside = aside_path(parent).ok_or(InstallError::NotWritable)?;
     if let Err(error) = fs::rename(&app, &old_aside) {
         tracing::warn!(?error, "could not move the running Blank aside");
