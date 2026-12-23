@@ -12,7 +12,7 @@ use blank_editor_wire::{
     write_to_blank,
 };
 
-use crate::{Editor, HostSink, gpu::Graphics};
+use crate::{Editor, HostSink, gpu::Graphics, input::Input};
 
 enum Step {
     Continue,
@@ -128,10 +128,13 @@ struct HostState<E: Editor> {
     size: (f32, f32),
     scale: f32,
     failed: bool,
+    focused: bool,
     opened: bool,
     frame_wanted: bool,
     awaiting_picture: Option<u64>,
     picture_number: u64,
+    pending_events: Vec<egui::Event>,
+    input: Input,
     started: Instant,
 }
 
@@ -145,10 +148,13 @@ impl<E: Editor> HostState<E> {
             size: (1.0, 1.0),
             scale: 1.0,
             failed: false,
+            focused: true,
             opened: false,
             frame_wanted: false,
             awaiting_picture: None,
             picture_number: 0,
+            pending_events: Vec::new(),
+            input: Input::new(),
             started: Instant::now(),
         }
     }
@@ -176,13 +182,25 @@ impl<E: Editor> HostState<E> {
                 let _ = write_out(out, &ToBlank::Closed);
                 Ok(Step::Exit)
             }
+            ToEditor::Focus { focused } => {
+                self.focused = focused;
+                let _ = self
+                    .input
+                    .push(&ToEditor::Focus { focused }, &mut self.pending_events);
+                self.frame_wanted = true;
+                Ok(Step::Continue)
+            }
             ToEditor::PictureTaken { number } => {
                 if self.awaiting_picture == Some(number) {
                     self.awaiting_picture = None;
                 }
                 Ok(Step::Continue)
             }
-            _ => Ok(Step::Continue),
+            input_message => {
+                let _ = self.input.push(&input_message, &mut self.pending_events);
+                self.frame_wanted = true;
+                Ok(Step::Continue)
+            }
         }
     }
 
@@ -232,6 +250,8 @@ impl<E: Editor> HostState<E> {
                 self.frame_wanted = true;
                 self.awaiting_picture = None;
                 self.picture_number = 0;
+                self.pending_events.clear();
+                self.input = Input::new();
                 self.started = Instant::now();
                 self.flush_sink(out)?;
                 Ok(Step::Continue)
@@ -250,13 +270,14 @@ impl<E: Editor> HostState<E> {
             self.frame_wanted = false;
             return Ok(false);
         }
+        let events = std::mem::take(&mut self.pending_events);
         self.frame_wanted = false;
         let raw = crate::egui_compat::raw_input(
             self.size,
             self.scale,
             self.started.elapsed().as_secs_f64(),
-            Vec::new(),
-            true,
+            events,
+            self.focused,
         );
         let pixel_size = pixel_size(self.size, self.scale);
         let pixels = {
