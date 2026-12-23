@@ -2,4 +2,4 @@
 
 pub mod fetch;
 
-pub use fetch::installed;
+pub use fetch::{FetchOutcome, current_target, installed, list_address};

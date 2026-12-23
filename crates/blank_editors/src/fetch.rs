@@ -17,10 +17,79 @@ use std::path::PathBuf;
 
 use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, WIRE_VERSION};
+use reqwest::Url;
 use serde::Deserialize;
 
 /// The file beside a program that records which wire version it speaks.
 const MARKER_FILE: &str = "editor.json";
+
+/// Where the list of downloadable editor programs lives.
+const LIST_URL: &str = "https://github.com/runblank/blank/releases/download/editors/editors.json";
+
+/// A developer's replacement for the list's address, for editors built on this computer.
+const LIST_URL_ENV: &str = "BLANK_EDITORS_URL";
+
+/// How a getting or checking for an editor ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchOutcome {
+    /// The program is on this computer at this path.
+    Done(PathBuf),
+    /// Blank could not reach the list or the download.
+    NoConnection,
+    /// The list has no editor for this kind on this computer.
+    NoEditor,
+    /// A download stopped part way or did not hold what the list promised.
+    BrokenOff,
+    /// The download's SHA-256 did not match the list.
+    WrongHash,
+    /// The program or its files could not be written to disk.
+    WriteFailed,
+    /// The person cancelled the download.
+    Cancelled,
+}
+
+/// The Rust target triple of the system this copy of Blank runs on, if it is one of the
+/// systems editors are built for.
+pub fn current_target() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
+        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-gnu"),
+        _ => None,
+    }
+}
+
+/// The address of the editor list, and whether a developer set it with `BLANK_EDITORS_URL`.
+fn resolve_list_url() -> Result<(Url, bool), FetchOutcome> {
+    let override_url = non_empty_var(LIST_URL_ENV);
+    let from_override = override_url.is_some();
+    let text = match override_url.and_then(|value| value.into_string().ok()) {
+        Some(value) => value,
+        None => LIST_URL.to_string(),
+    };
+    let Ok(url) = Url::parse(&text) else {
+        tracing::warn!("the editor list address is not a web address");
+        return Err(FetchOutcome::NoConnection);
+    };
+    let Some(host) = url.host_str() else {
+        tracing::warn!("the editor list address has no host");
+        return Err(FetchOutcome::NoConnection);
+    };
+    let local_http =
+        from_override && url.scheme() == "http" && matches!(host, "127.0.0.1" | "localhost");
+    if url.scheme() != "https" && !local_http {
+        tracing::warn!("the editor list address must use https");
+        return Err(FetchOutcome::NoConnection);
+    }
+    Ok((url, from_override))
+}
+
+/// The address Blank currently reads the editor list from.
+pub fn list_address() -> Result<String, FetchOutcome> {
+    resolve_list_url().map(|(url, _)| url.to_string())
+}
 
 /// Blank's editor folder: `<app data>/<APP_ID>/editors`.
 pub fn editors_folder() -> Option<PathBuf> {
