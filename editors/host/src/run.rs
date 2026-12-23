@@ -3,7 +3,7 @@
 use std::{
     io::{BufReader, Read},
     net::TcpStream,
-    sync::mpsc::{self, TryRecvError},
+    sync::mpsc::{self, RecvTimeoutError, TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -95,8 +95,23 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
             Ok(Step::Continue) => {}
             Ok(Step::Exit) | Err(()) => return Ok(()),
         }
-        let Ok(incoming) = receiver.recv() else {
-            return Ok(());
+        let deadline = host.deadline();
+        let incoming = match deadline {
+            Some(deadline) => {
+                let now = Instant::now();
+                if deadline <= now {
+                    continue;
+                }
+                match receiver.recv_timeout(deadline - now) {
+                    Ok(event) => event,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            }
+            None => match receiver.recv() {
+                Ok(event) => event,
+                Err(_) => return Ok(()),
+            },
         };
         let mut batch = vec![incoming];
         loop {
@@ -132,6 +147,7 @@ struct HostState<E: Editor> {
     focused: bool,
     opened: bool,
     frame_wanted: bool,
+    next_repaint: Option<Instant>,
     awaiting_picture: Option<u64>,
     picture_number: u64,
     pending_events: Vec<egui::Event>,
@@ -153,6 +169,7 @@ impl<E: Editor> HostState<E> {
             focused: true,
             opened: false,
             frame_wanted: false,
+            next_repaint: None,
             awaiting_picture: None,
             picture_number: 0,
             pending_events: Vec::new(),
@@ -161,7 +178,15 @@ impl<E: Editor> HostState<E> {
         }
     }
 
+    fn deadline(&self) -> Option<Instant> {
+        self.next_repaint
+    }
+
     fn service(&mut self, out: &mut TcpStream) -> Result<Step, ()> {
+        if self.next_repaint.is_some_and(|at| at <= Instant::now()) {
+            self.next_repaint = None;
+            self.frame_wanted = true;
+        }
         while self.frame_wanted && self.awaiting_picture.is_none() && self.editor.is_some() {
             let sent = self.draw_frame(out)?;
             if !sent && self.awaiting_picture.is_none() {
@@ -283,6 +308,7 @@ impl<E: Editor> HostState<E> {
                 self.graphics = Some(graphics);
                 self.opened = false;
                 self.frame_wanted = true;
+                self.next_repaint = None;
                 self.awaiting_picture = None;
                 self.picture_number = 0;
                 self.pending_events.clear();
@@ -315,7 +341,7 @@ impl<E: Editor> HostState<E> {
             self.focused,
         );
         let pixel_size = pixel_size(self.size, self.scale);
-        let pixels = {
+        let (pixels, delay) = {
             let editor = self.editor.as_mut().expect("an open editor has a screen");
             let ctx = self.ctx.as_ref().expect("an open editor has a context");
             let graphics = self
@@ -341,7 +367,11 @@ impl<E: Editor> HostState<E> {
                 }
             };
             full.textures_delta.clear();
-            pixels
+            let delay = full
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+            (pixels, delay)
         };
         if !self.opened {
             if !picture_has_content(&pixels) {
@@ -363,6 +393,12 @@ impl<E: Editor> HostState<E> {
             },
         )?;
         self.awaiting_picture = Some(number);
+        if delay.is_zero() {
+            self.frame_wanted = true;
+        } else if delay != Duration::MAX {
+            let at = Instant::now() + delay;
+            self.next_repaint = Some(self.next_repaint.map_or(at, |current| current.min(at)));
+        }
         Ok(true)
     }
 
