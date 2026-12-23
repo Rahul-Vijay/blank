@@ -803,6 +803,11 @@ impl SettingsView {
         });
     }
 
+    /// A choice row inside the block of the AI in use, lined up under its name.
+    fn ai_choice_row(&self) -> Div {
+        div().flex().items_start().gap(px(24.0)).pt(px(14.0))
+    }
+
     /// The `Model` row: the AI's own choice first, then each model it offers.
     fn model_row(&self, cx: &mut Context<Self>) -> Div {
         if self.choices.is_none() {
@@ -811,14 +816,34 @@ impl SettingsView {
         let mut content = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w_0()
             .gap(px(4.0))
             .child(self.model.clone());
         if self.failed == Some(ChoiceRow::Model) {
             content = content.child(self.save_failed_line(cx));
         }
-        self.choice_row_base(cx)
+        self.ai_choice_row()
             .child(self.choice_row_label("Model", cx))
             .child(content)
+    }
+
+    /// The model and effort choices inside the block of the AI in use, when there are any.
+    fn ai_choices(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let choices = self.choices.as_ref()?;
+        let show_model = !choices.models.is_empty();
+        let show_effort = !choices.efforts.is_empty();
+        if !show_model && !show_effort {
+            return None;
+        }
+        let mut block = div().flex().flex_col().pb(px(14.0));
+        if show_model {
+            block = block.child(self.model_row(cx));
+        }
+        if show_effort {
+            block = block.child(self.effort_row(cx));
+        }
+        Some(block)
     }
 
     /// The `Window` row: light or dark.
@@ -906,6 +931,8 @@ impl SettingsView {
         let mut content = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w_0()
             .gap(px(4.0))
             .child(self.effort.clone())
             .child(
@@ -917,7 +944,7 @@ impl SettingsView {
         if self.failed == Some(ChoiceRow::Effort) {
             content = content.child(self.save_failed_line(cx));
         }
-        self.choice_row_base(cx)
+        self.ai_choice_row()
             .child(self.choice_row_label("Effort", cx))
             .child(content)
     }
@@ -1323,12 +1350,14 @@ impl SettingsView {
         }
 
         let logo = ai_logo(self.in_use_adapter().unwrap_or_default(), px(22.0), colors);
-        let mut row = base()
-            .when(self.shows_several(), |this| this.bg(colors.pick))
+        let mut top = div()
+            .flex()
+            .items_start()
+            .gap(px(12.0))
             .child(logo)
             .child(text);
         if let Some(button) = button {
-            row = row.child(
+            top = top.child(
                 div()
                     .flex()
                     .flex_none()
@@ -1339,6 +1368,20 @@ impl SettingsView {
                     .mt(px(4.0))
                     .child(button),
             );
+        }
+        let mut row = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .min_h(px(68.0))
+            .py(px(14.0))
+            .px(px(26.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .when(self.shows_several(), |this| this.bg(colors.pick))
+            .child(top);
+        if let Some(choices) = self.ai_choices(cx) {
+            row = row.child(div().flex().flex_col().pl(px(34.0)).child(choices));
         }
         row
     }
@@ -1541,16 +1584,6 @@ impl Render for SettingsView {
                     .truncate()
                     .child("Settings"),
             );
-        let model_row = self
-            .choices
-            .as_ref()
-            .is_some_and(|choices| !choices.models.is_empty())
-            .then(|| self.model_row(cx));
-        let effort_row = self
-            .choices
-            .as_ref()
-            .is_some_and(|choices| !choices.efforts.is_empty())
-            .then(|| self.effort_row(cx));
         let your_ai_heading = self.part_heading("Your AI", cx);
         let mut body = div()
             .id("settings-body")
@@ -1566,12 +1599,6 @@ impl Render for SettingsView {
             && let Some(line) = self.pick_failure_line(cx)
         {
             body = body.child(line);
-        }
-        if let Some(row) = model_row {
-            body = body.child(row);
-        }
-        if let Some(row) = effort_row {
-            body = body.child(row);
         }
         let look_heading = self.part_heading("Look", cx);
         let look_row = self.look_row(cx);
