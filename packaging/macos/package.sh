@@ -83,6 +83,11 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
 app="$work/Blank.app"
+dmg_name="Blank-${version}-mac.dmg"
+zip_name="Blank-${version}-mac.zip"
+dmg="$work/$dmg_name"
+zip="$work/$zip_name"
+
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 while IFS= read -r line || [ -n "$line" ]; do
 	printf '%s\n' "${line//@VERSION@/$version}"
@@ -114,5 +119,21 @@ else
 	codesign --force --sign - "$app" || fail "Could not sign the app."
 fi
 
-rm -rf "$out/Blank.app" || fail "Could not clear the old app in $out."
+dmg_source="$work/dmg"
+mkdir -p "$dmg_source"
+ditto "$app" "$dmg_source/Blank.app" || fail "Could not prepare the disk image."
+ln -s /Applications "$dmg_source/Applications" || fail "Could not prepare the disk image."
+hdiutil create -quiet -volname "Blank" -srcfolder "$dmg_source" -ov -format UDZO "$dmg" || fail "Could not make the disk image."
+
+if [ -n "$identity" ]; then
+	codesign --force --sign "$identity" --timestamp "$dmg" || fail "Could not sign the disk image."
+else
+	codesign --force --sign - "$dmg" || fail "Could not sign the disk image."
+fi
+
+ditto -c -k --sequesterRsrc --keepParent "$app" "$zip" || fail "Could not make the update zip."
+
+rm -rf "$out/Blank.app" "$out/$dmg_name" "$out/$zip_name" || fail "Could not clear the old downloads in $out."
 mv "$app" "$out/Blank.app" || fail "Could not put the app in $out."
+mv "$dmg" "$out/$dmg_name" || fail "Could not put the disk image in $out."
+mv "$zip" "$out/$zip_name" || fail "Could not put the update zip in $out."
