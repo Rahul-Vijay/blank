@@ -194,17 +194,25 @@ impl FileView {
 
     /// Starts looking at the file once the view has its window.
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kind) = self.kind else {
-            self.state = FileState::CouldNotOpen(OpenFailure::Unsupported);
-            cx.notify();
-            return;
-        };
         let size = window.viewport_size();
         self.area = (
             f32::from(size.width).max(1.0),
             (f32::from(size.height) - 100.0).max(1.0),
             window.scale_factor(),
         );
+        self.prepare(cx);
+    }
+
+    /// Looks at the file again: whether it is there and which editor opens it.
+    fn prepare(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.kind else {
+            self.state = FileState::CouldNotOpen(OpenFailure::Unsupported);
+            cx.notify();
+            return;
+        };
+        self.state = FileState::Starting;
+        self.save = SaveStatus::Clean;
+        cx.notify();
         let path = self.path.clone();
         let check = cx.background_spawn(async move {
             if !path.is_file() {
@@ -230,6 +238,23 @@ impl FileView {
             })
             .ok();
         }));
+    }
+
+    /// Opens the file again after its editor program stopped.
+    fn open_again(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.state, FileState::Stopped) {
+            self.prepare(cx);
+        }
+    }
+
+    /// Tries the download again after it failed.
+    fn retry_download(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.state,
+            FileState::DownloadFailed(DownloadFailure::Connection | DownloadFailure::WriteFailed)
+        ) {
+            self.start_download(cx);
+        }
     }
 
     /// Downloads the editor program for this kind of file and starts it when complete.
@@ -882,12 +907,29 @@ impl Render for FileView {
                         .child(notice(
                             "Check your internet connection and try again.",
                             colors.soft,
-                        )),
+                        ))
+                        .child(
+                            Button::new("file-download-again", "Try again")
+                                .plain()
+                                .on_click(cx.listener(|this, _, _, cx| this.retry_download(cx))),
+                        ),
                 ),
-                DownloadFailure::WriteFailed => centered(notice(
-                    format!("Blank could not save the {label} editor on this computer."),
-                    colors.ink,
-                )),
+                DownloadFailure::WriteFailed => centered(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(notice(
+                            format!("Blank could not save the {label} editor on this computer."),
+                            colors.ink,
+                        ))
+                        .child(
+                            Button::new("file-download-again", "Try again")
+                                .plain()
+                                .on_click(cx.listener(|this, _, _, cx| this.retry_download(cx))),
+                        ),
+                ),
             },
             FileState::Open => div(),
             FileState::CouldNotOpen(failure) => centered(notice(
@@ -898,10 +940,22 @@ impl Render for FileView {
                 },
                 colors.ink,
             )),
-            FileState::Stopped => centered(notice(
-                "The editor stopped. Your changes up to the last save are in the file.",
-                colors.ink,
-            )),
+            FileState::Stopped => centered(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(notice(
+                        "The editor stopped. Your changes up to the last save are in the file.",
+                        colors.ink,
+                    ))
+                    .child(
+                        Button::new("file-open-again", "Open again")
+                            .plain()
+                            .on_click(cx.listener(|this, _, _, cx| this.open_again(cx))),
+                    ),
+            ),
         };
         let area_bounds = self.area_bounds.clone();
         let picture = self.image.clone();
