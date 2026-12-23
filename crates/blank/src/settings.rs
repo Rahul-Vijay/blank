@@ -1411,6 +1411,30 @@ impl SettingsView {
                 .text_color(line_colour)
                 .child(state_line(&name, ai.state)),
         );
+        let version = ai.version.as_deref().filter(|version| !version.is_empty());
+        let mut line1 = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(name.clone()),
+            );
+        if let Some(version) = version {
+            line1 = line1.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(format!("Version {version}")),
+            );
+        }
         div()
             .flex_none()
             .flex()
@@ -1428,13 +1452,15 @@ impl SettingsView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
+                    .child(line1)
+                    .child(state)
                     .child(
                         div()
-                            .text_strong()
-                            .text_color(colors.ink)
-                            .child(name.clone()),
-                    )
-                    .child(state),
+                            .mt(px(4.0))
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child("Switching starts a new conversation."),
+                    ),
             )
             .child(
                 div()
@@ -1462,21 +1488,6 @@ impl SettingsView {
                 .text_color(colors.bad)
                 .child(words),
         )
-    }
-
-    /// The small soft line under the offered AIs that says what switching does.
-    fn switching_note(&self, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        div()
-            .flex_none()
-            .px(px(26.0))
-            .pt(px(10.0))
-            .pb(px(12.0))
-            .border_b_1()
-            .border_color(colors.line)
-            .text_meta()
-            .text_color(colors.soft)
-            .child("Switching starts a new conversation with the other AI.")
     }
 
     /// Handles keys while the Settings view itself holds the keyboard. Tab moves to the first
@@ -1551,11 +1562,10 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .child(your_ai_heading)
             .children(self.offered_rows(cx));
-        if self.shows_several() {
-            if let Some(line) = self.pick_failure_line(cx) {
-                body = body.child(line);
-            }
-            body = body.child(self.switching_note(cx));
+        if self.shows_several()
+            && let Some(line) = self.pick_failure_line(cx)
+        {
+            body = body.child(line);
         }
         if let Some(row) = model_row {
             body = body.child(row);
