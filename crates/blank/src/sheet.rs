@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use blank_core::{
     FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetGroup,
@@ -293,6 +293,7 @@ struct FlagState {
 
 /// One editable file field as the sheet last read it.
 struct FileFieldState {
+    adding: bool,
     /// The file named by the field's value is not in the files folder.
     missing: bool,
 }
@@ -529,7 +530,10 @@ impl SheetView {
             self.files
                 .entry(index)
                 .and_modify(|state| state.missing = missing)
-                .or_insert(FileFieldState { missing });
+                .or_insert(FileFieldState {
+                    adding: false,
+                    missing,
+                });
         }
         let row = sheet.row.clone();
         let offered = sheet.actions.clone();
@@ -2436,8 +2440,9 @@ impl SheetView {
     }
 
     fn save_file_value(&mut self, change: FileChange, cx: &mut Context<Self>) {
+        let index = change.index;
         let Some(store) = self.store.clone() else {
-            return self.file_save_failed(cx);
+            return self.file_failed(index, "Blank could not save this. Nothing was changed.", cx);
         };
         let mut set = JsonMap::new();
         set.insert(
@@ -2458,7 +2463,7 @@ impl SheetView {
             vec![update],
             cx,
         ) else {
-            return self.file_save_failed(cx);
+            return self.file_failed(index, "Blank could not save this. Nothing was changed.", cx);
         };
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2490,6 +2495,7 @@ impl SheetView {
                     );
                 }
                 if let Some(state) = self.files.get_mut(&change.index) {
+                    state.adding = false;
                     state.missing = !change.new_value.is_empty()
                         && crate::file_field::is_missing(&change.new_value);
                 }
@@ -2500,16 +2506,88 @@ impl SheetView {
                 });
                 cx.notify();
             }
-            _ => self.file_save_failed(cx),
+            _ => self.file_failed(
+                change.index,
+                "Blank could not save this. Nothing was changed.",
+                cx,
+            ),
         }
     }
 
-    fn file_save_failed(&mut self, cx: &mut Context<Self>) {
+    fn file_failed(&mut self, index: usize, words: &str, cx: &mut Context<Self>) {
+        if let Some(state) = self.files.get_mut(&index) {
+            state.adding = false;
+        }
         cx.emit(SheetEvent::Told {
-            words: "Blank could not save this. Nothing was changed.".to_string(),
+            words: words.to_string(),
             tone: ToastTone::Bad,
             undo: None,
         });
+        cx.notify();
+    }
+
+    fn pick_file_for(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.files.get(&index).is_some_and(|state| state.adding) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let asked = cx.update(|cx| {
+                cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: None,
+                })
+            });
+            if let Ok(Ok(Some(paths))) = asked.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.start_file_copy(index, path, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn start_file_copy(&mut self, index: usize, source: PathBuf, cx: &mut Context<Self>) {
+        if self.files.get(&index).is_some_and(|state| state.adding) {
+            return;
+        }
+        let change = (|| {
+            let sheet = self.shown()?;
+            let field = sheet.fields.get(index)?;
+            Some(FileChange {
+                index,
+                old_value: field.value.clone(),
+                new_value: String::new(),
+                column: field.edit.as_ref()?.column.clone(),
+                row: sheet.row.clone()?,
+                at: self.origin.clone()?,
+            })
+        })();
+        let (Some(mut change), Some(workspace)) = (change, crate::store::state_folder()) else {
+            return self.file_failed(index, "Blank could not add this file.", cx);
+        };
+        if let Some(state) = self.files.get_mut(&index) {
+            state.adding = true;
+        }
+        cx.notify();
+        let copy =
+            cx.background_spawn(
+                async move { crate::file_field::copy_into_files(&workspace, &source) },
+            );
+        cx.spawn(async move |this, cx| {
+            let result = copy.await;
+            this.update(cx, move |this, cx| match result {
+                Ok(stored) => {
+                    change.new_value = stored;
+                    this.save_file_value(change, cx);
+                }
+                Err(_) => this.file_failed(index, "Blank could not add this file.", cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn remove_file_field(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -2816,10 +2894,13 @@ impl SheetView {
             .as_ref()
             .is_some_and(|spec| spec.kind == FieldKind::File)
         {
+            let adding = self.files.get(&index).is_some_and(|state| state.adding);
+            let missing = self.files.get(&index).is_some_and(|state| state.missing);
             let name = crate::file_field::file_name(&field.value);
-            if !name.is_empty() {
-                let missing = self.files.get(&index).is_some_and(|state| state.missing);
-                let mut row = div().flex().items_center().gap(px(8.0)).min_w_0().child(
+            let has_file = !name.is_empty();
+            let mut row = div().flex().items_center().gap(px(8.0)).min_w_0();
+            if has_file {
+                row = row.child(
                     div()
                         .min_w_0()
                         .truncate()
@@ -2827,6 +2908,23 @@ impl SheetView {
                         .text_color(colors.ink)
                         .child(name),
                 );
+            }
+            if adding {
+                row = row.child(
+                    div()
+                        .flex_none()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child("Adding the file."),
+                );
+            } else if !has_file {
+                row = row.child(Self::file_word(
+                    ("sheet-file-add", index),
+                    "Add file",
+                    colors,
+                    cx.listener(move |this, _, _, cx| this.pick_file_for(index, cx)),
+                ));
+            } else {
                 if missing {
                     row = row.child(
                         div()
@@ -2849,8 +2947,8 @@ impl SheetView {
                     colors,
                     cx.listener(move |this, _, _, cx| this.remove_file_field(index, cx)),
                 ));
-                value_col = value_col.child(row);
             }
+            value_col = value_col.child(row);
         } else {
             let mut value_row = div().flex().items_center().min_w_0();
             if field.edit.is_some() {
