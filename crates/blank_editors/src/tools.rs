@@ -4,7 +4,7 @@
 //! message per line. Every wait has a time limit, its error output is drained and logged
 //! shortened, and it is ended when its client is dropped.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,6 +28,12 @@ const KILL_WAIT: Duration = Duration::from_secs(2);
 /// How often a started program is checked for having ended while it is ended.
 const END_STEP: Duration = Duration::from_millis(10);
 
+/// How many characters of one error-output line are logged.
+const LINE_CHARS: usize = 200;
+
+/// The most bytes of one error-output line are kept while waiting for its newline.
+const ERROR_LINE_BYTES: usize = 1024;
+
 /// The most bytes of one standard output line are read.
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -36,6 +42,25 @@ const PICTURE_NOTE: &str = "(A picture in the answer was left out.)";
 
 /// The note left where another kind of block in an answer was.
 const OTHER_NOTE: &str = "(Part of the answer was left out.)";
+
+/// Environment values of an enclosing agent session that must not reach an editor program.
+const STRIPPED: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_CODE_TASK_LIST_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+];
 
 /// Why a request to an editor program did not finish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,21 +176,33 @@ impl ToolClient {
         for folder in roots {
             command.arg("--root").arg(folder);
         }
+        for name in STRIPPED {
+            command.env_remove(name);
+        }
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("BLANK_") {
+                command.env_remove(&name);
+            }
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
+        hide_console(&mut command);
         let mut child = command.spawn().map_err(|error| {
             tracing::warn!(%error, "could not start an editor program for its tools");
             ToolError::Stopped
         })?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
         let (lines, receiver) = mpsc::channel::<Value>();
         let (writer, messages) = mpsc::channel::<Vec<u8>>();
-        let started = match (stdin, stdout) {
-            (Some(stdin), Some(stdout)) => {
-                start_writer(stdin, messages) && start_reader(stdout, lines)
+        let started = match (stdin, stdout, stderr) {
+            (Some(stdin), Some(stdout), Some(stderr)) => {
+                start_writer(stdin, messages)
+                    && start_reader(stdout, lines)
+                    && start_error_reader(stderr)
             }
             _ => false,
         };
@@ -376,6 +413,21 @@ fn start_reader(stdout: ChildStdout, lines: Sender<Value>) -> bool {
     }
 }
 
+/// Reads the program's error output on a thread of its own so it can never block, and logs
+/// each line shortened.
+fn start_error_reader(stderr: impl Read + Send + 'static) -> bool {
+    let spawned = thread::Builder::new()
+        .name("blank-editor-tools-err".to_string())
+        .spawn(move || read_error_output(stderr));
+    match spawned {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "could not start an editor program's error reader");
+            false
+        }
+    }
+}
+
 /// What reading one line of standard output ended as.
 enum ReadLine {
     /// A whole line is in the buffer.
@@ -424,3 +476,63 @@ fn read_line(reader: &mut impl BufRead, out: &mut Vec<u8>, most: usize) -> io::R
         }
     }
 }
+
+/// Reads a program's error output line by line and logs each line shortened.
+fn read_error_output(mut pipe: impl Read) {
+    let mut line = Vec::new();
+    let mut cut = false;
+    let mut buffer = [0u8; 4096];
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => {
+                flush_error_line(&mut line, &mut cut);
+                return;
+            }
+            Ok(count) => {
+                for &byte in &buffer[..count] {
+                    if byte == b'\n' {
+                        flush_error_line(&mut line, &mut cut);
+                    } else if byte != b'\r' {
+                        if line.len() < ERROR_LINE_BYTES {
+                            line.push(byte);
+                        } else {
+                            cut = true;
+                        }
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => {
+                tracing::debug!(%error, "could not read an editor program's error output");
+                flush_error_line(&mut line, &mut cut);
+                return;
+            }
+        }
+    }
+}
+
+fn flush_error_line(line: &mut Vec<u8>, cut: &mut bool) {
+    if line.is_empty() && !*cut {
+        return;
+    }
+    let raw = String::from_utf8_lossy(line);
+    let mut text: String = raw.chars().take(LINE_CHARS).collect();
+    if *cut || raw.chars().count() > LINE_CHARS {
+        text.push_str("...");
+    }
+    line.clear();
+    *cut = false;
+    tracing::debug!(line = %text, "an editor program wrote to error output");
+}
+
+/// Starts `command` without any console window showing on Windows.
+#[cfg(target_os = "windows")]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Starts `command` normally on systems without a console window flag.
+#[cfg(not(target_os = "windows"))]
+fn hide_console(_command: &mut Command) {}
