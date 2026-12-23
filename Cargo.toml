@@ -35,6 +35,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["N
 
 # Updates
 ed25519-dalek = "3"
+semver = "1"
 
 # Database
 dirs = "7"

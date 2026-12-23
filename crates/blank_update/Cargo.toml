@@ -8,7 +8,14 @@ publish.workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+blank_core = { workspace = true }
+blank_editors = { workspace = true }
 ed25519-dalek = { workspace = true }
+reqwest = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
 
 [lints]
 workspace = true

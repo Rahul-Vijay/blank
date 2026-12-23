@@ -6,6 +6,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::{Signature, VerifyingKey};
 
+pub mod list;
+
+pub use list::{UpdateOffer, is_newer_than_current, offer_from_list};
+pub use semver::Version;
+
 /// Blank's public key for the updates list, in base64.
 pub const PUBLIC_KEY: &str = "XsDaeEPN46OV0h8ImZH133Or2KXw1C2CXh0Qf5yUU7U=";
 
