@@ -45,7 +45,7 @@ use crate::{
     sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
-    update::UpdateStatus,
+    update::{self, UpdateEvent, UpdateState, UpdateStatus},
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -232,6 +232,14 @@ pub struct BlankWindow {
     next_toast: u64,
     /// The id of the last hand change told to this window.
     last_hand_change: Option<i64>,
+    /// The updates state this window shows.
+    updates: Option<Entity<UpdateState>>,
+    /// Tells when the updates state changes, to refresh Settings and the bar.
+    _updates_observation: Option<Subscription>,
+    /// Tells when the updates state says a restart failed.
+    _updates_events: Option<Subscription>,
+    /// Whether this window asked for the restart now under way.
+    restart_asked: bool,
 }
 
 impl BlankWindow {
@@ -369,6 +377,10 @@ impl BlankWindow {
             shown_tells: Vec::new(),
             next_toast: 0,
             last_hand_change: None,
+            updates: None,
+            _updates_observation: None,
+            _updates_events: None,
+            restart_asked: false,
         }
     }
 
@@ -431,7 +443,43 @@ impl BlankWindow {
                 }
             }
         }));
+        if let Some(updates) = UpdateState::shared(cx) {
+            this.attach_updates(updates, cx);
+        }
         this
+    }
+
+    /// Attaches `updates` to this window so its bar and Settings follow the app's updates.
+    fn attach_updates(&mut self, updates: Entity<UpdateState>, cx: &mut Context<Self>) {
+        let observation = cx.observe(&updates, |this, _, cx| {
+            this.refresh_settings(cx);
+            cx.notify();
+        });
+        let events = cx.subscribe(&updates, |this, _, event: &UpdateEvent, cx| {
+            if matches!(event, UpdateEvent::RestartFailed) && this.restart_asked {
+                this.restart_asked = false;
+                this.show_toast(update::RESTART_FAILED, ToastTone::Bad, None, cx);
+            }
+        });
+        self.updates = Some(updates);
+        self._updates_observation = Some(observation);
+        self._updates_events = Some(events);
+    }
+
+    /// Gives a window without the app's updates state `updates` to show. The picture tool
+    /// uses this.
+    pub fn set_updates(&mut self, updates: Entity<UpdateState>, cx: &mut Context<Self>) {
+        self.attach_updates(updates, cx);
+        self.refresh_settings(cx);
+        cx.notify();
+    }
+
+    /// What windows show about updates now.
+    fn update_status(&self, cx: &App) -> UpdateStatus {
+        self.updates
+            .as_ref()
+            .map(|updates| updates.read(cx).status())
+            .unwrap_or_default()
     }
 
     pub fn today(&self) -> &Entity<Today> {
@@ -941,6 +989,7 @@ impl BlankWindow {
     /// What Settings shows: whether Blank is connected, how the AI stands, and whether a
     /// look at it is under way.
     fn settings_values(&self, cx: &App) -> SettingsValues {
+        let update = self.update_status(cx);
         if let Some(store) = &self.store {
             let store = store.read(cx);
             let connected = !matches!(store.phase(), Phase::Failed(_));
@@ -970,7 +1019,7 @@ impl BlankWindow {
                 failure,
                 starting: connected && store.is_setting_up(),
                 cancelling: connected && store.is_stopping_set_up(),
-                update: UpdateStatus::default(),
+                update,
             }
         } else {
             let ai = self.standing.as_ref().map(ai_details);
@@ -997,7 +1046,7 @@ impl BlankWindow {
                 failure,
                 starting: false,
                 cancelling: false,
-                update: UpdateStatus::default(),
+                update,
             }
         }
     }
