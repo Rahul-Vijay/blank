@@ -1000,6 +1000,19 @@ mod macos {
         )
     }
 
+    fn file_reading_only(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "letter.doc",
+                kind: FileKind::Word,
+                state: FileState::Open,
+                ai_working: false,
+            },
+            window,
+            cx,
+        )
+    }
+
     fn blank_window_keys(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.focus_handle(cx).focus(window, cx);
@@ -9128,6 +9141,12 @@ mod macos {
                 name: "window-file-ai-working",
                 size: (1440.0, 900.0),
                 build: file_ai_working,
+                hover: None,
+            },
+            Scene {
+                name: "window-file-reading-only",
+                size: (1440.0, 900.0),
+                build: file_reading_only,
                 hover: None,
             },
         ]
