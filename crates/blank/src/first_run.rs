@@ -432,7 +432,7 @@ impl FirstRunView {
             }));
         column()
             .child(heading)
-            .child(sub("Choose your AI.", colors))
+            .child(sub("Select your AI.", colors))
             .child(rows)
             .child(div().mt(px(22.0)).child(button))
     }
