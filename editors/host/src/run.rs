@@ -11,7 +11,7 @@ use blank_editor_wire::{
     write_to_blank,
 };
 
-use crate::{Editor, HostSink};
+use crate::{Editor, HostSink, gpu::Graphics};
 
 enum Step {
     Continue,
@@ -122,7 +122,10 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
 struct HostState<E: Editor> {
     editor: Option<E>,
     ctx: Option<egui::Context>,
+    graphics: Option<Graphics>,
     sink: HostSink,
+    size: (f32, f32),
+    scale: f32,
     failed: bool,
 }
 
@@ -131,7 +134,10 @@ impl<E: Editor> HostState<E> {
         Self {
             editor: None,
             ctx: None,
+            graphics: None,
             sink: HostSink::new(),
+            size: (1.0, 1.0),
+            scale: 1.0,
             failed: false,
         }
     }
@@ -144,11 +150,11 @@ impl<E: Editor> HostState<E> {
         match message {
             ToEditor::Open {
                 path,
-                width: _width,
-                height: _height,
-                scale: _scale,
+                width,
+                height,
+                scale,
                 dark,
-            } => self.open(path, dark, out),
+            } => self.open(path, width, height, scale, dark, out),
             ToEditor::Close => {
                 let _ = write_out(out, &ToBlank::Closed);
                 Ok(Step::Exit)
@@ -157,10 +163,36 @@ impl<E: Editor> HostState<E> {
         }
     }
 
-    fn open(&mut self, path: String, dark: bool, out: &mut TcpStream) -> Result<Step, ()> {
+    fn open(
+        &mut self,
+        path: String,
+        width: f32,
+        height: f32,
+        scale: f32,
+        dark: bool,
+        out: &mut TcpStream,
+    ) -> Result<Step, ()> {
         if self.editor.is_some() || self.failed {
             return Ok(Step::Continue);
         }
+        if width.is_finite() && width > 0.0 {
+            self.size.0 = width;
+        }
+        if height.is_finite() && height > 0.0 {
+            self.size.1 = height;
+        }
+        if scale.is_finite() && scale > 0.0 {
+            self.scale = scale;
+        }
+        let graphics = match Graphics::new() {
+            Ok(graphics) => graphics,
+            Err(reason) => {
+                let message = format!("Blank could not open the file because {reason}.");
+                let _ = write_to_blank(out, &ToBlank::OpenFailed { message });
+                let _ = write_to_blank(out, &ToBlank::Closed);
+                return Ok(Step::Exit);
+            }
+        };
         let ctx = egui::Context::default();
         E::setup(&ctx, dark);
         ctx.set_theme(if dark {
@@ -172,6 +204,7 @@ impl<E: Editor> HostState<E> {
             Ok(editor) => {
                 self.editor = Some(editor);
                 self.ctx = Some(ctx);
+                self.graphics = Some(graphics);
                 self.flush_sink(out)?;
                 Ok(Step::Continue)
             }
