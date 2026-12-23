@@ -2768,6 +2768,7 @@ fn status_words(turn: &Turn) -> &'static str {
             Some("guide" | "workspace" | "read" | "today") => "Reading your workspace",
             Some("try_change") => "Trying the change",
             Some("propose_change" | "propose_rows" | "fact") => "Preparing it for Today",
+            Some("file_tools" | "file_tool") => "Working on a file",
             _ => "Thinking",
         },
         _ => "Thinking",

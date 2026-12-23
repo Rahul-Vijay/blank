@@ -418,6 +418,8 @@ const TOOL_ACTIVITIES: &[&str] = &[
     "propose_change",
     "propose_rows",
     "fact",
+    "file_tools",
+    "file_tool",
 ];
 
 /// What Codex is doing from one of its items, when the item is one the window knows.
