@@ -1,21 +1,47 @@
 //! The files a request may read and change, and the editor programs that do it.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
+use blank_editors::tools::{ToolClient, ToolError};
+use blank_editors::{FetchOutcome, FileKind};
 use blank_protocol::ContextItem;
+use serde_json::Value;
 
 /// The folder inside a workspace that holds its files.
 const FILES_FOLDER: &str = "files";
 
-/// The folders one request may use and whether it was told to stop.
-pub(crate) struct FileTurn {
-    #[expect(dead_code, reason = "read by the file tools")]
-    folders: Vec<PathBuf>,
-    stop: AtomicBool,
+/// Why a request's file work did not finish.
+#[expect(dead_code, reason = "used by the file tools in the next change")]
+pub(crate) enum FileError {
+    /// The editor could not be downloaded.
+    Download,
+    /// There is no editor for this kind on this computer.
+    NoEditor,
+    /// The editor program did not start or stopped.
+    Stopped,
+    /// The editor program did not answer in time.
+    TimedOut,
 }
 
+/// The folders one request may use, its editor programs and whether it was told to stop.
+pub(crate) struct FileTurn {
+    folders: Vec<PathBuf>,
+    stop: AtomicBool,
+    starting: Mutex<()>,
+    editors: Mutex<HashMap<FileKind, Arc<ToolClient>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[expect(dead_code, reason = "used by the file tools in the next change")]
 impl FileTurn {
     /// The files one request may use: the workspace's `files` folder and the folder of each
     /// file the person had open. A path that is not absolute or whose folder is not there is
@@ -61,12 +87,92 @@ impl FileTurn {
         FileTurn {
             folders,
             stop: AtomicBool::new(false),
+            starting: Mutex::new(()),
+            editors: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The folders the editor programs of this request may use.
+    pub(crate) fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
+    /// Lists the tools of the editor for `kind`, starting it when this request first needs it.
+    pub(crate) fn list_tools(&self, kind: FileKind) -> Result<Vec<Value>, FileError> {
+        let client = self.ensure_editor(kind)?;
+        client.list().map_err(error_of)
+    }
+
+    /// The editor for `kind`, started on its first use and kept for the rest of the request.
+    fn ensure_editor(&self, kind: FileKind) -> Result<Arc<ToolClient>, FileError> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(FileError::Stopped);
+        }
+        if let Some(client) = self.client(kind) {
+            return Ok(client);
+        }
+        let _starting = lock(&self.starting);
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(FileError::Stopped);
+        }
+        if let Some(client) = self.client(kind) {
+            return Ok(client);
+        }
+        let program = match blank_editors::installed(kind) {
+            Some(program) => program,
+            None => match blank_editors::get(kind, &mut |_, _| {}, &self.stop) {
+                FetchOutcome::Done(program) => program,
+                FetchOutcome::NoEditor => return Err(FileError::NoEditor),
+                FetchOutcome::Cancelled => return Err(FileError::Stopped),
+                FetchOutcome::NoConnection
+                | FetchOutcome::BrokenOff
+                | FetchOutcome::WrongHash
+                | FetchOutcome::WriteFailed => return Err(FileError::Download),
+            },
+        };
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(FileError::Stopped);
+        }
+        let started = Arc::new(ToolClient::start(&program, &self.folders).map_err(error_of)?);
+        let mut editors = lock(&self.editors);
+        if self.stop.load(Ordering::SeqCst) {
+            drop(editors);
+            started.end();
+            return Err(FileError::Stopped);
+        }
+        if let Some(existing) = editors.get(&kind) {
+            let existing = existing.clone();
+            drop(editors);
+            started.end();
+            return Ok(existing);
+        }
+        editors.insert(kind, started.clone());
+        Ok(started)
+    }
+
+    /// The editor for `kind` when this request already started it.
+    fn client(&self, kind: FileKind) -> Option<Arc<ToolClient>> {
+        lock(&self.editors).get(&kind).cloned()
     }
 
     /// Ends the request's editors, whatever it was doing.
     pub(crate) fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        let editors: Vec<Arc<ToolClient>> = {
+            let mut running = lock(&self.editors);
+            running.drain().map(|(_, client)| client).collect()
+        };
+        for client in editors {
+            client.end();
+        }
+    }
+}
+
+#[expect(dead_code, reason = "used by the file tools in the next change")]
+fn error_of(error: ToolError) -> FileError {
+    match error {
+        ToolError::Stopped => FileError::Stopped,
+        ToolError::TimedOut => FileError::TimedOut,
     }
 }
 
