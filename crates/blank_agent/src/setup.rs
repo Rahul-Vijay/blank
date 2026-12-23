@@ -14,6 +14,18 @@ use crate::{LookStop, SCRIPTED_FRESH};
 
 pub(crate) mod codex;
 
+/// Starts `command` without any console window showing on Windows.
+#[cfg(target_os = "windows")]
+pub(crate) fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Starts `command` normally on systems without a console window flag.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn hide_console(_command: &mut Command) {}
+
 /// Puts the folder that holds `program` at the front of `command`'s search path, so a
 /// program that starts its interpreter or another program by name finds it even when Blank
 /// was opened with a short search path.

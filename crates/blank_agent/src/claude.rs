@@ -290,6 +290,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    crate::setup::hide_console(&mut command);
     let mut child = command.spawn().ok()?;
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
@@ -585,6 +586,7 @@ impl Adapter {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        crate::setup::hide_console(&mut command);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(_) => return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED)),

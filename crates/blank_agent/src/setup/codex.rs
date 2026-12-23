@@ -148,6 +148,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     super::add_program_folder(&mut command, path);
+    super::hide_console(&mut command);
     let mut child = command.spawn().ok()?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
