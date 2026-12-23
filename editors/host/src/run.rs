@@ -31,7 +31,6 @@ enum Incoming {
 
 /// Run the edit mode for editor `E`.
 pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(), String> {
-    let _ = std::mem::size_of::<E>();
     let port: u16 = std::env::var(PORT_ENV)
         .map_err(|_| format!("Blank did not say which port to use ({PORT_ENV})."))?
         .parse()
@@ -40,6 +39,7 @@ pub(crate) fn edit<E: Editor>(kind: FileKind, version: &'static str) -> Result<(
         .map_err(|_| format!("Blank did not give the connection secret in {SECRET_ENV}."))?;
     let stream = TcpStream::connect(("127.0.0.1", port))
         .map_err(|error| format!("Blank could not be reached on port {port}: {error}"))?;
+    let _ = stream.set_nodelay(true);
     let mut out = stream
         .try_clone()
         .map_err(|error| format!("could not connect to Blank: {error}"))?;
