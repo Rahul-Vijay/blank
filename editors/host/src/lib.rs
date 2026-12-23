@@ -13,7 +13,7 @@ pub mod draw;
 mod egui_compat;
 mod gpu;
 mod input;
-pub mod keys;
+mod keys;
 mod run;
 
 /// What an editor program gives the host.

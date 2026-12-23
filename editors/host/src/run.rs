@@ -150,6 +150,7 @@ struct HostState<E: Editor> {
     next_repaint: Option<Instant>,
     awaiting_picture: Option<u64>,
     picture_number: u64,
+    last_cursor: Option<blank_editor_wire::CursorShape>,
     pending_events: Vec<egui::Event>,
     input: Input,
     started: Instant,
@@ -172,6 +173,7 @@ impl<E: Editor> HostState<E> {
             next_repaint: None,
             awaiting_picture: None,
             picture_number: 0,
+            last_cursor: None,
             pending_events: Vec::new(),
             input: Input::new(),
             started: Instant::now(),
@@ -311,6 +313,7 @@ impl<E: Editor> HostState<E> {
                 self.next_repaint = None;
                 self.awaiting_picture = None;
                 self.picture_number = 0;
+                self.last_cursor = None;
                 self.pending_events.clear();
                 self.input = Input::new();
                 self.started = Instant::now();
@@ -341,7 +344,7 @@ impl<E: Editor> HostState<E> {
             self.focused,
         );
         let pixel_size = pixel_size(self.size, self.scale);
-        let (pixels, delay) = {
+        let (pixels, delay, wants_paste, cursor, commands) = {
             let editor = self.editor.as_mut().expect("an open editor has a screen");
             let ctx = self.ctx.as_ref().expect("an open editor has a context");
             let graphics = self
@@ -371,8 +374,39 @@ impl<E: Editor> HostState<E> {
                 .viewport_output
                 .get(&egui::ViewportId::ROOT)
                 .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
-            (pixels, delay)
+            let wants_paste = full
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .is_some_and(|viewport| {
+                    viewport
+                        .commands
+                        .iter()
+                        .any(|command| matches!(command, egui::ViewportCommand::RequestPaste))
+                });
+            let cursor = crate::keys::cursor_shape(full.platform_output.cursor_icon);
+            let commands = std::mem::take(&mut full.platform_output.commands);
+            (pixels, delay, wants_paste, cursor, commands)
         };
+
+        self.flush_sink(out)?;
+        for command in commands {
+            match command {
+                egui::OutputCommand::CopyText(text) => {
+                    write_out(out, &ToBlank::Clipboard { text })?
+                }
+                egui::OutputCommand::OpenUrl(open) => {
+                    write_out(out, &ToBlank::OpenUrl { url: open.url })?
+                }
+                _ => {}
+            }
+        }
+        if self.last_cursor != Some(cursor) {
+            write_out(out, &ToBlank::Cursor { shape: cursor })?;
+            self.last_cursor = Some(cursor);
+        }
+        if wants_paste {
+            write_out(out, &ToBlank::RequestPaste)?;
+        }
         if !self.opened {
             if !picture_has_content(&pixels) {
                 self.frame_wanted = true;
