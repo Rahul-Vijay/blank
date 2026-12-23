@@ -3,14 +3,17 @@
 //! One [`UpdateState`] holds the updates for the whole app. The three steps it takes are
 //! handed in as inputs so that the picture tool and proofs can use stand-ins.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use blank_update::{
     CheckOutcome, CheckedDownload, DownloadError, InstallError, SelfUpdate, UpdateOffer, Version,
 };
-use gpui::{App, AppContext, Context, Entity, Global};
+use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription};
+
+/// What a window says when putting the new version in place failed.
+pub const RESTART_FAILED: &str = "Blank could not restart into the new version. Try again.";
 
 /// A step that checks the updates list for a newer Blank.
 pub type CheckStep = Arc<dyn Fn() -> CheckOutcome + Send + Sync + 'static>;
@@ -90,10 +93,22 @@ pub struct UpdateStatus {
     pub restarting: bool,
 }
 
+/// What the updates state tells the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateEvent {
+    /// The new version is in place; Blank should quit so it starts again.
+    Quit,
+    /// Putting the new version in place failed.
+    RestartFailed,
+}
+
+impl EventEmitter<UpdateEvent> for UpdateState {}
+
 /// The updates state every window shares.
 pub struct UpdateState {
     steps: UpdateSteps,
     phase: UpdatePhase,
+    download: Option<CheckedDownload>,
     restarting: bool,
 }
 
@@ -108,6 +123,7 @@ impl UpdateState {
         Self {
             steps,
             phase,
+            download: None,
             restarting: false,
         }
     }
@@ -210,14 +226,73 @@ impl UpdateState {
         match result {
             Ok(download) => {
                 self.phase = UpdatePhase::Ready {
-                    version: download.version,
+                    version: download.version.clone(),
                 };
+                self.download = Some(download);
             }
             Err(_) => {
                 self.phase = UpdatePhase::CheckFailed;
             }
         }
         cx.notify();
+    }
+
+    /// Claims a restart into the downloaded version. Returns false when none is ready or
+    /// a restart is already under way, so `Restart` cannot be pressed twice.
+    pub fn begin_restart(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.restarting
+            || self.download.is_none()
+            || !matches!(self.phase, UpdatePhase::Ready { .. })
+        {
+            return false;
+        }
+        self.restarting = true;
+        cx.notify();
+        true
+    }
+
+    /// Lets go of a restart that did not start, as when the open file could not be saved.
+    pub fn cancel_restart(&mut self, cx: &mut Context<Self>) {
+        if self.restarting {
+            self.restarting = false;
+            cx.notify();
+        }
+    }
+
+    /// Puts the downloaded version in place off the window's thread, reopening `reopen`
+    /// after it starts. The caller has already claimed the restart with `begin_restart`.
+    pub fn install(&mut self, reopen: Option<PathBuf>, cx: &mut Context<Self>) {
+        if !self.restarting {
+            return;
+        }
+        let Some(download) = self.download.clone() else {
+            self.install_finished(Err(InstallError::NotInstalled), cx);
+            return;
+        };
+        let install = self.steps.install.clone();
+        let task = cx.background_spawn(async move { install(&download, reopen.as_deref()) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |state, cx| state.install_finished(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Takes how putting the new version in place ended.
+    fn install_finished(&mut self, result: Result<(), InstallError>, cx: &mut Context<Self>) {
+        match result {
+            Ok(()) => {
+                cx.emit(UpdateEvent::Quit);
+                cx.notify();
+            }
+            Err(error) => {
+                tracing::warn!(?error, "could not put the new version in place");
+                self.restarting = false;
+                cx.emit(UpdateEvent::RestartFailed);
+                cx.notify();
+            }
+        }
     }
 
     /// The updates state every window shares, once `open_shared` has run.
@@ -230,12 +305,21 @@ impl UpdateState {
 /// Sets the updates state every window shares.
 pub fn open_shared(cx: &mut App, steps: UpdateSteps) {
     let updates = cx.new(|cx| UpdateState::new(steps, cx));
-    cx.set_global(SharedUpdates { updates });
+    let events = cx.subscribe(&updates, |_, event: &UpdateEvent, cx| {
+        if matches!(event, UpdateEvent::Quit) {
+            cx.quit();
+        }
+    });
+    cx.set_global(SharedUpdates {
+        updates,
+        _events: events,
+    });
 }
 
 /// The one updates state every window of the app shares.
 struct SharedUpdates {
     updates: Entity<UpdateState>,
+    _events: Subscription,
 }
 
 impl Global for SharedUpdates {}
