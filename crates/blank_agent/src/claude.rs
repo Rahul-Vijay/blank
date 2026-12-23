@@ -291,6 +291,8 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::setup::hide_console(&mut command);
+    #[cfg(windows)]
+    crate::setup::add_program_folder(&mut command, path);
     let mut child = command.spawn().ok()?;
     let Some(mut stdout) = child.stdout.take() else {
         crate::setup::end_program(&mut child);
@@ -587,6 +589,8 @@ impl Adapter {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         crate::setup::hide_console(&mut command);
+        #[cfg(windows)]
+        crate::setup::add_program_folder(&mut command, &path);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(_) => return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED)),
