@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use super::{Install, InstallError, SelfUpdate, is_writable};
 use crate::CheckedDownload;
@@ -26,7 +27,42 @@ pub fn can_update_self() -> SelfUpdate {
     SelfUpdate::Possible(Install::Linux { appimage })
 }
 
-pub fn install(download: &CheckedDownload, _reopen: Option<&Path>) -> Result<(), InstallError> {
+const WAIT_SCRIPT: &str = r#"pid="$1"
+app="$2"
+file="$3"
+while kill -0 "$pid" 2>/dev/null; do
+  sleep 0.2
+done
+if [ -n "$file" ]; then
+  "$app" "$file" >/dev/null 2>&1 &
+else
+  "$app" >/dev/null 2>&1 &
+fi
+"#;
+
+fn start_helper(app: &Path, reopen: Option<&Path>) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let pid = std::process::id().to_string();
+    let file = reopen
+        .map(|path| path.as_os_str().to_os_string())
+        .unwrap_or_default();
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(WAIT_SCRIPT)
+        .arg("blank-update-wait")
+        .arg(pid)
+        .arg(app)
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
+}
+
+pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), InstallError> {
     let appimage = appimage_path().ok_or(InstallError::NotInstalled)?;
     let parent = appimage.parent().ok_or(InstallError::NotInstalled)?;
     if !is_writable(parent) {
@@ -57,6 +93,12 @@ pub fn install(download: &CheckedDownload, _reopen: Option<&Path>) -> Result<(),
         let _ = fs::rename(&backup, &appimage);
         let _ = fs::remove_file(&temp);
         return Err(InstallError::WriteFailed);
+    }
+    if let Err(error) = start_helper(&appimage, reopen) {
+        tracing::warn!(?error, "could not start the waiting helper");
+        let _ = fs::remove_file(&appimage);
+        let _ = fs::rename(&backup, &appimage);
+        return Err(InstallError::StartFailed);
     }
     let _ = fs::remove_file(&backup);
     Ok(())
