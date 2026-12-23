@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use blank_update::{
     CheckOutcome, CheckedDownload, DownloadError, InstallError, SelfUpdate, UpdateOffer, Version,
 };
-use gpui::Context;
+use gpui::{App, AppContext, Context, Entity, Global};
 
 /// A step that checks the updates list for a newer Blank.
 pub type CheckStep = Arc<dyn Fn() -> CheckOutcome + Send + Sync + 'static>;
@@ -124,4 +124,118 @@ impl UpdateState {
     pub fn can_update(&self) -> bool {
         matches!(self.steps.can_update, SelfUpdate::Possible(_))
     }
+
+    /// Checks for a newer Blank because the person asked. Does nothing while a check,
+    /// download or restart is under way.
+    pub fn check_now(&mut self, cx: &mut Context<Self>) {
+        self.begin_check(true, cx);
+    }
+
+    /// Starts a check. A second request while one is under way does nothing.
+    fn begin_check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if !self.can_update()
+            || !matches!(
+                self.phase,
+                UpdatePhase::Idle
+                    | UpdatePhase::UpToDate
+                    | UpdatePhase::CheckUnreachable
+                    | UpdatePhase::CheckFailed
+            )
+        {
+            return;
+        }
+        self.phase = UpdatePhase::Checking;
+        cx.notify();
+        let check = self.steps.check.clone();
+        let task = cx.background_spawn(async move { check() });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |state, cx| state.check_finished(outcome, manual, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Takes how checking for a newer Blank ended.
+    fn check_finished(&mut self, outcome: CheckOutcome, manual: bool, cx: &mut Context<Self>) {
+        match outcome {
+            CheckOutcome::Available(offer) => {
+                self.phase = UpdatePhase::Downloading {
+                    version: offer.version.clone(),
+                };
+                cx.notify();
+                self.begin_download(offer, cx);
+            }
+            CheckOutcome::UpToDate => {
+                self.phase = if manual {
+                    UpdatePhase::UpToDate
+                } else {
+                    UpdatePhase::Idle
+                };
+                cx.notify();
+            }
+            CheckOutcome::NotReachable => {
+                self.phase = UpdatePhase::CheckUnreachable;
+                cx.notify();
+            }
+            CheckOutcome::Refused => {
+                self.phase = UpdatePhase::CheckFailed;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Downloads the offered update quietly, off the window's thread.
+    fn begin_download(&mut self, offer: UpdateOffer, cx: &mut Context<Self>) {
+        let download = self.steps.download.clone();
+        let task = cx.background_spawn(async move {
+            let cancel = AtomicBool::new(false);
+            let mut progress = |_done: u64, _all: u64| {};
+            download(&offer, &mut progress, &cancel)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |state, cx| state.download_finished(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Takes how downloading the newer Blank ended.
+    fn download_finished(
+        &mut self,
+        result: Result<CheckedDownload, DownloadError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(download) => {
+                self.phase = UpdatePhase::Ready {
+                    version: download.version,
+                };
+            }
+            Err(_) => {
+                self.phase = UpdatePhase::CheckFailed;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The updates state every window shares, once `open_shared` has run.
+    pub fn shared(cx: &App) -> Option<Entity<UpdateState>> {
+        cx.try_global::<SharedUpdates>()
+            .map(|shared| shared.updates.clone())
+    }
 }
+
+/// Sets the updates state every window shares.
+pub fn open_shared(cx: &mut App, steps: UpdateSteps) {
+    let updates = cx.new(|cx| UpdateState::new(steps, cx));
+    cx.set_global(SharedUpdates { updates });
+}
+
+/// The one updates state every window of the app shares.
+struct SharedUpdates {
+    updates: Entity<UpdateState>,
+}
+
+impl Global for SharedUpdates {}
