@@ -37,6 +37,10 @@ After that, Blank works the way software should:
 - **You look at your work directly.** Lists, records, boards, calendars and charts are
   real screens you open and edit by hand. You never have to ask an AI to show you
   something.
+- **Excel, Word and PDF files open in Blank.** Blank downloads an editor the first
+  time you open one of those files and saves your changes in place. The editors are
+  built from the open source GridCraft, WordCraft and PdfCraft projects by the ArtCraft
+  team.
 - **You hand work to the AI in one sentence.** Type what you want changed, or paste an
   email, a note or a CSV. The AI prepares the change and puts it on Today.
 - **Nothing happens until you approve it.** Every change the AI prepares waits for your
