@@ -91,6 +91,18 @@ impl Drop for Pass {
     }
 }
 
+/// Ends a request's file editors when the request goes out of scope, however it ends.
+struct FileTurnEnd<'a> {
+    shared: &'a Shared,
+    turn: i64,
+}
+
+impl Drop for FileTurnEnd<'_> {
+    fn drop(&mut self) {
+        self.shared.end_file_turn(self.turn);
+    }
+}
+
 /// Takes a request for the AI and keeps it as a turn that waits. A request that was kept
 /// before gives its turn back, and nothing is added.
 pub(crate) async fn say(shared: &Shared, db: &Database, ask: Ask) -> Result<Asked, Failure> {
@@ -246,6 +258,11 @@ async fn run(
     tracing::info!(turn = turn.id, thread, %agent, "a turn begins");
     shared.keep(turn.clone());
     shared.tell_status();
+    shared.begin_file_turn(turn.id, &context);
+    let _file_turn = FileTurnEnd {
+        shared,
+        turn: turn.id,
+    };
 
     // The AI's model and effort now in force. A kept session opened with another choice is
     // let go of, so the next turn starts a new session with the new choice and picks the
@@ -369,6 +386,7 @@ async fn follow(
             nudge = nudges.recv(), if stop_by.is_none() => match nudge {
                 Some(Nudge::Stop(turn)) if turn == id => {
                     tracing::info!(turn = id, "a turn that runs is told to stop");
+                    shared.end_file_turn(id);
                     session.interrupt();
                     stop_by = Some(Instant::now() + STOP_WAIT);
                 }

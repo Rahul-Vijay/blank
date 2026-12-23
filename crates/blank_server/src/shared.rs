@@ -23,7 +23,7 @@ use blank_protocol::{
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::{sign_in::SignIn, tried::TriedChanges};
+use crate::{files::FileTurn, sign_in::SignIn, tried::TriedChanges};
 
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
@@ -151,6 +151,8 @@ pub(crate) struct Shared {
     tool_passes: Mutex<Vec<ToolPass>>,
     /// The changes that passed their trial, kept for a short time.
     tried: TriedChanges,
+    /// The folders and editors each running request holds.
+    file_turns: Mutex<HashMap<i64, Arc<FileTurn>>>,
     /// The pictures the server waits for a window to draw, by request id.
     pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
     /// The number the next picture request gets. It counts up from 1.
@@ -208,6 +210,7 @@ impl Shared {
             nudges,
             tool_passes: Mutex::new(Vec::new()),
             tried: TriedChanges::new(),
+            file_turns: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
         }
@@ -216,6 +219,37 @@ impl Shared {
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
         &self.tried
+    }
+
+    /// Begins keeping the files and editors for the request with this id.
+    pub(crate) fn begin_file_turn(&self, turn: i64, context: &str) {
+        let state = FileTurn::new(self.folder.as_deref(), context, turn);
+        self.file_turns
+            .lock()
+            .unwrap()
+            .insert(turn, Arc::new(state));
+    }
+
+    /// Ends the editors of the request with this id, however it ended.
+    pub(crate) fn end_file_turn(&self, turn: i64) {
+        let state = self.file_turns.lock().unwrap().remove(&turn);
+        if let Some(state) = state {
+            state.end();
+        }
+    }
+
+    /// Ends every editor program the running requests still hold.
+    pub(crate) fn end_file_turns(&self) {
+        let all: Vec<Arc<FileTurn>> = self
+            .file_turns
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, state)| state)
+            .collect();
+        for state in all {
+            state.end();
+        }
     }
 
     /// Asks a window to draw a picture of a screen, and waits at most fifteen seconds for
@@ -1222,6 +1256,7 @@ impl Shared {
 
     /// Stops the database. Blocks for about a second, and is not for the runtime's threads.
     pub(crate) fn close(&self) {
+        self.end_file_turns();
         let workspace = std::mem::replace(&mut *self.workspace.write().unwrap(), Workspace::Closed);
         if let Workspace::Open { db, .. } = workspace {
             match db.stop() {
