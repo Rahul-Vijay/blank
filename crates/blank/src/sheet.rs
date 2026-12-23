@@ -13,9 +13,10 @@ use blank_ui::{
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, HighlightStyle, IntoElement, Render, ScrollHandle, SharedString, StyledText,
-    Subscription, Task, UnderlineStyle, Window, div, prelude::*, px, relative, transparent_black,
+    AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable, FontWeight, HighlightStyle, IntoElement, Render, ScrollHandle, SharedString,
+    StyledText, Subscription, Task, UnderlineStyle, Window, div, prelude::*, px, relative,
+    transparent_black,
 };
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
@@ -2942,6 +2943,12 @@ impl SheetView {
                     ));
                 }
                 row = row.child(Self::file_word(
+                    ("sheet-file-replace", index),
+                    "Replace",
+                    colors,
+                    cx.listener(move |this, _, _, cx| this.pick_file_for(index, cx)),
+                ));
+                row = row.child(Self::file_word(
                     ("sheet-file-remove", index),
                     "Remove",
                     colors,
@@ -3078,7 +3085,7 @@ impl SheetView {
                     .child(message.clone()),
             );
         }
-        div()
+        let mut cell = div()
             .flex()
             .items_start()
             .gap(px(18.0))
@@ -3091,7 +3098,19 @@ impl SheetView {
                     .text_color(colors.soft)
                     .child(field.label.clone()),
             )
-            .child(value_col)
+            .child(value_col);
+        if field
+            .edit
+            .as_ref()
+            .is_some_and(|spec| spec.kind == FieldKind::File)
+        {
+            cell = cell.on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                if let Some(path) = paths.paths().first() {
+                    this.start_file_copy(index, path.clone(), cx);
+                }
+            }));
+        }
+        cell
     }
 
     /// Rows of fields at the default even shares, `columns` to a row.
