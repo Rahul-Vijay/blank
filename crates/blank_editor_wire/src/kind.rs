@@ -32,14 +32,36 @@ impl FileKind {
         FileKind::ALL.into_iter().find(|kind| kind.key() == key)
     }
 
-    /// The endings of files of this kind, without the dot. The Excel editor also opens and
-    /// saves comma-separated text.
-    pub const fn extensions(self) -> &'static [&'static str] {
+    /// The endings of files of this kind that Blank opens and saves back in the same kind,
+    /// without the dot. Matched without regard to case.
+    pub const fn saving_extensions(self) -> &'static [&'static str] {
         match self {
-            FileKind::Sheet => &["xlsx", "csv"],
-            FileKind::Word => &["docx"],
+            FileKind::Sheet => &["xlsx", "xlsm", "xltx", "xltm", "csv", "tsv", "tab"],
+            FileKind::Word => &[
+                "docx", "docm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "markdown",
+                "html", "htm", "xhtml", "tex", "latex", "ltx",
+            ],
             FileKind::Pdf => &["pdf"],
         }
+    }
+
+    /// The endings of files of this kind that Blank opens but reads only, without the dot.
+    /// Matched without regard to case.
+    pub const fn reading_only_extensions(self) -> &'static [&'static str] {
+        match self {
+            FileKind::Sheet => &["xls", "xlt", "xlsb", "ods", "slk"],
+            FileKind::Word => &["doc", "dot", "dotx", "dotm", "mht", "mhtml"],
+            FileKind::Pdf => &[],
+        }
+    }
+
+    /// Whether this kind opens a file with `extension` (without the dot, any case), whether
+    /// Blank saves it or reads it only.
+    fn opens_extension(self, extension: &str) -> bool {
+        self.saving_extensions()
+            .iter()
+            .chain(self.reading_only_extensions())
+            .any(|known| known.eq_ignore_ascii_case(extension))
     }
 
     /// The word a person reads for this kind: `Excel`, `Word` or `PDF`.
@@ -65,13 +87,52 @@ impl FileKind {
         format!("{}{}", self.program(), std::env::consts::EXE_SUFFIX)
     }
 
-    /// The kind for a path, judged by its ending without regard to case.
+    /// The kind for a path, judged by its ending without regard to case, whether Blank saves
+    /// that ending or reads it only.
     pub fn from_path(path: impl AsRef<Path>) -> Option<FileKind> {
         let extension = path.as_ref().extension()?.to_str()?;
-        FileKind::ALL.into_iter().find(|kind| {
-            kind.extensions()
+        FileKind::ALL
+            .into_iter()
+            .find(|kind| kind.opens_extension(extension))
+    }
+
+    /// Whether Blank opens a file at `path` and saves it back in the same kind. False for the
+    /// reading-only endings and for endings Blank does not open.
+    pub fn saves_path(path: impl AsRef<Path>) -> bool {
+        let Some(extension) = path
+            .as_ref()
+            .extension()
+            .and_then(|extension| extension.to_str())
+        else {
+            return false;
+        };
+        FileKind::ALL.into_iter().any(|kind| {
+            kind.saving_extensions()
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(extension))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileKind;
+
+    #[test]
+    fn kinds_are_judged_by_ending_and_know_which_save() {
+        assert_eq!(FileKind::from_path("a/b/c.CSV"), Some(FileKind::Sheet));
+        assert_eq!(FileKind::from_path("Budget.XLSM"), Some(FileKind::Sheet));
+        assert_eq!(FileKind::from_path("old.XLS"), Some(FileKind::Sheet));
+        assert_eq!(FileKind::from_path("notes.doc"), Some(FileKind::Word));
+        assert_eq!(FileKind::from_path("Page.HTML"), Some(FileKind::Word));
+        assert_eq!(FileKind::from_path("scan.PDF"), Some(FileKind::Pdf));
+        assert_eq!(FileKind::from_path("photo.png"), None);
+        assert!(FileKind::saves_path("Budget.XLSX"));
+        assert!(FileKind::saves_path("people.CSV"));
+        assert!(FileKind::saves_path("notes.md"));
+        assert!(FileKind::saves_path("scan.pdf"));
+        assert!(!FileKind::saves_path("old.xls"));
+        assert!(!FileKind::saves_path("letter.DOC"));
+        assert!(!FileKind::saves_path("photo.png"));
     }
 }
