@@ -1,6 +1,9 @@
 //! The Word editor program.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use blank_editor_host::{Editor, HostSink};
 use blank_editor_wire::FileKind;
@@ -11,8 +14,9 @@ use egui::Context;
 use serde_json::json;
 use wordcraft_doc::Document;
 use wordcraft_engine::Session;
-use wordcraft_ui_egui::{Services, WordApp, i18n::Lang};
+use wordcraft_ui_egui::{Services, WordApp, i18n::Lang, theme};
 
+static DARK: AtomicBool = AtomicBool::new(false);
 static SETUP_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 struct Word {
@@ -20,7 +24,8 @@ struct Word {
 }
 
 impl Editor for Word {
-    fn setup(ctx: &Context, _dark: bool) {
+    fn setup(ctx: &Context, dark: bool) {
+        DARK.store(dark, Ordering::Relaxed);
         let spec = InstallSpec::new(
             craft::host::target::ShellInfo::default(),
             Arc::new(NoWindows),
@@ -40,6 +45,11 @@ impl Editor for Word {
             return Err(error);
         }
         let mut app = WordApp::new(Session::new(Document::new()), Services::default());
+        app.ui.theme = if DARK.load(Ordering::Relaxed) {
+            theme::Appearance::Dark
+        } else {
+            theme::Appearance::Light
+        };
         app.ui.show_discord = false;
         app.disable_self_update();
         app.run("file.autosave", json!({"value": false}))?;
@@ -60,18 +70,29 @@ impl Editor for Word {
     }
 
     fn dirty(&self) -> bool {
-        false
+        self.app.session.dirty
     }
 
     fn save(&mut self, _commit_drafts: bool) -> Result<bool, String> {
-        Ok(false)
+        if !self.app.session.dirty {
+            return Ok(false);
+        }
+        self.app.run("file.save", json!({})).map(|_| true)
     }
 
-    fn reload(&mut self, _ctx: &egui::Context, _path: &str) -> Result<(), String> {
+    fn reload(&mut self, _ctx: &egui::Context, path: &str) -> Result<(), String> {
+        self.app.run("file.close", json!({"force": true}))?;
+        self.app.open_from_platform(path, None)?;
         Ok(())
     }
 
-    fn set_dark(&mut self, _dark: bool) {}
+    fn set_dark(&mut self, dark: bool) {
+        self.app.ui.theme = if dark {
+            theme::Appearance::Dark
+        } else {
+            theme::Appearance::Light
+        };
+    }
 }
 
 fn main() {
