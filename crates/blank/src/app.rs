@@ -2458,7 +2458,13 @@ impl BlankWindow {
         if text.trim().is_empty() || text.chars().any(char::is_control) {
             return;
         }
-        if self.bar.read(cx).has_keyboard(window, cx) || Self::text_field_has_keys(window) {
+        if self.bar.read(cx).has_keyboard(window, cx)
+            || Self::text_field_has_keys(window)
+            || self
+                .file
+                .as_ref()
+                .is_some_and(|open| open.view.read(cx).has_keyboard())
+        {
             return;
         }
         if self

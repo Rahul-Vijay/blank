@@ -16,9 +16,10 @@ use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Sessio
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Render, RenderImage,
-    ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, prelude::*, px,
+    Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    PinchEvent, Render, RenderImage, ScrollEvent, SharedString, Subscription, Task, Window, canvas,
+    div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -165,6 +166,11 @@ impl FileView {
     /// The kind of file this view shows, when Blank has an editor for it.
     pub fn kind(&self) -> Option<FileKind> {
         self.kind
+    }
+
+    /// Whether the editor has the keyboard.
+    pub fn has_keyboard(&self) -> bool {
+        self.focused
     }
 
     /// Starts looking at the file once the view has its window.
@@ -455,6 +461,66 @@ impl FileView {
                 factor,
             });
         }
+    }
+
+    /// Whether a shortcut uses the system's main modifier key.
+    fn primary(modifiers: &gpui::Modifiers) -> bool {
+        if cfg!(target_os = "macos") {
+            modifiers.platform
+        } else {
+            modifiers.control
+        }
+    }
+
+    /// Whether the key is one of the window's own shortcuts, which the editor leaves alone.
+    fn keeps_blank(modifiers: &gpui::Modifiers, key: &str) -> bool {
+        Self::primary(modifiers)
+            && matches!(
+                key.to_ascii_lowercase().as_str(),
+                "q" | "n" | "w" | "," | "o"
+            )
+    }
+
+    /// A key went down while the editor has the keyboard.
+    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focused {
+            return;
+        }
+        cx.stop_propagation();
+        let keystroke = &event.keystroke;
+        let key = keystroke.key.as_str();
+        if Self::keeps_blank(&keystroke.modifiers, key) {
+            return;
+        }
+        self.send_input(ToEditor::KeyDown {
+            key: key.to_string(),
+            modifiers: Self::wire_modifiers(&keystroke.modifiers),
+            repeat: event.is_held,
+        });
+        if !keystroke.modifiers.platform
+            && !keystroke.modifiers.control
+            && let Some(text) = &keystroke.key_char
+            && !text.is_empty()
+            && !text.chars().any(char::is_control)
+        {
+            self.send_input(ToEditor::TextInput { text: text.clone() });
+        }
+    }
+
+    /// A key went up while the editor has the keyboard.
+    fn key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focused {
+            return;
+        }
+        cx.stop_propagation();
+        let keystroke = &event.keystroke;
+        if Self::keeps_blank(&keystroke.modifiers, &keystroke.key) {
+            return;
+        }
+        self.send_input(ToEditor::KeyUp {
+            key: keystroke.key.clone(),
+            modifiers: Self::wire_modifiers(&keystroke.modifiers),
+        });
     }
 
     /// Tells the session the area's new size and theme and the picture, after a frame painted.
@@ -805,6 +871,8 @@ impl Render for FileView {
                     )
                     .on_scroll(cx.listener(Self::scrolled))
                     .on_pinch(cx.listener(Self::pinched))
+                    .on_key_down(cx.listener(Self::key_down))
+                    .on_key_up(cx.listener(Self::key_up))
                     .child(body)
                     .child(picture_canvas),
             )

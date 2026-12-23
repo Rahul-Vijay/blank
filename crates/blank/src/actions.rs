@@ -29,7 +29,8 @@ actions!(
         FocusListSearch,
         ListSearchDown,
         ListSearchEscape,
-        ListFilterEscape
+        ListFilterEscape,
+        FileEditorKey
     ]
 );
 
@@ -74,6 +75,19 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuClosed")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuOpen")),
+        KeyBinding::new("escape", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("cmd-v", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("down", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("up", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("pagedown", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("pageup", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("home", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("end", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("enter", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("tab", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("shift-tab", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("cmd-z", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("cmd-f", FileEditorKey, Some("FileEditor")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -115,5 +129,18 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuClosed")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuOpen")),
+        KeyBinding::new("escape", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("ctrl-v", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("down", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("up", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("pagedown", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("pageup", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("home", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("end", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("enter", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("tab", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("shift-tab", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("ctrl-z", FileEditorKey, Some("FileEditor")),
+        KeyBinding::new("ctrl-f", FileEditorKey, Some("FileEditor")),
     ]);
 }
