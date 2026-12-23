@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use blank_editor_host::{Editor, HostSink};
-use blank_editor_wire::FileKind;
+use blank_editor_wire::{FileKind, ToBlank};
 use craft::host::{
     FileError, Files, Host, NoPickFiles, PendingPick, PickId, PickRequest, Picked, Wake,
     WriteIntent,
 };
-use craft::platform::clipboard::{Clipboard, MemoryClipboard};
+use craft::platform::clipboard::{
+    Clipboard, ClipboardBackend, ClipboardError, ClipboardImage, Flavor, MemoryClipboard, TEXT,
+};
 use craft::platform::open::FileIntake;
 use craft::platform::watch::FileWatch;
 use craft::ui::InstallSpec;
@@ -103,6 +105,47 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// An in-memory clipboard that also hands copied text to Blank.
+struct BlankClipboard {
+    inner: MemoryClipboard,
+    sink: HostSink,
+}
+
+impl ClipboardBackend for BlankClipboard {
+    fn write(&mut self, flavors: &[Flavor]) -> Result<usize, ClipboardError> {
+        if let Some(text) = flavors
+            .iter()
+            .find(|flavor| flavor.mime == TEXT)
+            .and_then(|flavor| std::str::from_utf8(&flavor.data).ok())
+        {
+            self.sink.send(ToBlank::Clipboard {
+                text: text.to_string(),
+            });
+        }
+        self.inner.write(flavors)
+    }
+
+    fn read(&mut self, mimes: &[&str], limit: u64) -> Result<Option<Flavor>, ClipboardError> {
+        self.inner.read(mimes, limit)
+    }
+
+    fn read_image(&mut self, limit: u64) -> Result<Option<ClipboardImage>, ClipboardError> {
+        self.inner.read_image(limit)
+    }
+
+    fn read_files(&mut self, limit: usize) -> Result<Option<Vec<PathBuf>>, ClipboardError> {
+        self.inner.read_files(limit)
+    }
+
+    fn has(&mut self, mimes: &[&str]) -> bool {
+        self.inner.has(mimes)
+    }
+
+    fn formats(&mut self) -> Vec<String> {
+        self.inner.formats()
+    }
+}
+
 struct Pdf {
     app: PdfCraftApp,
     frame: eframe::Frame,
@@ -134,9 +177,12 @@ impl Editor for Pdf {
         }
     }
 
-    fn open(ctx: &egui::Context, path: &str, _host: &HostSink) -> Result<Self, String> {
+    fn open(ctx: &egui::Context, path: &str, host: &HostSink) -> Result<Self, String> {
         let wake = Wake::none();
-        let clipboard = Clipboard::new(MemoryClipboard::default());
+        let clipboard = Clipboard::new(BlankClipboard {
+            inner: MemoryClipboard::default(),
+            sink: host.clone(),
+        });
         let (intake, _) = FileIntake::new(wake.clone());
         let watch = FileWatch::new(wake.clone());
         let services = AppServices::new(wake, clipboard, None, None, intake, watch);
