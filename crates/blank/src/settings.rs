@@ -1375,6 +1375,7 @@ impl SettingsView {
             );
         }
         let mut row = div()
+            .relative()
             .flex_none()
             .flex()
             .flex_col()
@@ -1383,7 +1384,17 @@ impl SettingsView {
             .px(px(26.0))
             .border_b_1()
             .border_color(colors.line)
-            .when(self.shows_several(), |this| this.bg(colors.pick))
+            .when(self.shows_several(), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .left(px(0.0))
+                        .w(px(3.0))
+                        .bg(colors.main),
+                )
+            })
             .child(top);
         if let Some(choices) = self.ai_choices(cx) {
             row = row.child(div().flex().flex_col().pl(px(34.0)).child(choices));
