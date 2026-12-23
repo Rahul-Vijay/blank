@@ -29,6 +29,9 @@ const LIST_URL: &str = "https://github.com/runblank/blank/releases/download/edit
 /// A developer's replacement for the list's address, for editors built on this computer.
 const LIST_URL_ENV: &str = "BLANK_EDITORS_URL";
 
+/// The largest download Blank will accept, in bytes (256 MiB).
+const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+
 /// How a getting or checking for an editor ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchOutcome {
@@ -89,6 +92,119 @@ fn resolve_list_url() -> Result<(Url, bool), FetchOutcome> {
 /// The address Blank currently reads the editor list from.
 pub fn list_address() -> Result<String, FetchOutcome> {
     resolve_list_url().map(|(url, _)| url.to_string())
+}
+
+/// Which download hosts the list may name.
+#[derive(Clone)]
+struct HostRule {
+    /// The host of a list address a developer gave, which may also serve its downloads.
+    dev_host: Option<String>,
+    /// Whether that developer address is plain `http` on this computer.
+    dev_http: bool,
+}
+
+impl HostRule {
+    fn from_list_url() -> Result<Self, FetchOutcome> {
+        let (url, overridden) = resolve_list_url()?;
+        Ok(Self {
+            dev_host: overridden.then(|| url.host_str().unwrap_or_default().to_ascii_lowercase()),
+            dev_http: overridden && url.scheme() == "http",
+        })
+    }
+
+    /// Whether `url` is an address Blank may download an editor from.
+    fn allows(&self, url: &Url) -> bool {
+        let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+            return false;
+        };
+        let github = url.scheme() == "https"
+            && (host == "github.com"
+                || host.ends_with(".github.com")
+                || host.ends_with(".githubusercontent.com"));
+        let dev_host = self.dev_host.as_deref() == Some(host.as_str());
+        let dev =
+            dev_host && (url.scheme() == "https" || (url.scheme() == "http" && self.dev_http));
+        github || dev
+    }
+}
+
+/// One editor program the list offers for this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorOffer {
+    pub kind: FileKind,
+    pub target: String,
+    pub wire_version: u32,
+    pub build: u64,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEntry {
+    kind: String,
+    target: String,
+    wire_version: u32,
+    build: u64,
+    url: String,
+    size: u64,
+    sha256: String,
+}
+
+impl RawEntry {
+    fn into_offer(self, rule: &HostRule) -> Option<EditorOffer> {
+        let kind = FileKind::from_key(&self.kind)?;
+        if Some(self.target.as_str()) != current_target()
+            || self.wire_version != WIRE_VERSION
+            || self.size == 0
+            || self.size > MAX_DOWNLOAD_BYTES
+            || !valid_sha256(&self.sha256)
+        {
+            return None;
+        }
+        let url = Url::parse(&self.url).ok()?;
+        if !rule.allows(&url) {
+            tracing::warn!(url = %self.url, "skipping an editor download from a disallowed address");
+            return None;
+        }
+        Some(EditorOffer {
+            kind,
+            target: self.target,
+            wire_version: self.wire_version,
+            build: self.build,
+            url: self.url,
+            size: self.size,
+            sha256: self.sha256.to_ascii_lowercase(),
+        })
+    }
+}
+
+fn valid_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The entries in an `editors.json` list that fit this computer and this wire version.
+///
+/// An entry that is not understood or carries a field not in the format is skipped.
+pub fn offers_from_list(list_json: &str) -> Result<Vec<EditorOffer>, FetchOutcome> {
+    let rule = HostRule::from_list_url()?;
+    let Ok(list) = serde_json::from_str::<serde_json::Value>(list_json) else {
+        tracing::warn!("the editor list is not JSON");
+        return Err(FetchOutcome::NoEditor);
+    };
+    let Some(entries) = list.get("editors").and_then(serde_json::Value::as_array) else {
+        tracing::warn!("the editor list has no editors array");
+        return Err(FetchOutcome::NoEditor);
+    };
+    let offers = entries
+        .iter()
+        .filter_map(|entry| {
+            let raw = serde_json::from_value::<RawEntry>(entry.clone()).ok()?;
+            raw.into_offer(&rule)
+        })
+        .collect();
+    Ok(offers)
 }
 
 /// Blank's editor folder: `<app data>/<APP_ID>/editors`.
