@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::io::{ErrorKind, Read};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Child;
@@ -15,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
-use blank_editor_wire::{FileKind, ToBlank};
+use blank_editor_wire::{FileKind, ToBlank, ToEditor};
 
 /// What the window tells a session to open and how the editor's area looks.
 #[derive(Clone, Debug)]
@@ -590,5 +591,93 @@ fn flush_line(line: &mut Vec<u8>, cut: &mut bool, is_error: bool, output: &Outpu
     tracing::debug!(stream, line = %text, "an editor program wrote a line");
     if is_error {
         output.push_error(text);
+    }
+}
+
+/// What the window and the session's threads share: what to send, what is happening and
+/// who is ending the session.
+pub struct Control {
+    pub outbound: Mutex<Outbound>,
+    pub outbound_cv: Condvar,
+    pub events: EventSender,
+    pub process: Arc<Process>,
+    pub output: Arc<Output>,
+    pub socket: TcpStream,
+    pub kept: Option<PathBuf>,
+    pub saved: AtomicBool,
+    pub close_asked: AtomicBool,
+    pub signals: Arc<Signals>,
+    pub finish_claimed: AtomicBool,
+}
+
+pub struct Outbound {
+    pub queue: VecDeque<ToEditor>,
+    pub sealed: bool,
+}
+
+impl Control {
+    /// Makes the shared state of one session.
+    pub fn new(
+        events: EventSender,
+        process: Arc<Process>,
+        output: Arc<Output>,
+        socket: TcpStream,
+        kept: Option<PathBuf>,
+        signals: Arc<Signals>,
+    ) -> Arc<Control> {
+        Arc::new(Control {
+            outbound: Mutex::new(Outbound {
+                queue: VecDeque::new(),
+                sealed: false,
+            }),
+            outbound_cv: Condvar::new(),
+            events,
+            process,
+            output,
+            socket,
+            kept,
+            saved: AtomicBool::new(false),
+            close_asked: AtomicBool::new(false),
+            signals,
+            finish_claimed: AtomicBool::new(false),
+        })
+    }
+
+    /// Queues a message for the editor without waiting for the connection. A pointer move
+    /// may replace the pointer move already waiting at the end of the queue; every other
+    /// message is kept in order. Gives `false` when no more messages can be sent.
+    pub fn push(&self, message: ToEditor) -> bool {
+        if matches!(&message, ToEditor::Close) {
+            self.close_asked.store(true, Ordering::SeqCst);
+        }
+        let mut outbound = lock(&self.outbound);
+        if outbound.sealed {
+            return false;
+        }
+        if matches!(&message, ToEditor::PointerMoved { .. })
+            && matches!(outbound.queue.back(), Some(ToEditor::PointerMoved { .. }))
+        {
+            outbound.queue.pop_back();
+        }
+        outbound.queue.push_back(message);
+        drop(outbound);
+        self.outbound_cv.notify_one();
+        true
+    }
+
+    /// Sends nothing more. Messages already waiting are sent in order unless `drop_queued`.
+    pub fn seal_outbound(&self, drop_queued: bool) {
+        let mut outbound = lock(&self.outbound);
+        outbound.sealed = true;
+        if drop_queued {
+            outbound.queue.clear();
+        }
+        drop(outbound);
+        self.outbound_cv.notify_all();
+    }
+
+    /// Claims the one ending of this session; `false` when someone else already claimed it.
+    pub fn claim_finish(&self) -> bool {
+        !self.finish_claimed.swap(true, Ordering::SeqCst)
     }
 }
