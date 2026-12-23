@@ -10,7 +10,7 @@ use gpui::{
     IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, svg,
 };
 
-use crate::bar::Bar;
+use crate::{ai_logo::ai_logo, bar::Bar};
 
 /// The hint in the field while the first run asks the person to describe the business.
 pub const DESCRIBE_HINT: &str = "What you do, and the apps you pay for today.";
@@ -364,7 +364,7 @@ impl FirstRunView {
                 .id(("first-run-ai", index))
                 .flex()
                 .items_center()
-                .h(px(ROW_HEIGHT))
+                .h(px(44.0))
                 .px(px(10.0))
                 .gap(px(12.0))
                 .rounded(px(CORNER_CONTROL))
@@ -390,23 +390,24 @@ impl FirstRunView {
                 ]);
             }
             rows = rows.child(
-                item.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_body()
-                        .text_color(colors.ink)
-                        .child(row.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .child(row.status.clone()),
-                ),
+                item.child(ai_logo(&row.adapter, px(20.0), colors))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(row.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(row.status.clone()),
+                    ),
             );
         }
 
