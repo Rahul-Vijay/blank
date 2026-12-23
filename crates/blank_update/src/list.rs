@@ -156,6 +156,11 @@ fn get_bytes(client: &Client, url: Url, max_bytes: u64) -> Result<Vec<u8>, Check
 
 /// Check for a newer Blank and pick the download for this computer.
 pub fn check_for_update() -> CheckOutcome {
+    check_for_update_with_key(PUBLIC_KEY)
+}
+
+/// Check for a newer Blank, checking the list's signature with `public_key`.
+pub fn check_for_update_with_key(public_key: &str) -> CheckOutcome {
     let (url, overridden) = match resolve_list_url(LIST_URL, LIST_URL_ENV) {
         Ok(found) => found,
         Err(_) => return CheckOutcome::NotReachable,
@@ -178,7 +183,7 @@ pub fn check_for_update() -> CheckOutcome {
         tracing::warn!("the updates signature is not text");
         return CheckOutcome::Refused;
     };
-    if !verify_signature(PUBLIC_KEY, &list_body, &sig_text) {
+    if !verify_signature(public_key, &list_body, &sig_text) {
         tracing::warn!("the updates list signature is not good");
         return CheckOutcome::Refused;
     }

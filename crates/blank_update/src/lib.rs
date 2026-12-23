@@ -13,8 +13,8 @@ pub mod list;
 pub use download::{CheckedDownload, DownloadError, download, updates_folder};
 pub use install::{Install, InstallError, SelfUpdate, can_update_self, install};
 pub use list::{
-    CheckOutcome, UpdateOffer, check_for_update, is_newer_than_current, list_address,
-    offer_from_list,
+    CheckOutcome, UpdateOffer, check_for_update, check_for_update_with_key, is_newer_than_current,
+    list_address, offer_from_list,
 };
 pub use semver::Version;
 
