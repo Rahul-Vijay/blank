@@ -230,14 +230,21 @@ impl FileView {
         matches!(self.state, FileState::Open)
     }
 
+    /// Whether this is a file Blank opens but never saves back.
+    fn reads_only(&self) -> bool {
+        !FileKind::saves_path(&self.path)
+    }
+
     /// Whether the open file has changes that are not saved.
     pub fn needs_save(&self) -> bool {
-        self.is_open() && matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+        self.is_open()
+            && !self.reads_only()
+            && matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
     }
 
     /// Tells the editor to save the open file now.
     pub fn save_now(&mut self, cx: &mut Context<Self>) {
-        if !self.is_open() {
+        if !self.is_open() || self.reads_only() {
             return;
         }
         self.save = SaveStatus::Dirty;
@@ -974,6 +981,11 @@ impl Render for FileView {
         if matches!(self.state, FileState::Open) {
             if self.ai_working {
                 header = header.child(status_words("Your AI is working on a file.", colors.soft));
+            } else if self.reads_only() {
+                header = header.child(status_words(
+                    "Reading only. Blank cannot save this kind of file.",
+                    colors.soft,
+                ));
             } else {
                 match self.save {
                     SaveStatus::Clean => {}
