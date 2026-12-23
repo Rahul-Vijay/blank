@@ -1401,6 +1401,14 @@ impl BlankWindow {
 
     /// What the person is looking at, as the request tells it to the AI.
     fn context_items(&self, cx: &App) -> Vec<ContextItem> {
+        if let Some(open) = &self.file {
+            let view = open.view.read(cx);
+            if view.is_open() {
+                return vec![ContextItem::File {
+                    path: view.path().to_string_lossy().into_owned(),
+                }];
+            }
+        }
         let mut context = Vec::new();
         if let Some(open) = self.sheets.last() {
             context.push(ContextItem::Sheet {
