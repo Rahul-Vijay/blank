@@ -9,7 +9,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 pub mod download;
 pub mod list;
 
-pub use download::{CheckedDownload, DownloadError, updates_folder};
+pub use download::{CheckedDownload, DownloadError, download, updates_folder};
 pub use list::{
     CheckOutcome, UpdateOffer, check_for_update, is_newer_than_current, list_address,
     offer_from_list,

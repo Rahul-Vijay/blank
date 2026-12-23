@@ -90,6 +90,12 @@ fn parse_offer(list_json: &str, target: &str, rule: &HostRule) -> Option<UpdateO
     })
 }
 
+/// The rule for download addresses the updates list in use may name.
+pub(crate) fn host_rule() -> Option<HostRule> {
+    let (url, overridden) = resolve_list_url(LIST_URL, LIST_URL_ENV).ok()?;
+    Some(HostRule::for_list(&url, overridden))
+}
+
 /// Pick the download for `target` from an updates list.
 ///
 /// Returns `None` when the list cannot be understood or has no good download for `target`.
