@@ -1,6 +1,7 @@
 //! Application shell and entrypoint for the `blank` desktop app.
 
 pub mod actions;
+pub mod ai_logo;
 pub mod app;
 pub mod attention;
 pub mod bar;
