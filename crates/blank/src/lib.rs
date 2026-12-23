@@ -7,6 +7,8 @@ pub mod attention;
 pub mod bar;
 pub mod board_view;
 pub mod calendar_view;
+#[cfg(target_os = "linux")]
+mod desktop_entry;
 #[cfg(target_os = "macos")]
 mod dock_icon;
 pub mod file_field;
@@ -45,6 +47,8 @@ use crate::{
 
 /// Launches the `blank` GPUI desktop application, showing the file at `opening` when given.
 pub fn run(opening: Option<PathBuf>) {
+    #[cfg(target_os = "linux")]
+    desktop_entry::install();
     let inbox = hand_over::Inbox::default();
     let _listening =
         store::state_folder().and_then(|folder| hand_over::listen(&folder, inbox.clone()));
