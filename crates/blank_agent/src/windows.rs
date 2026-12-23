@@ -1,7 +1,10 @@
 //! What only Windows needs: finding the programs its installers and npm put in place,
 //! running installers and sign-ins, and ending a started program with its children.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+};
 
 /// The endings a program may have on Windows, in the order looked for: a real program
 /// first, then a batch script. The extensionless file npm also writes is a shell script,
@@ -138,4 +141,21 @@ fn claude_target(path: PathBuf) -> Option<PathBuf> {
         }
     }
     Some(path)
+}
+
+/// Ends `child` and every program it started. Ending the `cmd.exe` that ran a batch script
+/// alone would leave the program the script started running.
+pub(crate) fn end_program(child: &mut Child) {
+    let pid = child.id().to_string();
+    let mut kill = Command::new("taskkill.exe");
+    kill.arg("/PID")
+        .arg(pid)
+        .arg("/T")
+        .arg("/F")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::setup::hide_console(&mut kill);
+    let _ = kill.status();
+    let _ = child.kill();
 }

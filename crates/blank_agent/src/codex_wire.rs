@@ -106,7 +106,7 @@ impl CodexWire {
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
-            let _ = child.kill();
+            crate::setup::end_program(&mut child);
             let _ = child.wait();
             return Err(std::io::Error::other("Codex's pipes could not be opened."));
         };
@@ -536,7 +536,7 @@ impl Drop for CodexWire {
         if !ended {
             let mut child = lock(&self.child);
             if let Ok(None) = child.try_wait() {
-                let _ = child.kill();
+                crate::setup::end_program(&mut child);
             }
             let _ = child.wait();
         }

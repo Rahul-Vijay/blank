@@ -152,7 +152,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     super::hide_console(&mut command);
     let mut child = command.spawn().ok()?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
+        crate::setup::end_program(&mut child);
         let _ = child.wait();
         return None;
     };
@@ -165,7 +165,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     loop {
         if stop.stopped() {
             if status.is_none() {
-                let _ = child.kill();
+                crate::setup::end_program(&mut child);
                 let _ = child.wait();
             }
             // Leave the threads that read the outputs to end by themselves when the
@@ -177,7 +177,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         poll(&err, &mut got_err);
         if matches!(&got_out, Some(None)) || matches!(&got_err, Some(None)) {
             if status.is_none() {
-                let _ = child.kill();
+                crate::setup::end_program(&mut child);
                 let _ = child.wait();
             }
             return None;
@@ -187,7 +187,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
                 Ok(Some(done)) => status = Some(done),
                 Ok(None) => {}
                 Err(_) => {
-                    let _ = child.kill();
+                    crate::setup::end_program(&mut child);
                     let _ = child.wait();
                     return None;
                 }
@@ -202,7 +202,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         std::thread::sleep(LOOK_STEP);
     }
     if status.is_none() {
-        let _ = child.kill();
+        crate::setup::end_program(&mut child);
         let _ = child.wait();
     }
     if stop.stopped() {

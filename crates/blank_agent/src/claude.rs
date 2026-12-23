@@ -293,7 +293,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     crate::setup::hide_console(&mut command);
     let mut child = command.spawn().ok()?;
     let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
+        crate::setup::end_program(&mut child);
         let _ = child.wait();
         return None;
     };
@@ -323,7 +323,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     loop {
         if stop.stopped() {
             if status.is_none() {
-                let _ = child.kill();
+                crate::setup::end_program(&mut child);
                 let _ = child.wait();
             }
             // Leave the thread that reads the output to end by itself when the output
@@ -348,7 +348,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
                 Ok(Some(done)) => status = Some(done),
                 Ok(None) => {}
                 Err(_) => {
-                    let _ = child.kill();
+                    crate::setup::end_program(&mut child);
                     let _ = child.wait();
                     break;
                 }
@@ -356,7 +356,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         }
         if over_limit {
             if status.is_none() {
-                let _ = child.kill();
+                crate::setup::end_program(&mut child);
                 let _ = child.wait();
             }
             let _ = reader.join();
@@ -371,7 +371,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         std::thread::sleep(LOOK_STEP);
     }
     if status.is_none() {
-        let _ = child.kill();
+        crate::setup::end_program(&mut child);
         let _ = child.wait();
     }
     if stop.stopped() {
@@ -592,7 +592,7 @@ impl Adapter {
             Err(_) => return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED)),
         };
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
+            crate::setup::end_program(&mut child);
             let _ = child.wait();
             return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
         };
@@ -1207,7 +1207,7 @@ impl Drop for Program {
             match child.try_wait() {
                 Ok(Some(_)) => {}
                 _ => {
-                    let _ = child.kill();
+                    crate::setup::end_program(&mut child);
                     let _ = child.wait();
                 }
             }
@@ -1235,7 +1235,7 @@ async fn shutdown(mut program: Program, patience: Duration) {
                         Ok(guard) => guard,
                         Err(poisoned) => poisoned.into_inner(),
                     };
-                    let _ = child.kill();
+                    crate::setup::end_program(&mut child);
                 }
                 let _ = tokio::time::timeout(END_WAIT, program.exited.recv()).await;
             }
