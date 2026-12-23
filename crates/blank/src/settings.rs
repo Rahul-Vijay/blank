@@ -68,8 +68,8 @@ pub enum SettingsEvent {
     ChooseLook(ThemeMode),
 }
 
-/// The small outlined `Early beta` label shown beside a version.
-fn early_beta_label(colors: ThemeColors) -> Div {
+/// A small bordered label shown beside a name or version.
+fn small_label(text: &str, colors: ThemeColors) -> Div {
     div()
         .flex()
         .flex_none()
@@ -82,7 +82,17 @@ fn early_beta_label(colors: ThemeColors) -> Div {
         .text_meta()
         .text_color(colors.soft)
         .whitespace_nowrap()
-        .child("Early beta")
+        .child(text.to_string())
+}
+
+/// The small outlined `Early beta` label shown beside a version.
+fn early_beta_label(colors: ThemeColors) -> Div {
+    small_label("Early beta", colors)
+}
+
+/// The small outlined `In use` label shown after the name of the AI in use.
+fn in_use_label(colors: ThemeColors) -> Div {
+    small_label("In use", colors)
 }
 
 /// The choices an AI offers and the ones a person chose, as the server sent them.
@@ -1258,7 +1268,7 @@ impl SettingsView {
 
         let mut line1 = div()
             .flex()
-            .items_baseline()
+            .items_center()
             .gap(px(8.0))
             .overflow_hidden()
             .child(
@@ -1270,14 +1280,7 @@ impl SettingsView {
                     .child(ai.name.clone()),
             );
         if self.shows_several() {
-            line1 = line1.child(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_meta()
-                    .text_color(colors.soft)
-                    .child("In use"),
-            );
+            line1 = line1.child(in_use_label(colors));
         }
         if let Some(version) = version {
             line1 = line1.child(
@@ -1313,7 +1316,10 @@ impl SettingsView {
         }
 
         let logo = ai_logo(self.in_use_adapter().unwrap_or_default(), px(22.0), colors);
-        let mut row = base().child(logo).child(text);
+        let mut row = base()
+            .when(self.shows_several(), |this| this.bg(colors.pick))
+            .child(logo)
+            .child(text);
         if let Some(button) = button {
             row = row.child(
                 div()
