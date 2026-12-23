@@ -48,7 +48,20 @@ pub fn run(opening: Option<PathBuf>) {
     let inbox = hand_over::Inbox::default();
     let _listening =
         store::state_folder().and_then(|folder| hand_over::listen(&folder, inbox.clone()));
-    gpui_platform::application().run(move |cx: &mut App| {
+    let application = gpui_platform::application();
+    #[cfg(target_os = "macos")]
+    {
+        let opened = inbox.clone();
+        application.on_open_urls(move |addresses| {
+            for address in addresses {
+                match hand_over::path_from_url(&address) {
+                    Some(path) => opened.push(path),
+                    None => tracing::warn!("ignoring an address that is not a file"),
+                }
+            }
+        });
+    }
+    application.run(move |cx: &mut App| {
         #[cfg(target_os = "macos")]
         dock_icon::show();
         cx.set_app_identity("dev.blank.app", "Blank");
