@@ -17,8 +17,8 @@ use blank_ui::{
 use gpui::{
     App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, Global,
     KeyDownEvent, Menu, MenuItem, PathPromptOptions, Stateful, Subscription, SystemMenuType,
-    SystemNotification, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
-    prelude::*, px, relative, size,
+    SystemNotification, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions,
+    div, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -188,6 +188,10 @@ pub struct BlankWindow {
     pending_ask: Option<PendingAsk>,
     /// The next number for an ask waiting for a save.
     next_ask_wait: u64,
+    /// Whether the running request uses a file tool.
+    file_work_active: bool,
+    /// The file view the running request locked, when one was shown.
+    file_work: Option<WeakEntity<FileView>>,
     /// The sign-in screen shown in place of the whole window while nobody is signed in.
     sign_in: Entity<SignInView>,
     /// The sign-in screen the picture tool put a window without a store on.
@@ -342,6 +346,8 @@ impl BlankWindow {
             waiting_file: None,
             pending_ask: None,
             next_ask_wait: 0,
+            file_work_active: false,
+            file_work: None,
             sign_in,
             sign_in_preview: None,
             _sign_in_events: sign_in_events,
@@ -1107,6 +1113,9 @@ impl BlankWindow {
             view,
             _events: events,
         });
+        if self.file_work_active {
+            self.lock_shown_file(cx);
+        }
         self.send_waiting_ask(cx);
         cx.notify();
     }
@@ -1170,7 +1179,37 @@ impl BlankWindow {
         if self.file.take().is_some() {
             cx.notify();
         }
+        self.file_work = None;
         self.send_waiting_ask(cx);
+    }
+
+    /// Locks the file the window shows while the running request uses a file tool.
+    fn lock_shown_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.file {
+            let view = open.view.clone();
+            view.update(cx, |view, cx| view.begin_file_work(cx));
+            self.file_work = Some(view.downgrade());
+        }
+    }
+
+    /// Starts keeping the open file hands off because the running request uses a file tool.
+    fn start_file_work(&mut self, cx: &mut Context<Self>) {
+        if self.file_work_active {
+            return;
+        }
+        self.file_work_active = true;
+        self.lock_shown_file(cx);
+    }
+
+    /// Tells the locked file view that the request ended and may have changed its file.
+    fn end_file_work(&mut self, cx: &mut Context<Self>) {
+        if !self.file_work_active {
+            return;
+        }
+        self.file_work_active = false;
+        if let Some(view) = self.file_work.take().and_then(|view| view.upgrade()) {
+            view.update(cx, |view, cx| view.end_file_work(cx));
+        }
     }
 
     /// Takes what the file view tells the window.
@@ -1580,6 +1619,7 @@ impl BlankWindow {
                 if self.request.as_deref() != Some(request.as_str()) {
                     return;
                 }
+                self.end_file_work(cx);
                 self.request = None;
                 self.request_words = None;
                 if self.first_run_step(cx).is_none() {
@@ -1592,6 +1632,9 @@ impl BlankWindow {
 
     /// Shows in the bar how the turn this window is following goes.
     fn turn_change(&mut self, turn: &Turn, window: &mut Window, cx: &mut Context<Self>) {
+        if works_on_file(turn) {
+            self.start_file_work(cx);
+        }
         let step = self.first_run_step(cx);
         let first_run = step.is_some();
         let build_step =
@@ -1604,6 +1647,7 @@ impl BlankWindow {
                 }
             }
             TurnState::Completed => {
+                self.end_file_work(cx);
                 self.request = None;
                 self.request_words = None;
                 let before = std::mem::take(&mut self.asking_before);
@@ -1659,6 +1703,7 @@ impl BlankWindow {
                 }
             }
             TurnState::Stopped => {
+                self.end_file_work(cx);
                 self.request = None;
                 self.request_words = None;
                 self.asking_before.clear();
@@ -1667,6 +1712,7 @@ impl BlankWindow {
                 }
             }
             TurnState::Failed => {
+                self.end_file_work(cx);
                 self.request = None;
                 self.request_words = None;
                 self.asking_before.clear();
@@ -3037,6 +3083,12 @@ fn status_words(turn: &Turn) -> &'static str {
         },
         _ => "Thinking",
     }
+}
+
+/// Whether the running turn uses a tool that works on a file.
+fn works_on_file(turn: &Turn) -> bool {
+    matches!(turn.state, TurnState::Running)
+        && matches!(turn.activity.as_deref(), Some("file_tools" | "file_tool"))
 }
 
 /// The sentence the bar shows when a turn failed.
