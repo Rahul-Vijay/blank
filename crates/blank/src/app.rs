@@ -2105,6 +2105,7 @@ impl BlankWindow {
             SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),
             SheetEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
             SheetEvent::OpenAddress { kind, value } => this.open_address(*kind, value, cx),
+            SheetEvent::OpenFile { path } => this.open_file(path),
         });
         self.sheets.push(OpenSheet {
             at,
@@ -2207,6 +2208,28 @@ impl BlankWindow {
         if let Some(address) = crate::sheet_edit::open_address(kind, value) {
             tracing::info!(kind = ?kind, "opening an address from a sheet");
             cx.open_url(&address);
+        }
+    }
+
+    /// Opens a file a sheet asked to open with the system's own program, for now.
+    fn open_file(&mut self, path: &std::path::Path) {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "windows") {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        match std::process::Command::new(program)
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait().ok());
+            }
+            Err(error) => tracing::warn!(%error, "could not open a file with the system's program"),
         }
     }
 

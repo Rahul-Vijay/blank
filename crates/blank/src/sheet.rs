@@ -41,6 +41,8 @@ pub enum SheetEvent {
     },
     /// A mail, call or web address was asked to be opened.
     OpenAddress { kind: FieldKind, value: String },
+    /// A file was asked to be opened.
+    OpenFile { path: std::path::PathBuf },
 }
 
 enum State {
