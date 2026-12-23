@@ -2905,6 +2905,7 @@ impl SheetView {
             let has_file = !name.is_empty();
             let mut row = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
                 .min_w_0()
@@ -2912,7 +2913,7 @@ impl SheetView {
             if has_file {
                 row = row.child(
                     div()
-                        .flex_1()
+                        .flex_grow_1()
                         .min_w_0()
                         .truncate()
                         .text_body()
@@ -2936,8 +2937,9 @@ impl SheetView {
                     cx.listener(move |this, _, _, cx| this.pick_file_for(index, cx)),
                 ));
             } else {
+                let mut actions = div().flex().flex_none().items_center().gap(px(8.0));
                 if missing {
-                    row = row.child(
+                    actions = actions.child(
                         div()
                             .flex_none()
                             .text_meta()
@@ -2945,25 +2947,27 @@ impl SheetView {
                             .child("This file is missing."),
                     );
                 } else {
-                    row = row.child(Self::file_word(
+                    actions = actions.child(Self::file_word(
                         ("sheet-file-open", index),
                         "Open",
                         colors,
                         cx.listener(move |this, _, _, cx| this.open_file_field(index, cx)),
                     ));
                 }
-                row = row.child(Self::file_word(
-                    ("sheet-file-replace", index),
-                    "Replace",
-                    colors,
-                    cx.listener(move |this, _, _, cx| this.pick_file_for(index, cx)),
-                ));
-                row = row.child(Self::file_word(
-                    ("sheet-file-remove", index),
-                    "Remove",
-                    colors,
-                    cx.listener(move |this, _, _, cx| this.remove_file_field(index, cx)),
-                ));
+                actions = actions
+                    .child(Self::file_word(
+                        ("sheet-file-replace", index),
+                        "Replace",
+                        colors,
+                        cx.listener(move |this, _, _, cx| this.pick_file_for(index, cx)),
+                    ))
+                    .child(Self::file_word(
+                        ("sheet-file-remove", index),
+                        "Remove",
+                        colors,
+                        cx.listener(move |this, _, _, cx| this.remove_file_field(index, cx)),
+                    ));
+                row = row.child(actions);
             }
             value_col = value_col.child(row);
         } else {
