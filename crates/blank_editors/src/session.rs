@@ -810,3 +810,81 @@ fn complete(control: &Control, ending: Ending) {
     control.events.close();
     control.signals.finish();
 }
+
+/// How long a program gets to save, say it closed and end after Blank asks it to close.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// One open file in an editor program, talked to over a connection on this computer.
+pub struct Session {
+    control: Arc<Control>,
+}
+
+impl Session {
+    /// Queues a message for the editor and returns at once. Mouse moves may be merged;
+    /// every other message is sent in order. Gives `false` when the session has ended.
+    pub fn send(&self, message: ToEditor) -> bool {
+        self.control.push(message)
+    }
+
+    /// Asks the editor to save and close, waits for it to say it closed and end, and ends
+    /// it firmly after the time limit. Consumes the session.
+    pub fn close(self) {
+        let control = self.control.clone();
+        if control.claim_finish() {
+            requested_shutdown(&control);
+        } else {
+            control.signals.wait_done();
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let control = self.control.clone();
+        if control.signals.is_done() {
+            return;
+        }
+        let runner = control.clone();
+        let spawned = thread::Builder::new()
+            .name("blank-editor-stop".to_string())
+            .spawn(move || {
+                if runner.claim_finish() {
+                    requested_shutdown(&runner);
+                }
+            });
+        if spawned.is_err() {
+            tracing::warn!("could not start the thread that closes an editor");
+            if control.claim_finish() {
+                requested_shutdown(&control);
+            }
+        }
+    }
+}
+
+fn requested_shutdown(control: &Control) {
+    control.close_asked.store(true, Ordering::SeqCst);
+    control.push(ToEditor::Close);
+    control.seal_outbound(false);
+    let deadline = Instant::now() + CLOSE_WAIT;
+    let _ = control.signals.wait_until(deadline, |state| {
+        ((state.closed_said && state.exit.is_some()) || state.connection_lost).then_some(())
+    });
+    if control.process.exited().is_none() {
+        if control.signals.connection_lost() {
+            let _ = control.process.wait_exit(Duration::from_millis(300));
+        }
+        if control.process.exited().is_none() {
+            control.process.kill();
+            let _ = control.process.wait_exit(KILL_WAIT);
+        }
+    }
+    let code = control.process.exited().flatten();
+    control.output.wait(OUTPUT_GRACE);
+    let output = control.output.tail_text();
+    let ending = if control.signals.closed_said() {
+        Ending::Closed
+    } else {
+        Ending::WentAway { code, output }
+    };
+    complete(control, ending);
+}
