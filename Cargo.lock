@@ -673,6 +673,7 @@ dependencies = [
  "blank_theme",
  "blank_ui",
  "blank_update",
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "image",
