@@ -14,6 +14,7 @@ pub struct ProgressBar {
     label: SharedString,
     done: f64,
     of: f64,
+    unit: Option<SharedString>,
     note: Option<SharedString>,
 }
 
@@ -24,8 +25,15 @@ impl ProgressBar {
             label: label.into(),
             done,
             of,
+            unit: None,
             note: None,
         }
+    }
+
+    /// Adds the unit the two figures are counted in, such as `MB`.
+    pub fn unit(mut self, unit: impl Into<SharedString>) -> Self {
+        self.unit = Some(unit.into());
+        self
     }
 
     /// Adds a quiet note under the track.
@@ -48,6 +56,7 @@ impl RenderOnce for ProgressBar {
             label,
             done,
             of,
+            unit,
             note,
         } = self;
         let done = if done.is_finite() { done.max(0.0) } else { 0.0 };
@@ -58,7 +67,10 @@ impl RenderOnce for ProgressBar {
         } else {
             0.0
         };
-        let words = format!("{} of {}", figure_text(shown_done), figure_text(of));
+        let words = match unit {
+            Some(unit) => format!("{} of {} {unit}", figure_text(shown_done), figure_text(of)),
+            None => format!("{} of {}", figure_text(shown_done), figure_text(of)),
+        };
 
         let mut root = div()
             .flex()
