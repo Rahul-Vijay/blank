@@ -4,6 +4,7 @@ use std::{
     io::{BufReader, Read},
     net::TcpStream,
     sync::mpsc::{self, TryRecvError},
+    time::{Duration, Instant},
 };
 
 use blank_editor_wire::{
@@ -127,6 +128,11 @@ struct HostState<E: Editor> {
     size: (f32, f32),
     scale: f32,
     failed: bool,
+    opened: bool,
+    frame_wanted: bool,
+    awaiting_picture: Option<u64>,
+    picture_number: u64,
+    started: Instant,
 }
 
 impl<E: Editor> HostState<E> {
@@ -139,10 +145,21 @@ impl<E: Editor> HostState<E> {
             size: (1.0, 1.0),
             scale: 1.0,
             failed: false,
+            opened: false,
+            frame_wanted: false,
+            awaiting_picture: None,
+            picture_number: 0,
+            started: Instant::now(),
         }
     }
 
-    fn service(&mut self, _out: &mut TcpStream) -> Result<Step, ()> {
+    fn service(&mut self, out: &mut TcpStream) -> Result<Step, ()> {
+        while self.frame_wanted && self.awaiting_picture.is_none() && self.editor.is_some() {
+            let sent = self.draw_frame(out)?;
+            if !sent && self.awaiting_picture.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         Ok(Step::Continue)
     }
 
@@ -158,6 +175,12 @@ impl<E: Editor> HostState<E> {
             ToEditor::Close => {
                 let _ = write_out(out, &ToBlank::Closed);
                 Ok(Step::Exit)
+            }
+            ToEditor::PictureTaken { number } => {
+                if self.awaiting_picture == Some(number) {
+                    self.awaiting_picture = None;
+                }
+                Ok(Step::Continue)
             }
             _ => Ok(Step::Continue),
         }
@@ -205,6 +228,11 @@ impl<E: Editor> HostState<E> {
                 self.editor = Some(editor);
                 self.ctx = Some(ctx);
                 self.graphics = Some(graphics);
+                self.opened = false;
+                self.frame_wanted = true;
+                self.awaiting_picture = None;
+                self.picture_number = 0;
+                self.started = Instant::now();
                 self.flush_sink(out)?;
                 Ok(Step::Continue)
             }
@@ -215,6 +243,71 @@ impl<E: Editor> HostState<E> {
                 Ok(Step::Continue)
             }
         }
+    }
+
+    fn draw_frame(&mut self, out: &mut TcpStream) -> Result<bool, ()> {
+        if self.editor.is_none() {
+            self.frame_wanted = false;
+            return Ok(false);
+        }
+        self.frame_wanted = false;
+        let raw = crate::egui_compat::raw_input(
+            self.size,
+            self.scale,
+            self.started.elapsed().as_secs_f64(),
+            Vec::new(),
+            true,
+        );
+        let pixel_size = pixel_size(self.size, self.scale);
+        let pixels = {
+            let editor = self.editor.as_mut().expect("an open editor has a screen");
+            let ctx = self.ctx.as_ref().expect("an open editor has a context");
+            let graphics = self
+                .graphics
+                .as_mut()
+                .expect("an open editor has a graphics device");
+            let mut raw = raw;
+            editor.before(ctx, &mut raw);
+            editor.logic(ctx);
+            let mut full = ctx.run_ui(raw, |ui| editor.ui(ui));
+            let jobs = ctx.tessellate(full.shapes, full.pixels_per_point);
+            let pixels = match graphics.draw(
+                &jobs,
+                &full.textures_delta,
+                pixel_size.0,
+                pixel_size.1,
+                full.pixels_per_point,
+            ) {
+                Ok(pixels) => pixels,
+                Err(error) => {
+                    eprintln!("Blank editor could not draw a picture: {error}");
+                    return Err(());
+                }
+            };
+            full.textures_delta.clear();
+            pixels
+        };
+        if !self.opened {
+            if !picture_has_content(&pixels) {
+                self.frame_wanted = true;
+                return Ok(false);
+            }
+            self.opened = true;
+            write_out(out, &ToBlank::Opened)?;
+        }
+        let number = self.picture_number.wrapping_add(1);
+        self.picture_number = number;
+        write_out(
+            out,
+            &ToBlank::Picture {
+                number,
+                width: pixel_size.0,
+                height: pixel_size.1,
+                pixels,
+            },
+        )?;
+        self.awaiting_picture = Some(number);
+        Ok(true)
     }
 
     fn flush_sink(&mut self, out: &mut TcpStream) -> Result<(), ()> {
@@ -229,6 +322,29 @@ fn write_out(out: &mut TcpStream, message: &ToBlank) -> Result<(), ()> {
     write_to_blank(out, message).map_err(|error| {
         eprintln!("Blank editor could not send a message: {error}");
     })
+}
+
+fn pixel_size(size: (f32, f32), scale: f32) -> (u32, u32) {
+    let width = (size.0 * scale).round();
+    let height = (size.1 * scale).round();
+    let width = if width.is_finite() && width >= 1.0 {
+        width as u32
+    } else {
+        1
+    };
+    let height = if height.is_finite() && height >= 1.0 {
+        height as u32
+    } else {
+        1
+    };
+    (width, height)
+}
+
+fn picture_has_content(pixels: &[u8]) -> bool {
+    let Some(first) = pixels.get(..4) else {
+        return false;
+    };
+    pixels.chunks_exact(4).any(|pixel| pixel != first)
 }
 
 fn one_sentence(prefix: &str, reason: &str) -> String {
