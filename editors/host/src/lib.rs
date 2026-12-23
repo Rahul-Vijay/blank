@@ -1,16 +1,14 @@
 //! The library every editor program is built on.
 //!
-//! An editor program supplies an [`Editor`] to the host.
+//! An editor program supplies an [`Editor`] and calls [`run`] from its `main`. The host
+//! connects to Blank, opens the file, draws the editor off screen, sends its pictures and
+//! input, saves by itself and exits when Blank closes the connection or its standard input
+//! closes.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use blank_editor_wire::ToBlank;
+use blank_editor_wire::{EDIT_MODE, FileKind, MCP_MODE, ToBlank, WIRE_VERSION};
 
-mod draw;
-mod egui_compat;
-mod gpu;
-mod input;
-mod keys;
 mod run;
 
 /// What an editor program gives the host.
@@ -71,5 +69,44 @@ impl HostSink {
 
     pub(crate) fn drain(&self) -> Vec<ToBlank> {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Run an editor program: handle `--version` and the command line mode, then serve Blank.
+///
+/// This never returns; it ends the process with the right exit code.
+pub fn run<E: Editor>(kind: FileKind, version: &'static str) -> ! {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--version") => {
+            println!(
+                "{} {} {} wire {}",
+                kind.program(),
+                version,
+                kind.key(),
+                WIRE_VERSION
+            );
+            std::process::exit(0);
+        }
+        Some(EDIT_MODE) => {}
+        Some(MCP_MODE) => {
+            eprintln!("This editor does not support the mcp mode yet.");
+            std::process::exit(2);
+        }
+        Some(other) => {
+            eprintln!("Unknown mode `{other}`. Use `{EDIT_MODE}`.");
+            std::process::exit(2);
+        }
+        None => {
+            eprintln!("No mode given. Use `{EDIT_MODE}`.");
+            std::process::exit(2);
+        }
+    }
+    match run::edit::<E>(kind, version) {
+        Ok(()) => std::process::exit(0),
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
     }
 }
