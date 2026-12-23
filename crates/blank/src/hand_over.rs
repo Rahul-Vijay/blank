@@ -13,6 +13,8 @@ use std::{
 
 /// The file in the workspace folder holding where a running copy of Blank listens.
 const ENDPOINT_FILE: &str = "blank.open";
+/// The file locked while a workspace folder is open.
+const LOCK_FILE: &str = "blank.lock";
 /// The length of the secret a second start sends before its file path.
 const SECRET_LEN: usize = 32;
 /// The largest path a hand-over request may carry.
@@ -59,6 +61,9 @@ impl Drop for Listening {
 /// Listens on this computer for a file a second start hands over, adds each to `inbox`, and
 /// writes the address in `state_folder`. Gives `None` when it cannot.
 pub fn listen(state_folder: &Path, inbox: Inbox) -> Option<Listening> {
+    if folder_lock_held(state_folder) || endpoint_live(state_folder) {
+        return None;
+    }
     fs::create_dir_all(state_folder).ok()?;
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
         Ok(listener) => listener,
@@ -90,6 +95,28 @@ pub fn listen(state_folder: &Path, inbox: Inbox) -> Option<Listening> {
         return None;
     }
     Some(Listening { endpoint })
+}
+
+/// Whether a Blank server already holds the workspace folder's lock.
+fn folder_lock_held(state_folder: &Path) -> bool {
+    let Ok(file) = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state_folder.join(LOCK_FILE))
+    else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// Whether another copy of Blank answers at the address in `state_folder`.
+fn endpoint_live(state_folder: &Path) -> bool {
+    let Some((port, _)) = read_endpoint(&state_folder.join(ENDPOINT_FILE)) else {
+        return false;
+    };
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    TcpStream::connect_timeout(&address, CONNECT_WAIT).is_ok()
 }
 
 /// Writes the address a second start reads, readable only by this person.
