@@ -598,7 +598,7 @@ impl FileView {
 
     /// Sends what the system's clipboard holds to the editor as a paste.
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
-        if self.hands_off() {
+        if self.hands_off() || self.reads_only() {
             return;
         }
         let text = cx
@@ -642,7 +642,9 @@ impl FileView {
                     return;
                 }
                 "x" => {
-                    self.send_input(ToEditor::Cut);
+                    if !self.reads_only() {
+                        self.send_input(ToEditor::Cut);
+                    }
                     return;
                 }
                 "v" => {
@@ -651,6 +653,9 @@ impl FileView {
                 }
                 _ => {}
             }
+        }
+        if self.reads_only() {
+            return;
         }
         self.send_input(ToEditor::KeyDown {
             key: key.to_string(),
@@ -673,7 +678,7 @@ impl FileView {
             return;
         }
         cx.stop_propagation();
-        if self.hands_off() {
+        if self.hands_off() || self.reads_only() {
             return;
         }
         let keystroke = &event.keystroke;
