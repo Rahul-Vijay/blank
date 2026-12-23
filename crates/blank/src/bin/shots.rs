@@ -20,6 +20,7 @@ mod macos {
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
+    use blank::update::UpdateStatus;
     use blank_core::{
         ActionButton, AiSetup, AiStanding, AiState, AskField, ColumnKind, Fact, FailedSetup,
         FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListPage, ListScope,
@@ -1935,6 +1936,7 @@ mod macos {
             failure: None,
             starting: false,
             cancelling: false,
+            update: UpdateStatus::default(),
         }
     }
 
@@ -2676,6 +2678,7 @@ mod macos {
                     failure: None,
                     starting: false,
                     cancelling: false,
+                    update: UpdateStatus::default(),
                 },
             ),
             settings_view(
@@ -2691,6 +2694,7 @@ mod macos {
                     failure: None,
                     starting: false,
                     cancelling: false,
+                    update: UpdateStatus::default(),
                 },
             ),
             settings_view(
@@ -2947,6 +2951,7 @@ mod macos {
             failure: None,
             starting: false,
             cancelling: false,
+            update: UpdateStatus::default(),
         });
         let rows = values
             .into_iter()

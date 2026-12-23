@@ -13,6 +13,7 @@ use gpui::{
 
 use crate::ai_logo::ai_logo;
 use crate::store::Store;
+use crate::update::UpdateStatus;
 
 /// The width of the column every Settings row's label fills, wide enough for the longest
 /// label Settings has.
@@ -177,6 +178,8 @@ pub struct SettingsValues {
     pub starting: bool,
     /// Whether an ask to stop a set-up is under way.
     pub cancelling: bool,
+    /// How updating Blank stands.
+    pub update: UpdateStatus,
 }
 
 /// What the Settings view is told about the AI.
@@ -362,6 +365,7 @@ impl SettingsView {
                 failure: None,
                 starting: false,
                 cancelling: false,
+                update: UpdateStatus::default(),
             },
             scroll: ScrollHandle::new(),
             choices: None,

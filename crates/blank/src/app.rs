@@ -45,6 +45,7 @@ use crate::{
     sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
+    update::UpdateStatus,
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -969,6 +970,7 @@ impl BlankWindow {
                 failure,
                 starting: connected && store.is_setting_up(),
                 cancelling: connected && store.is_stopping_set_up(),
+                update: UpdateStatus::default(),
             }
         } else {
             let ai = self.standing.as_ref().map(ai_details);
@@ -995,6 +997,7 @@ impl BlankWindow {
                 failure,
                 starting: false,
                 cancelling: false,
+                update: UpdateStatus::default(),
             }
         }
     }
