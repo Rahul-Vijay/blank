@@ -1,17 +1,107 @@
 //! The PDF editor program.
 
-use std::path::Path;
+use std::fs::OpenOptions;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use blank_editor_host::{Editor, HostSink};
 use blank_editor_wire::FileKind;
-use craft::host::{Host, Wake};
+use craft::host::{
+    FileError, Files, Host, NoPickFiles, PendingPick, PickId, PickRequest, Picked, Wake,
+    WriteIntent,
+};
 use craft::platform::clipboard::{Clipboard, MemoryClipboard};
 use craft::platform::open::FileIntake;
 use craft::platform::watch::FileWatch;
 use craft::ui::InstallSpec;
 use craft::window::system::NoWindows;
 use pdfcraft_ui_egui::{APP_INFO, AppServices, PdfCraftApp, i18n};
+
+/// The file service of this editor: no pickers, reads from disk, and saves through a synced
+/// temporary file beside the target that is renamed over it.
+struct SafeFiles {
+    inner: NoPickFiles,
+}
+
+impl Files for SafeFiles {
+    fn pick(&self, request: PickRequest) -> PickId {
+        self.inner.pick(request)
+    }
+
+    fn take_answer(&self, id: PickId) -> Option<Picked> {
+        self.inner.take_answer(id)
+    }
+
+    fn forget(&self, id: PickId) {
+        self.inner.forget(id);
+    }
+
+    fn pending_pick(&self) -> Option<PendingPick> {
+        self.inner.pending_pick()
+    }
+
+    fn read(&self, path: &Path) -> Result<Vec<u8>, FileError> {
+        self.inner.read(path)
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8], _intent: WriteIntent) -> Result<bool, FileError> {
+        atomic_write(path, bytes)
+            .map(|()| false)
+            .map_err(|error| FileError::Other(format!("{}: {error}", path.display())))
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        self.inner.exists(path)
+    }
+
+    fn last_folder(&self, purpose: &str) -> Option<PathBuf> {
+        self.inner.last_folder(purpose)
+    }
+
+    fn save(&self, request: PickRequest, bytes: Vec<u8>) -> PickId {
+        self.inner.save(request, bytes)
+    }
+
+    fn can_pick(&self) -> bool {
+        self.inner.can_pick()
+    }
+
+    fn browser_saves(&self) -> bool {
+        self.inner.browser_saves()
+    }
+}
+
+/// Write `bytes` to a new temporary file in `path`'s folder, sync it, then rename it over `path`.
+fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut attempt = 0u32;
+    loop {
+        let temporary = dir.join(format!(".blank-save-{}-{attempt}.tmp", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(mut file) => {
+                let written = file.write_all(bytes).and_then(|()| file.sync_all());
+                drop(file);
+                let outcome = written.and_then(|()| std::fs::rename(&temporary, path));
+                if outcome.is_err() {
+                    let _ = std::fs::remove_file(&temporary);
+                }
+                return outcome;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 1000 => {
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 struct Pdf {
     app: PdfCraftApp,
@@ -50,7 +140,12 @@ impl Editor for Pdf {
         let (intake, _) = FileIntake::new(wake.clone());
         let watch = FileWatch::new(wake.clone());
         let services = AppServices::new(wake, clipboard, None, None, intake, watch);
-        let host = Host::builder(APP_INFO).i18n(i18n::host_catalogs()).build();
+        let host = Host::builder(APP_INFO)
+            .i18n(i18n::host_catalogs())
+            .files(Arc::new(SafeFiles {
+                inner: NoPickFiles::default(),
+            }))
+            .build();
         let mut app = PdfCraftApp::with_host(Arc::new(host), services);
         app.embedded = true;
         app.ask_to_lock_signatures = false;
