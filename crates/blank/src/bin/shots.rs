@@ -5892,6 +5892,41 @@ mod macos {
         cx.new(|_| SheetScene { sheet }).into()
     }
 
+    /// A one-field sheet with a file field, for the file field's pictures.
+    fn sample_file_sheet(value: &str) -> Sheet {
+        Sheet {
+            title: "Spring menu contract".to_string(),
+            sub: "Marlow Bakery".to_string(),
+            row: None,
+            fields: vec![order_field(
+                "Contract",
+                value,
+                None,
+                Some(edit_field("contract", FieldKind::File, false, &[])),
+            )],
+            groups: Vec::new(),
+            blocks: Vec::new(),
+            actions: Vec::new(),
+            layout: None,
+            memory: Vec::new(),
+        }
+    }
+
+    fn sheet_file_empty(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| sheet.show(sample_file_sheet(""), cx));
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
+    fn sheet_file_present(_window: &mut Window, cx: &mut App) -> AnyView {
+        let sheet = cx.new(|_| SheetView::new("Today"));
+        sheet.update(cx, |sheet, cx| {
+            sheet.show(sample_file_sheet("b7Kq2LmN9pXa/spring-contract.pdf"), cx);
+            sheet.preview_file_present(0, cx);
+        });
+        cx.new(|_| SheetScene { sheet }).into()
+    }
+
     fn stored(text: &str) -> Json {
         parse_json(text).expect("the picture's own JSON reads")
     }
@@ -8578,6 +8613,18 @@ mod macos {
                 size: (1440.0, 560.0),
                 build: sheet_edit_rest,
                 hover: Some((200.0, 165.0)),
+            },
+            Scene {
+                name: "sheet-file-empty",
+                size: (1440.0, 560.0),
+                build: sheet_file_empty,
+                hover: None,
+            },
+            Scene {
+                name: "sheet-file-present",
+                size: (1440.0, 560.0),
+                build: sheet_file_present,
+                hover: None,
             },
             Scene {
                 name: "sheet-edit-text",
