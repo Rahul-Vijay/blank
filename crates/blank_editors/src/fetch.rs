@@ -49,8 +49,8 @@
 //! `blank_db::DbConfig::for_app` use: `~/Library/Application Support` on macOS, `%APPDATA%`
 //! on Windows, and `$XDG_DATA_HOME` (when absolute) or `~/.local/share` on Linux.
 //!
-//! A build folder also holds `editor.json`, `{"wire_version":1}`, written before the program
-//! file appears, so a program left from another wire version is never used. A download
+//! A build folder also holds `editor.json`, `{"wire_version":1}`, written as the program is
+//! put in place; a program without a matching marker is ignored. A download
 //! becomes visible under its final name only after its SHA-256 matches, it is unpacked to a
 //! temporary file, marked executable on macOS and Linux, and hard-linked into place. The
 //! update check's last time is kept in `<kind>/checked-at` as Unix seconds.
@@ -61,8 +61,8 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use blank_core::APP_ID;
 use blank_editor_wire::{FileKind, WIRE_VERSION};
@@ -94,6 +94,9 @@ const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
 /// Counter that keeps temporary file names apart within one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// The shortest time between two progress reports (twenty a second at most).
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+
 /// The most redirects Blank follows for one request.
 const MAX_REDIRECTS: usize = 10;
 
@@ -116,7 +119,9 @@ pub enum FetchOutcome {
     Cancelled,
 }
 
-use self::FetchOutcome::{BrokenOff, Done, NoConnection, NoEditor, WriteFailed, WrongHash};
+use self::FetchOutcome::{
+    BrokenOff, Cancelled, Done, NoConnection, NoEditor, WriteFailed, WrongHash,
+};
 
 /// The Rust target triple of the system this copy of Blank runs on, if it is one of the
 /// systems editors are built for.
@@ -450,10 +455,18 @@ fn failed(outcome: FetchOutcome, error: impl std::fmt::Debug, what: &str) -> Fet
     outcome
 }
 
-fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOutcome> {
+fn download_entry(
+    entry: &EditorOffer,
+    folder: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<PathBuf, FetchOutcome> {
     let final_path = folder.join(entry.kind.program_file());
     if final_path.is_file() && speaks_this_wire(folder) {
         return Ok(final_path);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Cancelled);
     }
     let url = Url::parse(&entry.url).map_err(|_| NoEditor)?;
     let (_, rule) = HostRule::from_env()?;
@@ -470,8 +483,13 @@ fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOu
         .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
     let mut hasher = Sha256::new();
     let mut done = 0u64;
+    let mut last_report = Instant::now();
+    progress(0, entry.size);
     let mut buffer = [0u8; 64 * 1024];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled);
+        }
         let count = match response.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => count,
@@ -485,10 +503,15 @@ fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOu
             .write_all(&buffer[..count])
             .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
         hasher.update(&buffer[..count]);
+        if last_report.elapsed() >= PROGRESS_INTERVAL {
+            progress(done, entry.size);
+            last_report = Instant::now();
+        }
     }
     if done != entry.size {
         return Err(BrokenOff);
     }
+    progress(done, entry.size);
     let digest: String = hasher
         .finalize()
         .iter()
@@ -504,26 +527,65 @@ fn download_entry(entry: &EditorOffer, folder: &Path) -> Result<PathBuf, FetchOu
     );
     let (program, mut program_file) = temp_file(folder, "program")
         .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
-    let unpacked = io::copy(&mut decoder.take(MAX_UNPACKED_BYTES + 1), &mut program_file)
-        .map_err(|e| failed(BrokenOff, e, "the editor is not good gzip"))?;
-    if unpacked > MAX_UNPACKED_BYTES {
-        return Err(BrokenOff);
+    let mut decoder = decoder;
+    let mut unpacked = 0u64;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled);
+        }
+        let count = match decoder.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) => return Err(failed(BrokenOff, error, "the editor is not good gzip")),
+        };
+        unpacked = unpacked.saturating_add(count as u64);
+        if unpacked > MAX_UNPACKED_BYTES {
+            return Err(BrokenOff);
+        }
+        program_file
+            .write_all(&buffer[..count])
+            .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
     }
     drop(program_file);
     #[cfg(unix)]
     fs::set_permissions(&program.0, fs::Permissions::from_mode(0o755))
         .map_err(|e| failed(WriteFailed, e, "could not mark an editor"))?;
-    let marker = format!("{{\"wire_version\":{WIRE_VERSION}}}\n");
-    fs::write(folder.join(MARKER_FILE), marker)
-        .map_err(|e| failed(WriteFailed, e, "could not write an editor marker"))?;
-    match fs::hard_link(&program.0, &final_path) {
-        Ok(()) => Ok(final_path),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(final_path),
-        Err(error) => Err(failed(WriteFailed, error, "could not place an editor")),
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Cancelled);
     }
+    let linked = match fs::hard_link(&program.0, &final_path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(failed(WriteFailed, error, "could not place an editor")),
+    };
+    if !speaks_this_wire(folder) {
+        let marker = format!("{{\"wire_version\":{WIRE_VERSION}}}\n");
+        if let Err(error) = fs::write(folder.join(MARKER_FILE), marker) {
+            if linked {
+                let _ = fs::remove_file(&final_path);
+            }
+            return Err(failed(
+                WriteFailed,
+                error,
+                "could not write an editor marker",
+            ));
+        }
+    }
+    Ok(final_path)
 }
 
-pub fn get(kind: FileKind) -> FetchOutcome {
+/// Make sure the editor program for `kind` is on this computer and return its path.
+///
+/// `progress` receives bytes done and bytes in all, at most twenty times a second.
+/// Setting `cancel` from another thread stops the download and leaves nothing behind.
+pub fn get(
+    kind: FileKind,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> FetchOutcome {
+    if cancel.load(Ordering::Relaxed) {
+        return Cancelled;
+    }
     let Some(editors) = editors_folder() else {
         return WriteFailed;
     };
@@ -531,17 +593,19 @@ pub fn get(kind: FileKind) -> FetchOutcome {
         Ok(entry) => entry,
         Err(outcome) => return outcome,
     };
+    if cancel.load(Ordering::Relaxed) {
+        return Cancelled;
+    }
     let kind_folder = editors.join(kind.key());
     let folder = kind_folder.join(entry.build.to_string());
     if let Err(error) = fs::create_dir_all(&folder) {
         return failed(WriteFailed, error, "could not make an editor folder");
     }
-    let outcome = match download_entry(&entry, &folder) {
+    let outcome = match download_entry(&entry, &folder, progress, cancel) {
         Ok(path) => Done(path),
         Err(outcome) => outcome,
     };
     if !matches!(outcome, Done(_)) {
-        let _ = fs::remove_file(folder.join(MARKER_FILE));
         let _ = fs::remove_dir(&folder);
         let _ = fs::remove_dir(&kind_folder);
     }
