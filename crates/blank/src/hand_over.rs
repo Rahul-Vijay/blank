@@ -1,6 +1,98 @@
 //! Ways a file reaches Blank from outside its own screens.
 
-use std::path::PathBuf;
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// The file in the workspace folder holding where a running copy of Blank listens.
+const ENDPOINT_FILE: &str = "blank.open";
+/// The length of the secret a second start sends before its file path.
+const SECRET_LEN: usize = 32;
+/// The largest path a hand-over request may carry.
+const MOST_PATH_BYTES: usize = 1 << 20;
+/// How long connecting to a running copy of Blank may take.
+const CONNECT_WAIT: Duration = Duration::from_millis(600);
+/// How long a hand-over connection may take.
+const IO_WAIT: Duration = Duration::from_secs(2);
+
+/// Hands `path` to the copy of Blank running on `state_folder`. Gives `true` when that copy
+/// took the file; when no copy is listening, gives `false`.
+pub fn hand_over(state_folder: &Path, path: &Path) -> bool {
+    let Some((port, secret)) = read_endpoint(&state_folder.join(ENDPOINT_FILE)) else {
+        return false;
+    };
+    let bytes = path_to_wire(path);
+    if bytes.is_empty() || bytes.len() > MOST_PATH_BYTES {
+        return false;
+    }
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, CONNECT_WAIT) else {
+        return false;
+    };
+    send_request(&mut stream, &secret, &bytes).is_ok()
+}
+
+/// Writes the secret and path of one hand-over request and waits to be told it was taken.
+fn send_request(stream: &mut TcpStream, secret: &str, bytes: &[u8]) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(IO_WAIT))?;
+    stream.set_write_timeout(Some(IO_WAIT))?;
+    let len =
+        u32::try_from(bytes.len()).map_err(|_| std::io::Error::other("the path is too long"))?;
+    stream.write_all(b"BOF1")?;
+    stream.write_all(secret.as_bytes())?;
+    stream.write_all(&len.to_be_bytes())?;
+    stream.write_all(bytes)?;
+    stream.flush()?;
+    let mut taken = [0u8; 1];
+    stream.read_exact(&mut taken)?;
+    if taken[0] == 1 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("the file was not taken"))
+    }
+}
+
+/// The port and secret a running copy of Blank wrote to `path`.
+fn read_endpoint(path: &Path) -> Option<(u16, String)> {
+    let text = fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    let port = lines.next()?.trim().parse::<u16>().ok()?;
+    let secret = lines.next()?.trim();
+    if port == 0
+        || secret.len() != SECRET_LEN
+        || !secret.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some((port, secret.to_string()))
+}
+
+/// The bytes of `path` sent over the hand-over connection.
+#[cfg(unix)]
+fn path_to_wire(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+/// The bytes of `path` sent over the hand-over connection.
+#[cfg(windows)]
+fn path_to_wire(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// The bytes of `path` sent over the hand-over connection.
+#[cfg(not(any(unix, windows)))]
+fn path_to_wire(path: &Path) -> Vec<u8> {
+    path.to_string_lossy().into_owned().into_bytes()
+}
 
 /// The path named by a file address, as macOS hands one over: `file:///Users/...`, with
 /// characters percent-encoded. Gives `None` for anything that is not a local file address.
