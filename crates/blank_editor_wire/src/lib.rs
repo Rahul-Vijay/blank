@@ -5,6 +5,8 @@
 
 mod kind;
 mod protocol;
+mod types;
 
 pub use kind::FileKind;
 pub use protocol::{EDIT_MODE, MCP_MODE, PORT_ENV, SECRET_ENV, WIRE_VERSION};
+pub use types::{CursorShape, Modifiers, MouseButton, Position};
