@@ -9,4 +9,4 @@ pub use fetch::{
 
 pub mod session;
 
-pub use session::{Ending, Event, OpenOptions, Refusal};
+pub use session::{Ending, Event, Events, OpenOptions, Recv, Refusal};

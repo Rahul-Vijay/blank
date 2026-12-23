@@ -1,6 +1,11 @@
 //! Starting an editor program, talking to it and keeping the file safe.
 
+use std::collections::VecDeque;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll, Waker};
 
 use blank_editor_wire::{FileKind, ToBlank};
 
@@ -76,4 +81,106 @@ pub enum Event {
     Message(ToBlank),
     /// The session ended, and nothing more will come.
     Ended(Ending),
+}
+
+/// Where a session's [`Event`]s arrive, in order, for a window to await without polling.
+pub struct Events {
+    queue: Arc<EventQueue>,
+}
+
+/// One wait for the next event of a session.
+pub struct Recv<'a> {
+    queue: &'a EventQueue,
+}
+
+/// The sending side of an [`Events`], held by a session's threads.
+pub struct EventSender {
+    queue: Arc<EventQueue>,
+}
+
+struct EventQueue {
+    state: Mutex<QueueState>,
+}
+
+struct QueueState {
+    events: VecDeque<Event>,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+impl Events {
+    /// Makes a sender and the events it sends to.
+    pub fn pair() -> (EventSender, Events) {
+        let queue = Arc::new(EventQueue {
+            state: Mutex::new(QueueState {
+                events: VecDeque::new(),
+                closed: false,
+                waker: None,
+            }),
+        });
+        (
+            EventSender {
+                queue: queue.clone(),
+            },
+            Events { queue },
+        )
+    }
+
+    /// Waits for the next event. Gives `None` after the session ended and sent
+    /// [`Event::Ended`].
+    pub fn recv(&mut self) -> Recv<'_> {
+        Recv { queue: &self.queue }
+    }
+}
+
+impl EventSender {
+    /// Hands an event to the window in order and wakes it if it is waiting.
+    pub fn send(&self, event: Event) {
+        let waker = {
+            let mut state = lock(&self.queue.state);
+            if state.closed {
+                return;
+            }
+            state.events.push_back(event);
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    /// Marks the events finished after everything already sent, and wakes the window.
+    pub fn close(&self) {
+        let waker = {
+            let mut state = lock(&self.queue.state);
+            state.closed = true;
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl Future for Recv<'_> {
+    type Output = Option<Event>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut state = lock(&this.queue.state);
+        if let Some(event) = state.events.pop_front() {
+            return Poll::Ready(Some(event));
+        }
+        if state.closed {
+            return Poll::Ready(None);
+        }
+        state.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
