@@ -753,11 +753,12 @@ impl FileView {
     fn finish(&mut self, ending: Ending, cx: &mut Context<Self>) {
         self.session = None;
         let live = matches!(self.state, FileState::Starting | FileState::Open);
+        if live && matches!(ending, Ending::Refused(Refusal::WireVersion { .. })) {
+            self.start_download(cx);
+            return;
+        }
         let next = match ending {
             Ending::Closed => None,
-            Ending::Refused(Refusal::WireVersion { .. }) if live => {
-                Some(FileState::DownloadFailed(DownloadFailure::NoEditor))
-            }
             Ending::Refused(_) if live => Some(FileState::CouldNotOpen(OpenFailure::Failed)),
             Ending::Refused(_) => None,
             Ending::UnsupportedFile => Some(FileState::CouldNotOpen(OpenFailure::Unsupported)),
