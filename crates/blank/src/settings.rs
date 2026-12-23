@@ -497,8 +497,9 @@ impl SettingsView {
         self.values.setup.is_some() || self.values.starting || self.values.cancelling
     }
 
-    /// Asks the server to use the AI named `adapter`.
-    fn start_pick(&mut self, adapter: String, cx: &mut Context<Self>) {
+    /// Asks the server to use the AI named `adapter`, and to set it up straight away when
+    /// `set_up` is true.
+    fn start_pick(&mut self, adapter: String, set_up: bool, cx: &mut Context<Self>) {
         if self.picking_active() || self.setup_running() {
             return;
         }
@@ -516,7 +517,13 @@ impl SettingsView {
             .iter()
             .find(|ai| ai.adapter == adapter)
             .map(|ai| ai.name.clone());
-        store.update(cx, |store, cx| store.pick_ai(&adapter, cx));
+        store.update(cx, |store, cx| {
+            if set_up {
+                store.pick_ai_and_set_up(&adapter, cx);
+            } else {
+                store.pick_ai(&adapter, cx);
+            }
+        });
         if !store.read(cx).is_picking_ai() {
             self.picking = false;
             self.picking_adapter = None;
@@ -1373,7 +1380,12 @@ impl SettingsView {
             colors.ink
         };
         let this_picking = self.picking_adapter.as_deref() == Some(ai.adapter.as_str());
-        let mut button = Button::new(("settings-use-ai", index), format!("Use {name}")).plain();
+        let (label, set_up) = match ai.state {
+            AiState::NotSignedIn => (format!("Sign in to {name}"), true),
+            AiState::NotInstalled => (format!("Set up {name}"), true),
+            AiState::Ready | AiState::Unknown => (format!("Use {name}"), false),
+        };
+        let mut button = Button::new(("settings-use-ai", index), label).plain();
         if this_picking {
             button = button.working(true);
         } else if blocked {
@@ -1381,7 +1393,7 @@ impl SettingsView {
         } else {
             let adapter = ai.adapter.clone();
             button = button.on_click(cx.listener(move |this, _, _, cx| {
-                this.start_pick(adapter.clone(), cx);
+                this.start_pick(adapter.clone(), set_up, cx);
             }));
         }
         let mark = match ai.state {
