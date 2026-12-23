@@ -104,6 +104,22 @@ const TO_EDITOR_TYPES: &[&str] = &[
     "close",
 ];
 
+/// The `type` names of every message an editor program sends.
+const TO_BLANK_TYPES: &[&str] = &[
+    "hello",
+    "opened",
+    "open_failed",
+    "picture",
+    "cursor",
+    "clipboard",
+    "request_paste",
+    "open_url",
+    "dirty",
+    "saved",
+    "save_failed",
+    "closed",
+];
+
 /// Read one message Blank sent to `reader`. Unknown message kinds from a newer peer are skipped.
 pub fn read_from_blank<R: Read>(reader: &mut R) -> Result<ToEditor, ReadError> {
     read_known(reader, TO_EDITOR_TYPES)
@@ -178,4 +194,30 @@ fn read_exact<R: Read>(reader: &mut R, buffer: &mut [u8]) -> Result<(), ReadErro
 
 fn truncated() -> ReadError {
     ReadError::Invalid("the connection ended in the middle of a message".into())
+}
+
+/// Read one message an editor program sent to `reader`. Unknown message kinds from a newer
+/// peer are skipped, and a picture's raw bytes are read right after its JSON.
+pub fn read_from_editor<R: Read>(reader: &mut R) -> Result<ToBlank, ReadError> {
+    loop {
+        let value = read_value(reader)?;
+        let kind = message_type(&value)?;
+        if !TO_BLANK_TYPES.contains(&kind) {
+            continue;
+        }
+        let mut message: ToBlank = serde_json::from_value(value)?;
+        if let ToBlank::Picture {
+            width,
+            height,
+            pixels,
+            ..
+        } = &mut message
+        {
+            let length = picture_byte_len(*width, *height).map_err(ReadError::Invalid)?;
+            let mut bytes = vec![0u8; length];
+            read_exact(reader, &mut bytes)?;
+            *pixels = bytes;
+        }
+        return Ok(message);
+    }
 }
