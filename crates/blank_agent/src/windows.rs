@@ -2,6 +2,7 @@
 //! running installers and sign-ins, and ending a started program with its children.
 
 use std::{
+    ffi::OsStr,
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -185,6 +186,7 @@ fn run(
     program: &Path,
     args: &[&str],
     folder: Option<&Path>,
+    envs: &[(&str, &OsStr)],
     wait: Duration,
     stop: &LookStop,
     keep_input_open: bool,
@@ -199,6 +201,9 @@ fn run(
     }
     for name in crate::claude::STRIPPED {
         command.env_remove(name);
+    }
+    for (name, value) in envs {
+        command.env(name, value);
     }
     if keep_input_open {
         command.stdin(Stdio::piped());
@@ -278,13 +283,35 @@ pub(crate) fn claude_install(installer: Option<&Path>, stop: &LookStop) -> Setup
     }
     let home = home_folder();
     match installer {
-        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
+        Some(program) => run(
+            program,
+            &[],
+            home.as_deref(),
+            &[],
+            INSTALL_WAIT,
+            stop,
+            false,
+        ),
         None => run_powershell(CLAUDE_INSTALL_LINE, home.as_deref(), INSTALL_WAIT, stop),
     }
 }
 
-/// Runs PowerShell with `line`, with no profile or execution policy in the way.
+/// Runs PowerShell with `line`, with no profile or execution policy in the way. Windows
+/// PowerShell finds its own modules first, even when Blank was started from PowerShell 7
+/// with that shell's module path in its environment.
 fn run_powershell(line: &str, home: Option<&Path>, wait: Duration, stop: &LookStop) -> SetupEnd {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let mut modules = PathBuf::from(root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("Modules")
+        .into_os_string();
+    if let Some(existing) = std::env::var_os("PSModulePath") {
+        modules.push(";");
+        modules.push(existing);
+    }
+    let envs = [("PSModulePath", modules.as_os_str())];
     run(
         Path::new("powershell.exe"),
         &[
@@ -297,6 +324,7 @@ fn run_powershell(line: &str, home: Option<&Path>, wait: Duration, stop: &LookSt
             line,
         ],
         home,
+        &envs,
         wait,
         stop,
         false,
@@ -337,6 +365,7 @@ pub(crate) fn claude_sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd 
         &path,
         &["auth", "login"],
         Some(&folder),
+        &[],
         SIGN_IN_WAIT,
         stop,
         true,
@@ -353,7 +382,15 @@ pub(crate) fn codex_install(installer: Option<&Path>, stop: &LookStop) -> SetupE
     }
     let home = home_folder();
     match installer {
-        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
+        Some(program) => run(
+            program,
+            &[],
+            home.as_deref(),
+            &[],
+            INSTALL_WAIT,
+            stop,
+            false,
+        ),
         None => run_powershell(CODEX_INSTALL_LINE, home.as_deref(), INSTALL_WAIT, stop),
     }
 }
@@ -370,7 +407,15 @@ pub(crate) fn codex_sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
     let Some(folder) = new_run_folder("codex-sign-in") else {
         return SetupEnd::NotStarted;
     };
-    let ended = run(&path, &["login"], Some(&folder), SIGN_IN_WAIT, stop, true);
+    let ended = run(
+        &path,
+        &["login"],
+        Some(&folder),
+        &[],
+        SIGN_IN_WAIT,
+        stop,
+        true,
+    );
     let _ = std::fs::remove_dir_all(&folder);
     ended
 }
