@@ -912,7 +912,7 @@ impl Render for FileView {
                     ),
             ),
             FileState::Downloading { done, of } => centered(
-                div().w_full().max_w(px(360.0)).child(
+                div().w_full().max_w(px(480.0)).child(
                     ProgressBar::new(
                         format!("Downloading the {label} editor. This happens once."),
                         *done as f64 / 1_048_576.0,
