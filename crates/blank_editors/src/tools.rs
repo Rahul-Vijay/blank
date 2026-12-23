@@ -6,7 +6,9 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,43 +47,24 @@ pub struct ToolAnswer {
 
 /// A running editor program in its `mcp` mode, with its tools.
 pub struct ToolClient {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    lines: Receiver<Value>,
-    next_id: u64,
+    child: Mutex<Option<Child>>,
+    writer: Mutex<Option<Sender<Vec<u8>>>>,
+    receiver: Receiver<Value>,
+    next_id: AtomicU64,
+    op: Mutex<()>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl ToolClient {
     /// Starts `program` in its `mcp` mode with `roots` as the folders it may read and write,
-    /// and does the protocol's handshake.
+    /// and does the protocol's handshake. Every wait has a time limit.
     pub fn start(program: &Path, roots: &[PathBuf]) -> Result<ToolClient, ToolError> {
-        let mut command = Command::new(program);
-        command.arg(MCP_MODE);
-        for folder in roots {
-            command.arg("--root").arg(folder);
-        }
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = command.spawn().map_err(|error| {
-            tracing::warn!(%error, "could not start an editor program for its tools");
-            ToolError::Stopped
-        })?;
-        let stdin = child.stdin.take().ok_or(ToolError::Stopped)?;
-        let stdout = child.stdout.take().ok_or(ToolError::Stopped)?;
-        let (sender, lines) = mpsc::channel::<Value>();
-        if !start_reader(stdout, sender) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(ToolError::Stopped);
-        }
-        let mut client = ToolClient {
-            child,
-            stdin: Some(stdin),
-            lines,
-            next_id: 1,
-        };
+        let client = ToolClient::launch(program, roots)?;
         if let Err(error) = client.handshake() {
             client.end();
             return Err(error);
@@ -90,7 +73,7 @@ impl ToolClient {
     }
 
     /// Lists the tools the editor program offers, as the program lists them.
-    pub fn list(&mut self) -> Result<Vec<Value>, ToolError> {
+    pub fn list(&self) -> Result<Vec<Value>, ToolError> {
         let reply = self.request("tools/list", json!({}))?;
         let result = reply.get("result").ok_or(ToolError::Stopped)?;
         let tools = result
@@ -101,7 +84,7 @@ impl ToolClient {
     }
 
     /// Runs one tool of the editor program and gives what it said.
-    pub fn call(&mut self, tool: &str, arguments: Value) -> Result<ToolAnswer, ToolError> {
+    pub fn call(&self, tool: &str, arguments: Value) -> Result<ToolAnswer, ToolError> {
         let arguments = if arguments.is_null() {
             json!({})
         } else {
@@ -127,14 +110,57 @@ impl ToolClient {
     }
 
     /// Ends the editor program.
-    pub fn end(&mut self) {
-        self.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    pub fn end(&self) {
+        // Dropping the sender closes the program's standard input.
+        let _ = lock(&self.writer).take();
+        let mut child = lock(&self.child);
+        if let Some(mut child) = child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// Launches the program and starts draining its output and error output.
+    fn launch(program: &Path, roots: &[PathBuf]) -> Result<ToolClient, ToolError> {
+        let mut command = Command::new(program);
+        command.arg(MCP_MODE);
+        for folder in roots {
+            command.arg("--root").arg(folder);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().map_err(|error| {
+            tracing::warn!(%error, "could not start an editor program for its tools");
+            ToolError::Stopped
+        })?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let (lines, receiver) = mpsc::channel::<Value>();
+        let (writer, messages) = mpsc::channel::<Vec<u8>>();
+        let started = match (stdin, stdout) {
+            (Some(stdin), Some(stdout)) => {
+                start_writer(stdin, messages) && start_reader(stdout, lines)
+            }
+            _ => false,
+        };
+        if !started {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ToolError::Stopped);
+        }
+        Ok(ToolClient {
+            child: Mutex::new(Some(child)),
+            writer: Mutex::new(Some(writer)),
+            receiver,
+            next_id: AtomicU64::new(1),
+            op: Mutex::new(()),
+        })
     }
 
     /// Does the protocol's handshake: initialize, then the initialized notice.
-    fn handshake(&mut self) -> Result<(), ToolError> {
+    fn handshake(&self) -> Result<(), ToolError> {
         self.request(
             "initialize",
             json!({
@@ -149,10 +175,10 @@ impl ToolClient {
         self.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
     }
 
-    /// Sends one request and waits for its answer.
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, ToolError> {
-        let id = self.next_id;
-        self.next_id += 1;
+    /// Sends one request and waits for its answer, within [`REQUEST_WAIT`].
+    fn request(&self, method: &str, params: Value) -> Result<Value, ToolError> {
+        let _one_at_a_time = lock(&self.op);
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         self.send(&json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -165,7 +191,7 @@ impl ToolClient {
             if left.is_zero() {
                 return Err(ToolError::TimedOut);
             }
-            match self.lines.recv_timeout(left) {
+            match self.receiver.recv_timeout(left) {
                 Ok(reply) => {
                     if reply.get("id").and_then(Value::as_u64) == Some(id) {
                         return Ok(reply);
@@ -178,16 +204,13 @@ impl ToolClient {
     }
 
     /// Sends one JSON-RPC message to the program.
-    fn send(&mut self, message: &Value) -> Result<(), ToolError> {
-        let Some(stdin) = self.stdin.as_mut() else {
+    fn send(&self, message: &Value) -> Result<(), ToolError> {
+        let line = serde_json::to_vec(message).map_err(|_| ToolError::Stopped)?;
+        let writer = lock(&self.writer);
+        let Some(writer) = writer.as_ref() else {
             return Err(ToolError::Stopped);
         };
-        let line = serde_json::to_string(message).map_err(|_| ToolError::Stopped)?;
-        stdin
-            .write_all(line.as_bytes())
-            .and_then(|_| stdin.write_all(b"\n"))
-            .and_then(|_| stdin.flush())
-            .map_err(|_| ToolError::Stopped)
+        writer.send(line).map_err(|_| ToolError::Stopped)
     }
 }
 
@@ -231,6 +254,28 @@ fn answer_of(result: &Value) -> ToolAnswer {
     ToolAnswer {
         text: parts.join("\n"),
         is_error,
+    }
+}
+
+/// Sends queued messages to the program's standard input on a thread of its own. Dropping
+/// the sending side closes the program's standard input.
+fn start_writer(mut stdin: ChildStdin, messages: Receiver<Vec<u8>>) -> bool {
+    let spawned = thread::Builder::new()
+        .name("blank-editor-tools-write".to_string())
+        .spawn(move || {
+            while let Ok(mut line) = messages.recv() {
+                line.push(b'\n');
+                if stdin.write_all(&line).and_then(|_| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+    match spawned {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "could not start an editor program's writer");
+            false
+        }
     }
 }
 
