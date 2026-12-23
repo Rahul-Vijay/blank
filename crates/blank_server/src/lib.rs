@@ -4,6 +4,7 @@
 
 mod boot;
 mod calls;
+mod files;
 mod manual;
 mod mcp;
 mod service;

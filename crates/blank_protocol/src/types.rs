@@ -267,6 +267,11 @@ pub enum ContextItem {
     Sheet { at: SheetRef },
     /// The row of Today the person was on.
     TodayRow { proposal: i64 },
+    /// The person had a file open in Blank.
+    File {
+        /// The file's full path.
+        path: String,
+    },
     /// The row of a list the person was on, as the list showed it.
     ListRow {
         /// The list's id.

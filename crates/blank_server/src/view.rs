@@ -88,6 +88,11 @@ enum Found {
         /// What the row says about itself. `None` when the row is no longer there.
         row: Option<Marked>,
     },
+    /// The person had a file open in Blank.
+    File {
+        /// The file's full path.
+        path: String,
+    },
     /// The person had marked a row of a list. The name is `None` when the list is gone.
     ListRow {
         /// The list's id, as the map names it.
@@ -289,6 +294,12 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                     row: row.map(Marked::from),
                 }
             }
+            ContextItem::File { path } => {
+                if crate::files::folder_of(&path).is_none() {
+                    continue;
+                }
+                Found::File { path }
+            }
             ContextItem::ListRow { list, cells, opens } => {
                 let name = lists
                     .as_ref()
@@ -442,6 +453,9 @@ fn line(found: &Found) -> String {
             line.push(' ');
             line.push_str(state_words(row.state));
             line
+        }
+        Found::File { path } => {
+            format!("The person had this file open: {}", flat(path))
         }
         Found::ListRow {
             list,
