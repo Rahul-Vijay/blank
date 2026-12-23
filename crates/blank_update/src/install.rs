@@ -53,8 +53,15 @@ pub fn can_update_self() -> SelfUpdate {
 /// When `reopen` is given, the new Blank opens that file. Returns after the start is
 /// arranged; the caller then quits Blank. On failure the running version is left usable.
 pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), InstallError> {
-    let _ = (download, reopen);
-    Err(InstallError::NotInstalled)
+    #[cfg(target_os = "macos")]
+    {
+        mac::install(download, reopen)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (download, reopen);
+        Err(InstallError::NotInstalled)
+    }
 }
 
 #[cfg(target_os = "macos")]
