@@ -362,4 +362,61 @@ mod tests {
         assert_eq!(read_from_editor(&mut input).unwrap(), message);
         assert!(input.is_empty());
     }
+
+    #[test]
+    fn closed_cut_off_and_unknown_messages() {
+        let mut empty: &[u8] = &[];
+        assert!(matches!(
+            read_from_blank(&mut empty),
+            Err(ReadError::Closed)
+        ));
+
+        let mut buffer = Vec::new();
+        write_to_editor(&mut buffer, &ToEditor::Save).unwrap();
+        let mut cut = &buffer[..buffer.len() - 1];
+        assert!(matches!(
+            read_from_blank(&mut cut),
+            Err(ReadError::Invalid(_))
+        ));
+        let mut cut = &buffer[..2];
+        assert!(matches!(
+            read_from_blank(&mut cut),
+            Err(ReadError::Invalid(_))
+        ));
+
+        let unknown = br#"{"type":"from_a_newer_peer","value":1}"#;
+        let mut stream = (unknown.len() as u32).to_be_bytes().to_vec();
+        stream.extend_from_slice(unknown);
+        stream.extend_from_slice(&buffer);
+        let mut input = stream.as_slice();
+        assert_eq!(read_from_blank(&mut input).unwrap(), ToEditor::Save);
+    }
+
+    #[test]
+    fn absurd_lengths_and_pictures_are_refused() {
+        let length = ((MAX_MESSAGE_BYTES + 1) as u32).to_be_bytes().to_vec();
+        assert!(matches!(
+            read_from_blank(&mut length.as_slice()),
+            Err(ReadError::TooLarge { .. })
+        ));
+
+        let header = br#"{"type":"picture","number":1,"width":100000,"height":100000}"#;
+        let mut stream = (header.len() as u32).to_be_bytes().to_vec();
+        stream.extend_from_slice(header);
+        assert!(matches!(
+            read_from_editor(&mut stream.as_slice()),
+            Err(ReadError::Invalid(_))
+        ));
+
+        let bad = ToBlank::Picture {
+            number: 1,
+            width: 2,
+            height: 2,
+            pixels: vec![0; 4],
+        };
+        assert!(matches!(
+            write_to_blank(&mut Vec::new(), &bad),
+            Err(WriteError::Invalid(_))
+        ));
+    }
 }
