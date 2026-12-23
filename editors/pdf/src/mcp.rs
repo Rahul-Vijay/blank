@@ -107,7 +107,7 @@ fn route_line(line: &str, routing: &Mutex<Routing>) {
     let Ok(mut routing) = routing.lock() else {
         return;
     };
-    for path in json_strings(line) {
+    for path in path_values(line) {
         if let Some(index) = routing
             .limits
             .iter()
@@ -119,22 +119,110 @@ fn route_line(line: &str, routing: &Mutex<Routing>) {
     }
 }
 
-/// Every string in the request, unescaped.
-fn json_strings(line: &str) -> Vec<String> {
-    let bytes = line.as_bytes();
-    let mut values = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'"'
-            && let Some((text, next)) = json_string(bytes, at)
-        {
-            values.push(text);
-            at = next;
-            continue;
+/// Every path the request gives, under a key that names one.
+fn path_values(line: &str) -> Vec<String> {
+    let mut scan = Scan {
+        bytes: line.as_bytes(),
+        at: 0,
+        values: Vec::new(),
+    };
+    let _ = scan.value(false);
+    scan.values
+}
+
+struct Scan<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    values: Vec<String>,
+}
+
+impl Scan<'_> {
+    fn space(&mut self) {
+        while matches!(self.bytes.get(self.at), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+            self.at += 1;
         }
-        at += 1;
     }
-    values
+
+    fn value(&mut self, wanted: bool) -> Option<()> {
+        self.space();
+        match *self.bytes.get(self.at)? {
+            b'"' => {
+                let (text, next) = json_string(self.bytes, self.at)?;
+                self.at = next;
+                if wanted {
+                    self.values.push(text);
+                }
+            }
+            b'[' => {
+                self.at += 1;
+                self.space();
+                if self.bytes.get(self.at) == Some(&b']') {
+                    self.at += 1;
+                    return Some(());
+                }
+                loop {
+                    self.value(wanted)?;
+                    self.space();
+                    match self.bytes.get(self.at)? {
+                        b',' => self.at += 1,
+                        b']' => break,
+                        _ => return None,
+                    }
+                }
+                self.at += 1;
+            }
+            b'{' => {
+                self.at += 1;
+                self.space();
+                if self.bytes.get(self.at) == Some(&b'}') {
+                    self.at += 1;
+                    return Some(());
+                }
+                loop {
+                    self.space();
+                    let (key, next) = json_string(self.bytes, self.at)?;
+                    self.at = next;
+                    self.space();
+                    if self.bytes.get(self.at) != Some(&b':') {
+                        return None;
+                    }
+                    self.at += 1;
+                    self.value(is_path_key(&key))?;
+                    self.space();
+                    match self.bytes.get(self.at)? {
+                        b',' => self.at += 1,
+                        b'}' => break,
+                        _ => return None,
+                    }
+                }
+                self.at += 1;
+            }
+            _ => {
+                let start = self.at;
+                while self.at < self.bytes.len()
+                    && !matches!(
+                        self.bytes[self.at],
+                        b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t'
+                    )
+                {
+                    self.at += 1;
+                }
+                if self.at == start {
+                    return None;
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+fn is_path_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let keys = "path paths out folder file files input output directories original";
+    keys.split(' ').any(|name| name == key)
+        || key.ends_with("_path")
+        || key.ends_with("_paths")
+        || key.ends_with("_dir")
 }
 
 /// The text of the JSON string at `start`, and the index after its closing quote.
