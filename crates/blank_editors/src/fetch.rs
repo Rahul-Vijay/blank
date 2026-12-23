@@ -484,6 +484,79 @@ fn failed(outcome: FetchOutcome, error: impl std::fmt::Debug, what: &str) -> Fet
     outcome
 }
 
+struct DownloadCheck<'a> {
+    size: u64,
+    sha256: &'a str,
+    limit: u64,
+}
+
+fn download_to_temp(
+    client: &Client,
+    url: Url,
+    folder: &Path,
+    check: DownloadCheck<'_>,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<TempPath, FetchOutcome> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Cancelled);
+    }
+    if check.size == 0 || check.size > check.limit || !valid_sha256(check.sha256) {
+        return Err(BrokenOff);
+    }
+    let mut response = client
+        .get(url)
+        .send()
+        .map_err(|e| failed(NoConnection, e, "could not reach the download"))?;
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the download failed");
+        return Err(BrokenOff);
+    }
+    let (temp, mut file) = temp_file(folder, "download")
+        .map_err(|e| failed(WriteFailed, e, "could not write the download"))?;
+    let mut hasher = Sha256::new();
+    let mut done = 0u64;
+    let mut last_report = Instant::now();
+    progress(0, check.size);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled);
+        }
+        let count = match response.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) => return Err(failed(BrokenOff, error, "the download stopped early")),
+        };
+        done = done.saturating_add(count as u64);
+        if done > check.size {
+            return Err(BrokenOff);
+        }
+        file.write_all(&buffer[..count])
+            .map_err(|e| failed(WriteFailed, e, "could not write the download"))?;
+        hasher.update(&buffer[..count]);
+        if last_report.elapsed() >= PROGRESS_INTERVAL {
+            progress(done, check.size);
+            last_report = Instant::now();
+        }
+    }
+    if done != check.size {
+        return Err(BrokenOff);
+    }
+    progress(done, check.size);
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if digest != check.sha256.to_ascii_lowercase() {
+        tracing::warn!("the download did not match its SHA-256");
+        return Err(WrongHash);
+    }
+    drop(file);
+    Ok(temp)
+}
+
 fn download_entry(
     entry: &EditorOffer,
     folder: &Path,
@@ -500,57 +573,19 @@ fn download_entry(
     let url = Url::parse(&entry.url).map_err(|_| NoEditor)?;
     let (_, rule) = HostRule::from_env()?;
     let client = web_client(&rule).ok_or(NoConnection)?;
-    let mut response = client
-        .get(url)
-        .send()
-        .map_err(|e| failed(NoConnection, e, "could not reach the download"))?;
-    if !response.status().is_success() {
-        tracing::warn!(status = %response.status(), "the editor download failed");
-        return Err(BrokenOff);
-    }
-    let (gz, mut gz_file) = temp_file(folder, "download")
-        .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
-    let mut hasher = Sha256::new();
-    let mut done = 0u64;
-    let mut last_report = Instant::now();
-    progress(0, entry.size);
+    let gz = download_to_temp(
+        &client,
+        url,
+        folder,
+        DownloadCheck {
+            size: entry.size,
+            sha256: &entry.sha256,
+            limit: MAX_DOWNLOAD_BYTES,
+        },
+        progress,
+        cancel,
+    )?;
     let mut buffer = [0u8; 64 * 1024];
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Cancelled);
-        }
-        let count = match response.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(count) => count,
-            Err(error) => return Err(failed(BrokenOff, error, "the download stopped early")),
-        };
-        done = done.saturating_add(count as u64);
-        if done > entry.size {
-            return Err(BrokenOff);
-        }
-        gz_file
-            .write_all(&buffer[..count])
-            .map_err(|e| failed(WriteFailed, e, "could not write an editor"))?;
-        hasher.update(&buffer[..count]);
-        if last_report.elapsed() >= PROGRESS_INTERVAL {
-            progress(done, entry.size);
-            last_report = Instant::now();
-        }
-    }
-    if done != entry.size {
-        return Err(BrokenOff);
-    }
-    progress(done, entry.size);
-    let digest: String = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if digest != entry.sha256 {
-        tracing::warn!("the editor download did not match its SHA-256");
-        return Err(WrongHash);
-    }
-    drop(gz_file);
     let mut decoder = GzDecoder::new(
         File::open(&gz.0).map_err(|e| failed(WriteFailed, e, "could not read an editor"))?,
     );
