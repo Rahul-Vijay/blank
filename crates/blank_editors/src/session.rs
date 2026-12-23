@@ -454,3 +454,46 @@ fn watch_child(slot: Arc<Mutex<Option<Child>>>, process: Arc<Process>) {
         }
     }
 }
+
+/// What an editor program writes to its standard output and error output: the last lines
+/// of its error output for the ending, and how many readers are still draining its pipes.
+pub struct Output {
+    tail: Mutex<VecDeque<String>>,
+    readers: Mutex<usize>,
+    readers_done: Condvar,
+}
+
+impl Output {
+    /// Makes a place for `readers` output pipes to drain into.
+    pub fn new(readers: usize) -> Arc<Output> {
+        Arc::new(Output {
+            tail: Mutex::new(VecDeque::new()),
+            readers: Mutex::new(readers),
+            readers_done: Condvar::new(),
+        })
+    }
+
+    /// Waits up to `wait` for the output pipes to close and their readers to finish.
+    pub fn wait(&self, wait: Duration) {
+        let deadline = Instant::now() + wait;
+        let mut readers = lock(&self.readers);
+        while *readers > 0 {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remained = deadline.saturating_duration_since(now);
+            let (next, _) = self
+                .readers_done
+                .wait_timeout(readers, remained)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            readers = next;
+        }
+    }
+
+    /// The last lines of error output, shortened, joined by newlines.
+    pub fn tail_text(&self) -> String {
+        let tail = lock(&self.tail);
+        tail.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+}
