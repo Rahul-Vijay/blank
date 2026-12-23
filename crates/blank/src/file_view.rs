@@ -14,7 +14,7 @@ use blank_editor_wire::{
 use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
-use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{BackLink, Button, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     ClipboardItem, Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
     KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
@@ -51,6 +51,19 @@ pub enum OpenFailure {
     Unsupported,
 }
 
+/// How saving the open file stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveStatus {
+    /// The file has no unsaved changes.
+    Clean,
+    /// The file has unsaved changes.
+    Dirty,
+    /// The file was saved.
+    Saved,
+    /// The last save did not work.
+    Failed,
+}
+
 /// What the file view is showing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileState {
@@ -77,6 +90,8 @@ pub struct FileView {
     /// The kind of file this is, when Blank has an editor for it.
     kind: Option<FileKind>,
     state: FileState,
+    /// How saving the open file stands.
+    save: SaveStatus,
     focus_handle: FocusHandle,
     /// Whether the first look at the file has started.
     started: bool,
@@ -136,6 +151,7 @@ impl FileView {
             file_name: file_name.into(),
             kind: FileKind::from_path(path),
             state: FileState::Starting,
+            save: SaveStatus::Clean,
             focus_handle: cx.focus_handle(),
             started: false,
             area: (1.0, 1.0, 1.0),
@@ -302,6 +318,7 @@ impl FileView {
             return;
         };
         self.state = FileState::Starting;
+        self.save = SaveStatus::Clean;
         cx.notify();
         let options = OpenOptions {
             program,
@@ -601,6 +618,16 @@ impl FileView {
         self.pending_take = None;
     }
 
+    /// Asks the editor to save the file now, after a failed save.
+    fn retry_save(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, FileState::Open) {
+            return;
+        }
+        self.save = SaveStatus::Dirty;
+        self.send_input(ToEditor::Save);
+        cx.notify();
+    }
+
     /// Takes every event from the connected editor program until its ending.
     fn drain_events(&mut self, mut events: Events, session_id: u64, cx: &mut Context<Self>) {
         self.events_task = Some(cx.spawn(async move |this, cx| {
@@ -647,6 +674,23 @@ impl FileView {
                 self.session = None;
                 self.clear_picture();
                 self.state = FileState::CouldNotOpen(OpenFailure::Failed);
+                cx.notify();
+            }
+            Event::Message(ToBlank::Dirty { dirty }) => {
+                if dirty {
+                    self.save = SaveStatus::Dirty;
+                } else if self.save == SaveStatus::Dirty {
+                    self.save = SaveStatus::Clean;
+                }
+                cx.notify();
+            }
+            Event::Message(ToBlank::Saved) => {
+                self.save = SaveStatus::Saved;
+                cx.notify();
+            }
+            Event::Message(ToBlank::SaveFailed { message }) => {
+                tracing::warn!(%message, "the editor could not save the file");
+                self.save = SaveStatus::Failed;
                 cx.notify();
             }
             Event::Message(ToBlank::Clipboard { text }) => {
@@ -726,7 +770,7 @@ impl Render for FileView {
         }
         let back = BackLink::new("file-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FileEvent::Back)));
-        let header = div()
+        let mut header = div()
             .flex()
             .flex_none()
             .flex_row()
@@ -745,6 +789,33 @@ impl Render for FileView {
                     .text_color(colors.ink)
                     .child(self.file_name.clone()),
             );
+        if matches!(self.state, FileState::Open) {
+            match self.save {
+                SaveStatus::Clean => {}
+                SaveStatus::Dirty => {
+                    header = header.child(status_words("Saving.", colors.soft));
+                }
+                SaveStatus::Saved => {
+                    header = header.child(status_words("Saved.", colors.soft));
+                }
+                SaveStatus::Failed => {
+                    header = header.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(status_words("Blank could not save this file.", colors.ink))
+                            .child(
+                                Button::new("file-save-again", "Try again")
+                                    .plain()
+                                    .on_click(cx.listener(|this, _, _, cx| this.retry_save(cx))),
+                            ),
+                    );
+                }
+            }
+        }
         let label = self.kind.map(FileKind::label).unwrap_or("file");
         let body = match &self.state {
             FileState::Starting => centered(
@@ -911,6 +982,15 @@ impl Render for FileView {
                     .child(picture_canvas),
             )
     }
+}
+
+fn status_words(text: &'static str, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_body()
+        .text_color(color)
+        .child(text)
 }
 
 fn centered(child: Div) -> Div {
