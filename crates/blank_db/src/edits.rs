@@ -977,6 +977,7 @@ async fn column_spec(
                         Some("email") => FieldKind::Email,
                         Some("phone") => FieldKind::Phone,
                         Some("web") => FieldKind::Web,
+                        Some("file") => FieldKind::File,
                         _ => FieldKind::Text,
                     };
                     (kind, Vec::new())

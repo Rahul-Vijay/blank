@@ -872,8 +872,8 @@ fn ask_fields(value: Option<&Value>) -> Vec<AskField> {
     ask
 }
 
-/// Reads an ask entry's kind from its name. A name that is not one of the thirteen kinds,
-/// and `link`, is read as text.
+/// Reads an ask entry's kind from its name. A name that is not one of the kinds a form
+/// asks for, and `link`, is read as text.
 fn field_kind(name: &str) -> FieldKind {
     match name {
         "long_text" => FieldKind::LongText,
@@ -887,6 +887,7 @@ fn field_kind(name: &str) -> FieldKind {
         "email" => FieldKind::Email,
         "phone" => FieldKind::Phone,
         "web" => FieldKind::Web,
+        "file" => FieldKind::File,
         _ => FieldKind::Text,
     }
 }

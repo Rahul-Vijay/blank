@@ -942,7 +942,9 @@ fn make_action_control(
 ) -> (ActionControl, Vec<Subscription>, Vec<Subscription>) {
     let mut focus_links = Vec::new();
     let mut control = match spec.kind {
-        FieldKind::Text
+        // File fields are left out of the action form before controls are made.
+        FieldKind::File
+        | FieldKind::Text
         | FieldKind::Email
         | FieldKind::Phone
         | FieldKind::Web

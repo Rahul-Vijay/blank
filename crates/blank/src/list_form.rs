@@ -1410,7 +1410,12 @@ fn make_control(
     let mut focus_links = Vec::new();
     let label = spec.column.as_str();
     let mut control = match spec.kind {
-        FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web => {
+        // File fields are left out of the new-row form before controls are made.
+        FieldKind::File
+        | FieldKind::Text
+        | FieldKind::Email
+        | FieldKind::Phone
+        | FieldKind::Web => {
             let input = cx.new(|cx| TextInput::new(window, cx).with_placeholder(label));
             let tab = cx.focus_handle().tab_stop(!disabled);
             let focus_input = input.clone();

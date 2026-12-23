@@ -30,6 +30,7 @@ pub enum FieldKind {
     Email,
     Phone,
     Web,
+    File,
 }
 
 /// What the window needs to know to edit one column of a table.
@@ -152,6 +153,7 @@ impl EditDecl {
                 Some("web") => FieldKind::Web,
                 Some("money") => FieldKind::Money,
                 Some("percent") => FieldKind::Percent,
+                Some("file") => FieldKind::File,
                 _ => FieldKind::Text,
             }
         };

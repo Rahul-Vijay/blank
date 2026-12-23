@@ -345,9 +345,37 @@ async fn format_value(
             other => scalar_text(other),
         },
         FieldKind::Link => link_text(conn, table, column, value, cache).await?,
+        FieldKind::File => file_value_name(value),
         _ => scalar_text(value),
     };
     Ok(shown.chars().take(80).collect())
+}
+
+/// The name a stored file value shows: its last part inside the files folder, or empty when
+/// the value could leave that folder.
+fn file_value_name(value: &Json) -> String {
+    let Json::String(text) = value else {
+        return String::new();
+    };
+    if text.is_empty()
+        || text.contains('\0')
+        || text.starts_with('/')
+        || text.starts_with('\\')
+        || text.as_bytes().get(1) == Some(&b':')
+    {
+        return String::new();
+    }
+    let parts: Vec<&str> = text.split('/').collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        return String::new();
+    }
+    parts
+        .last()
+        .map(|part| part.to_string())
+        .unwrap_or_default()
 }
 
 /// Whether a stored value is empty.
