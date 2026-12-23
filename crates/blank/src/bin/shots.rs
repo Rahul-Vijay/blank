@@ -1833,7 +1833,28 @@ mod macos {
     /// A Settings view holding `values`, with `Today` as the place its back link returns to.
     fn settings_view(cx: &mut App, values: SettingsValues) -> Entity<SettingsView> {
         let settings = cx.new(|cx| SettingsView::new("Today", cx));
-        settings.update(cx, |settings, cx| settings.show(values, cx));
+        let offered = values.ai.as_ref().map(|ai| {
+            let adapter = if ai.name == "Stand-in" {
+                "scripted"
+            } else {
+                "claude"
+            };
+            AiStanding {
+                adapter: adapter.to_string(),
+                name: ai.name.clone(),
+                state: ai.state,
+                version: ai.version.clone(),
+                sign_in: ai.sign_in.clone(),
+                setup_page: ai.setup_url.clone(),
+            }
+        });
+        settings.update(cx, |settings, cx| {
+            settings.show(values, cx);
+            if let Some(standing) = offered {
+                let chosen = standing.adapter.clone();
+                settings.show_offered(vec![standing], &chosen, None, cx);
+            }
+        });
         settings
     }
 
@@ -4511,7 +4532,51 @@ mod macos {
                 None,
                 false,
             ),
+            vec![
+                claude_ready(),
+                codex_standing(AiState::Ready, Some("0.164.0")),
+            ],
+            "claude",
+            None,
+            Some(settings_ai_choices(Some("opus"), Some("high"))),
+        );
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_two_ais_setup(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_offered_view(
+            cx,
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
             vec![claude_ready(), codex_standing(AiState::NotInstalled, None)],
+            "claude",
+            None,
+            Some(settings_ai_choices(Some("opus"), Some("high"))),
+        );
+        cx.new(|_| SettingsScene { settings: view }).into()
+    }
+
+    fn settings_two_ais_sign_in(_window: &mut Window, cx: &mut App) -> AnyView {
+        let view = settings_offered_view(
+            cx,
+            connected_ai(
+                AiState::Ready,
+                "Claude Code",
+                Some("2.1.348"),
+                None,
+                None,
+                false,
+            ),
+            vec![
+                claude_ready(),
+                codex_standing(AiState::NotSignedIn, Some("0.164.0")),
+            ],
             "claude",
             None,
             Some(settings_ai_choices(Some("opus"), Some("high"))),
@@ -7923,6 +7988,18 @@ mod macos {
                 name: "settings-two-ais-codex",
                 size: (1440.0, 820.0),
                 build: settings_two_ais_codex,
+                hover: None,
+            },
+            Scene {
+                name: "settings-two-ais-setup",
+                size: (1440.0, 820.0),
+                build: settings_two_ais_setup,
+                hover: None,
+            },
+            Scene {
+                name: "settings-two-ais-sign-in",
+                size: (1440.0, 820.0),
+                build: settings_two_ais_sign_in,
                 hover: None,
             },
             Scene {
