@@ -29,6 +29,46 @@ Source: "blank.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\Blank"; Filename: "{app}\blank.exe"; WorkingDir: "{app}"
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Blank"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\blank.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\blank.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xlsx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xlsm"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xltx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xltm"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".csv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".tsv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".tab"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".docx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".docm"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".odt"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".ott"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".fodt"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".rtf"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".txt"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".text"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".md"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".markdown"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".html"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".htm"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xhtml"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".tex"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".latex"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".ltx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xls"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xlt"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".xlsb"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".ods"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".slk"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".doc"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".dot"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".dotx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".dotm"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".mht"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".mhtml"; ValueData: ""
+
 [Run]
 Filename: "{app}\blank.exe"; Description: "Launch Blank"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
