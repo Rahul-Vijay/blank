@@ -6,3 +6,7 @@ pub use fetch::{
     EditorOffer, FetchOutcome, available_editor, check_for_update, current_target, get, installed,
     list_address, offers_from_list,
 };
+
+pub mod session;
+
+pub use session::{Ending, Event, OpenOptions, Refusal};
