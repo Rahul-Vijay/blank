@@ -7,6 +7,7 @@ mod macos {
     use blank::actions::bind_default_keys;
     use blank::app::BlankWindow;
     use blank::bar::Bar;
+    use blank::file_view::{DownloadFailure, FilePreview, FileState, OpenFailure};
     use blank::first_run::{
         ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
         FirstRunRowState, FirstRunScreen, FirstRunView,
@@ -26,6 +27,7 @@ mod macos {
         SetupStep as CoreSetupStep, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
         Workspace, parse_json,
     };
+    use blank_editor_wire::FileKind;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
         BackLink, Button, HeaderScope, Logo, StepState, TextInput, TopBar, TopBarMark,
@@ -908,6 +910,76 @@ mod macos {
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
+    }
+
+    /// A window showing the file view in `preview`.
+    fn file_window(preview: FilePreview, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| view.set_file_preview(preview, cx));
+        view.into()
+    }
+
+    fn file_downloading(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "budget.xlsx",
+                kind: FileKind::Sheet,
+                state: FileState::Downloading {
+                    done: 12 * 1_048_576,
+                    of: 40 * 1_048_576,
+                },
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn file_download_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "budget.xlsx",
+                kind: FileKind::Sheet,
+                state: FileState::DownloadFailed(DownloadFailure::Connection),
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn file_starting(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "budget.xlsx",
+                kind: FileKind::Sheet,
+                state: FileState::Starting,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn file_could_not_open(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "budget.xlsx",
+                kind: FileKind::Sheet,
+                state: FileState::CouldNotOpen(OpenFailure::Failed),
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn file_stopped(window: &mut Window, cx: &mut App) -> AnyView {
+        file_window(
+            FilePreview {
+                file_name: "budget.xlsx",
+                kind: FileKind::Sheet,
+                state: FileState::Stopped,
+            },
+            window,
+            cx,
+        )
     }
 
     fn blank_window_keys(window: &mut Window, cx: &mut App) -> AnyView {
@@ -9003,6 +9075,36 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: blank_window_no_ai,
                 hover: None,
+            },
+            Scene {
+                name: "window-file-downloading",
+                size: (1440.0, 900.0),
+                build: file_downloading,
+                hover: None,
+            },
+            Scene {
+                name: "window-file-download-failed",
+                size: (1440.0, 900.0),
+                build: file_download_failed,
+                hover: Some((720.0, 520.0)),
+            },
+            Scene {
+                name: "window-file-starting",
+                size: (1440.0, 900.0),
+                build: file_starting,
+                hover: None,
+            },
+            Scene {
+                name: "window-file-could-not-open",
+                size: (1440.0, 900.0),
+                build: file_could_not_open,
+                hover: None,
+            },
+            Scene {
+                name: "window-file-stopped",
+                size: (1440.0, 900.0),
+                build: file_stopped,
+                hover: Some((720.0, 500.0)),
             },
         ]
     }
