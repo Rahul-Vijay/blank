@@ -12,6 +12,7 @@ mod dock_icon;
 pub mod file_field;
 pub mod file_view;
 pub mod first_run;
+pub mod hand_over;
 mod history;
 pub mod list;
 pub mod list_choices;
