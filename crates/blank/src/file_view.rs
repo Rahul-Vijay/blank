@@ -80,6 +80,8 @@ pub struct FileView {
     session: Option<Session>,
     /// The picture the editor last sent.
     image: Option<Arc<RenderImage>>,
+    /// The picture number waiting to be told to the editor once painted.
+    pending_take: Option<u64>,
     /// Pictures replaced by newer ones, waiting for GPUI to let them go.
     retired: Vec<Arc<RenderImage>>,
     /// The area's left, top, width and height in the window, in points.
@@ -88,6 +90,8 @@ pub struct FileView {
     area: (f32, f32, f32),
     /// The size last sent to the open session.
     reported_size: Option<(f32, f32, f32)>,
+    /// Whether the last theme sent to the open session was dark.
+    reported_dark: Option<bool>,
     start_task: Option<Task<()>>,
     download_cancel: Option<Arc<AtomicBool>>,
     download_task: Option<Task<()>>,
@@ -127,9 +131,11 @@ impl FileView {
             session_id: 0,
             session: None,
             image: None,
+            pending_take: None,
             retired: Vec::new(),
             area_bounds: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
             reported_size: None,
+            reported_dark: None,
             start_task: None,
             download_cancel: None,
             download_task: None,
@@ -299,6 +305,7 @@ impl FileView {
                     Ok((session, events)) => {
                         view.session = Some(session);
                         view.reported_size = None;
+                        view.reported_dark = None;
                         view.drain_events(events, session_id, cx);
                         cx.notify();
                         if installed {
@@ -314,14 +321,29 @@ impl FileView {
         }));
     }
 
-    /// Tells the session the area's new size, after a frame painted.
-    fn after_paint(&mut self, bounds: (f32, f32, f32, f32), scale: f32) {
+    /// Tells the session the area's new size and theme and the picture, after a frame painted.
+    fn after_paint(
+        &mut self,
+        bounds: (f32, f32, f32, f32),
+        scale: f32,
+        painted_take: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let width = bounds.2;
         let height = bounds.3;
         if width <= 0.0 || height <= 0.0 {
             return;
         }
         self.area = (width, height, scale);
+        if let Some(number) = painted_take
+            && self.pending_take == Some(number)
+        {
+            self.pending_take = None;
+            if let Some(session) = &self.session {
+                session.send(ToEditor::PictureTaken { number });
+            }
+        }
+        let dark = cx.theme().mode == blank_theme::ThemeMode::Dark;
         let Some(session) = &self.session else {
             return;
         };
@@ -333,6 +355,10 @@ impl FileView {
             });
             self.reported_size = Some((width, height, scale));
         }
+        if self.reported_dark != Some(dark) {
+            session.send(ToEditor::Theme { dark });
+            self.reported_dark = Some(dark);
+        }
     }
 
     /// Puts the shown picture aside for GPUI to let go.
@@ -340,6 +366,7 @@ impl FileView {
         if let Some(picture) = self.image.take() {
             self.retired.push(picture);
         }
+        self.pending_take = None;
     }
 
     /// Takes every event from the connected editor program until its ending.
@@ -367,7 +394,7 @@ impl FileView {
     fn session_event(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Message(ToBlank::Picture {
-                number: _,
+                number,
                 width,
                 height,
                 pixels,
@@ -379,6 +406,7 @@ impl FileView {
                 let picture = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
                 self.clear_picture();
                 self.image = Some(picture);
+                self.pending_take = Some(number);
                 self.state = FileState::Open;
                 cx.notify();
             }
@@ -539,6 +567,7 @@ impl Render for FileView {
         };
         let area_bounds = self.area_bounds.clone();
         let picture = self.image.clone();
+        let pending_take = self.pending_take;
         let view = cx.entity().downgrade();
         let picture_canvas = canvas(
             move |bounds, window, _cx| {
@@ -564,8 +593,8 @@ impl Render for FileView {
                 );
                 window.defer(cx, move |_window, cx| {
                     if let Some(view) = view.upgrade() {
-                        view.update(cx, |view, _cx| {
-                            view.after_paint(area, scale);
+                        view.update(cx, |view, cx| {
+                            view.after_paint(area, scale, pending_take, cx);
                         });
                     }
                 });
