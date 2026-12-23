@@ -8,7 +8,10 @@ use ed25519_dalek::{Signature, VerifyingKey};
 
 pub mod list;
 
-pub use list::{UpdateOffer, is_newer_than_current, offer_from_list};
+pub use list::{
+    CheckOutcome, UpdateOffer, check_for_update, is_newer_than_current, list_address,
+    offer_from_list,
+};
 pub use semver::Version;
 
 /// Blank's public key for the updates list, in base64.

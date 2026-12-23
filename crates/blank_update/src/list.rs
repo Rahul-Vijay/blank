@@ -1,16 +1,28 @@
 //! The update list: its address, its entries and which version is newer.
 
+use std::io::Read;
+use std::time::Duration;
+
 use blank_core::APP_VERSION;
-use blank_editors::fetch::{HostRule, resolve_list_url};
+use blank_editors::fetch::{HostRule, current_target, resolve_list_url, web_client};
 use reqwest::Url;
+use reqwest::blocking::Client;
 use semver::Version;
 use serde::Deserialize;
+
+use crate::{PUBLIC_KEY, verify_signature};
 
 /// Where the list of newer Blank downloads lives.
 const LIST_URL: &str = "https://github.com/runblank/blank/releases/download/updates/updates.json";
 
 /// A developer's replacement for the updates list address.
 const LIST_URL_ENV: &str = "BLANK_UPDATES_URL";
+
+/// The largest updates list Blank will read, in bytes (1 MiB).
+const MAX_LIST_BYTES: u64 = 1024 * 1024;
+
+/// The largest signature file Blank will read, in bytes (4 KiB).
+const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
 
 /// The largest Blank download Blank will accept, in bytes (1 GiB).
 pub(crate) const MAX_UPDATE_BYTES: u64 = 1024 * 1024 * 1024;
@@ -90,4 +102,94 @@ pub fn offer_from_list(list_json: &str, target: &str) -> Option<UpdateOffer> {
 /// Whether `version` is newer than the running Blank by the rules of semantic versions.
 pub fn is_newer_than_current(version: &Version) -> bool {
     Version::parse(APP_VERSION).is_ok_and(|current| *version > current)
+}
+
+/// How checking for a newer Blank ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// A newer version is offered with this computer's download.
+    Available(UpdateOffer),
+    /// Blank is already as new as the list's version.
+    UpToDate,
+    /// Blank could not reach the list or its signature.
+    NotReachable,
+    /// The list was too large, wrongly signed, or not understood.
+    Refused,
+}
+
+/// The address Blank currently reads the updates list from.
+pub fn list_address() -> Result<String, CheckOutcome> {
+    resolve_list_url(LIST_URL, LIST_URL_ENV)
+        .map(|(url, _)| url.to_string())
+        .map_err(|_| CheckOutcome::NotReachable)
+}
+
+fn get_bytes(client: &Client, url: Url, max_bytes: u64) -> Result<Vec<u8>, CheckOutcome> {
+    let response = match client.get(url).timeout(Duration::from_secs(30)).send() {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(?error, "could not reach the updates list");
+            return Err(CheckOutcome::NotReachable);
+        }
+    };
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the updates list could not be read");
+        return Err(CheckOutcome::Refused);
+    }
+    let mut body = Vec::new();
+    if let Err(error) = response.take(max_bytes + 1).read_to_end(&mut body) {
+        tracing::warn!(?error, "could not read the updates list");
+        return Err(CheckOutcome::NotReachable);
+    }
+    if body.len() as u64 > max_bytes {
+        tracing::warn!("the updates list is too large");
+        return Err(CheckOutcome::Refused);
+    }
+    Ok(body)
+}
+
+/// Check for a newer Blank and pick the download for this computer.
+pub fn check_for_update() -> CheckOutcome {
+    let (url, overridden) = match resolve_list_url(LIST_URL, LIST_URL_ENV) {
+        Ok(found) => found,
+        Err(_) => return CheckOutcome::NotReachable,
+    };
+    let rule = HostRule::for_list(&url, overridden);
+    let Some(client) = web_client(&rule) else {
+        return CheckOutcome::NotReachable;
+    };
+    let mut sig_url = url.clone();
+    sig_url.set_path(&format!("{}.sig", url.path()));
+    let list_body = match get_bytes(&client, url, MAX_LIST_BYTES) {
+        Ok(body) => body,
+        Err(outcome) => return outcome,
+    };
+    let sig_body = match get_bytes(&client, sig_url, MAX_SIGNATURE_BYTES) {
+        Ok(body) => body,
+        Err(outcome) => return outcome,
+    };
+    let Ok(sig_text) = String::from_utf8(sig_body) else {
+        tracing::warn!("the updates signature is not text");
+        return CheckOutcome::Refused;
+    };
+    if !verify_signature(PUBLIC_KEY, &list_body, &sig_text) {
+        tracing::warn!("the updates list signature is not good");
+        return CheckOutcome::Refused;
+    }
+    let Ok(text) = String::from_utf8(list_body) else {
+        tracing::warn!("the updates list is not text");
+        return CheckOutcome::Refused;
+    };
+    let Some(target) = current_target() else {
+        tracing::warn!("this computer has no update target");
+        return CheckOutcome::Refused;
+    };
+    let Some(offer) = parse_offer(&text, target, &rule) else {
+        return CheckOutcome::Refused;
+    };
+    if is_newer_than_current(&offer.version) {
+        CheckOutcome::Available(offer)
+    } else {
+        CheckOutcome::UpToDate
+    }
 }
