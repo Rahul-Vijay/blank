@@ -14,10 +14,10 @@ use blank_ui::{
     TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, ui_font_features,
 };
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent,
-    Menu, MenuItem, PathPromptOptions, Stateful, Subscription, SystemMenuType, SystemNotification,
-    Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, prelude::*, px,
-    relative, size,
+    App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, Global,
+    KeyDownEvent, Menu, MenuItem, PathPromptOptions, Stateful, Subscription, SystemMenuType,
+    SystemNotification, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
+    prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -1261,6 +1261,23 @@ impl BlankWindow {
                 .ok();
         })
         .detach();
+    }
+
+    /// A file dropped on the window: the first one Blank has an editor for is shown.
+    fn files_dropped(
+        &mut self,
+        paths: &ExternalPaths,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dropped = paths.paths();
+        let chosen = dropped
+            .iter()
+            .find(|path| blank_editor_wire::FileKind::from_path(path).is_some())
+            .or_else(|| dropped.first());
+        if let Some(path) = chosen {
+            self.open_file_from_outside(path, cx);
+        }
     }
 
     /// Enter was pressed in the bar: sends what was typed with what the person is looking at.
@@ -2966,6 +2983,7 @@ impl BlankWindow {
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::open_file_action))
+            .on_drop(cx.listener(Self::files_dropped))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::paste_in_bar))
             .on_action(cx.listener(Self::move_down))
