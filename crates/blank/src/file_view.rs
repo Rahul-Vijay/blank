@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use blank_editor_wire::FileKind;
 use blank_theme::ActiveTheme;
-use blank_ui::{BackLink, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Div, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString, Window,
-    div, prelude::*, px,
+    Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Render, SharedString,
+    Window, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -129,6 +129,7 @@ impl Render for FileView {
                     .text_color(colors.ink)
                     .child(self.file_name.clone()),
             );
+        let label = self.kind.map(FileKind::label).unwrap_or("file");
         let body = match &self.state {
             FileState::Starting => centered(
                 div()
@@ -144,7 +145,54 @@ impl Render for FileView {
                             .child("Opening the file."),
                     ),
             ),
-            _ => div().flex_1(),
+            FileState::Downloading { done, of } => centered(
+                div().w_full().max_w(px(360.0)).child(
+                    ProgressBar::new(
+                        format!("Downloading the {label} editor. This happens once."),
+                        *done as f64 / 1_048_576.0,
+                        *of as f64 / 1_048_576.0,
+                    )
+                    .unit("MB"),
+                ),
+            ),
+            FileState::DownloadFailed(failure) => match failure {
+                DownloadFailure::NoEditor => centered(notice(
+                    format!("There is no {label} editor for this computer yet."),
+                    colors.soft,
+                )),
+                DownloadFailure::Connection => centered(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(notice(
+                            format!("Blank could not download the {label} editor."),
+                            colors.ink,
+                        ))
+                        .child(notice(
+                            "Check your internet connection and try again.",
+                            colors.soft,
+                        )),
+                ),
+                DownloadFailure::WriteFailed => centered(notice(
+                    format!("Blank could not save the {label} editor on this computer."),
+                    colors.ink,
+                )),
+            },
+            FileState::Open => div().flex_1(),
+            FileState::CouldNotOpen(failure) => centered(notice(
+                match failure {
+                    OpenFailure::Failed => "Blank could not open this file.",
+                    OpenFailure::NotFound => "Blank could not find this file.",
+                    OpenFailure::Unsupported => "Blank cannot open this kind of file yet.",
+                },
+                colors.ink,
+            )),
+            FileState::Stopped => centered(notice(
+                "The editor stopped. Your changes up to the last save are in the file.",
+                colors.ink,
+            )),
         };
         div()
             .flex()
@@ -165,4 +213,13 @@ fn centered(child: Div) -> Div {
         .justify_center()
         .px(px(26.0))
         .child(child)
+}
+
+fn notice(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .max_w(px(420.0))
+        .text_center()
+        .text_plan()
+        .text_color(color)
+        .child(text.into())
 }
