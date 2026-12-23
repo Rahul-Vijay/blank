@@ -17,8 +17,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     Context, Corners, Div, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Render, RenderImage,
-    SharedString, Subscription, Task, Window, canvas, div, prelude::*, px,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Render, RenderImage,
+    ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, prelude::*, px,
 };
 
 /// What the file view tells the window.
@@ -435,6 +435,28 @@ impl FileView {
         });
     }
 
+    /// The wheel scrolled over the editor area.
+    fn scrolled(&mut self, event: &ScrollEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(18.0));
+        self.send_input(ToEditor::Scroll {
+            position: self.local(event.position),
+            delta_x: f32::from(delta.x),
+            delta_y: f32::from(delta.y),
+            modifiers: Self::wire_modifiers(&event.modifiers),
+        });
+    }
+
+    /// The person pinched over the editor area.
+    fn pinched(&mut self, event: &PinchEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+        let factor = 1.0 + event.delta;
+        if factor.is_finite() && factor > 0.0 {
+            self.send_input(ToEditor::Pinch {
+                position: self.local(event.position),
+                factor,
+            });
+        }
+    }
+
     /// Tells the session the area's new size and theme and the picture, after a frame painted.
     fn after_paint(
         &mut self,
@@ -781,6 +803,8 @@ impl Render for FileView {
                             this.mouse_up(WireMouseButton::Middle, event, window, cx)
                         }),
                     )
+                    .on_scroll(cx.listener(Self::scrolled))
+                    .on_pinch(cx.listener(Self::pinched))
                     .child(body)
                     .child(picture_canvas),
             )
