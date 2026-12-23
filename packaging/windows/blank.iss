@@ -72,6 +72,9 @@ Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; Va
 [Run]
 Filename: "{app}\blank.exe"; Description: "Launch Blank"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
+
 [Code]
 function CreateFileW(lpFileName: String; dwDesiredAccess, dwShareMode: DWORD;
   lpSecurityAttributes, dwCreationDisposition, dwFlagsAndAttributes: DWORD;
