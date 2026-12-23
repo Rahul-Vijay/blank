@@ -1,9 +1,12 @@
 //! The screen that shows an Excel, Word or PDF file in Blank's window.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use blank_editor_wire::{FileKind, ToBlank};
-use blank_editors::fetch;
+use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
@@ -73,7 +76,11 @@ pub struct FileView {
     /// The number of the last session this view started.
     session_id: u64,
     session: Option<Session>,
+    /// The area's width, height and screen scale, sent to the editor.
+    area: (f32, f32, f32),
     start_task: Option<Task<()>>,
+    download_cancel: Option<Arc<AtomicBool>>,
+    download_task: Option<Task<()>>,
     events_task: Option<Task<()>>,
     update_check: Option<Task<Option<PathBuf>>>,
 }
@@ -106,9 +113,12 @@ impl FileView {
             state: FileState::Starting,
             focus_handle: cx.focus_handle(),
             started: false,
+            area: (1.0, 1.0, 1.0),
             session_id: 0,
             session: None,
             start_task: None,
+            download_cancel: None,
+            download_task: None,
             events_task: None,
             update_check: None,
         }
@@ -132,9 +142,11 @@ impl FileView {
             return;
         };
         let size = window.viewport_size();
-        let width = f32::from(size.width).max(1.0);
-        let height = (f32::from(size.height) - 100.0).max(1.0);
-        let scale = window.scale_factor();
+        self.area = (
+            f32::from(size.width).max(1.0),
+            (f32::from(size.height) - 100.0).max(1.0),
+            window.scale_factor(),
+        );
         let path = self.path.clone();
         let check = cx.background_spawn(async move {
             if !path.is_file() {
@@ -152,16 +164,89 @@ impl FileView {
                     view.state = FileState::CouldNotOpen(OpenFailure::NotFound);
                     cx.notify();
                 }
-                Prepared::Missing => {
-                    view.state = FileState::DownloadFailed(DownloadFailure::NoEditor);
-                    cx.notify();
-                }
+                Prepared::Missing => view.start_download(cx),
                 Prepared::Installed(program) => {
+                    let (width, height, scale) = view.area;
                     view.start_program(program, true, width, height, scale, cx);
                 }
             })
             .ok();
         }));
+    }
+
+    /// Downloads the editor program for this kind of file and starts it when complete.
+    fn start_download(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.kind else {
+            return;
+        };
+        self.state = FileState::Downloading { done: 0, of: 0 };
+        cx.notify();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.download_cancel = Some(cancel.clone());
+        let progress = Arc::new(Mutex::new((0u64, 0u64)));
+        let shared = progress.clone();
+        let job = cx.background_spawn(async move {
+            let mut report = |done: u64, of: u64| {
+                if let Ok(mut slot) = shared.lock() {
+                    *slot = (done, of);
+                }
+            };
+            fetch::get(kind, &mut report, &cancel)
+        });
+        self.download_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                if job.is_ready() {
+                    let outcome = job.await;
+                    this.update(cx, |view, cx| view.download_finished(outcome, cx))
+                        .ok();
+                    break;
+                }
+                let (done, of) = {
+                    let slot = progress
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *slot
+                };
+                this.update(cx, |view, cx| {
+                    if let FileState::Downloading {
+                        done: shown,
+                        of: total,
+                    } = &mut view.state
+                        && (*shown, *total) != (done, of)
+                    {
+                        *shown = done;
+                        *total = of;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            }
+        }));
+    }
+
+    /// Takes how downloading the editor program ended.
+    fn download_finished(&mut self, outcome: FetchOutcome, cx: &mut Context<Self>) {
+        self.download_cancel = None;
+        match outcome {
+            FetchOutcome::Done(program) => {
+                let (width, height, scale) = self.area;
+                self.start_program(program, false, width, height, scale, cx);
+            }
+            FetchOutcome::Cancelled => {}
+            FetchOutcome::NoConnection | FetchOutcome::BrokenOff | FetchOutcome::WrongHash => {
+                self.state = FileState::DownloadFailed(DownloadFailure::Connection);
+            }
+            FetchOutcome::NoEditor => {
+                self.state = FileState::DownloadFailed(DownloadFailure::NoEditor);
+            }
+            FetchOutcome::WriteFailed => {
+                self.state = FileState::DownloadFailed(DownloadFailure::WriteFailed);
+            }
+        }
+        cx.notify();
     }
 
     /// Starts the editor program for this file.
@@ -281,6 +366,14 @@ impl FileView {
             self.state = state;
         }
         cx.notify();
+    }
+}
+
+impl Drop for FileView {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.download_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
     }
 }
 
