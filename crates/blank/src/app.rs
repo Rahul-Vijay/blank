@@ -240,6 +240,10 @@ pub struct BlankWindow {
     _updates_events: Option<Subscription>,
     /// Whether this window asked for the restart now under way.
     restart_asked: bool,
+    /// A restart waiting for the open file to save before it puts the new version in place.
+    pending_restart: Option<u64>,
+    /// The next number for a restart waiting for a save.
+    next_restart_wait: u64,
 }
 
 impl BlankWindow {
@@ -381,6 +385,8 @@ impl BlankWindow {
             _updates_observation: None,
             _updates_events: None,
             restart_asked: false,
+            pending_restart: None,
+            next_restart_wait: 0,
         }
     }
 
@@ -458,6 +464,7 @@ impl BlankWindow {
         let events = cx.subscribe(&updates, |this, _, event: &UpdateEvent, cx| {
             if matches!(event, UpdateEvent::RestartFailed) && this.restart_asked {
                 this.restart_asked = false;
+                this.pending_restart = None;
                 this.show_toast(update::RESTART_FAILED, ToastTone::Bad, None, cx);
             }
         });
@@ -1272,23 +1279,82 @@ impl BlankWindow {
         }
     }
 
-    /// Takes the editor's answer to a save that an ask waited for.
+    /// Takes the editor's answer to a save that an ask or a restart waited for.
     fn file_save_finished(&mut self, saved: bool, cx: &mut Context<Self>) {
-        if self.pending_ask.is_none() {
+        if self.pending_ask.is_some() {
+            if saved {
+                self.send_waiting_ask(cx);
+            } else {
+                self.pending_ask = None;
+                cx.spawn(async move |this, cx| {
+                    this.update_in(cx, |this, window, cx| {
+                        this.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
+        if self.pending_restart.take().is_some() {
+            if saved {
+                self.install_update(cx);
+            } else {
+                if let Some(updates) = self.updates.clone() {
+                    updates.update(cx, |updates, cx| updates.cancel_restart(cx));
+                }
+                self.restart_asked = false;
+                self.show_toast("Blank could not save this file.", ToastTone::Bad, None, cx);
+            }
+        }
+    }
+
+    /// Restarts into the downloaded update, saving the open file first the way an ask does.
+    pub fn restart_into_update(&mut self, cx: &mut Context<Self>) {
+        let Some(updates) = self.updates.clone() else {
+            return;
+        };
+        if !updates.update(cx, |updates, cx| updates.begin_restart(cx)) {
             return;
         }
-        if saved {
-            self.send_waiting_ask(cx);
-        } else {
-            self.pending_ask = None;
+        self.restart_asked = true;
+        let saving = self.file.as_ref().and_then(|open| {
+            let view = open.view.read(cx);
+            (view.is_open() && view.needs_save()).then(|| open.view.clone())
+        });
+        if let Some(view) = saving {
+            let wait = self.next_restart_wait;
+            self.next_restart_wait = self.next_restart_wait.wrapping_add(1);
+            self.pending_restart = Some(wait);
+            view.update(cx, |view, cx| view.save_now(cx));
             cx.spawn(async move |this, cx| {
-                this.update_in(cx, |this, window, cx| {
-                    this.bar.update(cx, |bar, cx| bar.restore(window, cx));
-                })
-                .ok();
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                this.update(cx, |this, cx| this.restart_save_timeout(wait, cx))
+                    .ok();
             })
             .detach();
+        } else {
+            self.install_update(cx);
         }
+    }
+
+    /// Moves a restart on when the editor took too long to answer a save.
+    fn restart_save_timeout(&mut self, wait: u64, cx: &mut Context<Self>) {
+        if self.pending_restart == Some(wait) {
+            self.pending_restart = None;
+            self.install_update(cx);
+        }
+    }
+
+    /// Puts the downloaded update in place, reopening the open file when there is one.
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        let Some(updates) = self.updates.clone() else {
+            return;
+        };
+        let reopen = self
+            .file
+            .as_ref()
+            .map(|open| open.view.read(cx).path().to_path_buf());
+        updates.update(cx, |updates, cx| updates.install(reopen, cx));
     }
 
     /// Sends an ask that waited for the open file to save, with whatever is shown now.
@@ -1324,6 +1390,13 @@ impl BlankWindow {
     /// The file view, when a file is shown in the window.
     pub fn file(&self) -> Option<&Entity<FileView>> {
         self.file.as_ref().map(|open| &open.view)
+    }
+
+    /// Asks for a check for updates now, as `Check for updates` does.
+    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if let Some(updates) = self.updates.clone() {
+            updates.update(cx, |updates, cx| updates.check_now(cx));
+        }
     }
 
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
