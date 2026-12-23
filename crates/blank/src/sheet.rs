@@ -2507,6 +2507,10 @@ impl SheetView {
                 });
                 cx.notify();
             }
+            Ok(Changed {
+                refusal: Some(words),
+                ..
+            }) if !words.trim().is_empty() => self.file_failed(change.index, &words, cx),
             _ => self.file_failed(
                 change.index,
                 "Blank could not save this. Nothing was changed.",
