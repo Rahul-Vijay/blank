@@ -77,7 +77,8 @@ impl HostSink {
     }
 }
 
-/// Run an editor program: handle `--version` and the command line mode, then serve Blank.
+/// Run an editor program: handle `--version` and `--licenses`, the command line mode, then
+/// serve Blank.
 ///
 /// This never returns; it ends the process with the right exit code.
 pub fn run<E: Editor>(kind: FileKind, version: &'static str) -> ! {
@@ -90,6 +91,15 @@ pub fn run<E: Editor>(kind: FileKind, version: &'static str) -> ! {
                 version,
                 kind.key(),
                 WIRE_VERSION
+            );
+            std::process::exit(0);
+        }
+        Some("--licenses") => {
+            print!(
+                "{}\n{}\n{}",
+                include_str!("../../NOTICE.md"),
+                include_str!("../../LICENSE-MIT"),
+                include_str!("../../LICENSE-APACHE")
             );
             std::process::exit(0);
         }
