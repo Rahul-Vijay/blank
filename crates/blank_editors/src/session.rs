@@ -6,7 +6,7 @@ use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
 use blank_core::APP_ID;
@@ -267,4 +267,84 @@ fn app_data_folder() -> Option<PathBuf> {
 
 fn non_empty_var(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
+}
+
+/// What a session's threads tell each other and whoever waits for its ending.
+pub struct Signals {
+    state: Mutex<SignalsState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct SignalsState {
+    closed_said: bool,
+    exit: Option<Option<i32>>,
+    connection_lost: bool,
+    done: bool,
+}
+
+impl Signals {
+    /// Fresh signals: the program is running, has not closed and has not ended.
+    pub fn new() -> Arc<Signals> {
+        Arc::new(Signals {
+            state: Mutex::new(SignalsState::default()),
+            changed: Condvar::new(),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SignalsState> {
+        lock(&self.state)
+    }
+
+    /// Whether the program said it closed.
+    pub fn closed_said(&self) -> bool {
+        self.lock().closed_said
+    }
+
+    /// Remember that the program said it closed.
+    pub fn mark_closed(&self) {
+        self.update(|state| state.closed_said = true);
+    }
+
+    /// Whether the connection to the program was lost.
+    pub fn connection_lost(&self) -> bool {
+        self.lock().connection_lost
+    }
+
+    /// Remember that the connection to the program was lost.
+    pub fn mark_connection_lost(&self) {
+        self.update(|state| state.connection_lost = true);
+    }
+
+    /// The program's exit code once it ended, or `None` while it still runs.
+    pub fn exit(&self) -> Option<Option<i32>> {
+        self.lock().exit
+    }
+
+    /// Whether the session's ending was handed to the window.
+    pub fn is_done(&self) -> bool {
+        self.lock().done
+    }
+
+    /// Remember that the session's ending was handed to the window.
+    pub fn finish(&self) {
+        self.update(|state| state.done = true);
+    }
+
+    /// Waits until the session's ending was handed to the window.
+    pub fn wait_done(&self) {
+        let mut state = self.lock();
+        while !state.done {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    fn update(&self, change: impl FnOnce(&mut SignalsState)) {
+        let mut state = self.lock();
+        change(&mut state);
+        self.changed.notify_all();
+    }
 }
