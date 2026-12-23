@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Install, InstallError, SelfUpdate, is_writable};
@@ -141,7 +141,45 @@ fn aside_path(parent: &Path) -> Option<PathBuf> {
     None
 }
 
-pub fn install(download: &CheckedDownload, _reopen: Option<&Path>) -> Result<(), InstallError> {
+const WAIT_SCRIPT: &str = r#"pid="$1"
+old="$2"
+app="$3"
+file="$4"
+while kill -0 "$pid" 2>/dev/null; do
+  sleep 0.2
+done
+if [ -n "$file" ]; then
+  /usr/bin/open -a "$app" "$file" >/dev/null 2>&1
+else
+  /usr/bin/open -a "$app" >/dev/null 2>&1
+fi
+rm -rf "$old"
+"#;
+
+fn start_helper(old_aside: &Path, app: &Path, reopen: Option<&Path>) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let pid = std::process::id().to_string();
+    let file = reopen
+        .map(|path| path.as_os_str().to_os_string())
+        .unwrap_or_default();
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(WAIT_SCRIPT)
+        .arg("blank-update-wait")
+        .arg(pid)
+        .arg(old_aside)
+        .arg(app)
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
+}
+
+pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), InstallError> {
     let app = running_app().ok_or(InstallError::NotInstalled)?;
     if is_disk_image_or_translocated(&app) {
         return Err(InstallError::NotInstalled);
@@ -192,6 +230,12 @@ pub fn install(download: &CheckedDownload, _reopen: Option<&Path>) -> Result<(),
         tracing::warn!(?error, "could not move the new Blank into place");
         let _ = fs::rename(&old_aside, &app);
         return Err(InstallError::SwapFailed);
+    }
+    if let Err(error) = start_helper(&old_aside, &app, reopen) {
+        tracing::warn!(?error, "could not start the waiting helper");
+        let _ = fs::rename(&app, &new_app);
+        let _ = fs::rename(&old_aside, &app);
+        return Err(InstallError::StartFailed);
     }
     Ok(())
 }
