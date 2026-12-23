@@ -10,7 +10,10 @@ Version 2.0, at your option. The full licence texts are in `LICENSE-MIT` and
 - `blank-editor-word` (Word): built from WordCraft, https://github.com/storytold/wordcraft,
   at commit `42b722dbadb9a3697cb2e2dae3f0e6033ab703d7`.
 - `blank-editor-pdf` (PDF): built from PdfCraft, https://github.com/storytold/pdfcraft,
-  at commit `49dcfc2a199cd62210abc943724a771302f913a5`.
+  at commit `49dcfc2a199cd62210abc943724a771302f913a5`, through Blank's copy
+  https://github.com/runblank/pdfcraft at commit
+  `81cc6b2ff2146f840d2c238e1f4b67a0b98073d9`. The copy differs in one thing: the ArtCraft
+  logos are taken out, as ArtCraft's terms ask of a modified version.
 
 These programs are based on GridCraft, WordCraft and PdfCraft by the ArtCraft team.
 
