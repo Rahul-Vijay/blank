@@ -6,6 +6,8 @@ use crate::CheckedDownload;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "windows")]
+mod windows;
 
 /// Where this copy of Blank sits when it can update itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +44,11 @@ pub fn can_update_self() -> SelfUpdate {
     {
         mac::can_update_self()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::can_update_self()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         SelfUpdate::NotInstalled
     }
@@ -57,7 +63,11 @@ pub fn install(download: &CheckedDownload, reopen: Option<&Path>) -> Result<(), 
     {
         mac::install(download, reopen)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::install(download, reopen)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (download, reopen);
         Err(InstallError::NotInstalled)
