@@ -134,7 +134,7 @@ PY
   if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
     fail "There is no release for tag $tag."
   fi
-  gh release edit "$tag" --repo "$repo" --draft=false --prerelease=true --latest=false ||
+  gh release edit "$tag" --repo "$repo" --draft=false --prerelease=false --latest ||
     fail "Could not make the release for tag $tag public."
   if ! gh release view updates --repo "$repo" >/dev/null 2>&1; then
     gh release create updates --repo "$repo" --title "Updates" --latest=false --notes "Blank's updates list." ||
