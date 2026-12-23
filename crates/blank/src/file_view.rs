@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use blank_editor_wire::{
     CursorShape, FileKind, Modifiers as WireModifiers, MouseButton as WireMouseButton, Position,
@@ -27,6 +27,8 @@ use gpui::{
 pub enum FileEvent {
     /// The back link was clicked.
     Back,
+    /// The editor answered a save: `saved` is true when it saved.
+    SaveFinished { saved: bool },
 }
 
 /// Why downloading an editor program did not finish.
@@ -103,6 +105,12 @@ pub struct FileView {
     state: FileState,
     /// How saving the open file stands.
     save: SaveStatus,
+    /// Whether the AI is working on this file, so the editor takes no clicks or keys.
+    ai_working: bool,
+    /// Whether Blank asked the editor to read the file again and waits for its answer.
+    reloading: bool,
+    /// The file's change time and size when the editor last opened, saved or re-read it.
+    seen_file: Option<(SystemTime, u64)>,
     /// The pointer shape the editor asks for over its area.
     cursor: CursorShape,
     focus_handle: FocusHandle,
@@ -165,6 +173,9 @@ impl FileView {
             kind: FileKind::from_path(path),
             state: FileState::Starting,
             save: SaveStatus::Clean,
+            ai_working: false,
+            reloading: false,
+            seen_file: None,
             cursor: CursorShape::Arrow,
             focus_handle: cx.focus_handle(),
             started: false,
@@ -209,6 +220,26 @@ impl FileView {
     /// The kind of file this view shows, when Blank has an editor for it.
     pub fn kind(&self) -> Option<FileKind> {
         self.kind
+    }
+
+    /// Whether the file is open in its editor.
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, FileState::Open)
+    }
+
+    /// Whether the open file has changes that are not saved.
+    pub fn needs_save(&self) -> bool {
+        self.is_open() && matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+    }
+
+    /// Tells the editor to save the open file now.
+    pub fn save_now(&mut self, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        self.save = SaveStatus::Dirty;
+        self.send_input(ToEditor::Save);
+        cx.notify();
     }
 
     /// Whether the editor has the keyboard in `window`.
@@ -415,12 +446,13 @@ impl FileView {
     }
 
     /// Sends a message to the open editor, if one is ready for input.
-    fn send_input(&self, message: ToEditor) {
+    fn send_input(&self, message: ToEditor) -> bool {
         if matches!(self.state, FileState::Starting | FileState::Open)
             && let Some(session) = &self.session
         {
-            session.send(message);
+            return session.send(message);
         }
+        false
     }
 
     /// A position in window points as a position in the editor's area.
@@ -671,13 +703,44 @@ impl FileView {
         self.pending_take = None;
     }
 
-    /// Asks the editor to save the file now, after a failed save.
-    fn retry_save(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.state, FileState::Open) {
+    /// The file's change time and size now, when it is on disk.
+    fn stamp_now(&self) -> Option<(SystemTime, u64)> {
+        file_stamp(&self.path)
+    }
+
+    /// Records the file the editor has just read or saved.
+    fn remember_file(&mut self) {
+        self.seen_file = self.stamp_now();
+    }
+
+    /// Tells the file view that the AI started working on a file.
+    pub fn begin_file_work(&mut self, cx: &mut Context<Self>) {
+        if !self.ai_working {
+            self.ai_working = true;
+            cx.notify();
+        }
+    }
+
+    /// Tells the file view that the AI's request ended. Sends the editor "read the file
+    /// again" when the file changed on disk, and lets clicks and keys through once it
+    /// answers; when the file is unchanged or gone it lets them through at once.
+    pub fn end_file_work(&mut self, cx: &mut Context<Self>) {
+        if !self.ai_working {
             return;
         }
-        self.save = SaveStatus::Dirty;
-        self.send_input(ToEditor::Save);
+        self.ai_working = false;
+        let Some(current) = self.stamp_now() else {
+            self.reloading = false;
+            cx.notify();
+            return;
+        };
+        if self.seen_file == Some(current) {
+            self.reloading = false;
+        } else if matches!(self.state, FileState::Starting | FileState::Open) {
+            self.reloading = self.send_input(ToEditor::Reload);
+        } else {
+            self.reloading = false;
+        }
         cx.notify();
     }
 
@@ -720,6 +783,14 @@ impl FileView {
                 self.image = Some(picture);
                 self.pending_take = Some(number);
                 self.state = FileState::Open;
+                if self.reloading {
+                    self.reloading = false;
+                    self.remember_file();
+                }
+                cx.notify();
+            }
+            Event::Message(ToBlank::Opened) => {
+                self.remember_file();
                 cx.notify();
             }
             Event::Message(ToBlank::OpenFailed { message }) => {
@@ -727,6 +798,10 @@ impl FileView {
                 self.session = None;
                 self.clear_picture();
                 self.state = FileState::CouldNotOpen(OpenFailure::Failed);
+                if self.reloading {
+                    self.reloading = false;
+                    self.remember_file();
+                }
                 cx.notify();
             }
             Event::Message(ToBlank::Cursor { shape }) => {
@@ -757,12 +832,15 @@ impl FileView {
             }
             Event::Message(ToBlank::Saved) => {
                 self.save = SaveStatus::Saved;
+                self.remember_file();
                 cx.notify();
+                cx.emit(FileEvent::SaveFinished { saved: true });
             }
             Event::Message(ToBlank::SaveFailed { message }) => {
                 tracing::warn!(%message, "the editor could not save the file");
                 self.save = SaveStatus::Failed;
                 cx.notify();
+                cx.emit(FileEvent::SaveFinished { saved: false });
             }
             Event::Message(ToBlank::Clipboard { text }) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -776,6 +854,7 @@ impl FileView {
     /// Takes how a session ended.
     fn finish(&mut self, ending: Ending, cx: &mut Context<Self>) {
         self.session = None;
+        self.reloading = false;
         let live = matches!(self.state, FileState::Starting | FileState::Open);
         if live && matches!(ending, Ending::Refused(Refusal::WireVersion { .. })) {
             self.start_download(cx);
@@ -889,7 +968,7 @@ impl Render for FileView {
                             .child(
                                 Button::new("file-save-again", "Try again")
                                     .plain()
-                                    .on_click(cx.listener(|this, _, _, cx| this.retry_save(cx))),
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_now(cx))),
                             ),
                     );
                 }
@@ -1095,6 +1174,12 @@ impl Render for FileView {
                     .child(picture_canvas),
             )
     }
+}
+
+fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let changed = metadata.modified().ok()?;
+    Some((changed, metadata.len()))
 }
 
 fn cursor_style(shape: CursorShape) -> CursorStyle {

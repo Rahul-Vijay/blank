@@ -1087,6 +1087,7 @@ impl BlankWindow {
         let view = cx.new(|cx| FileView::new(back, path, cx));
         let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
             FileEvent::Back => this.close_file(cx),
+            FileEvent::SaveFinished { .. } => {}
         });
         self.file = Some(ShownFile {
             view,
@@ -1140,6 +1141,7 @@ impl BlankWindow {
         let view = cx.new(|cx| FileView::preview(back, preview, cx));
         let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| match event {
             FileEvent::Back => this.close_file(cx),
+            FileEvent::SaveFinished { .. } => {}
         });
         self.file = Some(ShownFile {
             view,
