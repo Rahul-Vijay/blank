@@ -23,6 +23,9 @@ const STEP: Duration = Duration::from_millis(10);
 /// The line Anthropic publishes to install Claude Code on Windows.
 const CLAUDE_INSTALL_LINE: &str = "irm https://claude.ai/install.ps1 | iex";
 
+/// How long an AI's own sign-in may take.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(10 * 60);
+
 /// The folder the person's own programs and settings are kept in.
 pub(crate) fn home_folder() -> Option<PathBuf> {
     env_folder("USERPROFILE").or_else(|| env_folder("HOME"))
@@ -179,6 +182,7 @@ fn run(
     folder: Option<&Path>,
     wait: Duration,
     stop: &LookStop,
+    keep_input_open: bool,
 ) -> SetupEnd {
     if stop.stopped() {
         return SetupEnd::Stopped;
@@ -191,22 +195,36 @@ fn run(
     for name in crate::claude::STRIPPED {
         command.env_remove(name);
     }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    if keep_input_open {
+        command.stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::setup::add_program_folder(&mut command, program);
     crate::setup::hide_console(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => return SetupEnd::NotStarted,
     };
-    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+    let held = if keep_input_open {
+        child.stdin.take()
+    } else {
+        None
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    if (keep_input_open && held.is_none()) || stdout.is_none() || stderr.is_none() {
         end_tree(&mut child);
         return SetupEnd::NotStarted;
-    };
-    discard(stdout);
-    discard(stderr);
+    }
+    let _held = held;
+    if let Some(stdout) = stdout {
+        discard(stdout);
+    }
+    if let Some(stderr) = stderr {
+        discard(stderr);
+    }
     let deadline = Instant::now() + wait;
     loop {
         if stop.stopped() {
@@ -255,7 +273,7 @@ pub(crate) fn claude_install(installer: Option<&Path>, stop: &LookStop) -> Setup
     }
     let home = home_folder();
     match installer {
-        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop),
+        Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
         None => run(
             Path::new("powershell.exe"),
             &[
@@ -270,6 +288,49 @@ pub(crate) fn claude_install(installer: Option<&Path>, stop: &LookStop) -> Setup
             home.as_deref(),
             INSTALL_WAIT,
             stop,
+            false,
         ),
     }
+}
+
+/// Makes a new empty folder named for `kind` under the system's folder for temporary files.
+fn new_run_folder(kind: &str) -> Option<PathBuf> {
+    let base = std::env::temp_dir();
+    for _ in 0..16 {
+        let folder = base.join(format!(
+            "blank-{kind}-{}-{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Some(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Starts Claude Code's own sign-in in a new empty folder of its own, and removes that
+/// folder when the run is over however it ended. Blocks.
+pub(crate) fn claude_sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let Some(path) = crate::claude::find_program(given) else {
+        return SetupEnd::NotStarted;
+    };
+    let Some(folder) = new_run_folder("claude-sign-in") else {
+        return SetupEnd::NotStarted;
+    };
+    let ended = run(
+        &path,
+        &["auth", "login"],
+        Some(&folder),
+        SIGN_IN_WAIT,
+        stop,
+        true,
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    ended
 }

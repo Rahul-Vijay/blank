@@ -198,9 +198,9 @@ fn claude_sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
 }
 
 /// Starts Claude Code's own sign-in.
-#[cfg(not(unix))]
-fn claude_sign_in(_program: Option<&Path>, _stop: &LookStop) -> SetupEnd {
-    SetupEnd::NotStarted
+#[cfg(windows)]
+fn claude_sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
+    crate::windows::claude_sign_in(program, stop)
 }
 
 /// The index of the fresh stand-in named `agent`, or `None` when it is not one.
