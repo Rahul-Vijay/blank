@@ -593,6 +593,7 @@ dependencies = [
  "blank_editor_host",
  "blank_editor_wire",
  "craft",
+ "eframe",
  "egui",
  "pdfcraft-ui-egui",
 ]
