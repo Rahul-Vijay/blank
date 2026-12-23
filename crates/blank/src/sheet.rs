@@ -2903,7 +2903,12 @@ impl SheetView {
             let missing = self.files.get(&index).is_some_and(|state| state.missing);
             let name = crate::file_field::file_name(&field.value);
             let has_file = !name.is_empty();
-            let mut row = div().flex().items_center().gap(px(8.0)).min_w_0();
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .min_w_0()
+                .min_h(px(18.0));
             if has_file {
                 row = row.child(
                     div()
