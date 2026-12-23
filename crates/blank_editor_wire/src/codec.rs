@@ -306,4 +306,60 @@ mod tests {
             assert!(input.is_empty());
         }
     }
+
+    #[test]
+    fn messages_to_blank_round_trip() {
+        let messages = [
+            ToBlank::Hello {
+                secret: "s3cret".into(),
+                wire_version: crate::WIRE_VERSION,
+                kind: crate::FileKind::Sheet,
+                version: "1.0".into(),
+            },
+            ToBlank::Opened,
+            ToBlank::OpenFailed {
+                message: "Blank could not open the file.".into(),
+            },
+            ToBlank::Cursor {
+                shape: CursorShape::ResizeNwSe,
+            },
+            ToBlank::Clipboard {
+                text: "copied".into(),
+            },
+            ToBlank::RequestPaste,
+            ToBlank::OpenUrl {
+                url: "https://example.com".into(),
+            },
+            ToBlank::Dirty { dirty: true },
+            ToBlank::Saved,
+            ToBlank::SaveFailed {
+                message: "Blank could not save the file.".into(),
+            },
+            ToBlank::Closed,
+        ];
+        for message in messages {
+            let mut buffer = Vec::new();
+            write_to_blank(&mut buffer, &message).unwrap();
+            let mut input = buffer.as_slice();
+            assert_eq!(read_from_editor(&mut input).unwrap(), message);
+            assert!(input.is_empty());
+        }
+    }
+
+    #[test]
+    fn picture_pixels_follow_the_json() {
+        let message = ToBlank::Picture {
+            number: 9,
+            width: 2,
+            height: 1,
+            pixels: vec![1, 2, 3, 4, 5, 6, 7, 8],
+        };
+        let mut buffer = Vec::new();
+        write_to_blank(&mut buffer, &message).unwrap();
+        let header_len = u32::from_be_bytes(buffer[..4].try_into().unwrap()) as usize;
+        assert_eq!(&buffer[4 + header_len..], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut input = buffer.as_slice();
+        assert_eq!(read_from_editor(&mut input).unwrap(), message);
+        assert!(input.is_empty());
+    }
 }
