@@ -25,9 +25,10 @@ mod macos {
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
     use blank_core::{
         ActionButton, AiSetup, AiStanding, AiState, AskField, BoardCardRow, BoardPage, BoardView,
-        ColumnKind, Fact, FailedSetup, FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn,
-        ListPage, ListScope, ListSummary, ListViewKind, ListViews, Memory, Place, Proof, ProofLine,
-        QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
+        CalendarAdd, CalendarItemRow, CalendarPage, CalendarView as ListCalendarView, ColumnKind,
+        DayMove, Fact, FailedSetup, FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn,
+        ListEdit, ListPage, ListScope, ListSummary, ListViewKind, ListViews, Memory, Place, Proof,
+        ProofLine, QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
         SheetField, SheetGroup, SheetRef, SheetRow, TodayItem, TurnNewest, TurnPreview, TurnTab,
         Workspace, parse_json,
     };
@@ -1804,6 +1805,142 @@ mod macos {
             list.scroll_sideways_for_scene(0.5, 1040.0, cx)
         });
         view.into()
+    }
+
+    /// The sample jobs as a list that declares a calendar, and optionally a board.
+    fn jobs_with_calendar(view: ListViewKind, with_board: bool) -> ListPage {
+        let mut page = sample_jobs();
+        page.look.view = view;
+        page.views = Box::new(ListViews {
+            board: with_board.then(|| BoardView {
+                by: "Owner".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+                amount: Some("Price".to_string()),
+            }),
+            calendar: Some(ListCalendarView {
+                day: "Starts".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+            }),
+        });
+        let field = |column: &str, kind: FieldKind| FieldSpec {
+            column: column.to_string(),
+            kind,
+            required: false,
+            choices: Vec::new(),
+        };
+        page.edit = Some(ListEdit {
+            table: "jobs".to_string(),
+            fields: vec![
+                Some(field("title", FieldKind::Text)),
+                Some(field("customer", FieldKind::Text)),
+                Some(field("owner", FieldKind::Text)),
+                Some(field("starts_on", FieldKind::Date)),
+                Some(field("price", FieldKind::Money)),
+            ],
+            can_add: true,
+            can_delete: true,
+        });
+        page
+    }
+
+    /// A list's calendar rows for the sample jobs, with times and row keys.
+    fn sample_jobs_calendar(total: Option<u64>) -> CalendarPage {
+        let rows: [(&str, Option<&str>, &str, &str); 8] = [
+            ("2026-12-14", None, "Roof inspection", "Marlow Bakery"),
+            (
+                "2026-12-14",
+                Some("2:30 pm"),
+                "Gutter repair",
+                "Alder & Finch Dental",
+            ),
+            ("2026-12-17", Some("2:00 pm"), "Crestline Roof", "Start job"),
+            (
+                "2026-12-17",
+                Some("9:12 am"),
+                "Redwood Solar",
+                "Crew install",
+            ),
+            ("2026-12-21", None, "Leak repair", "Kestrel Foods"),
+            (
+                "2026-12-21",
+                Some("11:00 am"),
+                "Storm check",
+                "Crestline Roof",
+            ),
+            (
+                "2026-12-23",
+                None,
+                "Flashing replacement",
+                "Ironwood Storage",
+            ),
+            (
+                "2026-12-28",
+                Some("3:45 pm"),
+                "Gutter guard fit",
+                "Ironwood Storage",
+            ),
+        ];
+        CalendarPage {
+            items: rows
+                .into_iter()
+                .enumerate()
+                .map(|(index, (day, time, name, detail))| CalendarItemRow {
+                    day: day.to_string(),
+                    time: time.map(str::to_string),
+                    name: name.to_string(),
+                    detail: detail.to_string(),
+                    row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
+                    opens: Some(SheetRef {
+                        kind: "job".to_string(),
+                        key: (index + 1).to_string(),
+                    }),
+                })
+                .collect(),
+            move_day: Some(DayMove {
+                table: "jobs".to_string(),
+                column: "starts_on".to_string(),
+                time: false,
+            }),
+            add: Some(CalendarAdd {
+                field: "Starts".to_string(),
+                column: "starts_on".to_string(),
+            }),
+            total,
+        }
+    }
+
+    /// A window on the jobs list showing its calendar, which opens on `today`.
+    fn calendar_list_window(
+        page: ListPage,
+        calendar: CalendarPage,
+        today: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("jobs".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_today_for_scene(today);
+                list.show(page, cx);
+                list.show_calendar(calendar, cx);
+            });
+        });
+        view
+    }
+
+    fn blank_window_list_views_calendar(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_list_window(
+            jobs_with_calendar(ListViewKind::Calendar, true),
+            sample_jobs_calendar(None),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
     }
 
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
@@ -9187,6 +9324,12 @@ mod macos {
                 name: "window-list-views-board-scopes",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_board_scopes,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar,
                 hover: None,
             },
             Scene {
