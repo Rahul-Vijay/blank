@@ -1,10 +1,10 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_core::{ItemState, SheetRef, TodayItem};
+use blank_core::{ItemState, SheetRef, TodayItem, TurnNewest, TurnPreview, TurnTab};
 use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
     MOST_READ_ROWS, MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen,
-    ScreenView,
+    ScreenContent, ScreenView,
 };
 use blank_editors::FileKind;
 use blank_protocol::{LookAt, LookContent, LookSize, LookView, LookWorkspace};
@@ -971,6 +971,7 @@ async fn try_change(
                 None => {
                     let has_rows = rows.is_some();
                     let number = tried.keep(Tried { up, down, rows });
+                    show_preview(db, tried, shared, turn, number).await;
                     let mut text = format!(
                         "The change works, and its undo puts everything back.\n{}\nTried as \
                          {number}. To put it on Today call propose_change with tried set to \
@@ -1081,6 +1082,7 @@ async fn try_change(
         down: join_scripts(&down, &kept.down),
         rows,
     });
+    show_preview(db, tried, shared, turn, number).await;
     let mut text = format!(
         "This part works on top of {after}, and its undo puts everything back as {after} \
          left it.\n{}\nTried as {number}: everything {after} stands for, and this part. To \
@@ -1096,6 +1098,184 @@ async fn try_change(
     }
     add_step(&mut text, shared, turn, step);
     Said::yes(text)
+}
+
+/// Works out how the workspace would look after the change kept as `number` and puts that
+/// preview on the turn. A failure is logged and leaves the turn's preview as it was.
+async fn show_preview(
+    db: &Database,
+    tried: &TriedChanges,
+    shared: &Shared,
+    turn: Option<i64>,
+    number: i64,
+) {
+    let Some(turn) = turn else {
+        return;
+    };
+    let Some(kept) = tried.get(number) else {
+        tracing::warn!(
+            turn,
+            tried = number,
+            "the tried change whose workspace preview was to be read is gone"
+        );
+        return;
+    };
+    match build_preview(db, shared, turn, &kept.up).await {
+        Ok(preview) => shared.set_preview(turn, preview),
+        Err(reason) => tracing::warn!(
+            turn,
+            tried = number,
+            %reason,
+            "the workspace preview of a tried change could not be read"
+        ),
+    }
+}
+
+/// Reads how the workspace would look after `up`, using `turn`'s earlier preview to tell
+/// which list or page is newest.
+async fn build_preview(
+    db: &Database,
+    shared: &Shared,
+    turn: i64,
+    up: &str,
+) -> Result<TurnPreview, String> {
+    let after = read_screen_in_trial(db, up, Screen::Today).await?;
+    let lists = after.workspace.lists;
+    let pages = after.workspace.pages;
+    let earlier = shared.turn_preview(turn);
+    let (earlier_newest, known_lists, known_pages) = match &earlier {
+        Some(preview) => (
+            preview.newest.clone(),
+            preview
+                .lists
+                .iter()
+                .map(|tab| tab.id.clone())
+                .collect::<Vec<_>>(),
+            preview
+                .pages
+                .iter()
+                .map(|tab| tab.id.clone())
+                .collect::<Vec<_>>(),
+        ),
+        None => {
+            let now = match db.screen(Screen::Today).await {
+                Ok(Ok(content)) => content,
+                Ok(Err(problem)) => return Err(problem.sentence()),
+                Err(error) => return Err(format!("{error:#}")),
+            };
+            (
+                None,
+                now.workspace
+                    .lists
+                    .iter()
+                    .map(|list| list.id.clone())
+                    .collect::<Vec<_>>(),
+                now.workspace
+                    .pages
+                    .iter()
+                    .map(|page| page.id.clone())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    let mut picked: Option<(String, Screen)> = None;
+    for list in &lists {
+        if !known_lists.contains(&list.id) {
+            picked = Some((
+                list.id.clone(),
+                Screen::List {
+                    list: list.id.clone(),
+                },
+            ));
+        }
+    }
+    for page in &pages {
+        if !known_pages.contains(&page.id) {
+            picked = Some((
+                page.id.clone(),
+                Screen::Page {
+                    page: page.id.clone(),
+                },
+            ));
+        }
+    }
+    let newest = match picked {
+        Some((id, screen)) => Some(newest_of(db, up, id, screen).await?),
+        None => match earlier_newest {
+            Some(TurnNewest::List { id, .. }) => {
+                let (shown, screen) = (id.clone(), Screen::List { list: id });
+                Some(newest_of(db, up, shown, screen).await?)
+            }
+            Some(TurnNewest::Page { id, .. }) => {
+                let (shown, screen) = (id.clone(), Screen::Page { page: id });
+                Some(newest_of(db, up, shown, screen).await?)
+            }
+            None => None,
+        },
+    };
+    Ok(TurnPreview {
+        lists: lists
+            .into_iter()
+            .map(|list| TurnTab {
+                id: list.id,
+                name: list.name,
+            })
+            .collect(),
+        pages: pages
+            .into_iter()
+            .map(|page| TurnTab {
+                id: page.id,
+                name: page.name,
+            })
+            .collect(),
+        newest,
+    })
+}
+
+/// Reads one screen as it would be after `up`.
+async fn read_screen_in_trial(
+    db: &Database,
+    up: &str,
+    screen: Screen,
+) -> Result<ScreenContent, String> {
+    match db.screen_in_trial(up.to_string(), None, screen).await {
+        Ok(Ok(content)) => Ok(content),
+        Ok(Err(problem)) => Err(problem.sentence()),
+        Err(error) => Err(format!("{error:#}")),
+    }
+}
+
+/// Reads what the newest list or page shows after `up`.
+async fn newest_of(
+    db: &Database,
+    up: &str,
+    id: String,
+    screen: Screen,
+) -> Result<TurnNewest, String> {
+    let content = read_screen_in_trial(db, up, screen).await?;
+    match content.view {
+        ScreenView::List { page, .. } => Ok(TurnNewest::List {
+            id,
+            columns: page
+                .columns
+                .into_iter()
+                .map(|column| {
+                    if column.label.is_empty() {
+                        column.name
+                    } else {
+                        column.label
+                    }
+                })
+                .collect(),
+        }),
+        ScreenView::Page(page) => Ok(TurnNewest::Page {
+            id,
+            rows: page.rows.iter().map(|row| row.len()).collect(),
+        }),
+        _ => Err(format!(
+            "the newest screen {id} was not the list or page it named"
+        )),
+    }
 }
 
 /// Joins two scripts so that running the result runs `first` and then `second`, whether or

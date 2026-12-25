@@ -13,7 +13,8 @@ use std::{
 
 use blank_agent::{LookStop, SetupEnd, offers};
 use blank_core::{
-    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnState,
+    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnPreview,
+    TurnState,
 };
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
@@ -1328,6 +1329,33 @@ impl Shared {
             match turns.iter_mut().find(|turn| turn.id == id) {
                 Some(turn) => {
                     turn.set_plan(names);
+                    true
+                }
+                None => false,
+            }
+        };
+        if found {
+            self.tell_status();
+        }
+    }
+
+    /// The preview of the turn with this id, when it has one.
+    pub(crate) fn turn_preview(&self, id: i64) -> Option<TurnPreview> {
+        self.turns
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|turn| turn.id == id)
+            .and_then(|turn| turn.preview.as_deref().cloned())
+    }
+
+    /// Puts `preview` on the turn with this id and tells the app.
+    pub(crate) fn set_preview(&self, id: i64, preview: TurnPreview) {
+        let found = {
+            let mut turns = self.turns.lock().unwrap();
+            match turns.iter_mut().find(|turn| turn.id == id) {
+                Some(turn) => {
+                    turn.preview = Some(Box::new(preview));
                     true
                 }
                 None => false,
