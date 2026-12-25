@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::SheetRef;
+use crate::{Place, SheetRef};
 
 /// The opening words `crates/blank_db/src/dry_run.rs` puts before a reason that one of
 /// the workspace's own rules raised. The rest of the reason is that rule's message.
@@ -22,6 +22,15 @@ pub enum ItemState {
     Approved,
     /// It could not be applied. The row says what happened.
     Failed,
+}
+
+/// One step of the guided tour: where it points, its title and its words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TourStep {
+    /// The part of the window the card explains.
+    pub at: Place,
+    pub title: String,
+    pub words: String,
 }
 
 /// One row on Today.
@@ -49,6 +58,9 @@ pub struct TodayItem {
     pub refused: Option<String>,
     /// What the row is based on.
     pub proof: Option<Proof>,
+    /// The tour steps the row brings, in order.
+    #[serde(default)]
+    pub tour: Vec<TourStep>,
 }
 
 impl TodayItem {
@@ -189,6 +201,7 @@ impl TodayItem {
             approved,
             refused,
             proof,
+            tour: Vec::new(),
         }
     }
 }
@@ -367,6 +380,7 @@ mod tests {
                     }],
                     more: Some("8 more".to_string()),
                 }),
+                tour: Vec::new(),
             }
         );
 
@@ -403,6 +417,7 @@ mod tests {
                 approved: None,
                 refused: None,
                 proof: None,
+                tour: Vec::new(),
             }
         );
 
@@ -579,6 +594,20 @@ mod tests {
     }
 
     #[test]
+    fn a_row_written_without_a_tour_reads_with_an_empty_tour() {
+        let json = r#"{
+            "id": 7,
+            "state": "waiting",
+            "name": "Crestline Roof",
+            "meta": "Quote signed",
+            "plan": "Start the job on Jan 1."
+        }"#;
+        let row: TodayItem = serde_json::from_str(json).unwrap();
+        assert_eq!(row.id, 7);
+        assert!(row.tour.is_empty());
+    }
+
+    #[test]
     fn rows_keep_their_place_when_read_again() {
         let row = |id: i64, name: &str| TodayItem {
             id,
@@ -593,6 +622,7 @@ mod tests {
             approved: None,
             refused: None,
             proof: None,
+            tour: Vec::new(),
         };
         let shown = vec![
             row(5, "five"),

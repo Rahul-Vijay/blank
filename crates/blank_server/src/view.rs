@@ -617,6 +617,7 @@ mod tests {
             approved: None,
             refused: None,
             proof: None,
+            tour: Vec::new(),
         }
     }
 

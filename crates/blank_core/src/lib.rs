@@ -37,7 +37,9 @@ pub use block::{
 };
 pub use page::{Page, PageSummary};
 
-pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};
+pub use today::{
+    Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, TourStep, keep_places,
+};
 pub use turn::{Turn, TurnFailure, TurnNewest, TurnPreview, TurnState, TurnStep, TurnTab};
 
 /// Human-readable application name.
@@ -143,7 +145,8 @@ impl std::fmt::Debug for ListSummary {
 }
 
 /// Where a window is: on Today, on one of the pages or in one of the lists.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Place {
     #[default]
     Today,

@@ -228,6 +228,7 @@ mod macos {
                     lines: Vec::new(),
                     more: None,
                 }),
+                tour: Vec::new(),
             },
             TodayItem {
                 id: 2,
@@ -285,6 +286,7 @@ mod macos {
                     lines: Vec::new(),
                     more: None,
                 }),
+                tour: Vec::new(),
             },
             TodayItem {
                 id: 3,
@@ -318,6 +320,7 @@ mod macos {
                     lines: Vec::new(),
                     more: None,
                 }),
+                tour: Vec::new(),
             },
             TodayItem {
                 id: 4,
@@ -371,6 +374,7 @@ mod macos {
                         "8 more, each billed at the agreed rate for a finished job.".to_string(),
                     ),
                 }),
+                tour: Vec::new(),
             },
             TodayItem {
                 id: 5,
@@ -425,6 +429,7 @@ mod macos {
                     lines: Vec::new(),
                     more: None,
                 }),
+                tour: Vec::new(),
             },
             TodayItem {
                 id: 6,
@@ -439,6 +444,7 @@ mod macos {
                 approved: Some("8:05 am".to_string()),
                 refused: None,
                 proof: None,
+                tour: Vec::new(),
             },
         ]
     }
@@ -1799,6 +1805,7 @@ mod macos {
                     approved: None,
                     refused: None,
                     proof: None,
+                    tour: Vec::new(),
                 },
                 TodayItem {
                     id: 2,
@@ -1813,6 +1820,7 @@ mod macos {
                     approved: None,
                     refused: None,
                     proof: None,
+                    tour: Vec::new(),
                 },
                 TodayItem {
                     id: 3,
@@ -1827,6 +1835,7 @@ mod macos {
                     approved: None,
                     refused: None,
                     proof: None,
+                    tour: Vec::new(),
                 },
                 TodayItem {
                     id: 4,
@@ -1844,6 +1853,7 @@ mod macos {
                             .to_string(),
                     ),
                     proof: None,
+                    tour: Vec::new(),
                 },
                 TodayItem {
                     id: 5,
@@ -1859,6 +1869,7 @@ mod macos {
                     approved: None,
                     refused: None,
                     proof: None,
+                    tour: Vec::new(),
                 },
                 TodayItem {
                     id: 6,
@@ -1873,6 +1884,7 @@ mod macos {
                     approved: None,
                     refused: None,
                     proof: None,
+                    tour: Vec::new(),
                 },
             ])
         });
@@ -5368,6 +5380,7 @@ mod macos {
                 approved: None,
                 refused: None,
                 proof: None,
+                tour: Vec::new(),
             })
             .collect()
     }
