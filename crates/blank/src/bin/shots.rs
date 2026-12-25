@@ -11,7 +11,7 @@ mod macos {
     use blank::file_view::{DownloadFailure, FilePreview, FileState, OpenFailure};
     use blank::first_run::{
         ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
-        FirstRunRowState, FirstRunScreen, FirstRunView,
+        FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     };
     use blank::settings::{
         AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
@@ -2377,6 +2377,50 @@ mod macos {
         )
     }
 
+    /// The eight sample steps of a build, in order.
+    const FIRST_RUN_STEPS: [&str; 8] = [
+        "Customers",
+        "Orders",
+        "Products and stock",
+        "Invoices and payments",
+        "Expenses",
+        "Overview page",
+        "Rules for low stock",
+        "Testing with sample records",
+    ];
+
+    /// A row of the build rail.
+    fn first_run_rail_row(state: FirstRunRowState, words: &str) -> FirstRunRow {
+        FirstRunRow {
+            state,
+            words: words.to_string(),
+            beside: String::new(),
+        }
+    }
+
+    /// The sample build's steps, with the first `done` ticked, the next in the now form
+    /// when `now` is true, and the rest still later. An extra now row adds `extra` words.
+    fn first_run_step_rows(done: usize, now: bool, extra: Option<&str>) -> Vec<FirstRunRow> {
+        let mut rows: Vec<FirstRunRow> = FIRST_RUN_STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let state = if index < done {
+                    FirstRunRowState::Done
+                } else if index == done && now {
+                    FirstRunRowState::Working
+                } else {
+                    FirstRunRowState::Later
+                };
+                first_run_rail_row(state, name)
+            })
+            .collect();
+        if let Some(extra) = extra {
+            rows.push(first_run_rail_row(FirstRunRowState::Working, extra));
+        }
+        rows
+    }
+
     /// A row in a first-run list.
     fn first_run_row(state: FirstRunRowState, words: &str, beside: &str) -> FirstRunRow {
         FirstRunRow {
@@ -2545,29 +2589,21 @@ mod macos {
         first_run_scene(
             cx,
             FirstRunScreen::Build {
-                rows: vec![
-                    first_run_row(FirstRunRowState::Working, "Invoices", "QuickBooks"),
-                    first_run_row(FirstRunRowState::Later, "Jobs", "Google Sheet"),
-                    first_run_row(
-                        FirstRunRowState::Later,
-                        "Take a 40% deposit on jobs over $15,000",
-                        "Your rule",
-                    ),
-                ],
+                rows: first_run_step_rows(3, true, None),
+                pane: PaneContent::NothingYet { working: true },
             },
         )
     }
 
-    fn first_run_build_states(_window: &mut Window, cx: &mut App) -> AnyView {
+    fn first_run_build_opening(_window: &mut Window, cx: &mut App) -> AnyView {
         first_run_scene(
             cx,
             FirstRunScreen::Build {
-                rows: vec![
-                    first_run_row(FirstRunRowState::Prepared, "Leads", "HubSpot"),
-                    first_run_row(FirstRunRowState::Working, "Invoices", "QuickBooks"),
-                    first_run_row(FirstRunRowState::Later, "Jobs", "Google Sheet"),
-                    first_run_row(FirstRunRowState::Failed, "Payments", "QuickBooks"),
-                ],
+                rows: vec![first_run_rail_row(
+                    FirstRunRowState::Working,
+                    "Opening your workspace",
+                )],
+                pane: PaneContent::NothingYet { working: true },
             },
         )
     }
@@ -2687,11 +2723,8 @@ mod macos {
         blank_window_first_run(
             FirstRunStep::Build,
             FirstRunScreen::Build {
-                rows: vec![first_run_row(
-                    FirstRunRowState::Working,
-                    "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
-                    "Thinking",
-                )],
+                rows: first_run_step_rows(3, true, None),
+                pane: PaneContent::NothingYet { working: true },
             },
             window,
             cx,
@@ -5194,16 +5227,16 @@ mod macos {
         cx.new(|_| WorkingWordsScene { bars }).into()
     }
 
-    /// The first-run Build screen with `Reading your workspace` beside its working row.
+    /// The first-run Build screen with `Reading your workspace` in its rail.
     fn first_run_build_reading(window: &mut Window, cx: &mut App) -> AnyView {
         blank_window_first_run(
             FirstRunStep::Build,
             FirstRunScreen::Build {
-                rows: vec![first_run_row(
+                rows: vec![first_run_rail_row(
                     FirstRunRowState::Working,
-                    "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
                     "Reading your workspace",
                 )],
+                pane: PaneContent::NothingYet { working: true },
             },
             window,
             cx,
@@ -8522,9 +8555,9 @@ mod macos {
                 hover: None,
             },
             Scene {
-                name: "first-run-build-states",
+                name: "first-run-build-opening",
                 size: (1440.0, 900.0),
-                build: first_run_build_states,
+                build: first_run_build_opening,
                 hover: None,
             },
             Scene {

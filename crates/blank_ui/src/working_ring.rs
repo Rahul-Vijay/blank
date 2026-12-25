@@ -18,6 +18,18 @@ pub enum WorkingRingSize {
     Large,
     /// The smaller ring, beside a line of text.
     Small,
+    /// The smallest ring, 6 px across, for the strip of a placeholder pane.
+    Tiny,
+}
+
+impl WorkingRingSize {
+    /// The ring's width and height in pixels.
+    fn px(self) -> f32 {
+        match self {
+            WorkingRingSize::Large | WorkingRingSize::Small => 12.0,
+            WorkingRingSize::Tiny => 6.0,
+        }
+    }
 }
 
 /// A small ring that turns while Blank is busy, in the colour of the text around it.
@@ -35,15 +47,15 @@ impl WorkingRing {
 
 impl RenderOnce for WorkingRing {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let _ = self.size;
+        let size = self.size.px();
         let color = window.text_style().color;
-        div().relative().flex_none().size(px(12.0)).child(
+        div().relative().flex_none().size(px(size)).child(
             svg()
                 .data(RING)
                 .absolute()
                 .top_0()
                 .left_0()
-                .size(px(12.0))
+                .size(px(size))
                 .text_color(color)
                 .with_timed_transformation(TimedTransformation::rotation(
                     TURN,

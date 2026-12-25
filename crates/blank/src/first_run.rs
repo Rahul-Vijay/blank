@@ -3,11 +3,11 @@ use std::{cell::RefCell, collections::HashMap};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, Logo, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize,
-    sizes::{CORNER_CONTAINER, CORNER_CONTROL, ROW_HEIGHT},
+    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, ROW_HEIGHT},
 };
 use gpui::{
     BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, svg,
+    IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, relative, svg,
 };
 
 use crate::{
@@ -24,6 +24,20 @@ const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 /// The shortest window in which the build and ready screens show the logo. Below this the
 /// list fills the room and the logo would be cut off.
 const LOGO_MIN_HEIGHT: f32 = 520.0;
+
+/// The width of the rail at the left of the Build and Ready screens.
+const RAIL_WIDTH: f32 = 232.0;
+
+/// What the pane on the right of the Build and Ready screens shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaneContent {
+    /// Nothing is built yet: the quiet placeholder bars at 55% opacity, with a turning ring
+    /// in the strip while `working` is true.
+    NothingYet {
+        /// Whether the strip shows a turning ring.
+        working: bool,
+    },
+}
 
 /// What the first-run view tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +141,8 @@ pub enum FirstRunRowState {
     Prepared,
     /// Could not be prepared.
     Failed,
+    /// Ticked off as done.
+    Done,
 }
 
 /// One row of a first-run list.
@@ -150,10 +166,12 @@ pub enum FirstRunScreen {
         /// A note shown under the sub, when there is one.
         note: Option<String>,
     },
-    /// Blank is building the workspace, with the rows given.
+    /// Blank is building the workspace, with the rows of the rail given.
     Build {
         /// The rows to show.
         rows: Vec<FirstRunRow>,
+        /// What the pane on the right shows.
+        pane: PaneContent,
     },
     /// The workspace is ready to approve, with the rows given.
     Ready {
@@ -209,12 +227,35 @@ impl FirstRunView {
     }
 
     /// The screen for building the workspace while the person waits.
-    fn build(&self, rows: &[FirstRunRow], logo: bool, cx: &mut Context<Self>) -> Div {
+    fn build(
+        &self,
+        rows: &[FirstRunRow],
+        pane_content: &PaneContent,
+        logo: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = cx.theme().colors;
-        column()
-            .child(title("Building your workspace.", colors, logo))
-            .child(sub("Add your own rules below while you wait.", colors))
-            .child(list(rows, ListLook::Progress, colors))
+        let rail = rail()
+            .when(logo, |this| {
+                this.child(div().mb(px(22.0)).child(Logo::new().height(18.0)))
+            })
+            .child(rail_title("Building your workspace.", colors))
+            .child(rail_sub(
+                "Takes about 5 minutes, depending on what you need.",
+                None,
+                colors,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .mt(px(16.0))
+                    .overflow_hidden()
+                    .children(rows.iter().map(|row| rail_row(row, colors))),
+            );
+        workspace_screen(rail, pane_content, colors)
     }
 
     /// The screen for approving the workspace once it is ready.
@@ -459,13 +500,14 @@ fn activates_row(event: &KeyDownEvent) -> bool {
 impl Render for FirstRunView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let logo = f32::from(window.viewport_size().height) >= LOGO_MIN_HEIGHT;
-        let content = match &self.screen {
-            FirstRunScreen::Connect(state) => self.connect(state, window, cx),
-            FirstRunScreen::Describe { note } => self.describe(note, cx),
-            FirstRunScreen::Build { rows } => self.build(rows, logo, cx),
-            FirstRunScreen::Ready { rows, approving } => self.ready(rows, *approving, logo, cx),
-        };
-        room(content)
+        match &self.screen {
+            FirstRunScreen::Connect(state) => room(self.connect(state, window, cx)),
+            FirstRunScreen::Describe { note } => room(self.describe(note, cx)),
+            FirstRunScreen::Build { rows, pane } => self.build(rows, pane, logo, cx),
+            FirstRunScreen::Ready { rows, approving } => {
+                room(self.ready(rows, *approving, logo, cx))
+            }
+        }
     }
 }
 
@@ -480,6 +522,260 @@ fn room(content: Div) -> Div {
         .overflow_hidden()
         .px(px(24.0))
         .child(content)
+}
+
+/// The rail at the left of the Build and Ready screens: 232 px wide, full height, with its
+/// padding inside.
+fn rail() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(RAIL_WIDTH))
+        .h_full()
+        .pt(px(26.0))
+        .pr(px(20.0))
+        .pb(px(18.0))
+        .pl(px(24.0))
+        .overflow_hidden()
+}
+
+/// The rail's title: 20 px on 26, semibold, `ink`, left aligned.
+fn rail_title(text: &str, colors: ThemeColors) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .text_title()
+        .text_color(colors.ink)
+        .text_left()
+        .child(text.to_string())
+}
+
+/// The rail's sub line: 12 px on 16, `soft`, left aligned, 6 px under the title. It wraps,
+/// cut after `lines` when given.
+fn rail_sub(text: &str, lines: Option<usize>, colors: ThemeColors) -> Div {
+    let mut sub = div()
+        .mt(px(6.0))
+        .w_full()
+        .min_w_0()
+        .text_meta()
+        .text_color(colors.soft)
+        .text_left()
+        .child(text.to_string());
+    if let Some(lines) = lines {
+        sub = sub.line_clamp(lines);
+    }
+    sub
+}
+
+/// One row of the rail: a 12 px mark, a 10 px gap, and the words on one line cut with an
+/// ellipsis, 26 px high.
+fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
+    let (mark, words_colour, words_weight) = match row.state {
+        FirstRunRowState::Done | FirstRunRowState::Prepared => (
+            Mark::new(MarkKind::Check).into_any_element(),
+            colors.ink,
+            FontWeight::NORMAL,
+        ),
+        FirstRunRowState::Working => (
+            WorkingRing::new(WorkingRingSize::Small).into_any_element(),
+            colors.ink,
+            FontWeight::MEDIUM,
+        ),
+        FirstRunRowState::Later => (
+            svg()
+                .data(LATER_RING)
+                .flex_none()
+                .size(px(12.0))
+                .text_color(colors.edge)
+                .into_any_element(),
+            colors.soft,
+            FontWeight::NORMAL,
+        ),
+        FirstRunRowState::Failed => (
+            Mark::new(MarkKind::Fail).into_any_element(),
+            colors.ink,
+            FontWeight::NORMAL,
+        ),
+    };
+
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(26.0))
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(12.0))
+                .child(mark),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_body()
+                .font_weight(words_weight)
+                .text_color(words_colour)
+                .child(row.words.clone()),
+        )
+}
+
+/// The Build and Ready screen: the rail on the left and the pane taking the rest.
+fn workspace_screen(rail: Div, pane_content: &PaneContent, colors: ThemeColors) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_row()
+        .items_stretch()
+        .overflow_hidden()
+        .child(rail)
+        .child(pane(pane_content, colors))
+}
+
+/// The pane on the right: a bordered container holding a 36 px strip above the workspace
+/// view. `content` says what the strip and view show.
+fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
+    let (working, view) = match content {
+        PaneContent::NothingYet { working } => (*working, nothing_yet_view(colors)),
+    };
+    let mut strip = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(36.0))
+        .px(px(14.0))
+        .gap(px(18.0))
+        .border_b_1()
+        .border_color(colors.line);
+    if working {
+        strip = strip.child(WorkingRing::new(WorkingRingSize::Tiny));
+    }
+    for _ in 0..3 {
+        strip = strip.child(
+            div()
+                .flex_none()
+                .w(px(48.0))
+                .h(px(8.0))
+                .rounded(px(CORNER_MARK))
+                .bg(colors.bone),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .mt(px(16.0))
+        .mr(px(16.0))
+        .mb(px(16.0))
+        .border_1()
+        .border_color(colors.line)
+        .rounded(px(CORNER_CONTAINER))
+        .bg(colors.raise)
+        .overflow_hidden()
+        .child(strip)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .pt(px(14.0))
+                .px(px(14.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .opacity(0.55)
+                        .child(view),
+                ),
+        )
+}
+
+/// The "nothing built yet" view inside the pane: a head bar, a header row and seven rows
+/// of four columns of quiet bars.
+fn nothing_yet_view(colors: ThemeColors) -> Div {
+    const SHARES: [f32; 4] = [1.4, 1.0, 1.0, 0.8];
+    const HEADER: [f32; 4] = [0.40, 0.50, 0.40, 0.50];
+    const ROWS: [[f32; 4]; 7] = [
+        [0.62, 0.48, 0.30, 0.40],
+        [0.48, 0.70, 0.36, 0.44],
+        [0.70, 0.40, 0.52, 0.36],
+        [0.54, 0.58, 0.34, 0.48],
+        [0.66, 0.44, 0.40, 0.30],
+        [0.50, 0.62, 0.46, 0.40],
+        [0.58, 0.36, 0.50, 0.44],
+    ];
+    let columns = |widths: [f32; 4]| {
+        SHARES
+            .into_iter()
+            .zip(widths)
+            .map(move |(share, width)| placeholder_column(share, width, colors))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .child(
+            div().flex().flex_none().items_center().h(px(28.0)).child(
+                div()
+                    .w(px(90.0))
+                    .h(px(12.0))
+                    .rounded(px(CORNER_MARK))
+                    .bg(colors.bone),
+            ),
+        )
+        .child(
+            div()
+                .mt(px(8.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(8.0))
+                .border_b_1()
+                .border_color(colors.line)
+                .children(columns(HEADER)),
+        )
+        .children(ROWS.into_iter().map(move |widths| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(34.0))
+                .gap(px(12.0))
+                .border_b_1()
+                .border_color(colors.line)
+                .children(columns(widths))
+        }))
+}
+
+/// One column of the placeholder view: a share of the row, holding a bone bar that is
+/// `width` of the column wide.
+fn placeholder_column(share: f32, width: f32, colors: ThemeColors) -> Div {
+    div()
+        .flex_grow(share)
+        .flex_shrink(1.0)
+        .flex_basis(px(0.0))
+        .min_w_0()
+        .child(
+            div()
+                .h(px(8.0))
+                .w(relative(width))
+                .rounded(px(CORNER_MARK))
+                .bg(colors.bone),
+        )
 }
 
 /// The centred column everything sits in.
@@ -630,7 +926,7 @@ fn list_row(
             FontWeight::MEDIUM,
             colors.soft,
         ),
-        FirstRunRowState::Prepared => {
+        FirstRunRowState::Prepared | FirstRunRowState::Done => {
             let mark = if approved {
                 svg()
                     .data(LATER_RING)
@@ -664,7 +960,10 @@ fn list_row(
             this.bg(colors.band)
         })
         .when(
-            row.state == FirstRunRowState::Prepared && look == ListLook::Progress,
+            matches!(
+                row.state,
+                FirstRunRowState::Prepared | FirstRunRowState::Done
+            ) && look == ListLook::Progress,
             |this| this.bg(colors.wait_fill),
         )
         .when(index > 0, |this| this.border_t_1().border_color(line))

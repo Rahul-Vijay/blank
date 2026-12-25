@@ -32,7 +32,7 @@ use crate::{
     file_view::{FileEvent, FilePreview, FileView},
     first_run::{
         ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunEvent,
-        FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView,
+        FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     },
     list::{ListEvent, ListNotice, ListView},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
@@ -875,19 +875,20 @@ impl BlankWindow {
             FirstRunStep::Connect => FirstRunScreen::Connect(connect_screen_state(store)),
             FirstRunStep::Describe => {
                 if matches!(store.phase(), Phase::Opening | Phase::Restarting)
-                    && let Some(words) = self.held.front()
+                    && !self.held.is_empty()
                 {
-                    let beside = if matches!(store.phase(), Phase::Restarting) {
-                        "Starting Blank again."
+                    let words = if matches!(store.phase(), Phase::Restarting) {
+                        "Starting Blank again"
                     } else {
                         "Opening your workspace"
                     };
                     FirstRunScreen::Build {
                         rows: vec![FirstRunRow {
                             state: FirstRunRowState::Working,
-                            words: words.clone(),
-                            beside: beside.to_string(),
+                            words: words.to_string(),
+                            beside: String::new(),
                         }],
+                        pane: PaneContent::NothingYet { working: true },
                     }
                 } else {
                     FirstRunScreen::Describe {
@@ -896,17 +897,50 @@ impl BlankWindow {
                 }
             }
             FirstRunStep::Build => {
-                let status = store
-                    .turns()
-                    .last()
+                let turn = store.turns().last();
+                let status = turn
                     .map(|turn| status_words(turn).to_string())
                     .unwrap_or_else(|| "Thinking".to_string());
-                FirstRunScreen::Build {
-                    rows: vec![FirstRunRow {
+                let rows = match turn {
+                    Some(turn) if !turn.steps.is_empty() => {
+                        let mut seen_open = false;
+                        let mut rows: Vec<FirstRunRow> = turn
+                            .steps
+                            .iter()
+                            .map(|step| {
+                                let state = if step.done {
+                                    FirstRunRowState::Done
+                                } else if !seen_open {
+                                    seen_open = true;
+                                    FirstRunRowState::Working
+                                } else {
+                                    FirstRunRowState::Later
+                                };
+                                FirstRunRow {
+                                    state,
+                                    words: step.name.clone(),
+                                    beside: String::new(),
+                                }
+                            })
+                            .collect();
+                        if rows.iter().all(|row| row.state == FirstRunRowState::Done) {
+                            rows.push(FirstRunRow {
+                                state: FirstRunRowState::Working,
+                                words: status,
+                                beside: String::new(),
+                            });
+                        }
+                        rows
+                    }
+                    _ => vec![FirstRunRow {
                         state: FirstRunRowState::Working,
-                        words: self.request_words.clone().unwrap_or_default(),
-                        beside: status,
+                        words: status,
+                        beside: String::new(),
                     }],
+                };
+                FirstRunScreen::Build {
+                    rows,
+                    pane: PaneContent::NothingYet { working: true },
                 }
             }
             FirstRunStep::Ready => {
