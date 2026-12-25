@@ -7463,6 +7463,102 @@ mod macos {
         print_orders_form(empty_print_orders(), window, cx, |_, _| {})
     }
 
+    /// The sample print orders list with these columns, in this order.
+    fn print_orders_in_order(picks: &[usize]) -> ListPage {
+        let sample = sample_print_orders();
+        let columns = picks
+            .iter()
+            .map(|&index| sample.columns[index].clone())
+            .collect();
+        let rows = sample
+            .rows
+            .into_iter()
+            .map(|row| picks.iter().map(|&index| row[index].clone()).collect())
+            .collect();
+        let mut edit = sample.edit.expect("the sample print orders are editable");
+        edit.fields = picks
+            .iter()
+            .map(|&index| edit.fields[index].clone())
+            .collect();
+        ListPage {
+            columns,
+            rows,
+            edit: Some(edit),
+            ..Default::default()
+        }
+    }
+
+    /// Opens the print orders form with starting values and gives it to `with`.
+    fn starting_form(
+        page: ListPage,
+        starting: &[(&str, &str)],
+        window: &mut Window,
+        cx: &mut App,
+        with: impl FnOnce(&Entity<blank::list_form::NewRowForm>, &mut Window, &mut App),
+    ) -> AnyView {
+        let view = print_orders_window(page, window, cx);
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            let form = list.update(cx, |list, cx| {
+                list.open_new_row_with_values(starting, window, cx);
+                list.form().cloned()
+            });
+            if let Some(form) = form {
+                with(&form, window, cx);
+            }
+        });
+        view.into()
+    }
+
+    /// The sample print orders list starting with `Due`, or with `Remind` when asked.
+    fn starting_print_orders(remind_first: bool) -> ListPage {
+        let picks: &[usize] = if remind_first {
+            &[9, 0, 8, 11, 10, 1]
+        } else {
+            &[8, 0, 9, 11, 10, 1]
+        };
+        let mut page = print_orders_in_order(picks);
+        page.columns[0].width = Some(if remind_first { 260.0 } else { 170.0 });
+        page.columns[1].grow = Some(2.0);
+        page.columns[2].width = Some(if remind_first { 170.0 } else { 260.0 });
+        page.columns[3].width = Some(120.0);
+        page.columns[4].width = Some(80.0);
+        page.columns[5].grow = Some(2.0);
+        page
+    }
+
+    fn starting_form_date(window: &mut Window, cx: &mut App) -> AnyView {
+        starting_form(
+            starting_print_orders(false),
+            &[("Due", "2027-01-05")],
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    }
+
+    fn starting_form_moment(window: &mut Window, cx: &mut App) -> AnyView {
+        starting_form(
+            starting_print_orders(true),
+            &[("Remind", "2027-01-05")],
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    }
+
+    fn starting_form_needed(window: &mut Window, cx: &mut App) -> AnyView {
+        starting_form(
+            starting_print_orders(false),
+            &[("Due", "2027-01-05")],
+            window,
+            cx,
+            |form, window, cx| {
+                form.update(cx, |form, cx| form.focus_add_for_scene(window, cx));
+            },
+        )
+    }
+
     /// The editable sheet with the row its history belongs to.
     fn sample_history_sheet() -> Sheet {
         let mut sheet = sample_order_sheet();
@@ -9921,6 +10017,18 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "list-form-start-date",
+                size: (1440.0, 900.0),
+                build: starting_form_date,
+                hover: None,
+            },
+            Scene {
+                name: "list-form-start-moment",
+                size: (1440.0, 900.0),
+                build: starting_form_moment,
+                hover: None,
+            },
+            Scene {
                 name: "list-layout",
                 size: (1440.0, 900.0),
                 build: layout_list_rest,
@@ -10542,6 +10650,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: print_orders_form_open,
                 keys: "escape",
+            },
+            KeyScene {
+                name: "list-form-start-needed",
+                size: (1440.0, 900.0),
+                build: starting_form_needed,
+                keys: "enter",
             },
             KeyScene {
                 name: "window-settings-over-sheet-escape",

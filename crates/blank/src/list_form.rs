@@ -1170,6 +1170,7 @@ impl NewRowForm {
 
     /// Puts the keyboard on the Add button, for the picture tool.
     pub fn focus_add_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_target = None;
         window.focus(&self.add_focus, cx);
     }
 }
