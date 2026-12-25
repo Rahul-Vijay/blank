@@ -74,6 +74,27 @@ struct Day {
     day: u8,
 }
 
+/// Reads a month written `YYYY-MM`.
+fn parse_month(value: &str) -> Option<(i32, u8)> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 7 || bytes[4] != b'-' {
+        return None;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| at != 4 && !byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let year = value[0..4].parse::<i32>().ok()?;
+    let month = value[5..7].parse::<u8>().ok()?;
+    if year < 1 || !(1..=12).contains(&month) {
+        return None;
+    }
+    Some((year, month))
+}
+
 /// Reads a day written `YYYY-MM-DD`. `None` unless it is a real day.
 fn parse_day(value: &str) -> Option<Day> {
     let bytes = value.as_bytes();
@@ -524,6 +545,31 @@ impl CalendarView {
             add_enabled: false,
             move_enabled: false,
             dragging: None,
+        }
+    }
+
+    /// Turns to `month`, written `YYYY-MM`, without turning the stored month, for a picture.
+    pub fn show_month(&mut self, month: &str, cx: &mut Context<Self>) {
+        let Some((year, month)) = parse_month(month) else {
+            return;
+        };
+        let day = match self.today {
+            Some(today) if today.year == year && today.month == month => today,
+            Some(today) => Day {
+                year,
+                month,
+                day: today.day.min(month_len(year, month)),
+            },
+            None => Day {
+                year,
+                month,
+                day: 1,
+            },
+        };
+        if (self.selected.year, self.selected.month) != (year, month) {
+            self.selected = day;
+            self.opened = None;
+            cx.notify();
         }
     }
 

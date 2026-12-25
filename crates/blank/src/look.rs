@@ -32,9 +32,17 @@ pub fn draw(
     let (today, screen) = match (screen, view) {
         (LookAt::Today, LookView::Today { items }) => (items, Screen::Today),
         (
-            LookAt::List { list, form, .. },
+            LookAt::List {
+                list,
+                form,
+                view,
+                month,
+            },
             LookView::List {
-                summary: _, page, ..
+                summary: _,
+                page,
+                board,
+                calendar,
             },
         ) => (
             Vec::new(),
@@ -42,6 +50,11 @@ pub fn draw(
                 list,
                 page,
                 new_row_form_open: form,
+                view,
+                board,
+                calendar,
+                month,
+                day,
             },
         ),
         (LookAt::Sheet { kind, key }, LookView::Sheet { sheet, history }) => (

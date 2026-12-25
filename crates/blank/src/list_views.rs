@@ -245,6 +245,24 @@ impl ListView {
         self.views.board.as_ref()
     }
 
+    /// Shows `view` in a picture without saving it as the list's chosen view.
+    pub(crate) fn show_view_for_picture(&mut self, view: ListViewKind, cx: &mut Context<Self>) {
+        self.views.view_override = Some(view);
+        cx.notify();
+    }
+
+    /// Turns the calendar to `month`, written `YYYY-MM`, for a picture.
+    pub(crate) fn show_calendar_month_for_picture(
+        &mut self,
+        month: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.ensure_calendar_view(window, cx);
+        view.update(cx, |view, cx| view.show_month(month, cx));
+        cx.notify();
+    }
+
     /// Shows the board rows read for this list.
     pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
         let block = board_block(&board);

@@ -1,6 +1,9 @@
 //! Draws a screen of the app into a PNG picture without showing a window.
 
-use blank_core::{History, ListPage, Page, Sheet, SheetRef, TodayItem, Workspace};
+use blank_core::{
+    BoardPage, CalendarPage, History, ListPage, ListViewKind, Page, Sheet, SheetRef, TodayItem,
+    Workspace,
+};
 use blank_theme::ThemeMode;
 
 /// Which screen the picture shows, with the content the screen is given.
@@ -16,6 +19,16 @@ pub enum Screen {
         page: ListPage,
         /// Whether the new-row form is open under the rows.
         new_row_form_open: bool,
+        /// The board or calendar a look chose, without saving it for the person.
+        view: Option<ListViewKind>,
+        /// The list's board rows, when the look asked for its board.
+        board: Option<Box<BoardPage>>,
+        /// The list's calendar rows, when the look asked for its calendar.
+        calendar: Option<Box<CalendarPage>>,
+        /// The month the calendar shows, as `YYYY-MM`.
+        month: Option<String>,
+        /// Today's date as `YYYY-MM-DD`, for the calendar's today mark.
+        day: Option<String>,
     },
     /// One record's sheet.
     Record {
@@ -173,12 +186,32 @@ mod macos {
                 list,
                 page,
                 new_row_form_open,
+                view,
+                board,
+                calendar,
+                month,
+                day,
             } => {
                 root.update(cx, |root, cx| {
                     root.go_to(Place::List(list.clone()), cx);
                     root.list().clone().update(cx, |list_view, cx| {
                         list_view.set_list(list, cx);
+                        if let Some(day) = day {
+                            list_view.set_today_for_scene(&day);
+                        }
                         list_view.show(page, cx);
+                        if let Some(view) = view {
+                            list_view.show_view_for_picture(view, cx);
+                        }
+                        if let Some(board) = board {
+                            list_view.show_board(*board, cx);
+                        }
+                        if let Some(calendar) = calendar {
+                            list_view.show_calendar(*calendar, cx);
+                        }
+                        if let Some(month) = month {
+                            list_view.show_calendar_month_for_picture(&month, window, cx);
+                        }
                         if new_row_form_open {
                             list_view.open_new_row(window, cx);
                         }
