@@ -2,8 +2,8 @@
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, IntoElement, Pixels, Point, RenderOnce, ScrollHandle, Window, canvas, fill, point,
-    prelude::*, px, size,
+    App, Bounds, DispatchPhase, ElementId, HitboxBehavior, IntoElement, MouseMoveEvent, Pixels,
+    Point, RenderOnce, ScrollHandle, Window, canvas, fill, point, prelude::*, px, size,
 };
 
 /// The bar's thickness across its direction.
@@ -61,8 +61,8 @@ fn thumb_geometry(track: Pixels, viewport: Pixels, max: Pixels, offset: Pixels) 
     })
 }
 
-fn is_scrollable(axis: Axis, scroll: &ScrollHandle) -> bool {
-    axis.offset(scroll.max_offset()) > px(0.0)
+fn is_shown(axis: Axis, scroll: &ScrollHandle) -> bool {
+    axis.offset(scroll.max_offset()) > px(0.0) && axis.length(scroll.bounds().size) > px(0.0)
 }
 
 fn thumb_for(axis: Axis, scroll: &ScrollHandle, track: Pixels) -> Option<Thumb> {
@@ -74,26 +74,36 @@ fn thumb_for(axis: Axis, scroll: &ScrollHandle, track: Pixels) -> Option<Thumb> 
     )
 }
 
+#[derive(Default)]
+struct Memory {
+    hovered: bool,
+}
+
 /// A thin scrollbar for one scrolling area and one direction. It takes no room and draws
 /// nothing while everything fits.
 #[derive(IntoElement)]
 pub struct Scrollbar {
+    id: ElementId,
     axis: Axis,
     scroll: ScrollHandle,
 }
 
 impl Scrollbar {
-    /// A bar under a sideways scrolling area, following `scroll`.
-    pub fn horizontal(scroll: &ScrollHandle) -> Self {
+    /// A bar under a sideways scrolling area, following `scroll`. `id` must be distinct
+    /// from other scrollbars in the same view.
+    pub fn horizontal(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Self {
         Self {
+            id: id.into(),
             axis: Axis::Horizontal,
             scroll: scroll.clone(),
         }
     }
 
-    /// A bar beside an up-and-down scrolling area, following `scroll`.
-    pub fn vertical(scroll: &ScrollHandle) -> Self {
+    /// A bar beside an up-and-down scrolling area, following `scroll`. `id` must be
+    /// distinct from other scrollbars in the same view.
+    pub fn vertical(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Self {
         Self {
+            id: id.into(),
             axis: Axis::Vertical,
             scroll: scroll.clone(),
         }
@@ -101,22 +111,54 @@ impl Scrollbar {
 }
 
 impl RenderOnce for Scrollbar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let thumb_color = cx.theme().colors.mark;
-        let Scrollbar { axis, scroll } = self;
-        if !is_scrollable(axis, &scroll) {
-            return canvas(|_, _, _| (), |_, _, _, _| {})
-                .w(px(0.0))
-                .h(px(0.0))
-                .flex_none()
-                .into_any_element();
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let state = window.use_keyed_state(self.id, cx, |_, _| Memory::default());
+        let Scrollbar { axis, scroll, .. } = self;
+        if !is_shown(axis, &scroll) {
+            let state = state.clone();
+            let handle = scroll.clone();
+            return canvas(
+                move |_, window, _| {
+                    if is_shown(axis, &handle) {
+                        let state = state.clone();
+                        window.on_next_frame(move |_, cx| {
+                            state.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .w(px(0.0))
+            .h(px(0.0))
+            .flex_none()
+            .into_any_element();
         }
-        let handle = scroll.clone();
+        let rest_color = colors.mark;
+        let strong_color = colors.soft;
+        let prepaint_handle = scroll.clone();
+        let prepaint_state = state.clone();
+        let move_state = state;
         let bar = canvas(
-            move |bounds, _window, _cx| thumb_for(axis, &handle, axis.length(bounds.size)),
-            move |bounds, thumb, window, _cx| {
+            move |bounds, window, _cx| {
+                let thumb = thumb_for(axis, &prepaint_handle, axis.length(bounds.size));
+                if !is_shown(axis, &prepaint_handle) {
+                    let state = prepaint_state.clone();
+                    window.on_next_frame(move |_, cx| {
+                        state.update(cx, |_, cx| cx.notify());
+                    });
+                }
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                (hitbox, thumb)
+            },
+            move |bounds, (hitbox, thumb), window, _cx| {
                 let Some(thumb) = thumb else {
                     return;
+                };
+                let color = if hitbox.is_hovered(window) {
+                    strong_color
+                } else {
+                    rest_color
                 };
                 let inset = px((BAR_THICKNESS - THUMB_THICKNESS) / 2.0);
                 let thumb_bounds = match axis {
@@ -129,9 +171,21 @@ impl RenderOnce for Scrollbar {
                         size(px(THUMB_THICKNESS), thumb.length),
                     ),
                 };
-                window.paint_quad(
-                    fill(thumb_bounds, thumb_color).corner_radii(px(THUMB_THICKNESS / 2.0)),
-                );
+                window
+                    .paint_quad(fill(thumb_bounds, color).corner_radii(px(THUMB_THICKNESS / 2.0)));
+
+                let move_hitbox = hitbox.clone();
+                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let hovered = move_hitbox.is_hovered(window);
+                    let was_hovered = move_state.read(cx).hovered;
+                    if hovered != was_hovered {
+                        move_state.update(cx, |memory, _| memory.hovered = hovered);
+                        window.refresh();
+                    }
+                });
             },
         )
         .flex_none();
