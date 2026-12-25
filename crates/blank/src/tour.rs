@@ -1,7 +1,23 @@
 //! The guided tour shown after a first run's approval.
 
 use blank_core::{Place, TodayItem, Workspace};
-use gpui::{Bounds, Pixels, Size, point, px};
+use blank_theme::ActiveTheme;
+use blank_ui::sizes::CORNER_CONTAINER;
+use blank_ui::{Button, TextStyles};
+use gpui::{
+    AnyElement, Bounds, BoxShadow, Context, EntityId, EventEmitter, IntoElement, Pixels, Render,
+    Size, Window, div, point, prelude::*, px,
+};
+
+/// The cross that puts a card away: 16 px.
+const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
+/// What the tour tells the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TourEvent {
+    /// The tour is over.
+    Ended,
+}
 
 /// What one card of the tour lights up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +138,111 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         && inner.right() <= outer.right()
         && inner.top() >= outer.top()
         && inner.bottom() <= outer.bottom()
+}
+
+/// The tour shown over the window.
+pub struct Tour {
+    cards: Vec<TourCard>,
+    at: usize,
+}
+
+impl Tour {
+    /// Creates a tour showing `cards`, starting at `at`.
+    pub fn new(cards: Vec<TourCard>, at: usize) -> Self {
+        let at = at.min(cards.len().saturating_sub(1));
+        Self { cards, at }
+    }
+
+    /// Ends the tour.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        cx.emit(TourEvent::Ended);
+    }
+
+    fn render_card(
+        &self,
+        card: &TourCard,
+        width: f32,
+        entity: EntityId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        div()
+            .flex()
+            .flex_col()
+            .w(px(width))
+            .pt(px(13.0))
+            .pr(px(14.0))
+            .pb(px(12.0))
+            .pl(px(16.0))
+            .rounded(px(CORNER_CONTAINER))
+            .bg(colors.raise)
+            .border_1()
+            .border_color(colors.edge)
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(10.0), colors.shade).blur_radius(px(28.0)),
+            ])
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .w_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(card.title.clone()),
+                    )
+                    .child(
+                        Button::new(("tour-close", entity), "")
+                            .quiet()
+                            .icon_only(CLOSE)
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(5.0))
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child(card.words.clone()),
+            )
+            .into_any_element()
+    }
+}
+
+impl EventEmitter<TourEvent> for Tour {}
+
+impl Render for Tour {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(card) = self.cards.get(self.at) else {
+            return div().into_any_element();
+        };
+        let entity = cx.entity_id();
+        let body = self.render_card(card, 292.0, entity, cx);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(body),
+            )
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]
