@@ -19,9 +19,6 @@ const MOST_SAID: usize = 80_000;
 /// How many rows a read gives when the AI does not say.
 const USUAL_ROWS: u32 = 100;
 
-/// The longest SQL text or list of row changes a tool takes, in bytes.
-const MOST_WRITTEN: usize = 64 * 1024;
-
 /// How many things a trial names one by one. The rest are counted.
 const MOST_NAMED: usize = 40;
 
@@ -312,12 +309,14 @@ fn clip(mut text: String) -> String {
 }
 
 /// Checks a text an AI wrote before Blank takes it: it must say something, be no longer
-/// than `most` bytes, and hold no character the database cannot keep.
-fn written(what: &str, text: &str, most: usize) -> Result<(), Said> {
+/// than `most` bytes when that is given, and hold no character the database cannot keep.
+fn written(what: &str, text: &str, most: Option<usize>) -> Result<(), Said> {
     if text.trim().is_empty() {
         return Err(Said::no(format!("{what} is empty.")));
     }
-    if text.len() > most {
+    if let Some(most) = most
+        && text.len() > most
+    {
         return Err(Said::no(format!(
             "{what} is too long. Blank takes up to {most} bytes."
         )));
@@ -481,7 +480,7 @@ async fn read(db: &Database, given: Value) -> Said {
         Ok(asked) => asked,
         Err(said) => return said,
     };
-    if let Err(said) = written("The query", &asked.sql, MOST_WRITTEN) {
+    if let Err(said) = written("The query", &asked.sql, None) {
         return said;
     }
     let as_login = match asked.as_login.as_deref() {
@@ -754,11 +753,7 @@ fn optional_checks(checks: Option<Vec<CheckAsked>>) -> Result<Option<Vec<DryRunC
     let mut ready = Vec::with_capacity(checks.len());
     for (at, check) in checks.into_iter().enumerate() {
         let as_login = checked_login(&format!("The login for check {}", at + 1), &check.as_login)?;
-        written(
-            &format!("The query of check {}", at + 1),
-            &check.sql,
-            MOST_WRITTEN,
-        )?;
+        written(&format!("The query of check {}", at + 1), &check.sql, None)?;
         ready.push(DryRunCheck {
             as_login,
             sql: check.sql,
@@ -820,8 +815,8 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
 
 /// Checks the two scripts of a change before Blank tries them.
 fn scripts(up: &str, down: &str) -> Result<(), Said> {
-    written("The up script", up, MOST_WRITTEN)?;
-    written("The down script", down, MOST_WRITTEN)
+    written("The up script", up, None)?;
+    written("The down script", down, None)
 }
 
 /// What a change would do to the structure, one thing on a line.
@@ -965,7 +960,7 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
         Err(said) => return said,
     };
     let title = asked.title.trim();
-    if let Err(said) = written("The title", title, MOST_TITLE) {
+    if let Err(said) = written("The title", title, Some(MOST_TITLE)) {
         return said;
     }
     let number = asked.tried;
@@ -1070,7 +1065,7 @@ fn card_text(card: &Value) -> Result<String, Said> {
         }
     }
     let text = card.to_string();
-    written("The card", &text, MOST_CARD)?;
+    written("The card", &text, Some(MOST_CARD))?;
     Ok(text)
 }
 
@@ -1201,7 +1196,7 @@ fn changes_text(changes: Vec<Value>) -> Result<String, Said> {
         }
     }
     let text = Value::Array(changes).to_string();
-    written("The row changes", &text, MOST_WRITTEN)?;
+    written("The row changes", &text, None)?;
     Ok(text)
 }
 
@@ -1262,7 +1257,7 @@ async fn fact(db: &Database, actor: &str, given: Value) -> Said {
         return Said::no("The data must be a JSON object with the values the rule reads.");
     }
     let data = asked.data.to_string();
-    if let Err(said) = written("The data", &data, MOST_WRITTEN) {
+    if let Err(said) = written("The data", &data, None) {
         return said;
     }
     let source = asked.source.unwrap_or_default().trim().to_string();
@@ -1341,7 +1336,7 @@ fn quote_text(quote: Option<Value>) -> Result<String, Said> {
         }
     };
     let text = pieces.to_string();
-    written("The quote", &text, MOST_CARD)?;
+    written("The quote", &text, Some(MOST_CARD))?;
     Ok(text)
 }
 
