@@ -497,6 +497,48 @@ async fn trial_rows(conn: &mut PgConnection, rows: &str) -> anyhow::Result<Optio
     }
 }
 
+/// Applies row changes inside a savepoint so they stay in place while checks run.
+/// `None` when they can be applied as the workspace stands, otherwise why they cannot.
+/// When `None` comes back the savepoint is still open, to be ended with `take_rows_back`.
+async fn hold_rows(conn: &mut PgConnection, rows: &str) -> anyhow::Result<Option<String>> {
+    sqlx::query("SAVEPOINT row_trial")
+        .execute(&mut *conn)
+        .await
+        .context("start the row trial")?;
+    match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
+        .bind(rows)
+        .execute(&mut *conn)
+        .await
+    {
+        Ok(_) => Ok(None),
+        Err(sqlx::Error::Database(database)) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT row_trial")
+                .execute(&mut *conn)
+                .await
+                .context("end the refused row trial")?;
+            sqlx::query("RELEASE SAVEPOINT row_trial")
+                .execute(&mut *conn)
+                .await
+                .context("end the refused row trial")?;
+            Ok(Some(refusal_message(database.as_ref())))
+        }
+        Err(error) => Err(error).context("apply the tried row changes"),
+    }
+}
+
+/// Ends the savepoint `hold_rows` opened, taking the tried rows back.
+async fn take_rows_back(conn: &mut PgConnection) -> anyhow::Result<()> {
+    sqlx::query("ROLLBACK TO SAVEPOINT row_trial")
+        .execute(&mut *conn)
+        .await
+        .context("take back the tried row changes")?;
+    sqlx::query("RELEASE SAVEPOINT row_trial")
+        .execute(&mut *conn)
+        .await
+        .context("take back the tried row changes")?;
+    Ok(())
+}
+
 /// How many rows one check of a trial gives at most.
 const MOST_CHECK_ROWS: u32 = 20;
 
@@ -600,7 +642,7 @@ async fn attempt_with_checks(
         .context("set the dry run statement timeout")?;
 
     let settings_before = role_settings(conn).await?;
-    let before = org_schema::read(conn).await?;
+    let schema_before = org_schema::read(conn).await?;
     let rows_before = row_fingerprints(conn).await?;
 
     if let ScriptOutcome::Refused(message) =
@@ -621,8 +663,10 @@ async fn attempt_with_checks(
     }
     let changed_by_up = role_settings(conn).await? != settings_before;
     let after_up = org_schema::read(conn).await?;
-    let changes = compare(&before, &after_up);
+    let changes = compare(&schema_before, &after_up);
+    let checks_see_rows = !checks.is_empty();
     let rows_failure = match rows {
+        Some(rows) if checks_see_rows => hold_rows(conn, rows).await?,
         Some(rows) => trial_rows(conn, rows).await?,
         None => None,
     };
@@ -630,6 +674,9 @@ async fn attempt_with_checks(
         Some(_) => Vec::new(),
         None => run_checks(conn, checks).await?,
     };
+    if checks_see_rows && rows.is_some() && rows_failure.is_none() {
+        take_rows_back(conn).await?;
+    }
 
     if let ScriptOutcome::Refused(message) = run_script(conn, down)
         .await
@@ -650,7 +697,7 @@ async fn attempt_with_checks(
     }
     let changed_by_down = role_settings(conn).await? != settings_before;
     let after_down = org_schema::read(conn).await?;
-    let left_after_undo = compare(&before, &after_down);
+    let left_after_undo = compare(&schema_before, &after_down);
     let rows_after = row_fingerprints(conn).await?;
     let rows_not_restored = tables_with_changed_rows(&rows_before, &rows_after);
 
@@ -758,31 +805,53 @@ pub(crate) async fn check_with_checks(
         anyhow::bail!("the down script is empty");
     }
 
-    let mut conn = db.org().acquire().await.context("take an org connection")?;
     let result: anyhow::Result<DryRun> = async {
-        let mut tx = sqlx::Connection::begin(&mut *conn)
+        let _guard = db.inner.org_writes.lock().await;
+        let mut conn = db.org().acquire().await.context("take an org connection")?;
+        let result: anyhow::Result<DryRun> = async {
+            let mut tx = sqlx::Connection::begin(&mut *conn)
+                .await
+                .context("begin the dry run transaction")?;
+            sqlx::query("SET LOCAL statement_timeout = '30s'")
+                .execute(&mut *tx)
+                .await
+                .context("set the dry run statement timeout")?;
+            sqlx::query(
+                "SELECT set_config('role', 'org', true) \
+                 WHERE pg_has_role(session_user, 'org', 'SET')",
+            )
+            .execute(&mut *tx)
             .await
-            .context("begin the dry run transaction")?;
-        sqlx::query(
-            "SELECT set_config('role', 'org', true) \
-             WHERE pg_has_role(session_user, 'org', 'SET')",
-        )
-        .execute(&mut *tx)
-        .await
-        .context("switch to org for the dry run")?;
-        let outcome = attempt_with_checks(&mut tx, &up, &down, rows, checks).await;
-        let rollback = tx
-            .rollback()
-            .await
-            .context("roll back the dry run transaction");
-        match (outcome, rollback) {
-            (Ok(dry_run), Ok(())) => Ok(dry_run),
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
+            .context("switch to org for the dry run")?;
+            let sequences = match read_sequences(&mut tx).await {
+                Ok(sequences) => sequences,
+                Err(error) => {
+                    let _ = tx.rollback().await;
+                    return Err(error);
+                }
+            };
+            let outcome = attempt_with_checks(&mut tx, &up, &down, rows, checks).await;
+            let rollback = tx
+                .rollback()
+                .await
+                .context("roll back the dry run transaction");
+            let reset = if rollback.is_ok() {
+                restore_sequences(&mut conn, &sequences).await
+            } else {
+                Ok(())
+            };
+            match (outcome, rollback, reset) {
+                (Ok(dry_run), Ok(()), Ok(())) => Ok(dry_run),
+                (Err(error), _, _) => Err(error),
+                (Ok(_), Err(error), _) => Err(error),
+                (Ok(_), Ok(()), Err(error)) => Err(error),
+            }
         }
+        .await;
+        crate::close_quietly(conn).await;
+        result
     }
     .await;
-    crate::close_quietly(conn).await;
     result
 }
 
@@ -829,6 +898,19 @@ impl Database {
         let db = self.clone();
         self.run(async move { check_with_checks(&db, &up, &down, rows.as_deref(), &checks).await })
     }
+}
+
+/// Where every sequence in `org` stands before a trial.
+async fn read_sequences(
+    conn: &mut PgConnection,
+) -> anyhow::Result<Vec<(String, Option<i64>, i64)>> {
+    sqlx::query_as(
+        "SELECT sequencename::text, last_value, start_value \
+         FROM pg_catalog.pg_sequences WHERE schemaname = 'org'",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the sequences before the trial")
 }
 
 /// Puts the sequences of `org` back where they stood before a trial, since a sequence's
@@ -966,17 +1048,11 @@ impl Database {
                 .execute(&mut *tx)
                 .await
                 .context("switch to org for the trial")?;
-                let sequences: Vec<(String, Option<i64>, i64)> = match sqlx::query_as(
-                    "SELECT sequencename::text, last_value, start_value \
-                     FROM pg_catalog.pg_sequences WHERE schemaname = 'org'",
-                )
-                .fetch_all(&mut *tx)
-                .await
-                {
+                let sequences = match read_sequences(&mut tx).await {
                     Ok(sequences) => sequences,
                     Err(error) => {
                         let _ = tx.rollback().await;
-                        return Err(error).context("read the sequences before the trial");
+                        return Err(error);
                     }
                 };
                 let outcome = async {
