@@ -10,6 +10,7 @@ use crate::sizes::{CORNER_CONTAINER, CORNER_SMALL};
 use crate::{
     Button, TextStyles,
     field::{FieldSize, field_frame},
+    icons,
 };
 
 actions!(
@@ -30,10 +31,6 @@ pub enum DatePickerEvent {
     /// The month was closed without a pick.
     Closed,
 }
-
-const CALENDAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><rect x="1.5" y="2" width="9" height="8.5" rx="1.2" fill="none" stroke="#000" stroke-width="1.25"/><path d="M1.5 4.75h9M4 1v2M8 1v2" fill="none" stroke="#000" stroke-width="1.25" stroke-linecap="round"/></svg>"##;
-const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-const CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 const POPUP_WIDTH: f32 = 242.0;
 const POPUP_PAD: f32 = 8.0;
@@ -621,7 +618,7 @@ impl DatePicker {
                             .on_click(cx.listener(Self::click_prev))
                             .child(
                                 svg()
-                                    .data(CHEVRON_LEFT)
+                                    .data(icons::CHEVRON_LEFT)
                                     .flex_none()
                                     .size(px(16.0))
                                     .text_color(colors.soft),
@@ -642,7 +639,7 @@ impl DatePicker {
                             .on_click(cx.listener(Self::click_next))
                             .child(
                                 svg()
-                                    .data(CHEVRON_RIGHT)
+                                    .data(icons::CHEVRON_RIGHT)
                                     .flex_none()
                                     .size(px(16.0))
                                     .text_color(colors.soft),
@@ -889,13 +886,17 @@ impl Render for DatePicker {
                             .text_color(text_color)
                             .child(label),
                     )
-                    .child(svg().data(CALENDAR).flex_none().size(px(13.0)).text_color(
-                        if self.disabled {
-                            colors.off
-                        } else {
-                            colors.soft
-                        },
-                    ))
+                    .child(
+                        svg()
+                            .data(icons::CALENDAR)
+                            .flex_none()
+                            .size(px(13.0))
+                            .text_color(if self.disabled {
+                                colors.off
+                            } else {
+                                colors.soft
+                            }),
+                    )
                     .on_click(cx.listener(Self::click_field)),
             );
         } else {
@@ -912,7 +913,7 @@ impl Render for DatePicker {
                     )
                     .child(
                         svg()
-                            .data(CALENDAR)
+                            .data(icons::CALENDAR)
                             .flex_none()
                             .size(px(13.0))
                             .text_color(colors.off),

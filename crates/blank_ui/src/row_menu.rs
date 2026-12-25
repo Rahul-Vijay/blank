@@ -10,7 +10,7 @@ use gpui::{
     point, prelude::*, px, svg,
 };
 
-use crate::TextStyles;
+use crate::{TextStyles, icons};
 
 actions!(row_menu, [Activate, MoveDown, MoveUp, Dismiss]);
 
@@ -32,9 +32,6 @@ const UPWARD_GAP: f32 = 6.0;
 const WINDOW_MARGIN: f32 = 8.0;
 /// The drawing priority that puts the list above everything else in the window.
 const LIST_PRIORITY: usize = 100;
-
-/// The three dots inside the mark.
-const DOTS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.5" fill="#000"/><circle cx="8" cy="8" r="1.5" fill="#000"/><circle cx="12.5" cy="8" r="1.5" fill="#000"/></svg>"##;
 
 /// One named thing to do with a row.
 #[derive(Clone)]
@@ -102,7 +99,7 @@ impl RowMenu {
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
             items,
-            icon: DOTS,
+            icon: icons::ELLIPSIS,
             upward: false,
             open: false,
             active: None,

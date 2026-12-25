@@ -13,10 +13,7 @@ use gpui::{
 };
 
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL, CORNER_SMALL};
-use crate::{TextInput, TextInputEvent, TextStyles};
-
-const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+use crate::{TextInput, TextInputEvent, TextStyles, icons};
 
 const ROW_HEIGHT: f32 = 26.0;
 const VISIBLE_ROWS: usize = 8;
@@ -706,41 +703,44 @@ impl Render for PickList {
             ),
         };
 
-        let mut field =
-            div()
-                .id(("pick-list-field", cx.entity_id()))
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .w_full()
-                .h(self.height())
-                .px(px(9.0))
-                .rounded(px(CORNER_CONTROL))
-                .border_1()
-                .border_color(border)
-                .bg(colors.field)
-                .overflow_hidden()
-                .text_body()
-                .text_color(colors.ink)
-                .when(!self.disabled, |this| {
-                    this.cursor_pointer()
-                        .on_click(cx.listener(Self::field_clicked))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(words_color)
-                        .child(words),
-                )
-                .child(svg().data(CHEVRON).flex_none().size(px(13.0)).text_color(
-                    if self.disabled {
+        let mut field = div()
+            .id(("pick-list-field", cx.entity_id()))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .w_full()
+            .h(self.height())
+            .px(px(9.0))
+            .rounded(px(CORNER_CONTROL))
+            .border_1()
+            .border_color(border)
+            .bg(colors.field)
+            .overflow_hidden()
+            .text_body()
+            .text_color(colors.ink)
+            .when(!self.disabled, |this| {
+                this.cursor_pointer()
+                    .on_click(cx.listener(Self::field_clicked))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(words_color)
+                    .child(words),
+            )
+            .child(
+                svg()
+                    .data(icons::CHEVRON_DOWN)
+                    .flex_none()
+                    .size(px(13.0))
+                    .text_color(if self.disabled {
                         colors.off
                     } else {
                         colors.soft
-                    },
-                ));
+                    }),
+            );
         if active {
             field = field.shadow(vec![
                 BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
@@ -911,7 +911,7 @@ impl Render for PickList {
                                             .when(is_chosen, |this| {
                                                 this.child(
                                                     svg()
-                                                        .data(CHECK)
+                                                        .data(icons::CHECK)
                                                         .flex_none()
                                                         .size(px(14.0))
                                                         .text_color(colors.ink),
