@@ -234,7 +234,13 @@ impl SignInView {
                     .justify_center()
                     .items_start()
                     .pl(px(layout.left()))
-                    .child(div().mb(px(48.0)).child(words)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .mb(px(48.0))
+                            .h(px(layout.block_height()))
+                            .child(words),
+                    ),
             )
         };
         if let Some(icon) = app_icon(colors, mode, layout) {
@@ -404,6 +410,16 @@ impl Layout {
     /// The gap above the buttons.
     fn button_gap(&self) -> f32 {
         if self.width >= 800.0 { 44.0 } else { 28.0 }
+    }
+
+    /// The height of the words block while it asks the person to sign in: the two
+    /// headline lines, the line, the button and the small line with the gaps between
+    /// them. The block keeps this height in every state, so the headline stays where it
+    /// is when the screen changes.
+    fn block_height(&self) -> f32 {
+        let (_, headline) = self.headline();
+        let (_, line) = self.line();
+        headline * 2.0 + 26.0 + line + self.button_gap() + 52.0 + 16.0 + 18.0
     }
 
     /// How far the logo is from the window's top.
