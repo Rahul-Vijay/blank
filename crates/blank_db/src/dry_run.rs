@@ -121,6 +121,8 @@ pub struct SchemaChange {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DryRunStep {
+    /// The script that came before the change failed to run.
+    Before,
     Up,
     Down,
 }
@@ -196,6 +198,9 @@ impl DryRun {
     pub fn problem(&self) -> Option<String> {
         if let Some(failure) = &self.failure {
             return Some(match failure.step {
+                DryRunStep::Before => {
+                    format!("What was tried before no longer runs: {}", failure.message)
+                }
                 DryRunStep::Up => format!("The change could not run: {}", failure.message),
                 DryRunStep::Down => format!("The undo could not run: {}", failure.message),
             });
@@ -624,13 +629,15 @@ pub(crate) async fn attempt(
     down: &str,
     rows: Option<&str>,
 ) -> anyhow::Result<DryRun> {
-    attempt_with_checks(conn, up, down, rows, &[]).await
+    attempt_with_before(conn, None, up, down, rows, &[]).await
 }
 
 /// Tries a change, its row changes and its checks inside a transaction that is always
-/// rolled back.
-async fn attempt_with_checks(
+/// rolled back. When `before` is given, it runs first and everything the trial says is
+/// compared with how things stood after it.
+async fn attempt_with_before(
     conn: &mut PgConnection,
+    before: Option<&str>,
     up: &str,
     down: &str,
     rows: Option<&str>,
@@ -640,6 +647,25 @@ async fn attempt_with_checks(
         .execute(&mut *conn)
         .await
         .context("set the dry run statement timeout")?;
+
+    if let Some(before) = before
+        && let ScriptOutcome::Refused(message) = run_script(conn, before)
+            .await
+            .context("try what came before")?
+    {
+        return Ok(DryRun {
+            failure: Some(DryRunFailure {
+                step: DryRunStep::Before,
+                message,
+            }),
+            changes: Vec::new(),
+            left_after_undo: Vec::new(),
+            rows_not_restored: Vec::new(),
+            rows_failure: None,
+            role_settings_altered: false,
+            checks: Vec::new(),
+        });
+    }
 
     let settings_before = role_settings(conn).await?;
     let schema_before = org_schema::read(conn).await?;
@@ -796,6 +822,20 @@ pub(crate) async fn check_with_checks(
     rows: Option<&str>,
     checks: &[DryRunCheck],
 ) -> anyhow::Result<DryRun> {
+    check_with_before(db, None, up, down, rows, checks).await
+}
+
+/// Tries what came before, then a change, its rows and its checks, and its undo inside
+/// a transaction that is always rolled back. Everything the trial reports is about the
+/// change and its undo alone, against how things stood after what came before.
+async fn check_with_before(
+    db: &Database,
+    before: Option<&str>,
+    up: &str,
+    down: &str,
+    rows: Option<&str>,
+    checks: &[DryRunCheck],
+) -> anyhow::Result<DryRun> {
     let up = up.trim().to_string();
     let down = down.trim().to_string();
     if up.is_empty() {
@@ -804,6 +844,16 @@ pub(crate) async fn check_with_checks(
     if down.is_empty() {
         anyhow::bail!("the down script is empty");
     }
+    let before = match before {
+        Some(script) => {
+            let script = script.trim().to_string();
+            if script.is_empty() {
+                anyhow::bail!("the script tried before is empty");
+            }
+            Some(script)
+        }
+        None => None,
+    };
 
     let result: anyhow::Result<DryRun> = async {
         let _guard = db.inner.org_writes.lock().await;
@@ -830,7 +880,8 @@ pub(crate) async fn check_with_checks(
                     return Err(error);
                 }
             };
-            let outcome = attempt_with_checks(&mut tx, &up, &down, rows, checks).await;
+            let outcome =
+                attempt_with_before(&mut tx, before.as_deref(), &up, &down, rows, checks).await;
             let rollback = tx
                 .rollback()
                 .await
@@ -897,6 +948,28 @@ impl Database {
         let down = down.into();
         let db = self.clone();
         self.run(async move { check_with_checks(&db, &up, &down, rows.as_deref(), &checks).await })
+    }
+
+    /// Tries what came before, then a change, the row changes that go with it when
+    /// given and each check when given, then the change's undo inside a transaction
+    /// that is always rolled back. Everything the trial reports is about the change and
+    /// its undo alone, against how things stood after what came before.
+    pub fn dry_run_with_before(
+        &self,
+        before: impl Into<String>,
+        up: impl Into<String>,
+        down: impl Into<String>,
+        rows: Option<String>,
+        checks: Option<Vec<DryRunCheck>>,
+    ) -> impl Future<Output = anyhow::Result<DryRun>> + Send + 'static {
+        let before = before.into();
+        let up = up.into();
+        let down = down.into();
+        let checks = checks.unwrap_or_default();
+        let db = self.clone();
+        self.run(async move {
+            check_with_before(&db, Some(&before), &up, &down, rows.as_deref(), &checks).await
+        })
     }
 }
 
