@@ -26,9 +26,9 @@ you. It works only where you declared it (the topics `editing` and `actions`).
   With `show`, one thing in full, as the statements that make it.
 - `guide`: this manual. Topics: `lists`, `sheets`, `facts`, `changes`, `rows`, `cards`,
   `editing`, `layout`, `pages`, `actions`, `people`, `files`.
-- `look`: a picture of a screen as the person sees it, at the size of their window:
-  a list, a list with its new-row form, a record, a page or Today, also of a tried
-  change by its number. The topic `layout` says when to look.
+- `look`: a picture of a screen as the person sees it, at the size of their window: a list,
+  a list as its board or its calendar, a list with its new-row form, a record, a page or
+  Today, also of a tried change by its number. The topic `layout` says when to look.
 - `read`: one SQL query that reads, as the person you work for, or with `as` as
   someone else. It cannot change anything.
 - `today`: what is on the person's Today page right now: what waits for their yes,

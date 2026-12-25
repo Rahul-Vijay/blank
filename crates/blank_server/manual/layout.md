@@ -130,9 +130,9 @@ These are advice, not rules. The person's wish wins over every one of them.
 
 ## Look at what you make
 
-The `look` tool gives you a picture of a screen as the person sees it, at the size
-of their window: Today, a list, a list with its new-row form open, a sheet or a
-page.
+The `look` tool gives you a picture of a screen as the person sees it, at the size of
+their window: Today, a list, a list as its board or its calendar, a list with its
+new-row form open, a sheet or a page.
 
 - Use it when the person talks about how something looks or where something is.
   A picture answers that better than the layout does.
@@ -141,6 +141,10 @@ page.
   before you propose it. Nothing is kept. Fix what looks off first: a cut word,
   fields that are uneven or cramped, an empty block, a column far wider than its
   values.
+- After you give a list `"show_as"`, look at it with `"as"` set to `"board"` or
+  `"calendar"`, and for a calendar give the `"month"` most of its rows fall in: is each
+  card's first line the thing's name, are the columns the steps in their order, do the
+  items sit on the days they should?
 - A look takes a few seconds. Do not look for a change that changes no screen,
   such as adding rows.
 - When there is no picture and the tool says why, go on without one. Do not tell

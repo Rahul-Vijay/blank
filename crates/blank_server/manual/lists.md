@@ -129,6 +129,9 @@ the list does not have is left out, and the other one stays.
 When a person asks for a board or a calendar of what a list holds, this is the answer.
 Do not make a second list or a page for the same rows.
 
+Before you propose it, try the change and look at the list with `"as"` (the guide on
+`layout`).
+
 ## Settings
 
 All are optional, inside `{"list": {...}}`.
