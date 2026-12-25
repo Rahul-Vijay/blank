@@ -1,7 +1,10 @@
 //! Reading a list's board and calendar rows, and how their cards or items move.
 
 use anyhow::Context;
-use blank_core::{BoardCardRow, BoardMove, BoardPage, EditDecl, Filter, Json, ListViews, SheetRef};
+use blank_core::{
+    BoardCardRow, BoardMove, BoardPage, CalendarAdd, CalendarItemRow, CalendarPage, DayMove,
+    EditDecl, FieldKind, Filter, Json, ListViews, SheetRef,
+};
 use sqlx::PgConnection;
 
 use crate::Database;
@@ -142,6 +145,111 @@ pub(crate) async fn read_board(
     })
 }
 
+type CalendarRow = (
+    String,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+/// Reads a list's calendar items on `conn`.
+pub(crate) async fn read_calendar(
+    conn: &mut PgConnection,
+    asked: &ListNarrow,
+    first_day: String,
+    last_day: String,
+) -> anyhow::Result<CalendarPage> {
+    let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
+    let views = ListViews::read(settings.as_ref().and_then(|s| s.get("show_as")));
+    let Some(view) = views.calendar else {
+        return Ok(CalendarPage::default());
+    };
+    let day = view.day;
+    let type_name: Option<String> = sqlx::query_scalar(
+        "SELECT t.typname::text FROM blank.list_shape($1) s \
+           JOIN pg_type t ON t.oid = s.type_id WHERE s.name = $2",
+    )
+    .bind(&asked.list)
+    .bind(&day)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the calendar's day column")?;
+    let Some(type_name) = type_name else {
+        return Ok(CalendarPage::default());
+    };
+    if !matches!(type_name.as_str(), "date" | "timestamp" | "timestamptz") {
+        return Ok(CalendarPage::default());
+    }
+    let words = crate::finds::search_words(asked.search.as_deref());
+    let filters = crate::finds::filters_to_json(&asked.filters).to_string();
+    let rows: Vec<CalendarRow> = sqlx::query_as(
+        "SELECT day, time_text, name, detail, row_key::text, open_kind, open_key, matching \
+           FROM blank.list_calendar_rows($1, $2::date, $3::date, $4, $5::text[], $6::jsonb, $7)",
+    )
+    .bind(&asked.list)
+    .bind(&first_day)
+    .bind(&last_day)
+    .bind(asked.scope.as_deref())
+    .bind(&words)
+    .bind(&filters)
+    .bind(i32::try_from(BOARD_ROWS).unwrap_or(i32::MAX))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(crate::finds::map_find_error)
+    .context("read the list's calendar rows")?;
+    let kinds = crate::sheets::sheet_kinds(&mut *conn).await?;
+    let matched = rows.first().map(|row| row.7).unwrap_or(0);
+    let mut items = Vec::with_capacity(rows.len());
+    for (day, time, name, detail, row_key, open_kind, open_key, _) in rows {
+        let opens = match (open_kind, open_key) {
+            (Some(kind), Some(key)) if kinds.iter().any(|known| known == &kind) => {
+                Some(SheetRef { kind, key })
+            }
+            _ => None,
+        };
+        items.push(CalendarItemRow {
+            day,
+            time,
+            name,
+            detail,
+            row_key: crate::edits::parse_row_key(row_key.as_deref())?,
+            opens,
+        });
+    }
+    let declaration = crate::edits::list_declaration(&mut *conn, &asked.list).await?;
+    let mut move_day = None;
+    let mut add = None;
+    if let Some(decl) = declaration
+        && let Some(column) = decl
+            .columns
+            .iter()
+            .find(|column| column.view_column.as_deref() == Some(day.as_str()))
+    {
+        move_day = Some(DayMove {
+            table: decl.table.clone(),
+            column: column.table_column.clone(),
+            time: matches!(type_name.as_str(), "timestamp" | "timestamptz"),
+        });
+        if decl.can_add && matches!(column.spec.kind, FieldKind::Date | FieldKind::Moment) {
+            add = Some(CalendarAdd {
+                field: column.view_column.clone().unwrap_or_else(|| day.clone()),
+                column: column.table_column.clone(),
+            });
+        }
+    }
+    let total = (matched > items.len() as i64).then_some(matched.max(0) as u64);
+    Ok(CalendarPage {
+        items,
+        move_day,
+        add,
+        total,
+    })
+}
+
 /// How many rows or items a board or calendar call returns at most.
 pub const BOARD_ROWS: u32 = 500;
 
@@ -156,6 +264,24 @@ impl Database {
             crate::lists::read_only(&db, async |conn| read_board(&mut *conn, &asked).await)
                 .await
                 .context("read the list's board")
+        })
+    }
+
+    /// Reads a list's calendar items whose day falls from `first_day` to `last_day`,
+    /// both included, narrowed by a process, search words and filters.
+    pub fn calendar(
+        &self,
+        asked: ListNarrow,
+        first_day: String,
+        last_day: String,
+    ) -> impl Future<Output = anyhow::Result<CalendarPage>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| {
+                read_calendar(&mut *conn, &asked, first_day, last_day).await
+            })
+            .await
+            .context("read the list's calendar")
         })
     }
 }
