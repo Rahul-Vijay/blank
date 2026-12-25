@@ -1,6 +1,9 @@
 //! One board block: its columns of cards, shown side by side.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -8,10 +11,10 @@ use blank_ui::{
     EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, UI_FONT, icons, ui_font_features,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    EntityId, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, MouseButton,
-    MouseUpEvent, Pixels, Render, ScrollHandle, Subscription, Window, actions, canvas, div,
-    prelude::*, px, relative, svg,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div,
+    DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
+    KeyBinding, MouseButton, MouseUpEvent, Pixels, Point, Render, ScrollHandle, Subscription,
+    Window, actions, canvas, div, prelude::*, px, relative, svg,
 };
 
 actions!(
@@ -262,6 +265,8 @@ pub struct BoardView {
     _focus_subscriptions: Vec<Subscription>,
     /// The card being dragged, when one is.
     drag: Option<DragState>,
+    /// Where each column stands on screen, last drawn.
+    column_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
 }
 
 /// A card being dragged to another column.
@@ -277,6 +282,8 @@ struct CardDrag {
 struct DragState {
     /// The card's own spot.
     spot: Spot,
+    /// The column the pointer is over that can take the card, other than its own.
+    target: Option<usize>,
 }
 
 /// A copy of a card following the pointer while it is dragged.
@@ -394,6 +401,7 @@ impl BoardView {
             keyboard_here: false,
             _focus_subscriptions: Vec::new(),
             drag: None,
+            column_bounds: Rc::new(RefCell::new(Vec::new())),
         };
         view.show(block, cx);
         view
@@ -651,12 +659,29 @@ impl BoardView {
             .any(|menu| menu.read(cx).is_open())
     }
 
+    /// The column under `pointer` that a card from the column at `from` can move to.
+    fn drag_target(&self, pointer: Point<Pixels>, from: usize) -> Option<usize> {
+        let bounds = self.column_bounds.borrow();
+        bounds
+            .iter()
+            .enumerate()
+            .take(self.columns.len())
+            .find_map(|(index, bounds)| {
+                let bounds = bounds.as_ref()?;
+                (bounds.contains(&pointer)
+                    && index != from
+                    && !self.columns[index].value.is_empty())
+                .then_some(index)
+            })
+    }
+
     /// Notes that the card at `spot` has started to be dragged.
-    fn begin_drag(&mut self, spot: Spot, cx: &mut Context<Self>) {
+    fn begin_drag(&mut self, spot: Spot, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.is_some() {
             return;
         }
-        self.drag = Some(DragState { spot });
+        let target = self.drag_target(pointer, spot.column);
+        self.drag = Some(DragState { spot, target });
         cx.notify();
     }
 
@@ -900,7 +925,25 @@ impl BoardView {
             }
         }
 
+        let lit = self.drag.as_ref().and_then(|drag| drag.target) == Some(column_index);
+        let bounds_cell = self.column_bounds.clone();
+        let measure = canvas(
+            move |bounds, _, _| {
+                let mut all = bounds_cell.borrow_mut();
+                if all.len() <= column_index {
+                    all.resize(column_index + 1, None);
+                }
+                all[column_index] = Some(bounds);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
         let column_box = div()
+            .relative()
             .flex()
             .flex_col()
             .h_full()
@@ -919,7 +962,21 @@ impl BoardView {
                 .min_w(px(MIN_COLUMN_WIDTH))
                 .max_w(px(MAX_COLUMN_WIDTH)),
         };
-        column_box.child(heading).child(body).into_any_element()
+        let column_box = column_box.child(heading).child(body).child(measure);
+        let column_box = if lit {
+            column_box.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .border_2()
+                    .border_color(colors.focus),
+            )
+        } else {
+            column_box
+        };
+        column_box.into_any_element()
     }
 
     /// One card: its name, then its detail and amount when they are there.
@@ -1003,8 +1060,9 @@ impl BoardView {
                     let width = preview_width.get();
                     let preview = drag.card.clone();
                     if let Some(board) = board.upgrade() {
+                        let pointer = window.mouse_position();
                         let handle = board.update(cx, |this, cx| {
-                            this.begin_drag(drag.from, cx);
+                            this.begin_drag(drag.from, pointer, cx);
                             this.focus_handle.clone()
                         });
                         window.focus(&handle, cx);
@@ -1073,11 +1131,29 @@ impl Render for BoardView {
         }
         self.watch_menus(_window, cx);
         let tracker = self.drag_tracker(cx);
+        let drag_moves = cx.entity().downgrade();
         let mut root = div()
             .id(("board-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
             .key_context("Board")
             .relative()
+            .on_drag_move::<CardDrag>(move |event: &DragMoveEvent<CardDrag>, _window, cx| {
+                let pointer = event.event.position;
+                drag_moves
+                    .update(cx, |this, cx| {
+                        let Some(from) = this.drag.as_ref().map(|drag| drag.spot.column) else {
+                            return;
+                        };
+                        let target = this.drag_target(pointer, from);
+                        if let Some(drag) = this.drag.as_mut()
+                            && drag.target != target
+                        {
+                            drag.target = target;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            })
             .on_action(cx.listener(Self::on_move_down))
             .on_action(cx.listener(Self::on_move_up))
             .on_action(cx.listener(Self::on_move_left))
