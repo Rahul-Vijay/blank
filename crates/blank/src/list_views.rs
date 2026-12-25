@@ -2,7 +2,9 @@
 
 use blank_core::{Block, BoardCard, BoardColumn, BoardPage, Json, JsonMap, ListViewKind};
 use blank_theme::ActiveTheme;
-use blank_ui::{PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes};
+use blank_ui::{
+    Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes,
+};
 use gpui::{
     AnyElement, Context, Entity, IntoElement, SharedString, Subscription, Window, div, prelude::*,
     px,
@@ -43,6 +45,8 @@ pub(super) struct ListViewState {
     board_view: Option<BoardEntry>,
     /// The board's columns of cards, as the board view was last given them.
     board_block: Option<Block>,
+    /// Why the board's rows could not be read, when they could not.
+    board_problem: Option<String>,
 }
 
 impl ListViewState {
@@ -53,6 +57,7 @@ impl ListViewState {
         self.board = None;
         self.board_view = None;
         self.board_block = None;
+        self.board_problem = None;
     }
 }
 
@@ -108,6 +113,7 @@ impl ListView {
 
     /// A page has arrived: once it carries the clicked view, the override is done.
     pub(super) fn sync_views_after_show(&mut self) {
+        self.views.board_problem = None;
         let Some(target) = self.views.view_override else {
             return;
         };
@@ -135,8 +141,17 @@ impl ListView {
         let block = board_block(&board);
         self.views.board = Some(board);
         self.views.board_block = Some(block.clone());
+        self.views.board_problem = None;
         let view = self.ensure_board_view(cx);
         view.update(cx, |view, cx| view.show(block, cx));
+        cx.notify();
+    }
+
+    /// Says why the board's rows could not be read, without dropping the list's rows.
+    pub fn fail_board(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
+        self.views.board_problem = Some(reason.into());
+        self.views.board = None;
+        self.views.board_block = None;
         cx.notify();
     }
 
@@ -193,6 +208,43 @@ impl ListView {
 
     /// The board in place of the rows and the column names.
     pub(super) fn render_board_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(problem) = self.views.board_problem.clone() {
+            let colors = cx.theme().colors;
+            return div()
+                .flex()
+                .gap(px(12.0))
+                .pt(px(14.0))
+                .px(px(ROW_EDGE))
+                .pb(px(18.0))
+                .border_t_1()
+                .border_color(colors.line)
+                .child(
+                    div()
+                        .flex_none()
+                        .mt(px(4.0))
+                        .child(Mark::new(MarkKind::Fail)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.bad)
+                                .child("Blank could not read this list. Nothing was changed."),
+                        )
+                        .child(
+                            div()
+                                .mt(px(2.0))
+                                .text_meta()
+                                .text_color(colors.soft)
+                                .child(problem),
+                        ),
+                )
+                .into_any_element();
+        }
         let can_add = self
             .page
             .as_ref()

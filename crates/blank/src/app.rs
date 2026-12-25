@@ -2342,7 +2342,7 @@ impl BlankWindow {
                 this.list_load = None;
                 this.list.update(cx, |list, cx| match answer {
                     Ok(board) => list.show_board(board, cx),
-                    Err(error) => list.fail(format!("{error:#}"), cx),
+                    Err(error) => list.fail_board(format!("{error:#}"), cx),
                 });
                 cx.notify();
             })
