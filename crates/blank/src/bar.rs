@@ -2,7 +2,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
-use blank_ui::{Button, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{
+    Button, RowMenu, RowMenuItem, TextInput, TextInputEvent, TextStyles, WorkingRing,
+    WorkingRingSize,
+};
 use gpui::{
     App, Bounds, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Window, canvas, div,
@@ -27,6 +30,9 @@ const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 
 /// The cross that puts the reply away: 16 px.
 const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
+
+/// The plus that opens the bar's menu.
+const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
 /// What the bar tells the window.
 #[derive(Clone, PartialEq, Eq)]
@@ -61,6 +67,7 @@ enum BarState {
 /// The one text line at the bottom of every window.
 pub struct Bar {
     field: Entity<TextInput>,
+    plus_menu: Entity<RowMenu>,
     focus_handle: FocusHandle,
     state: BarState,
     /// Whether the bar is drawn without its bottom-strip frame, so that its field can sit
@@ -80,9 +87,23 @@ impl Bar {
             TextInputEvent::Changed => cx.notify(),
             TextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
         });
+        let plus_menu = cx.new(|cx| {
+            RowMenu::new(
+                vec![
+                    RowMenuItem::new("Open a file from this computer"),
+                    RowMenuItem::new("New Excel file").separated(),
+                    RowMenuItem::new("New Word file"),
+                    RowMenuItem::new("New PDF"),
+                ],
+                cx,
+            )
+            .icon(PLUS)
+            .upward()
+        });
 
         Self {
             field,
+            plus_menu,
             focus_handle: cx.focus_handle(),
             state: BarState::Ready,
             frameless: false,
@@ -361,7 +382,7 @@ impl Bar {
             .gap(px(8.0))
             .w_full()
             .h(px(BAR_FIELD_HEIGHT))
-            .pl(px(12.0))
+            .pl(px(if self.frameless { 12.0 } else { 5.0 }))
             .pr(px(6.0))
             .rounded(px(CORNER_CONTAINER))
             .border_1()
@@ -374,6 +395,7 @@ impl Bar {
                     BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
                 ])
             })
+            .when(!self.frameless, |this| this.child(self.plus_menu.clone()))
             .child(self.field.clone())
             .child(
                 Button::new(("bar-send", cx.entity_id()), "")
