@@ -6,6 +6,101 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Json, ListEdit, SheetRef};
 
+/// Which of a list's views a person is looking at: its columns, a board or a calendar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListViewKind {
+    /// The list's columns, the default.
+    #[default]
+    List,
+    /// The board.
+    Board,
+    /// The calendar.
+    Calendar,
+}
+
+/// The views a list's comment declares for a person to switch between besides its
+/// columns: a board and a calendar, each with the columns it reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListViews {
+    /// The board view, when the comment declares one.
+    #[serde(default)]
+    pub board: Option<BoardView>,
+    /// The calendar view, when the comment declares one.
+    #[serde(default)]
+    pub calendar: Option<CalendarView>,
+}
+
+/// How a list's board is made: the column its columns come from, and up to three lines
+/// of a card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardView {
+    /// The view column whose values make the board's columns.
+    pub by: String,
+    /// The line that names a card, when the comment names a column.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The line under a card's name, when the comment names a column.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// The line that shows an amount, when the comment names a column.
+    #[serde(default)]
+    pub amount: Option<String>,
+}
+
+/// How a list's calendar is made: the day column and up to two lines of an item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarView {
+    /// The view column that holds a day or a day and a time.
+    pub day: String,
+    /// The line that names an item, when the comment names a column.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The line under an item's name, when the comment names a column.
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// A non-empty JSON string, as a view names a column.
+fn view_text(value: Option<&Json>) -> Option<String> {
+    match value {
+        Some(Json::String(text)) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
+impl ListViews {
+    /// Reads a list's `"views"` setting leniently. A view without its needed column, or
+    /// with one that is not text, is left out; a view it does not know is skipped.
+    pub fn read(value: Option<&Json>) -> ListViews {
+        let Some(Json::Object(views)) = value else {
+            return ListViews::default();
+        };
+        let board = views.get("board").and_then(|value| {
+            let Json::Object(board) = value else {
+                return None;
+            };
+            Some(BoardView {
+                by: view_text(board.get("by"))?,
+                name: view_text(board.get("name")),
+                detail: view_text(board.get("detail")),
+                amount: view_text(board.get("amount")),
+            })
+        });
+        let calendar = views.get("calendar").and_then(|value| {
+            let Json::Object(calendar) = value else {
+                return None;
+            };
+            Some(CalendarView {
+                day: view_text(calendar.get("day"))?,
+                name: view_text(calendar.get("name")),
+                detail: view_text(calendar.get("detail")),
+            })
+        });
+        ListViews { board, calendar }
+    }
+}
+
 /// How a person arranged a list's columns for themselves. Empty means the list as it was
 /// built. A column is always named by the view's own column name, never by a label.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -693,5 +788,42 @@ mod tests {
             look: Default::default(),
         }));
         assert!(plain.row_keys.is_empty());
+    }
+
+    #[test]
+    fn views_are_read_leniently() {
+        let parsed = |json: &str| {
+            let value: Json = serde_json::from_str(json).unwrap();
+            ListViews::read(Some(&value))
+        };
+        let views = parsed(
+            r#"{"board":{"by":"Stage","name":"Job","detail":"Customer","amount":"Price"},
+                "calendar":{"day":"Starts","name":"Job"},
+                "timeline":{"by":"Starts"}}"#,
+        );
+        assert_eq!(
+            views.board,
+            Some(BoardView {
+                by: "Stage".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+                amount: Some("Price".to_string()),
+            })
+        );
+        assert_eq!(
+            views.calendar,
+            Some(CalendarView {
+                day: "Starts".to_string(),
+                name: Some("Job".to_string()),
+                detail: None,
+            })
+        );
+
+        let missing = parsed(r#"{"board":{"name":"Job"},"calendar":{"day":7},"other":{}}"#);
+        assert_eq!(missing, ListViews::default());
+        assert_eq!(
+            ListViews::read(Some(&serde_json::json!("none"))),
+            ListViews::default()
+        );
     }
 }
