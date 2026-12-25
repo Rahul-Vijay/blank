@@ -80,9 +80,6 @@ mod macos {
     /// card named `Your workspace` with two lines.
     const FIRST_RUN_DESCRIBE: &str = r##"stand-in: tool propose_change {"title": "Add a list of orders", "up": "CREATE TABLE org.orders (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, status text); CREATE VIEW org.order_list AS SELECT o.name AS \"Name\", o.status AS \"Status\", o.id AS order_id FROM org.orders o ORDER BY o.name; COMMENT ON VIEW org.order_list IS '{\"list\": {\"name\": \"Orders\", \"order\": 1}}';", "down": "DROP VIEW org.order_list; DROP TABLE org.orders;", "card": {"name": "Your workspace", "plan": "Add a list of orders with their status.", "lines": [{"name": "Orders", "detail": "Your spreadsheet"}, {"name": "Order status", "detail": "Open or done"}]}}"##;
 
-    /// The ask typed while the first run waits for approval, which is held until approval.
-    const FIRST_RUN_HELD_ASK: &str = "stand-in: one more thing";
-
     /// The four-line reply shown in the bar pictures.
     const REPLY_LINES: &str = concat!(
         "Three invoices are overdue, $8,940 in all.\n",
@@ -2690,23 +2687,11 @@ mod macos {
         blank_window_first_run(
             FirstRunStep::Build,
             FirstRunScreen::Build {
-                rows: vec![
-                    first_run_row(
-                        FirstRunRowState::Working,
-                        "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
-                        "Thinking",
-                    ),
-                    first_run_row(
-                        FirstRunRowState::Later,
-                        "Take a 40% deposit on jobs over $15,000",
-                        "Next",
-                    ),
-                    first_run_row(
-                        FirstRunRowState::Later,
-                        "Remind me 3 days before an invoice is due",
-                        "Next",
-                    ),
-                ],
+                rows: vec![first_run_row(
+                    FirstRunRowState::Working,
+                    "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
+                    "Thinking",
+                )],
             },
             window,
             cx,
@@ -2714,16 +2699,10 @@ mod macos {
     }
 
     fn window_first_run_ready(window: &mut Window, cx: &mut App) -> AnyView {
-        let mut rows = first_run_prepared_rows();
-        rows.push(first_run_row(
-            FirstRunRowState::Later,
-            "Remind me 3 days before an invoice is due",
-            "After you approve",
-        ));
         blank_window_first_run(
             FirstRunStep::Ready,
             FirstRunScreen::Ready {
-                rows,
+                rows: first_run_prepared_rows(),
                 approving: false,
             },
             window,
@@ -5220,18 +5199,11 @@ mod macos {
         blank_window_first_run(
             FirstRunStep::Build,
             FirstRunScreen::Build {
-                rows: vec![
-                    first_run_row(
-                        FirstRunRowState::Working,
-                        "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
-                        "Reading your workspace",
-                    ),
-                    first_run_row(
-                        FirstRunRowState::Later,
-                        "Take a 40% deposit on jobs over $15,000",
-                        "Next",
-                    ),
-                ],
+                rows: vec![first_run_row(
+                    FirstRunRowState::Working,
+                    "We are Hillside Roofing, six people. HubSpot for leads, QuickBooks for invoices.",
+                    "Reading your workspace",
+                )],
             },
             window,
             cx,
@@ -11228,8 +11200,6 @@ mod macos {
         connected: String,
         /// How many prepared rows the ready screen showed.
         prepared: usize,
-        /// How many asks were held while the first run waited for approval.
-        held: usize,
         /// The names in the top bar after approval, joined by a comma and a space.
         lists: String,
     }
@@ -11251,7 +11221,7 @@ mod macos {
     }
 
     /// Goes through the whole first run with a stand-in AI: connects it, describes the
-    /// business, holds an ask typed while ready, and approves what the AI built.
+    /// business and approves what the AI built.
     fn live_first_run(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
@@ -11385,62 +11355,21 @@ mod macos {
                 &mut saved,
             )?;
 
-            let turns_before = cx.read(|cx| store.read(cx).turns().len());
-            type_in_bar(cx, window, FIRST_RUN_HELD_ASK, false);
-            wait_for_setup(cx, "the ask typed while ready to be held", |cx| {
-                let bar = view.read(cx).bar().read(cx);
-                let store = store.read(cx);
-                !bar.is_working()
-                    && !bar.is_done()
-                    && store.turns().len() == turns_before
-                    && store.first_run() == Some(FirstRunStep::Ready)
-            })?;
-            settle(cx);
-            let held = 1usize;
-            let still_ready = cx.read(|cx| {
-                let bar = view.read(cx).bar().read(cx);
-                let store = store.read(cx);
-                !bar.is_working()
-                    && !bar.is_done()
-                    && store.turns().len() == turns_before
-                    && store.first_run() == Some(FirstRunStep::Ready)
-                    && prepared_rows_on_ready_screen(store) == prepared
-            });
-            if !still_ready {
-                anyhow::bail!("the ask typed while ready was not held");
-            }
-            save_live_picture(
-                cx,
-                window,
-                output_dir,
-                "live-first-run-held-light.png",
-                &mut saved,
-            )?;
-
             cx.simulate_click(
                 window,
                 point(px(FIRST_RUN_APPROVE_CLICK.0), px(FIRST_RUN_APPROVE_CLICK.1)),
                 Modifiers::default(),
             );
-            let heard = format!(
-                "The stand-in heard {} characters. Things in view: 0. Turn 2 of stand-in-1.",
-                FIRST_RUN_HELD_ASK.chars().count()
-            );
             wait_for_setup(
                 cx,
-                "approving the first run and the held ask being answered in the bar",
+                "approving the first run and the workspace opening on Today",
                 |cx| {
                     let store = store.read(cx);
                     let named = store
                         .lists()
                         .iter()
                         .any(|list| list.name == FIRST_RUN_LIST_NAME);
-                    let bar = view.read(cx).bar().read(cx);
-                    let answered = bar.is_done()
-                        && bar
-                            .summary()
-                            .is_some_and(|summary| summary.starts_with(&heard));
-                    store.first_run().is_none() && store.lists().len() == 1 && named && answered
+                    store.first_run().is_none() && store.lists().len() == 1 && named
                 },
             )?;
             settle(cx);
@@ -11465,7 +11394,6 @@ mod macos {
                 saved,
                 connected,
                 prepared,
-                held,
                 lists,
             })
         })();
@@ -11600,7 +11528,6 @@ mod macos {
             saved: first_run_saved,
             connected,
             prepared,
-            held,
             lists,
         } = first_run;
 
@@ -11647,9 +11574,7 @@ mod macos {
         println!("set-up: cancelled while waiting for the sign-in: {cancel_ai}");
         println!("first run: connected: {connected}");
         println!("first run: prepared: {prepared}");
-        println!("first run: held: {held}");
         println!("first run: approved: lists: {lists}");
-        println!("first run: held ask answered");
         println!("hand change: {}", hand.saved);
         println!("hand change: {}", hand.taken_back);
         println!("hand change: {}", hand.added);

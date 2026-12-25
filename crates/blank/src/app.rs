@@ -753,15 +753,6 @@ impl BlankWindow {
     fn refresh_first_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let step = self.first_run_step(cx);
         let previous = self.shown_step;
-        let fell_back = matches!(
-            self.shown_step,
-            Some(FirstRunStep::Build | FirstRunStep::Ready)
-        ) && step == Some(FirstRunStep::Describe);
-        if fell_back && !self.held.is_empty() {
-            let count = self.held.len();
-            self.held.clear();
-            tracing::info!(count, "forgot held asks after the first-run work ended");
-        }
         self.shown_step = step;
         if step == Some(FirstRunStep::Describe) && previous != Some(FirstRunStep::Describe) {
             self.focus_bar_field(window, cx);
@@ -782,19 +773,15 @@ impl BlankWindow {
         self.pump_held(window, cx);
     }
 
-    /// Sends the oldest held ask when the workspace is open, the AI is ready, no request of
-    /// this window is under way, and the step is neither Build nor Ready.
-    fn pump_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Sends the oldest held ask when the workspace is open, the AI is ready and no request
+    /// of this window is under way.
+    fn pump_held(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.held.is_empty() || self.request.is_some() {
             return;
         }
         let Some(store) = self.store.clone() else {
             return;
         };
-        let step = self.first_run_step(cx);
-        if matches!(step, Some(FirstRunStep::Build | FirstRunStep::Ready)) {
-            return;
-        }
         let (open, ai_ready) = {
             let store = store.read(cx);
             (
@@ -817,13 +804,6 @@ impl BlankWindow {
                 self.request = Some(request);
                 self.request_words = Some(words.clone());
                 self.asking_before = before;
-                if step.is_none() {
-                    let status = status_with_more("Thinking", self.held.len());
-                    self.bar.update(cx, |bar, cx| {
-                        bar.set_text(words, cx);
-                        bar.set_working(status, window, cx);
-                    });
-                }
             }
             Err(_) => {
                 tracing::warn!("a held ask could not be sent");
@@ -921,20 +901,13 @@ impl BlankWindow {
                     .last()
                     .map(|turn| status_words(turn).to_string())
                     .unwrap_or_else(|| "Thinking".to_string());
-                let words = self.request_words.clone().unwrap_or_default();
-                let mut rows = vec![FirstRunRow {
-                    state: FirstRunRowState::Working,
-                    words,
-                    beside: status,
-                }];
-                for ask in &self.held {
-                    rows.push(FirstRunRow {
-                        state: FirstRunRowState::Later,
-                        words: ask.clone(),
-                        beside: "Next".to_string(),
-                    });
+                FirstRunScreen::Build {
+                    rows: vec![FirstRunRow {
+                        state: FirstRunRowState::Working,
+                        words: self.request_words.clone().unwrap_or_default(),
+                        beside: status,
+                    }],
                 }
-                FirstRunScreen::Build { rows }
             }
             FirstRunStep::Ready => {
                 let mut rows = Vec::new();
@@ -958,13 +931,6 @@ impl BlankWindow {
                             beside: item.meta.clone(),
                         }),
                     }
-                }
-                for ask in &self.held {
-                    rows.push(FirstRunRow {
-                        state: FirstRunRowState::Later,
-                        words: ask.clone(),
-                        beside: "After you approve".to_string(),
-                    });
                 }
                 FirstRunScreen::Ready {
                     rows,
@@ -1570,8 +1536,8 @@ impl BlankWindow {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         tracing::info!(characters = text.chars().count(), "a request was sent");
-        if let Some(step) = self.first_run_step(cx) {
-            self.first_run_bar(step, text, window, cx);
+        if self.first_run_step(cx).is_some() {
+            self.first_run_bar(text, window, cx);
             return Ok(());
         }
         if self.store.is_none() {
@@ -1638,21 +1604,15 @@ impl BlankWindow {
         }
     }
 
-    /// Takes an ask typed in the bar during the first run: sends a description at once while
-    /// the workspace is open on Describe, and holds every other ask for later.
-    fn first_run_bar(
-        &mut self,
-        step: FirstRunStep,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Takes an ask typed in the Describe step's field: sends the description at once while
+    /// the workspace is open, and holds it while the workspace is still opening.
+    fn first_run_bar(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let open = store
             .as_ref()
             .is_some_and(|store| matches!(store.read(cx).phase(), Phase::Open));
         self.bar.update(cx, |bar, cx| bar.set_text("", cx));
-        if step == FirstRunStep::Describe && open {
+        if open {
             if let Some(store) = store {
                 let before = attention::asking_ids(store.read(cx).today());
                 let sent =
@@ -3673,13 +3633,9 @@ impl Render for BlankWindow {
                         )
                     }),
             )
-            .when(
-                !matches!(
-                    first_run_step,
-                    Some(FirstRunStep::Connect | FirstRunStep::Describe)
-                ) && ai_allowed,
-                |this| this.child(self.bar.clone()),
-            );
+            .when(first_run_step.is_none() && ai_allowed, |this| {
+                this.child(self.bar.clone())
+            });
         root.into_any_element()
     }
 }
