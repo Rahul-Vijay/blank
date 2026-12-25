@@ -7,7 +7,7 @@ use blank_protocol::Values;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent, TextStyles,
-    TooltipExt, sizes,
+    TooltipExt, icons, sizes,
 };
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle,
@@ -26,18 +26,6 @@ const VALUES_LIMIT: u32 = 50;
 
 /// The key of the quiet last row that stands for more values than were shown.
 const MORE_KEY: &str = "\u{0}more";
-
-/// The small cross after a filter's chip that takes the filter away.
-const CROSS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3L3 9" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
-
-/// The small plus in front of the word that opens the columns menu.
-const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
-
-/// The small chevron at the right of a filter's picker.
-const CHEVRON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-
-/// The tick in a ticked filter value.
-const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// One value a filter for a column can keep, with its count.
 #[derive(Clone)]
@@ -868,7 +856,7 @@ impl Render for FilterBar {
                 .with_tooltip("Remove")
                 .child(
                     gpui::svg()
-                        .data(CROSS)
+                        .data(icons::X)
                         .flex_none()
                         .size(px(9.0))
                         .text_color(colors.soft),
@@ -902,7 +890,7 @@ impl Render for FilterBar {
                     .child(
                         Button::new("filter-add", "Filter")
                             .quiet()
-                            .icon(PLUS)
+                            .icon(icons::PLUS)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.toggle_add(window, cx)),
                             ),
@@ -1027,7 +1015,7 @@ impl Render for FilterBar {
                     .child(div().min_w_0().truncate().child(column.clone()))
                     .child(
                         gpui::svg()
-                            .data(CHEVRON)
+                            .data(icons::CHEVRON_DOWN)
                             .flex_none()
                             .size(px(12.0))
                             .text_color(colors.soft),
@@ -1116,7 +1104,7 @@ impl Render for FilterBar {
                                 .when(kept, |this| {
                                     this.child(
                                         gpui::svg()
-                                            .data(CHECK)
+                                            .data(icons::CHECK)
                                             .flex_none()
                                             .size(px(13.0))
                                             .text_color(colors.on_main),

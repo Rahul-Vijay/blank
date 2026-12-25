@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use blank_core::{Block, CalendarItem, SheetRef};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, TextStyles, icons};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding,
     KeyDownEvent, Render, ScrollHandle, Subscription, Window, actions, div, prelude::*, px,
@@ -64,12 +64,6 @@ const ITEM_HEIGHT: f32 = 36.0;
 const ITEM_GAP: f32 = 2.0;
 /// The height of one row of an opened day.
 const OPENED_ROW_HEIGHT: f32 = 34.0;
-
-/// The chevron for the button that turns to the month before.
-const CHEVRON_LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-
-/// The chevron for the button that turns to the month after.
-const CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// A day of the calendar's own arithmetic: a real date in the Gregorian calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -614,11 +608,11 @@ impl Render for CalendarView {
             .on_click(cx.listener(|this, _, window, cx| this.go_today(window, cx)));
         let previous_button = Button::new("calendar-previous-month", "")
             .plain()
-            .icon_only(CHEVRON_LEFT)
+            .icon_only(icons::CHEVRON_LEFT)
             .on_click(cx.listener(|this, _, window, cx| this.turn_month(-1, window, cx)));
         let next_button = Button::new("calendar-next-month", "")
             .plain()
-            .icon_only(CHEVRON_RIGHT)
+            .icon_only(icons::CHEVRON_RIGHT)
             .on_click(cx.listener(|this, _, window, cx| this.turn_month(1, window, cx)));
 
         let month_line = div()

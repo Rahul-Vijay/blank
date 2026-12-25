@@ -6,7 +6,7 @@ use std::rc::Rc;
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
-use blank_ui::{Button, TextStyles, TopBarBounds};
+use blank_ui::{Button, TextStyles, TopBarBounds, icons};
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Entity, EntityId, EventEmitter, FocusHandle,
     Focusable, Hsla, IntoElement, Pixels, Render, Size, Window, WindowControlArea, canvas, div,
@@ -15,9 +15,6 @@ use gpui::{
 
 use crate::actions::{TourClose, TourNext};
 use crate::bar::Bar;
-
-/// The cross that puts a card away: 16 px.
-const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
 /// How wide a card beside a part is, and how wide the card with nothing lit is.
 const CARD_WIDTH: f32 = 292.0;
@@ -392,7 +389,7 @@ impl Tour {
                     .child(
                         Button::new(("tour-close", entity), "")
                             .quiet()
-                            .icon_only(CLOSE)
+                            .icon_only(icons::X)
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ),
             )

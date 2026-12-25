@@ -4,7 +4,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
 use blank_ui::{
     Button, RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent, TextStyles, WorkingRing,
-    WorkingRingSize,
+    WorkingRingSize, icons,
 };
 use gpui::{
     Action, App, Bounds, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
@@ -26,15 +26,6 @@ const REPLY_MARK_INSET: f32 = 4.0;
 const REPLY_MARK_MIN_HEIGHT: f32 = 24.0;
 
 const PLACEHOLDER: &str = "Ask for anything";
-
-/// The arrow that sends what is in the field: 16 px, pointing up.
-const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-
-/// The cross that puts the reply away: 16 px.
-const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
-
-/// The plus that opens the bar's menu.
-const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
 /// What the bar tells the window.
 #[derive(Clone, PartialEq, Eq)]
@@ -100,7 +91,7 @@ impl Bar {
                 ],
                 cx,
             )
-            .icon(PLUS)
+            .icon(icons::PLUS)
             .upward()
         });
         let plus_subscription = cx.subscribe_in(&plus_menu, window, |_, _, event, window, cx| {
@@ -447,7 +438,7 @@ impl Bar {
             .child(self.field.clone())
             .child(
                 Button::new(("bar-send", cx.entity_id()), "")
-                    .icon_only(ARROW_UP)
+                    .icon_only(icons::ARROW_UP)
                     .round()
                     .disabled(!has_text)
                     .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
@@ -589,7 +580,7 @@ impl Render for Bar {
                         div().absolute().top(px(2.0)).right(px(4.0)).child(
                             Button::new(("bar-close", entity), "")
                                 .quiet()
-                                .icon_only(CLOSE)
+                                .icon_only(icons::X)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.dismiss(window, cx);
