@@ -1,6 +1,6 @@
 //! Blank's tools for an AI: what each is called, what it takes and what it does.
 
-use blank_core::{ItemState, SheetRef, TodayItem, TurnNewest, TurnPreview, TurnTab};
+use blank_core::{ItemState, ListViewKind, SheetRef, TodayItem, TurnNewest, TurnPreview, TurnTab};
 use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
     MOST_READ_ROWS, MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen,
@@ -247,8 +247,9 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "look",
-        description: "Shows you a picture of a screen as the person sees it: Today, a list, \
-                      a list with its new-row form open, a sheet or a page. Use it when the \
+        description: "Shows you a picture of a screen as the person sees it: Today, a list, a \
+                      list as its board or its calendar, a list with its new-row form open, a \
+                      sheet or a page. Use it when the \
                       person talks about how something looks or where something is, and \
                       after a change that adds or changes a screen has passed try_change, \
                       before you propose it. Give tried, the number try_change answered \
@@ -1946,6 +1947,10 @@ struct LookAsked {
     list: Option<String>,
     #[serde(default)]
     form: Option<bool>,
+    #[serde(default, rename = "as")]
+    as_view: Option<String>,
+    #[serde(default)]
+    month: Option<String>,
     #[serde(default)]
     sheet: Option<SheetRef>,
     #[serde(default)]
@@ -1971,6 +1976,15 @@ fn look_takes() -> Value {
             "form": {
                 "type": "boolean",
                 "description": "With list: show the list with its new-row form open.",
+            },
+            "as": {
+                "type": "string",
+                "enum": ["board", "calendar"],
+                "description": "With list: show the list as its board or its calendar, when it has one.",
+            },
+            "month": {
+                "type": "string",
+                "description": "With as set to calendar: the month to show. Left out, this month.",
             },
             "sheet": {
                 "type": "object",
@@ -2008,6 +2022,24 @@ fn look_takes() -> Value {
         },
         "additionalProperties": false,
     })
+}
+
+/// Whether `text` is a month written `YYYY-MM`.
+fn is_month(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 7 || bytes[4] != b'-' {
+        return false;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| at != 4 && !byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = text[0..4].parse::<u32>().ok().unwrap_or(0);
+    let month = text[5..7].parse::<u32>().ok().unwrap_or(0);
+    year >= 1 && (1..=12).contains(&month)
 }
 
 /// Shows the AI a picture of one screen, or why there is no picture.
@@ -2053,6 +2085,23 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
     if asked.form.is_some() && list.is_none() {
         return Said::no("The form key goes with list, the id of a list.");
     }
+    if asked.as_view.is_some() && list.is_none() {
+        return Said::no("The as key goes with list, the id of a list.");
+    }
+    let as_view = match asked.as_view.as_deref() {
+        None => None,
+        Some("board") => Some(ListViewKind::Board),
+        Some("calendar") => Some(ListViewKind::Calendar),
+        Some(_) => return Said::no("The as key takes \"board\" or \"calendar\"."),
+    };
+    if asked.month.is_some() && as_view != Some(ListViewKind::Calendar) {
+        return Said::no("The month key goes with as set to calendar.");
+    }
+    let month = match asked.month.as_deref() {
+        Some(month) if is_month(month) => Some(month.to_string()),
+        Some(_) => return Said::no("Write the month as YYYY-MM, such as 2027-01."),
+        None => None,
+    };
     let size = match (asked.width, asked.height) {
         (None, None) => None,
         (Some(width), Some(height)) if width > 0 && height > 0 => Some(LookSize { width, height }),
@@ -2065,14 +2114,14 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         (Some(list), _, _) => (
             Screen::List {
                 list: list.to_string(),
-                view: None,
-                month: None,
+                view: as_view,
+                month: month.clone(),
             },
             LookAt::List {
                 list: list.to_string(),
                 form: asked.form.unwrap_or(false),
-                view: None,
-                month: None,
+                view: as_view,
+                month,
             },
         ),
         (_, Some(page), _) => (
