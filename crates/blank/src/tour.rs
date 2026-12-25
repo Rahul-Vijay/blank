@@ -1,13 +1,19 @@
 //! The guided tour shown after a first run's approval.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
 use blank_ui::{Button, TextStyles, TopBarBounds};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Context, EntityId, EventEmitter, Hsla, IntoElement, Pixels,
-    Render, Size, Window, WindowControlArea, canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, Bounds, BoxShadow, Context, Entity, EntityId, EventEmitter, Hsla, IntoElement,
+    Pixels, Render, Size, Window, WindowControlArea, canvas, div, fill, point, prelude::*, px,
+    size,
 };
+
+use crate::bar::Bar;
 
 /// The cross that puts a card away: 16 px.
 const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
@@ -22,6 +28,13 @@ const BRIGHT_GROW: f32 = 2.0;
 /// A card under a tab sits this far under the top bar, and this far left of the tab.
 const TAB_CARD_GAP: f32 = 12.0;
 const TAB_CARD_SHIFT: f32 = 9.0;
+/// A card above the bar or its plus sits this far above the bright part.
+const BAR_CARD_GAP: f32 = 10.0;
+/// The bar's strip around its one-line field: 16 px at each side, a 1 px top line and 8 px
+/// above the field, and 12 px under it.
+const BAR_SIDE_PADDING: f32 = 16.0;
+const BAR_TOP_PADDING: f32 = 9.0;
+const BAR_BOTTOM_PADDING: f32 = 12.0;
 
 /// What the tour tells the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +167,7 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
 /// Where the card sits in the window.
 enum Placement {
     Tab { left: f32, top: f32 },
+    Bar { left: f32, bottom: f32 },
     Middle,
 }
 
@@ -166,11 +180,19 @@ pub struct Tour {
     /// Whether a redraw is already asked for once bounds have been drawn.
     waiting: bool,
     tabs: TopBarBounds,
+    bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    bar: Entity<Bar>,
 }
 
 impl Tour {
     /// Creates a tour showing `cards`, starting at `at`.
-    pub fn new(cards: Vec<TourCard>, at: usize, tabs: TopBarBounds) -> Self {
+    pub fn new(
+        cards: Vec<TourCard>,
+        at: usize,
+        tabs: TopBarBounds,
+        bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+        bar: Entity<Bar>,
+    ) -> Self {
         let at = at.min(cards.len().saturating_sub(1));
         let filtered = !cards.iter().any(|card| matches!(card.spot, Spot::Tab(_)));
         Self {
@@ -179,6 +201,8 @@ impl Tour {
             filtered,
             waiting: false,
             tabs,
+            bar_bounds,
+            bar,
         }
     }
 
@@ -214,6 +238,19 @@ impl Tour {
         });
     }
 
+    /// The bar's one-line field, from where the bar was drawn.
+    fn bar_field(&self) -> Option<Bounds<Pixels>> {
+        let bar = self.bar_bounds.borrow().as_ref().copied()?;
+        let left = bar.left() + px(BAR_SIDE_PADDING);
+        let right = bar.right() - px(BAR_SIDE_PADDING);
+        let top = bar.top() + px(BAR_TOP_PADDING);
+        let bottom = bar.bottom() - px(BAR_BOTTOM_PADDING);
+        Some(Bounds::new(
+            point(left, top),
+            size((right - left).max(px(0.0)), (bottom - top).max(px(0.0))),
+        ))
+    }
+
     fn layer(
         &self,
         bright: Option<Bounds<Pixels>>,
@@ -222,6 +259,7 @@ impl Tour {
         scrim: Hsla,
     ) -> AnyElement {
         let width = f32::from(viewport.width);
+        let height = f32::from(viewport.height);
         let placed = card.map(|(body, placement)| match placement {
             Placement::Middle => div()
                 .absolute()
@@ -237,6 +275,14 @@ impl Tour {
                 .absolute()
                 .left(px(clamp_left(left, CARD_WIDTH, width)))
                 .top(px(top.max(WINDOW_MARGIN)))
+                .child(body)
+                .into_any_element(),
+            Placement::Bar { left, bottom } => div()
+                .absolute()
+                .left(px(clamp_left(left, CARD_WIDTH, width)))
+                .bottom(px(
+                    (height - bottom.min(height - WINDOW_MARGIN)).max(WINDOW_MARGIN)
+                ))
                 .child(body)
                 .into_any_element(),
         });
@@ -386,7 +432,7 @@ impl Render for Tour {
 
         let mut bright = None;
         let placement = match card.spot {
-            Spot::Middle | Spot::BarField | Spot::Plus => Some(Placement::Middle),
+            Spot::Middle => Some(Placement::Middle),
             Spot::Tab(index) => match (self.tabs.mark(index), self.tabs.bar()) {
                 (Some(tab), Some(bar)) => {
                     bright = Some(grown(tab));
@@ -397,6 +443,21 @@ impl Render for Tour {
                 }
                 _ => None,
             },
+            Spot::BarField | Spot::Plus => {
+                let raw = if card.spot == Spot::Plus {
+                    self.bar.read(cx).plus_bounds().or_else(|| self.bar_field())
+                } else {
+                    self.bar_field()
+                };
+                raw.map(|raw| {
+                    let lit = grown(raw);
+                    bright = Some(lit);
+                    Placement::Bar {
+                        left: f32::from(lit.left()),
+                        bottom: f32::from(lit.top()) - BAR_CARD_GAP,
+                    }
+                })
+            }
         };
         let Some(placement) = placement else {
             self.ask_again(window, cx);
