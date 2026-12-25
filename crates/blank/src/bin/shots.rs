@@ -11297,6 +11297,10 @@ mod macos {
     struct BoardOutcome {
         /// Clicking Board and the cards shown.
         opened: Option<String>,
+        /// Moving a card through its menu.
+        moved: Option<String>,
+        /// Taking the card's move back with Cmd+Z.
+        taken_back: Option<String>,
         /// Clicking List and finding the list as it was.
         listed: Option<String>,
     }
@@ -12484,15 +12488,107 @@ mod macos {
                         .is_some_and(|board| !board.cards.is_empty())
             })?;
             settle(cx);
-            let cards = cx
-                .read(|cx| {
-                    list_view
-                        .read(cx)
-                        .board_page()
-                        .map(|board| board.cards.len())
-                })
-                .unwrap_or(0);
+            let board_before = cx
+                .read(|cx| list_view.read(cx).board_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the list's board rows were not there"))?;
+            let cards = board_before.cards.len();
             board.opened = Some(format!("clicked Board on \"{name}\", {cards} cards"));
+            if board_before.move_to.is_some() {
+                let has_unset = board_before.cards.iter().any(|card| card.column.is_none());
+                let cursor_card = if has_unset {
+                    board_before.cards.iter().find(|card| card.column.is_none())
+                } else {
+                    board_before.columns.iter().find_map(|value| {
+                        board_before
+                            .cards
+                            .iter()
+                            .find(|card| card.column.as_deref() == Some(value.as_str()))
+                    })
+                };
+                if let Some(card) = cursor_card
+                    && let Some(moving_key) = card.row_key.clone()
+                {
+                    let current = card.column.clone();
+                    let old_name = current.clone().unwrap_or_else(|| "Not set".to_string());
+                    let mut targets: Vec<Option<String>> = Vec::new();
+                    if has_unset && current.is_some() {
+                        targets.push(None);
+                    }
+                    for value in &board_before.columns {
+                        if !value.is_empty() && current.as_deref() != Some(value.as_str()) {
+                            targets.push(Some(value.clone()));
+                        }
+                    }
+                    let target_index = targets
+                        .iter()
+                        .position(Option::is_some)
+                        .or_else(|| (!targets.is_empty()).then_some(0));
+                    if let Some(target_index) = target_index {
+                        let target = targets[target_index].clone();
+                        let target_name = target.clone().unwrap_or_else(|| "Not set".to_string());
+                        let moving_name = card.name.clone();
+                        let handle = cx
+                            .read(|cx| list_view.read(cx).board_focus_handle(cx))
+                            .ok_or_else(|| anyhow::anyhow!("the list's board has no focus"))?;
+                        cx.update_window(window.into(), |_, window, cx| {
+                            window.focus(&handle, cx);
+                        })?;
+                        settle(cx);
+                        cx.simulate_keystrokes(window.into(), "down space");
+                        settle(cx);
+                        for _ in 0..target_index {
+                            cx.simulate_keystrokes(window.into(), "down");
+                        }
+                        settle(cx);
+                        cx.simulate_keystrokes(window.into(), "enter");
+                        wait_until(cx, "the card to be moved on the list's board", |cx| {
+                            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                                toast.words == "Saved."
+                                    && toast.tone == blank_ui::ToastTone::Good
+                                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+                            });
+                            let moved = list_view
+                                .read(cx)
+                                .board_page()
+                                .and_then(|board| {
+                                    board
+                                        .cards
+                                        .iter()
+                                        .find(|card| card.row_key.as_ref() == Some(&moving_key))
+                                })
+                                .is_some_and(|card| card.column == target);
+                            told && moved
+                        })?;
+                        settle(cx);
+                        board.moved = Some(format!(
+                            "moved \"{moving_name}\" to {target_name}: \"Saved.\" with Undo"
+                        ));
+                        cx.simulate_keystrokes(window.into(), "cmd-z");
+                        wait_until(cx, "taking the card move back with Cmd+Z", |cx| {
+                            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                                toast.words == "Taken back."
+                                    && toast.tone == blank_ui::ToastTone::Good
+                                    && toast.action.is_none()
+                            });
+                            let back = list_view
+                                .read(cx)
+                                .board_page()
+                                .and_then(|board| {
+                                    board
+                                        .cards
+                                        .iter()
+                                        .find(|card| card.row_key.as_ref() == Some(&moving_key))
+                                })
+                                .is_some_and(|card| card.column == current);
+                            told && back
+                        })?;
+                        settle(cx);
+                        board.taken_back = Some(format!(
+                            "took it back with Cmd+Z: \"Taken back.\", \"{moving_name}\" is in {old_name} again"
+                        ));
+                    }
+                }
+            }
             cx.simulate_click(
                 window.into(),
                 point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
@@ -13200,6 +13296,12 @@ mod macos {
         println!("page: {}", hand.dragged);
         println!("page: {}", hand.action);
         if let Some(line) = board.opened {
+            println!("list board: {line}");
+        }
+        if let Some(line) = board.moved {
+            println!("list board: {line}");
+        }
+        if let Some(line) = board.taken_back {
             println!("list board: {line}");
         }
         if let Some(line) = board.listed {
