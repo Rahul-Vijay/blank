@@ -15,7 +15,7 @@ use blank_core::{
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
+    Button, EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextInput,
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, icons, sizes,
 };
 use gpui::{
@@ -2084,17 +2084,22 @@ impl Render for ListView {
                 .mt(px(8.0))
                 .mb(px(7.0))
                 .child(form);
-            return root.child(header).child(form_block).child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(body)
-                    .child(tracker),
-            );
+            let scroll = self.form_scroll.clone();
+            return root
+                .child(header)
+                .child(form_block)
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(body)
+                        .child(tracker),
+                )
+                .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll));
         }
         let row_count = page.rows.len() + usize::from(can_add);
         let rows = uniform_list(
@@ -2150,16 +2155,19 @@ impl Render for ListView {
         .min_w_0();
 
         let tracker = self.pointer_tracker(cx);
-        root.child(header).child(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .child(rows)
-                .child(tracker),
-        )
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        root.child(header)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(rows)
+                    .child(tracker),
+            )
+            .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll))
     }
 }
