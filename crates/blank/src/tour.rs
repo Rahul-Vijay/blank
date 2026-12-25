@@ -1,6 +1,7 @@
 //! The guided tour shown after a first run's approval.
 
 use blank_core::{Place, TodayItem, Workspace};
+use gpui::{Bounds, Pixels, Size, point, px};
 
 /// What one card of the tour lights up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,10 +111,24 @@ fn mark_index(workspace: &Workspace, place: &Place) -> Option<usize> {
     }
 }
 
+/// Whether a tab's bounds are wholly inside the clipped marks row and the window.
+pub fn tab_on_screen(mark: Bounds<Pixels>, row: Bounds<Pixels>, viewport: Size<Pixels>) -> bool {
+    let window = Bounds::new(point(px(0.0), px(0.0)), viewport);
+    inside(mark, row) && inside(mark, window)
+}
+
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+        && inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use blank_core::{ItemState, ListSummary, TourStep};
+    use gpui::size;
 
     fn list(id: &str) -> ListSummary {
         ListSummary {
@@ -195,5 +210,15 @@ mod tests {
         assert_eq!(cards[1].spot, Spot::BarField);
         assert_eq!(cards[3].spot, Spot::Middle);
         assert_eq!(cards[3].button(), "Done");
+    }
+
+    #[test]
+    fn a_tab_is_kept_only_when_whole_inside_the_row_and_window() {
+        let row = Bounds::new(point(px(0.0), px(0.0)), size(px(300.0), px(40.0)));
+        let viewport = size(px(400.0), px(300.0));
+        let whole = Bounds::new(point(px(100.0), px(0.0)), size(px(80.0), px(40.0)));
+        let cut = Bounds::new(point(px(250.0), px(0.0)), size(px(80.0), px(40.0)));
+        assert!(tab_on_screen(whole, row, viewport));
+        assert!(!tab_on_screen(cut, row, viewport));
     }
 }
