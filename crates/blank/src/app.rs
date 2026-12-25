@@ -47,7 +47,7 @@ use crate::{
     sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
-    tour::{Tour, TourCard, TourEvent},
+    tour::{Tour, TourCard, TourEvent, first_run_cards},
     update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
 };
 
@@ -233,6 +233,8 @@ pub struct BlankWindow {
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The tour the window is showing, when one is.
     tour: Option<Entity<Tour>>,
+    /// Whether this window's Approve was pressed and the first run has not ended yet.
+    tour_approved: bool,
     /// Tells when the tour ended.
     _tour_events: Option<Subscription>,
     /// Tells when a toast's action was clicked.
@@ -397,6 +399,7 @@ impl BlankWindow {
             top_bar_bounds: TopBarBounds::new(),
             bar_bounds: Rc::new(RefCell::new(None)),
             tour: None,
+            tour_approved: false,
             _tour_events: None,
             last_hand_change: None,
             updates: None,
@@ -842,6 +845,21 @@ impl BlankWindow {
             bar.set_placeholder(describe.then_some(DESCRIBE_HINT), cx);
         });
         self.pump_held(window, cx);
+        let failed = self
+            .store
+            .as_ref()
+            .is_some_and(|store| matches!(store.read(cx).phase(), Phase::Failed(_)));
+        if self.tour.is_none() && tour_begins(previous, step, self.tour_approved, failed) {
+            self.tour_approved = false;
+            let today = self
+                .store
+                .as_ref()
+                .map(|store| store.read(cx).today().to_vec())
+                .unwrap_or_default();
+            let bar_shown = self.sign_in_screen(cx).is_none() && self.ai_allowed(cx);
+            let cards = first_run_cards(&self.workspace, &today, bar_shown);
+            self.open_tour(cards, 0, window, cx);
+        }
     }
 
     /// Sends the oldest held ask when the workspace is open, the AI is ready and no request
@@ -914,6 +932,7 @@ impl BlankWindow {
             FirstRunEvent::OpenSettings => self.open_settings(cx),
             FirstRunEvent::Approve => {
                 tracing::info!("approving what the first run prepared");
+                self.tour_approved = true;
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.approve_all(cx));
                 }
@@ -3392,6 +3411,18 @@ fn status_words(turn: &Turn) -> &'static str {
     }
 }
 
+/// Whether a tour starts now that the first run's step moved from `previous` to `step`.
+/// Only a window whose own Approve was pressed starts one, and never when the workspace
+/// could not be opened.
+fn tour_begins(
+    previous: Option<FirstRunStep>,
+    step: Option<FirstRunStep>,
+    approved: bool,
+    failed: bool,
+) -> bool {
+    previous == Some(FirstRunStep::Ready) && step.is_none() && approved && !failed
+}
+
 /// Whether the running turn uses a tool that works on a file.
 fn works_on_file(turn: &Turn) -> bool {
     matches!(turn.state, TurnState::Running)
@@ -4006,8 +4037,24 @@ pub fn open_blank_window_with(cx: &mut App, opening: Option<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{reply_text, status_words};
+    use super::{FirstRunStep, reply_text, status_words, tour_begins};
     use blank_core::{Turn, TurnState};
+
+    /// A tour starts only as the first run ends after this window's own approval.
+    #[test]
+    fn the_tour_starts_only_after_this_windows_approval() {
+        assert!(tour_begins(Some(FirstRunStep::Ready), None, true, false));
+        assert!(!tour_begins(Some(FirstRunStep::Ready), None, false, false));
+        assert!(!tour_begins(Some(FirstRunStep::Ready), None, true, true));
+        assert!(!tour_begins(
+            Some(FirstRunStep::Ready),
+            Some(FirstRunStep::Ready),
+            true,
+            false
+        ));
+        assert!(!tour_begins(None, None, true, false));
+        assert!(!tour_begins(Some(FirstRunStep::Build), None, true, false));
+    }
 
     /// The reply's lines are kept, with tidy ends and at most one empty line in a row.
     #[test]
