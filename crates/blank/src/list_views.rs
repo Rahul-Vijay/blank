@@ -15,7 +15,7 @@ use gpui::{
 
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
-use crate::calendar_view;
+use crate::calendar_view::{self, CalendarView};
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
@@ -30,6 +30,11 @@ const NOT_SET_NAME: &str = "Not set";
 struct BoardEntry {
     view: Entity<BoardView>,
     _events: Subscription,
+}
+
+/// The calendar view showing a list's calendar.
+struct CalendarEntry {
+    view: Entity<CalendarView>,
 }
 
 /// What a list keeps for its switch and its board.
@@ -53,6 +58,8 @@ pub(super) struct ListViewState {
     board_problem: Option<String>,
     /// The rows of the list's calendar, when it declares one.
     calendar: Option<CalendarPage>,
+    /// The calendar view, once it has been drawn.
+    calendar_view: Option<CalendarEntry>,
     /// The calendar's items as the calendar view was last given them.
     calendar_block: Option<Block>,
     /// Why the calendar's rows could not be read, when they could not.
@@ -75,6 +82,7 @@ impl ListViewState {
         self.board_block = None;
         self.board_problem = None;
         self.calendar = None;
+        self.calendar_view = None;
         self.calendar_block = None;
         self.calendar_problem = None;
         self.calendar_reads = self.calendar_reads.wrapping_add(1);
@@ -281,6 +289,15 @@ impl ListView {
     pub fn show_calendar(&mut self, mut calendar: CalendarPage, cx: &mut Context<Self>) {
         calendar_view::order_items_by_time(&mut calendar.items);
         let block = calendar_block(&calendar);
+        let add = calendar.add.is_some();
+        let moving = calendar.move_day.is_some();
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            entry.view.update(cx, |view, cx| {
+                view.set_block(&block, cx);
+                view.set_add_enabled(add, cx);
+                view.set_move_enabled(moving, cx);
+            });
+        }
         self.views.calendar = Some(calendar);
         self.views.calendar_block = Some(block);
         self.views.calendar_problem = None;
@@ -347,6 +364,41 @@ impl ListView {
             .ok();
         })
         .detach();
+    }
+
+    /// The calendar view, made the first time the calendar is shown.
+    fn ensure_calendar_view(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CalendarView> {
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            return entry.view.clone();
+        }
+        let block = self
+            .views
+            .calendar_block
+            .clone()
+            .unwrap_or_else(empty_calendar_block);
+        let today = self.calendar_today(cx).unwrap_or_default();
+        let add = self
+            .views
+            .calendar
+            .as_ref()
+            .is_some_and(|calendar| calendar.add.is_some());
+        let moving = self
+            .views
+            .calendar
+            .as_ref()
+            .is_some_and(|calendar| calendar.move_day.is_some());
+        let view = cx.new(|cx| {
+            let mut view = CalendarView::new(&block, &today, cx);
+            view.set_add_enabled(add, cx);
+            view.set_move_enabled(moving, cx);
+            view
+        });
+        self.views.calendar_view = Some(CalendarEntry { view: view.clone() });
+        view
     }
 
     /// The board view, made the first time the board is shown.
@@ -454,6 +506,77 @@ impl ListView {
                     .text_color(colors.soft)
                     .child(format!(
                         "Showing the first 500 of {}. Search or filter to find the rest.",
+                        grouped(total)
+                    )),
+            );
+        }
+        if can_add && self.form.is_none() {
+            body = body.child(self.board_new_row(cx));
+        }
+        body.into_any_element()
+    }
+
+    /// The calendar in place of the rows and the column names.
+    pub(super) fn render_calendar_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(problem) = self.views.calendar_problem.clone() {
+            return read_failure(problem, cx);
+        }
+        let can_add = self
+            .page
+            .as_ref()
+            .and_then(|page| page.edit.as_ref())
+            .is_some_and(|edit| edit.can_add);
+        let mut body = div().flex().flex_col().flex_1().min_h_0();
+        if let Some(form) = self.form.clone() {
+            body = body.child(
+                div()
+                    .flex_none()
+                    .mx(px(PAGE_EDGE - 6.0))
+                    .mt(px(8.0))
+                    .mb(px(7.0))
+                    .child(form),
+            );
+        }
+        let view = self.ensure_calendar_view(window, cx);
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .px(px(ROW_EDGE))
+                .pb(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        // The calendar part keeps room for a title; a list's calendar has none.
+                        .mt(px(-18.0))
+                        .child(view),
+                ),
+        );
+        if let Some(total) = self
+            .views
+            .calendar
+            .as_ref()
+            .and_then(|calendar| calendar.total)
+        {
+            let colors = cx.theme().colors;
+            body = body.child(
+                div()
+                    .flex_none()
+                    .px(px(ROW_EDGE))
+                    .pb(px(8.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(format!(
+                        "Showing the first 500 of {} this month. Search or filter to find the rest.",
                         grouped(total)
                     )),
             );
@@ -728,6 +851,14 @@ fn calendar_block(page: &CalendarPage) -> Block {
     Block::Calendar {
         title: String::new(),
         items,
+    }
+}
+
+/// An empty calendar block, before the calendar's rows are read.
+fn empty_calendar_block() -> Block {
+    Block::Calendar {
+        title: String::new(),
+        items: Vec::new(),
     }
 }
 

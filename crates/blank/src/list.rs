@@ -2202,6 +2202,8 @@ impl Render for ListView {
         let choices = self.current_choices();
         let finding = choices.is_finding();
         let board_shown = self.shows_board();
+        let calendar_shown = self.shows_calendar();
+        let rows_view_hidden = board_shown || calendar_shown;
         let list_width = self.list_room_width(window);
         let geometry = self.table_geometry(page, list_width);
         let room_width = list_width - COLUMNS_EDGE;
@@ -2213,7 +2215,7 @@ impl Render for ListView {
             self.sideways_handle()
         };
         let header_scroll = table_scroll.clone();
-        if !board_shown && geometry.sideways {
+        if !rows_view_hidden && geometry.sideways {
             self.sync_room_scroll(&table_scroll, geometry.table_width, list_width);
             root = root.child(self.room_scroll_probe(&geometry, room_width));
         }
@@ -2290,7 +2292,7 @@ impl Render for ListView {
                 Some((self.room_width.clone(), cx.entity().downgrade())),
             ));
         let header = self.with_add_column_form(header);
-        let header = if board_shown {
+        let header = if rows_view_hidden {
             div().into_any_element()
         } else {
             header.into_any_element()
@@ -2312,7 +2314,7 @@ impl Render for ListView {
                             cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
                         )),
                 );
-                let bar = if board_shown {
+                let bar = if rows_view_hidden {
                     div().into_any_element()
                 } else {
                     self.rows_scrollbar(&bar_scroll, bar_room)
@@ -2334,7 +2336,7 @@ impl Render for ListView {
                 }
                 return root.child(header).child(bar).child(body);
             }
-            let bar = if board_shown {
+            let bar = if rows_view_hidden {
                 div().into_any_element()
             } else {
                 self.rows_scrollbar(&bar_scroll, bar_room)
@@ -2375,6 +2377,9 @@ impl Render for ListView {
 
         if board_shown {
             return root.child(self.render_board_body(cx));
+        }
+        if calendar_shown {
+            return root.child(self.render_calendar_body(window, cx));
         }
 
         if let Some(form) = self.form.clone() {
