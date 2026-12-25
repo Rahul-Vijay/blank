@@ -9,7 +9,8 @@ use std::{
 use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, UI_FONT, icons, ui_font_features,
+    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextStyles, UI_FONT, icons,
+    ui_font_features,
 };
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div,
@@ -1329,7 +1330,18 @@ impl Render for BoardView {
         for (column_index, column) in self.columns.iter().enumerate() {
             columns = columns.child(self.render_column(column_index, column, cx));
         }
-        root = root.child(columns).child(tracker);
+        root = root
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(columns)
+                    .child(Scrollbar::horizontal("board-scrollbar", &self.board_scroll)),
+            )
+            .child(tracker);
         root
     }
 }
