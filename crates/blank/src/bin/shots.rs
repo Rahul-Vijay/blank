@@ -1830,6 +1830,7 @@ mod macos {
             required: false,
             choices: Vec::new(),
         };
+        page.columns[3].width = Some(150.0);
         page.edit = Some(ListEdit {
             table: "jobs".to_string(),
             fields: vec![
@@ -5289,7 +5290,7 @@ mod macos {
 
         let window = open(cx)?;
         cx.run_until_parked();
-        let day = point(px(125.0), px(672.0));
+        let day = point(px(442.0), px(560.0));
         cx.simulate_mouse_down(window.into(), day, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(window.into(), day, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
@@ -5298,7 +5299,7 @@ mod macos {
 
         let window = open(cx)?;
         cx.run_until_parked();
-        let plus = point(px(806.0), px(466.0));
+        let plus = point(px(806.0), px(429.0));
         cx.simulate_mouse_move(window.into(), plus, None, Modifiers::default());
         cx.run_until_parked();
         cx.simulate_mouse_down(window.into(), plus, MouseButton::Left, Modifiers::default());
@@ -9438,7 +9439,7 @@ mod macos {
                 name: "window-list-views-calendar-plus",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_calendar,
-                hover: Some((806.0, 466.0)),
+                hover: Some((806.0, 429.0)),
             },
             Scene {
                 name: "window-list-views-calendar-900",
