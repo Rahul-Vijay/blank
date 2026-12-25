@@ -81,7 +81,7 @@ pub fn draw(request: PictureRequest) -> Result<Vec<u8>, String> {
 mod macos {
     use std::sync::{Arc, OnceLock};
 
-    use blank_core::Place;
+    use blank_core::{ListViewKind, Place};
     use blank_theme::Theme;
     use gpui::{App, AppContext, Entity, HeadlessAppContext, PlatformTextSystem, Window, px, size};
 
@@ -200,9 +200,7 @@ mod macos {
                             list_view.set_today_for_scene(&day);
                         }
                         list_view.show(page, cx);
-                        if let Some(view) = view {
-                            list_view.show_view_for_picture(view, cx);
-                        }
+                        list_view.show_view_for_picture(view.unwrap_or(ListViewKind::List), cx);
                         if let Some(board) = board {
                             list_view.show_board(*board, cx);
                         }
