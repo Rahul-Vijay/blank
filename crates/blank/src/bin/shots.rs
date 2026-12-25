@@ -6254,6 +6254,30 @@ mod macos {
     }
 
     /// A calendar view of `block` with today written `today`, told to take the keyboard when
+    /// `focused` is true, with adding and moving turned on as given.
+    fn calendar_scene_with(
+        block: blank_core::Block,
+        today: &str,
+        focused: bool,
+        add: bool,
+        move_items: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let today = today.to_string();
+        let calendar = cx.new(move |cx| {
+            let mut calendar = blank::calendar_view::CalendarView::new(&block, &today, cx);
+            calendar.set_add_enabled(add, cx);
+            calendar.set_move_enabled(move_items, cx);
+            calendar
+        });
+        if focused {
+            calendar.focus_handle(cx).focus(window, cx);
+        }
+        cx.new(|_| CalendarScene { calendar }).into()
+    }
+
+    /// A calendar view of `block` with today written `today`, told to take the keyboard when
     /// `focused` is true.
     fn calendar_scene(
         block: blank_core::Block,
@@ -6262,19 +6286,37 @@ mod macos {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        let today = today.to_string();
-        let calendar =
-            cx.new(move |cx| blank::calendar_view::CalendarView::new(&block, &today, cx));
-        if focused {
-            calendar.focus_handle(cx).focus(window, cx);
-        }
-        cx.new(|_| CalendarScene { calendar }).into()
+        calendar_scene_with(block, today, focused, false, false, window, cx)
     }
 
     fn calendar_busy(window: &mut Window, cx: &mut App) -> AnyView {
         calendar_scene(
             calendar_block("Visits and due dates", calendar_busy_items()),
             "2026-12-20",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_add_hover(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene_with(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            false,
+            true,
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_add_open(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene_with(
+            calendar_block("Visits and due dates", calendar_busy_items()),
+            "2026-12-20",
+            true,
+            true,
             false,
             window,
             cx,
@@ -9525,6 +9567,12 @@ mod macos {
                 hover: Some((70.0, 399.0)),
             },
             Scene {
+                name: "calendar-add-hover",
+                size: (1200.0, 760.0),
+                build: calendar_add_hover,
+                hover: Some((420.0, 420.0)),
+            },
+            Scene {
                 name: "calendar-empty",
                 size: (1200.0, 760.0),
                 build: calendar_empty,
@@ -10254,6 +10302,12 @@ mod macos {
                 size: (1200.0, 560.0),
                 build: board_keys_scene,
                 keys: "down right right",
+            },
+            KeyScene {
+                name: "calendar-add-open",
+                size: (1200.0, 900.0),
+                build: calendar_add_open,
+                keys: "right right right enter",
             },
             KeyScene {
                 name: "calendar-day-open",
