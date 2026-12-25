@@ -3,7 +3,7 @@
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::CORNER_CONTAINER;
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, TextStyles, TopBarBounds};
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, EntityId, EventEmitter, IntoElement, Pixels, Render,
     Size, Window, div, point, prelude::*, px,
@@ -144,13 +144,25 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
 pub struct Tour {
     cards: Vec<TourCard>,
     at: usize,
+    /// Whether the AI's tab steps have been checked against what is on screen.
+    filtered: bool,
+    /// Whether a redraw is already asked for once bounds have been drawn.
+    waiting: bool,
+    tabs: TopBarBounds,
 }
 
 impl Tour {
     /// Creates a tour showing `cards`, starting at `at`.
-    pub fn new(cards: Vec<TourCard>, at: usize) -> Self {
+    pub fn new(cards: Vec<TourCard>, at: usize, tabs: TopBarBounds) -> Self {
         let at = at.min(cards.len().saturating_sub(1));
-        Self { cards, at }
+        let filtered = !cards.iter().any(|card| matches!(card.spot, Spot::Tab(_)));
+        Self {
+            cards,
+            at,
+            filtered,
+            waiting: false,
+            tabs,
+        }
     }
 
     /// Moves to the next card, or ends the tour after the last one.
@@ -166,6 +178,23 @@ impl Tour {
     /// Ends the tour.
     fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(TourEvent::Ended);
+    }
+
+    /// Asks for one more frame so that bounds drawn this frame can be read.
+    fn ask_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting {
+            return;
+        }
+        self.waiting = true;
+        let entity = cx.entity().downgrade();
+        window.defer(cx, move |_window, cx| {
+            entity
+                .update(cx, |tour, cx| {
+                    tour.waiting = false;
+                    cx.notify();
+                })
+                .ok();
+        });
     }
 
     fn render_card(
@@ -245,7 +274,25 @@ impl Tour {
 impl EventEmitter<TourEvent> for Tour {}
 
 impl Render for Tour {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.filtered {
+            if let Some(row) = self.tabs.row() {
+                let tabs = self.tabs.clone();
+                let viewport = window.viewport_size();
+                self.cards.retain(|card| match card.spot {
+                    Spot::Tab(index) => tabs
+                        .mark(index)
+                        .is_some_and(|mark| tab_on_screen(mark, row, viewport)),
+                    _ => true,
+                });
+                self.filtered = true;
+                self.at = self.at.min(self.cards.len().saturating_sub(1));
+            } else {
+                self.ask_again(window, cx);
+                return div().into_any_element();
+            }
+        }
+
         let Some(card) = self.cards.get(self.at) else {
             return div().into_any_element();
         };

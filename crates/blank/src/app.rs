@@ -724,7 +724,8 @@ impl BlankWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tour = cx.new(|_| Tour::new(cards, at));
+        let tabs = self.top_bar_bounds.clone();
+        let tour = cx.new(|_| Tour::new(cards, at, tabs));
         let events = cx.subscribe_in(&tour, window, |this, _, _: &TourEvent, window, cx| {
             if this.tour.is_some() {
                 this.tour = None;
