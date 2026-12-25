@@ -1,12 +1,21 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    svg,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, svg,
 };
 
 use crate::TextStyles;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{WorkingRing, WorkingRingSize};
+
+/// Height of a large button.
+const LARGE_HEIGHT: f32 = 52.0;
+
+/// Minimum width of a large button with a label.
+const LARGE_MIN_WIDTH: f32 = 232.0;
+
+/// Corner of a large button.
+const LARGE_CORNER: f32 = 8.0;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -36,6 +45,7 @@ pub struct Button {
     icon_only: bool,
     working: bool,
     disabled: bool,
+    large: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -50,6 +60,7 @@ impl Button {
             icon_only: false,
             working: false,
             disabled: false,
+            large: false,
             on_click: None,
         }
     }
@@ -105,6 +116,13 @@ impl Button {
         self
     }
 
+    /// Uses the large size: 52 px high, at least 232 px wide, corner 8, label 17
+    /// semibold, in every variant.
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
     /// Registers a click handler for the button.
     pub fn on_click(
         mut self,
@@ -126,8 +144,13 @@ impl RenderOnce for Button {
             icon_only,
             working,
             disabled,
+            large,
             on_click,
         } = self;
+
+        let height = if large { LARGE_HEIGHT } else { CONTROL_HEIGHT };
+        let corner = if large { LARGE_CORNER } else { CORNER_CONTROL };
+        let side_padding = if large { 20.0 } else { 12.0 };
 
         let (rest_bg, rest_border, text_color, hover_bg, hover_border, down_bg, down_border) =
             if disabled {
@@ -208,14 +231,20 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .gap(px(7.0))
-            .h(px(CONTROL_HEIGHT))
-            .when(icon_only, |this| this.w(px(CONTROL_HEIGHT)).px(px(0.0)))
-            .when(!icon_only, |this| this.px(px(12.0)))
-            .rounded(px(CORNER_CONTROL))
+            .h(px(height))
+            .when(icon_only, |this| this.w(px(height)).px(px(0.0)))
+            .when(!icon_only, |this| this.px(px(side_padding)))
+            .when(large && !icon_only, |this| this.min_w(px(LARGE_MIN_WIDTH)))
+            .rounded(px(corner))
             .border_1()
             .border_color(rest_border)
             .when_some(rest_bg, |this, bg| this.bg(bg))
-            .text_button()
+            .when(large, |this| {
+                this.text_size(px(17.0))
+                    .line_height(px(22.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
+            .when(!large, |this| this.text_button())
             .text_color(text_color)
             .whitespace_nowrap()
             .when(!disabled && !working, |this| {
