@@ -98,19 +98,19 @@ pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
     if bar_shown {
         cards.push(TourCard::new(
             Spot::BarField,
-            "Change anything",
-            "Ask here in your own words: a new column, a new list, a rule. Blank prepares it and waits for your yes.",
+            "Change anything from here",
+            "Type what you want in plain words, like \"add a due date\". It waits on Today until you approve it.",
         ));
         cards.push(TourCard::new(
             Spot::Plus,
-            "Your files",
-            "Open any PDF, Excel or Word file with the plus, or start a new one. Blank opens and edits them here.",
+            "Open your files",
+            "Press the plus to open a PDF, Excel or Word file, or start a new one. You edit and save it in Blank.",
         ));
     }
     cards.push(TourCard::new(
         Spot::Middle,
-        "Bring your old data",
-        "Is it in another app or a spreadsheet today? Ask in the bar whenever you are ready and Blank moves it in for you.",
+        "Bring in your old data",
+        "Records from a spreadsheet or another app can move into your lists. Ask in the bar and say where they are.",
     ));
     cards
 }
