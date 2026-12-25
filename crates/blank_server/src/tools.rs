@@ -56,7 +56,7 @@ const MOST_TOUR_STEPS: usize = 5;
 const MOST_TOUR_TITLE: usize = 40;
 
 /// How long a tour step's words are at most, in characters.
-const MOST_TOUR_WORDS: usize = 220;
+const MOST_TOUR_WORDS: usize = 160;
 
 /// The keys a row change may have. The engine knows one more, which sets what a table
 /// fills by itself. That one is for undoing only, and an AI may not use it.
@@ -2373,15 +2373,15 @@ mod tests {
             refused(card(json!([{
                 "list": "jobs",
                 "title": "Jobs",
-                "words": "é".repeat(221)
+                "words": "é".repeat(161)
             }]))),
-            "A tour step's \"words\" are at most 220 characters."
+            "A tour step's \"words\" are at most 160 characters."
         );
 
         assert!(card_text(&card(json!([]))).is_ok());
         assert!(
             card_text(&card(
-                json!([{"list": "jobs", "title": "é".repeat(40), "words": "é".repeat(220)}])
+                json!([{"list": "jobs", "title": "é".repeat(40), "words": "é".repeat(160)}])
             ))
             .is_ok()
         );
