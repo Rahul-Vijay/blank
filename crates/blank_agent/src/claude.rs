@@ -658,6 +658,7 @@ impl Adapter {
     ) -> Attempt {
         let uuid = new_uuid();
         let _ = self.events.send(Event::Activity("think".to_string()));
+        let mut last_activity = Some("think".to_string());
         let line = json!({
             "type": "user",
             "message": {"role": "user", "content": prompt_text(input)},
@@ -708,6 +709,7 @@ impl Adapter {
                             stop_asked,
                             &mut authentication_failed,
                             &mut rate_limit,
+                            &mut last_activity,
                         ) {
                             return Attempt::Ended(ending);
                         }
@@ -728,6 +730,7 @@ impl Adapter {
         stop_asked: bool,
         authentication_failed: &mut bool,
         rate_limit: &mut bool,
+        last_activity: &mut Option<String>,
     ) -> Option<Ending> {
         let now = Instant::now();
         if self
@@ -746,7 +749,25 @@ impl Adapter {
             .unwrap_or_default();
         match kind {
             "user" => {
-                let _ = self.events.send(Event::Activity("think".to_string()));
+                self.tell_activity(last_activity, "think");
+            }
+            "stream_event" => {
+                let event = value.get("event");
+                let started = event
+                    .and_then(|event| event.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("content_block_start");
+                if started {
+                    let block = event
+                        .and_then(|event| event.pointer("/content_block/type"))
+                        .and_then(Value::as_str);
+                    let code = if block == Some("thinking") {
+                        "think"
+                    } else {
+                        "write"
+                    };
+                    self.tell_activity(last_activity, code);
+                }
             }
             "assistant" => match value.get("error").and_then(Value::as_str) {
                 Some("authentication_failed") => *authentication_failed = true,
@@ -775,6 +796,15 @@ impl Adapter {
             self.name(name);
         }
         None
+    }
+
+    /// Tells the session what Claude Code is doing when it differs from `last`.
+    fn tell_activity(&self, last: &mut Option<String>, code: &str) {
+        if last.as_deref() == Some(code) {
+            return;
+        }
+        *last = Some(code.to_string());
+        let _ = self.events.send(Event::Activity(code.to_string()));
     }
 
     /// Tells the conversation's name once, when it is not the one the session already knows.
