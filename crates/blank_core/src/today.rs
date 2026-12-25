@@ -172,6 +172,7 @@ impl TodayItem {
             _ => Vec::new(),
         };
         let more = text(card.get("more"));
+        let tour = tour_steps(card.get("tour"));
         let proof = if !source.is_empty()
             || !quote.is_empty()
             || !facts.is_empty()
@@ -201,7 +202,7 @@ impl TodayItem {
             approved,
             refused,
             proof,
-            tour: Vec::new(),
+            tour,
         }
     }
 }
@@ -286,6 +287,38 @@ pub(crate) fn quote_pieces(value: Option<&serde_json::Value>) -> Vec<QuotePiece>
                 };
                 let marked = matches!(item.get("marked"), Some(serde_json::Value::Bool(true)));
                 Some(QuotePiece { text, marked })
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Reads tour steps from JSON, leaving out whatever is not a step.
+fn tour_steps(value: Option<&serde_json::Value>) -> Vec<TourStep> {
+    match value {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| {
+                let item = item.as_object()?;
+                let title = item.get("title").and_then(serde_json::Value::as_str)?;
+                let words = item.get("words").and_then(serde_json::Value::as_str)?;
+                if title.trim().is_empty() || words.trim().is_empty() {
+                    return None;
+                }
+                let at = match (item.get("list"), item.get("page")) {
+                    (Some(serde_json::Value::String(list)), None) if !list.trim().is_empty() => {
+                        Place::List(list.clone())
+                    }
+                    (None, Some(serde_json::Value::String(page))) if !page.trim().is_empty() => {
+                        Place::Page(page.clone())
+                    }
+                    _ => return None,
+                };
+                Some(TourStep {
+                    at,
+                    title: title.to_string(),
+                    words: words.to_string(),
+                })
             })
             .collect(),
         _ => Vec::new(),
@@ -605,6 +638,50 @@ mod tests {
         let row: TodayItem = serde_json::from_str(json).unwrap();
         assert_eq!(row.id, 7);
         assert!(row.tour.is_empty());
+    }
+
+    #[test]
+    fn a_card_tour_keeps_its_good_steps_in_order() {
+        let prepared = Moment {
+            clock: "9:12 am".to_string(),
+            day: "Dec 18".to_string(),
+            today: true,
+            seconds_ago: 120,
+        };
+        let card = r#"{
+            "name": "Crestline Roof",
+            "plan": "Set up the workspace.",
+            "tour": [
+                {"list": "job_list", "title": "Jobs", "words": "Add each job here."},
+                {"page": "overview", "title": "Overview", "words": "See what is open."},
+                {"list": "job_list", "page": "overview", "title": "Both", "words": "Broken."}
+            ]
+        }"#;
+        let row = TodayItem::from_card(1, ItemState::Waiting, card, &prepared, None, None);
+        assert_eq!(
+            row.tour,
+            vec![
+                TourStep {
+                    at: Place::List("job_list".to_string()),
+                    title: "Jobs".to_string(),
+                    words: "Add each job here.".to_string(),
+                },
+                TourStep {
+                    at: Place::Page("overview".to_string()),
+                    title: "Overview".to_string(),
+                    words: "See what is open.".to_string(),
+                },
+            ]
+        );
+        let no_tour = TodayItem::from_card(
+            2,
+            ItemState::Waiting,
+            r#"{"name": "A", "plan": "B"}"#,
+            &prepared,
+            None,
+            None,
+        );
+        assert!(no_tour.tour.is_empty());
     }
 
     #[test]
