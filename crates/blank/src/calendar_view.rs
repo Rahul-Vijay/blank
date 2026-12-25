@@ -285,6 +285,43 @@ fn item_sheet(item: &CalendarItem) -> Option<SheetRef> {
     })
 }
 
+/// One item as drawn in a day's cell, and in its dragged copy.
+fn item_block(name: &str, detail: &str, colors: ThemeColors) -> gpui::Div {
+    let mut block = div()
+        .flex_none()
+        .h(px(ITEM_HEIGHT))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(colors.fill)
+        .bg(colors.fill)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(name.to_string()),
+        );
+    if !detail.is_empty() {
+        block = block.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_meta()
+                .text_color(colors.soft_on)
+                .child(detail.to_string()),
+        );
+    }
+    block
+}
+
 /// The day written `YYYY-MM-DD`.
 fn day_text(day: Day) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
@@ -838,43 +875,13 @@ impl Render for CalendarView {
                             .min_h_0();
                         for (slot, entry) in day_entries.iter().take(shown).enumerate() {
                             let sheet = item_sheet(&entry.item);
-                            let mut block = div()
-                                .id((
-                                    gpui::ElementId::from(("calendar-item", index)),
-                                    slot.to_string(),
-                                ))
-                                .flex_none()
-                                .h(px(ITEM_HEIGHT))
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(colors.fill)
-                                .bg(colors.fill)
-                                .hover(move |style| style.border_color(colors.edge))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_meta()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.ink)
-                                        .child(entry.item.name.clone()),
-                                );
-                            if !entry.item.detail.is_empty() {
-                                block = block.child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_meta()
-                                        .text_color(colors.soft_on)
-                                        .child(entry.item.detail.clone()),
-                                );
-                            }
+                            let mut block =
+                                item_block(&entry.item.name, &entry.item.detail, colors)
+                                    .id((
+                                        gpui::ElementId::from(("calendar-item", index)),
+                                        slot.to_string(),
+                                    ))
+                                    .hover(move |style| style.border_color(colors.edge));
                             if let Some(sheet) = sheet {
                                 block = block.cursor_pointer().on_click(cx.listener(
                                     move |_, _, _, cx| {
