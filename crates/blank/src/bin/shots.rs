@@ -3776,10 +3776,8 @@ mod macos {
     const LONG_SENTENCE: &str = "The invoices from last month were sent on the first working day, and every one of them was paid within thirty days except two that were paid a week late after we sent a reminder with the updated bank details and a copy of the statement.";
 
     fn field_gallery(window: &mut Window, cx: &mut App) -> AnyView {
-        let placeholder = cx.new(|cx| {
-            TextInput::new(window, cx)
-                .with_placeholder("Type what you want changed, or paste an email, a note or a CSV")
-        });
+        let placeholder =
+            cx.new(|cx| TextInput::new(window, cx).with_placeholder("Ask for anything"));
         let focused = cx.new(|cx| TextInput::new(window, cx));
         focused.update(cx, |field, cx| {
             field.set_text("Change payment terms to net 30", cx)

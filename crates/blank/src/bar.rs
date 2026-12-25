@@ -20,7 +20,7 @@ const REPLY_MARK_INSET: f32 = 4.0;
 /// The shortest the mark may be.
 const REPLY_MARK_MIN_HEIGHT: f32 = 24.0;
 
-const PLACEHOLDER: &str = "Type what you want changed, or paste an email, a note or a CSV";
+const PLACEHOLDER: &str = "Ask for anything";
 
 /// The arrow that sends what is in the field: 16 px, pointing up.
 const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
