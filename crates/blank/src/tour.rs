@@ -12,6 +12,17 @@ use gpui::{
 /// The cross that puts a card away: 16 px.
 const CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
 
+/// How wide a card beside a part is, and how wide the card with nothing lit is.
+const CARD_WIDTH: f32 = 292.0;
+const MIDDLE_CARD_WIDTH: f32 = 320.0;
+/// How close a card or bright part may come to the window's edge.
+const WINDOW_MARGIN: f32 = 8.0;
+/// How far the bright part grows past the part it lights.
+const BRIGHT_GROW: f32 = 2.0;
+/// A card under a tab sits this far under the top bar, and this far left of the tab.
+const TAB_CARD_GAP: f32 = 12.0;
+const TAB_CARD_SHIFT: f32 = 9.0;
+
 /// What the tour tells the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TourEvent {
@@ -140,6 +151,12 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// Where the card sits in the window.
+enum Placement {
+    Tab { left: f32, top: f32 },
+    Middle,
+}
+
 /// The tour shown over the window.
 pub struct Tour {
     cards: Vec<TourCard>,
@@ -200,11 +217,13 @@ impl Tour {
     fn layer(
         &self,
         bright: Option<Bounds<Pixels>>,
-        card: Option<AnyElement>,
+        card: Option<(AnyElement, Placement)>,
+        viewport: Size<Pixels>,
         scrim: Hsla,
     ) -> AnyElement {
-        let placed = card.map(|body| {
-            div()
+        let width = f32::from(viewport.width);
+        let placed = card.map(|(body, placement)| match placement {
+            Placement::Middle => div()
                 .absolute()
                 .top_0()
                 .left_0()
@@ -213,7 +232,13 @@ impl Tour {
                 .items_center()
                 .justify_center()
                 .child(body)
-                .into_any_element()
+                .into_any_element(),
+            Placement::Tab { left, top } => div()
+                .absolute()
+                .left(px(clamp_left(left, CARD_WIDTH, width)))
+                .top(px(top.max(WINDOW_MARGIN)))
+                .child(body)
+                .into_any_element(),
         });
         div()
             .id("blank-tour")
@@ -328,6 +353,7 @@ impl Render for Tour {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let scrim = colors.scrim;
+        let viewport = window.viewport_size();
 
         if !self.filtered {
             if let Some(row) = self.tabs.row() {
@@ -343,17 +369,61 @@ impl Render for Tour {
                 self.at = self.at.min(self.cards.len().saturating_sub(1));
             } else {
                 self.ask_again(window, cx);
-                return self.layer(None, None, scrim);
+                return self.layer(None, None, viewport, scrim);
             }
         }
 
-        let Some(card) = self.cards.get(self.at) else {
-            return self.layer(None, None, scrim);
+        let Some(card) = self.cards.get(self.at).cloned() else {
+            return self.layer(None, None, viewport, scrim);
+        };
+        let width = if card.spot == Spot::Middle {
+            MIDDLE_CARD_WIDTH
+        } else {
+            CARD_WIDTH
         };
         let entity = cx.entity_id();
-        let body = self.render_card(card, 292.0, entity, cx);
-        self.layer(None, Some(body), scrim).into_any_element()
+        let body = self.render_card(&card, width, entity, cx);
+
+        let mut bright = None;
+        let placement = match card.spot {
+            Spot::Middle | Spot::BarField | Spot::Plus => Some(Placement::Middle),
+            Spot::Tab(index) => match (self.tabs.mark(index), self.tabs.bar()) {
+                (Some(tab), Some(bar)) => {
+                    bright = Some(grown(tab));
+                    Some(Placement::Tab {
+                        left: f32::from(tab.left()) - TAB_CARD_SHIFT,
+                        top: f32::from(bar.bottom()) + TAB_CARD_GAP,
+                    })
+                }
+                _ => None,
+            },
+        };
+        let Some(placement) = placement else {
+            self.ask_again(window, cx);
+            return self.layer(None, None, viewport, scrim);
+        };
+        self.layer(bright, Some((body, placement)), viewport, scrim)
+            .into_any_element()
     }
+}
+
+/// Grows a part's bounds by the tour's bright margin.
+fn grown(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            bounds.left() - px(BRIGHT_GROW),
+            bounds.top() - px(BRIGHT_GROW),
+        ),
+        size(
+            bounds.size.width + px(BRIGHT_GROW * 2.0),
+            bounds.size.height + px(BRIGHT_GROW * 2.0),
+        ),
+    )
+}
+
+fn clamp_left(left: f32, width: f32, viewport_width: f32) -> f32 {
+    let max = (viewport_width - width - WINDOW_MARGIN).max(WINDOW_MARGIN);
+    left.clamp(WINDOW_MARGIN, max)
 }
 
 /// Paints the dimming over the whole window, but not over `bright`.
