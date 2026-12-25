@@ -353,6 +353,8 @@ impl Bar {
         let focused =
             matches!(self.state, BarState::Ready) && self.field.focus_handle(cx).is_focused(window);
 
+        let has_text = !self.field.read(cx).text().trim().is_empty();
+
         div()
             .flex()
             .items_center()
@@ -360,7 +362,7 @@ impl Bar {
             .w_full()
             .h(px(BAR_FIELD_HEIGHT))
             .pl(px(12.0))
-            .pr(px(5.0))
+            .pr(px(6.0))
             .rounded(px(CORNER_CONTAINER))
             .border_1()
             .border_color(if focused { colors.focus } else { colors.edge })
@@ -376,6 +378,8 @@ impl Bar {
             .child(
                 Button::new(("bar-send", cx.entity_id()), "")
                     .icon_only(ARROW_UP)
+                    .round()
+                    .disabled(!has_text)
                     .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
             )
     }

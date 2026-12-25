@@ -8,6 +8,9 @@ use crate::TextStyles;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{WorkingRing, WorkingRingSize};
 
+/// Diameter of a round button.
+const ROUND_SIZE: f32 = 26.0;
+
 /// Height of a large button.
 const LARGE_HEIGHT: f32 = 52.0;
 
@@ -46,6 +49,7 @@ pub struct Button {
     working: bool,
     disabled: bool,
     large: bool,
+    round: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -61,6 +65,7 @@ impl Button {
             working: false,
             disabled: false,
             large: false,
+            round: false,
             on_click: None,
         }
     }
@@ -123,6 +128,12 @@ impl Button {
         self
     }
 
+    /// Draws a round button 26 px across, for a round icon button.
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
+    }
+
     /// Registers a click handler for the button.
     pub fn on_click(
         mut self,
@@ -145,11 +156,24 @@ impl RenderOnce for Button {
             working,
             disabled,
             large,
+            round,
             on_click,
         } = self;
 
-        let height = if large { LARGE_HEIGHT } else { CONTROL_HEIGHT };
-        let corner = if large { LARGE_CORNER } else { CORNER_CONTROL };
+        let height = if round {
+            ROUND_SIZE
+        } else if large {
+            LARGE_HEIGHT
+        } else {
+            CONTROL_HEIGHT
+        };
+        let corner = if round {
+            ROUND_SIZE / 2.0
+        } else if large {
+            LARGE_CORNER
+        } else {
+            CORNER_CONTROL
+        };
         let side_padding = if large { 20.0 } else { 12.0 };
         let wide =
             large && !icon_only && !matches!(variant, ButtonVariant::Text | ButtonVariant::Quiet);
@@ -160,7 +184,7 @@ impl RenderOnce for Button {
                     ButtonVariant::Filled => (
                         Some(colors.off_fill),
                         colors.off_fill,
-                        colors.off_ink,
+                        if round { colors.off } else { colors.off_ink },
                         colors.off_fill,
                         colors.off_fill,
                         colors.off_fill,
