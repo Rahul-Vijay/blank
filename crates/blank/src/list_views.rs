@@ -61,29 +61,52 @@ impl ListViewState {
     }
 }
 
-/// The choices the switch offers: the list and its board.
+/// One choice in a list's view switch.
+struct ViewChoice {
+    view: ListViewKind,
+    key: &'static str,
+    label: &'static str,
+    icon: &'static [u8],
+}
+
+/// The choices a list's switch offers. A new view is one line here.
+const VIEW_CHOICES: &[ViewChoice] = &[
+    ViewChoice {
+        view: ListViewKind::List,
+        key: "list",
+        label: "List",
+        icon: icons::LIST,
+    },
+    ViewChoice {
+        view: ListViewKind::Board,
+        key: "board",
+        label: "Board",
+        icon: icons::KANBAN,
+    },
+];
+
+/// The choices the switch offers.
 fn view_choices() -> Vec<PickChoice> {
-    vec![
-        PickChoice::new("list", "List"),
-        PickChoice::new("board", "Board"),
-    ]
+    VIEW_CHOICES
+        .iter()
+        .map(|choice| PickChoice::new(choice.key, choice.label))
+        .collect()
 }
 
 /// The view a switch choice's key names.
 fn view_of_key(key: &str) -> ListViewKind {
-    match key {
-        "board" => ListViewKind::Board,
-        _ => ListViewKind::List,
-    }
+    VIEW_CHOICES
+        .iter()
+        .find(|choice| choice.key == key)
+        .map_or(ListViewKind::List, |choice| choice.view)
 }
 
-/// The key a view the switch can show, or `None` when it does not offer it.
+/// The key of a view the switch can show, or `None` when it does not offer it.
 fn key_of_view(view: ListViewKind) -> Option<&'static str> {
-    match view {
-        ListViewKind::List => Some("list"),
-        ListViewKind::Board => Some("board"),
-        ListViewKind::Calendar => None,
-    }
+    VIEW_CHOICES
+        .iter()
+        .find(|choice| choice.view == view)
+        .map(|choice| choice.key)
 }
 
 impl ListView {
@@ -394,10 +417,11 @@ impl ListView {
             switch
         } else {
             let switch = cx.new(|cx| {
-                Segmented::new(cx)
-                    .with_choices(view_choices())
-                    .with_icon("list", icons::LIST)
-                    .with_icon("board", icons::KANBAN)
+                let mut switch = Segmented::new(cx).with_choices(view_choices());
+                for choice in VIEW_CHOICES {
+                    switch = switch.with_icon(choice.key, choice.icon);
+                }
+                switch
             });
             let events = cx.subscribe(
                 &switch,
