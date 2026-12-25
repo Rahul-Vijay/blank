@@ -4855,6 +4855,52 @@ mod macos {
         Ok(())
     }
 
+    /// Pictures a card being dragged over another column and over its own column.
+    fn board_drag_pictures(
+        cx: &mut VisualTestAppContext,
+        output_dir: &Path,
+        palette_name: &str,
+    ) -> Result<()> {
+        for (name, target) in [
+            ("board-drag-over", (456.0, 130.0)),
+            ("board-drag-own", (160.0, 150.0)),
+        ] {
+            let window = cx.open_offscreen_window(size(px(1200.0), px(560.0)), |window, cx| {
+                let root = board_scene_main(window, cx);
+                cx.new(|_| SceneView(root))
+            })?;
+            cx.run_until_parked();
+            let start = point(px(120.0), px(128.0));
+            let end = point(px(target.0), px(target.1));
+            cx.simulate_mouse_down(
+                window.into(),
+                start,
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                window.into(),
+                point(px(140.0), px(132.0)),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                window.into(),
+                end,
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.run_until_parked();
+            let image = cx.capture_screenshot(window.into())?;
+            let path = output_dir.join(format!("{name}-{palette_name}.png"));
+            image.save(&path)?;
+            println!("{} {}x{}", path.display(), image.width(), image.height());
+            cx.simulate_mouse_up(window.into(), end, MouseButton::Left, Modifiers::default());
+            cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+        }
+        Ok(())
+    }
+
     /// One chart alone on the window background.
     struct ChartScene<F> {
         build: F,
@@ -10817,6 +10863,7 @@ mod macos {
                 cx.run_until_parked();
                 cx.update_window(window.into(), |_, window, _| window.remove_window())?;
             }
+            board_drag_pictures(&mut cx, &output_dir, palette_name)?;
         }
 
         Ok(())
