@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
@@ -14,7 +15,7 @@ use gpui::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div,
     DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
     KeyBinding, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
-    Subscription, Window, actions, canvas, div, prelude::*, px, relative, svg,
+    Subscription, Task, Window, actions, canvas, div, point, prelude::*, px, relative, svg,
 };
 
 actions!(
@@ -55,6 +56,10 @@ const MIN_COLUMN_WIDTH: f32 = 240.0;
 const MAX_COLUMN_WIDTH: f32 = 320.0;
 /// The gap between cards in a column.
 const CARD_GAP: f32 = 7.0;
+/// How close to a board's side a dragged card scrolls the board.
+const EDGE_ZONE: f32 = 48.0;
+/// How far the board scrolls each tick at its side, at sixty ticks a second.
+const EDGE_STEP: f32 = 9.6;
 
 /// A card's move menu from the board shown before, kept when the card is still there
 /// with the same columns to move to.
@@ -265,6 +270,8 @@ pub struct BoardView {
     _focus_subscriptions: Vec<Subscription>,
     /// The card being dragged, when one is.
     drag: Option<DragState>,
+    /// Keeps the board following a dragged card at a side.
+    edge_scroll: Option<Task<()>>,
     /// Where each column stands on screen, last drawn.
     column_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
 }
@@ -284,8 +291,12 @@ struct CardDrag {
 struct DragState {
     /// The card's own spot.
     spot: Spot,
+    /// The pointer on the window, last seen.
+    pointer: Point<Pixels>,
     /// The column the pointer is over that can take the card, other than its own.
     target: Option<usize>,
+    /// Which way the board follows the pointer at its side: -1 left, 1 right, 0 still.
+    scroll: i8,
 }
 
 /// A copy of a card following the pointer while it is dragged.
@@ -403,6 +414,7 @@ impl BoardView {
             keyboard_here: false,
             _focus_subscriptions: Vec::new(),
             drag: None,
+            edge_scroll: None,
             column_bounds: Rc::new(RefCell::new(Vec::new())),
         };
         view.show(block, cx);
@@ -690,19 +702,125 @@ impl BoardView {
         });
     }
 
+    /// Which way the board follows a dragged card at `pointer`: -1 left, 1 right, 0 still.
+    fn edge_scroll_dir(&self, pointer: Point<Pixels>) -> i8 {
+        let bounds = self.board_scroll.bounds();
+        if bounds.size.width <= px(0.0) || pointer.y < bounds.top() || pointer.y > bounds.bottom() {
+            return 0;
+        }
+        let offset = self.board_scroll.offset().x;
+        let max = self.board_scroll.max_offset().x;
+        let left = (pointer.x - bounds.left()).abs();
+        let right = (bounds.right() - pointer.x).abs();
+        let to_left = left <= px(EDGE_ZONE) && offset < px(-0.5);
+        let to_right = right <= px(EDGE_ZONE) && offset > -max + px(0.5);
+        if to_left && (!to_right || left <= right) {
+            -1
+        } else if to_right {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Notes where the pointer is while a card is dragged.
+    fn drag_moved(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(from) = self.drag.as_ref().map(|drag| drag.spot.column) else {
+            return;
+        };
+        let target = self.drag_target(pointer, from);
+        let scroll = self.edge_scroll_dir(pointer);
+        if let Some(drag) = self.drag.as_mut()
+            && (drag.pointer != pointer || drag.target != target || drag.scroll != scroll)
+        {
+            drag.pointer = pointer;
+            drag.target = target;
+            drag.scroll = scroll;
+            cx.notify();
+        }
+    }
+
+    /// Keeps the board following a dragged card at its side until the drag ends.
+    fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.edge_scroll.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| this.edge_scroll_step(cx))
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        });
+        self.edge_scroll = Some(task);
+    }
+
+    /// One tick of the board following a dragged card at its side.
+    fn edge_scroll_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((from, pointer)) = self
+            .drag
+            .as_ref()
+            .map(|drag| (drag.spot.column, drag.pointer))
+        else {
+            return false;
+        };
+        let target = self.drag_target(pointer, from);
+        let dir = self.edge_scroll_dir(pointer);
+        let mut changed = false;
+        if let Some(drag) = self.drag.as_mut() {
+            if drag.target != target {
+                drag.target = target;
+                changed = true;
+            }
+            if drag.scroll != dir {
+                drag.scroll = dir;
+                changed = true;
+            }
+        }
+        if dir != 0 {
+            let offset = self.board_scroll.offset();
+            let max = self.board_scroll.max_offset();
+            let next_x = (offset.x - px(EDGE_STEP * f32::from(dir)))
+                .max(-max.x)
+                .min(px(0.0));
+            if next_x != offset.x {
+                self.board_scroll.set_offset(point(next_x, offset.y));
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+        true
+    }
+
     /// Notes that the card at `spot` has started to be dragged.
     fn begin_drag(&mut self, spot: Spot, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.is_some() {
             return;
         }
         let target = self.drag_target(pointer, spot.column);
-        self.drag = Some(DragState { spot, target });
+        let scroll = self.edge_scroll_dir(pointer);
+        self.drag = Some(DragState {
+            spot,
+            pointer,
+            target,
+            scroll,
+        });
+        self.start_edge_scroll(cx);
         cx.notify();
     }
 
     /// Ends a drag in progress without moving the card.
     fn finish_drag(&mut self, cx: &mut Context<Self>) {
         if self.drag.take().is_some() {
+            self.edge_scroll = None;
             cx.notify();
         }
     }
@@ -1173,18 +1291,7 @@ impl Render for BoardView {
             .on_drag_move::<CardDrag>(move |event: &DragMoveEvent<CardDrag>, _window, cx| {
                 let pointer = event.event.position;
                 drag_moves
-                    .update(cx, |this, cx| {
-                        let Some(from) = this.drag.as_ref().map(|drag| drag.spot.column) else {
-                            return;
-                        };
-                        let target = this.drag_target(pointer, from);
-                        if let Some(drag) = this.drag.as_mut()
-                            && drag.target != target
-                        {
-                            drag.target = target;
-                            cx.notify();
-                        }
-                    })
+                    .update(cx, |this, cx| this.drag_moved(pointer, cx))
                     .ok();
             })
             .on_action(cx.listener(Self::on_move_down))
