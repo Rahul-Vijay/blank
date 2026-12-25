@@ -403,41 +403,7 @@ impl ListView {
     /// The board in place of the rows and the column names.
     pub(super) fn render_board_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(problem) = self.views.board_problem.clone() {
-            let colors = cx.theme().colors;
-            return div()
-                .flex()
-                .gap(px(12.0))
-                .pt(px(14.0))
-                .px(px(ROW_EDGE))
-                .pb(px(18.0))
-                .border_t_1()
-                .border_color(colors.line)
-                .child(
-                    div()
-                        .flex_none()
-                        .mt(px(4.0))
-                        .child(Mark::new(MarkKind::Fail)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_body()
-                                .text_color(colors.bad)
-                                .child("Blank could not read this list. Nothing was changed."),
-                        )
-                        .child(
-                            div()
-                                .mt(px(2.0))
-                                .text_meta()
-                                .text_color(colors.soft)
-                                .child(problem),
-                        ),
-                )
-                .into_any_element();
+            return read_failure(problem, cx);
         }
         let can_add = self
             .page
@@ -683,6 +649,45 @@ impl ListView {
         self.tell(words, ToastTone::Bad, None, cx);
         cx.notify();
     }
+}
+
+/// What the board or the calendar shows in its place when its rows could not be read.
+fn read_failure(problem: String, cx: &mut Context<ListView>) -> AnyElement {
+    let colors = cx.theme().colors;
+    div()
+        .flex()
+        .gap(px(12.0))
+        .pt(px(14.0))
+        .px(px(ROW_EDGE))
+        .pb(px(18.0))
+        .border_t_1()
+        .border_color(colors.line)
+        .child(
+            div()
+                .flex_none()
+                .mt(px(4.0))
+                .child(Mark::new(MarkKind::Fail)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.bad)
+                        .child("Blank could not read this list. Nothing was changed."),
+                )
+                .child(
+                    div()
+                        .mt(px(2.0))
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child(problem),
+                ),
+        )
+        .into_any_element()
 }
 
 /// A count written the way people write it: 1,284.
