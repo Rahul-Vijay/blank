@@ -115,7 +115,9 @@ async fn list_settings(conn: &mut PgConnection, id: &str) -> anyhow::Result<Opti
 pub(crate) async fn list_views(conn: &mut PgConnection, id: &str) -> anyhow::Result<ListViews> {
     let settings = list_settings(conn, id).await?;
     Ok(ListViews::read(
-        settings.as_ref().and_then(|settings| settings.get("views")),
+        settings
+            .as_ref()
+            .and_then(|settings| settings.get("show_as")),
     ))
 }
 
@@ -197,7 +199,11 @@ pub(crate) async fn list_columns_and_edit(
 ) -> anyhow::Result<ListColumns> {
     let kinds = sheet_kinds(&mut *conn).await?;
     let settings = list_settings(&mut *conn, id).await?;
-    let views = ListViews::read(settings.as_ref().and_then(|settings| settings.get("views")));
+    let views = ListViews::read(
+        settings
+            .as_ref()
+            .and_then(|settings| settings.get("show_as")),
+    );
     let shape: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
             .bind(id)

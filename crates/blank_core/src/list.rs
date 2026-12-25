@@ -70,7 +70,7 @@ fn view_text(value: Option<&Json>) -> Option<String> {
 }
 
 impl ListViews {
-    /// Reads a list's `"views"` setting leniently. A view without its needed column, or
+    /// Reads a list's `"show_as"` setting leniently. A view without its needed column, or
     /// with one that is not text, is left out; a view it does not know is skipped.
     pub fn read(value: Option<&Json>) -> ListViews {
         let Some(Json::Object(views)) = value else {
