@@ -29,6 +29,8 @@ pub enum FileEvent {
     Back,
     /// The editor answered a save: `saved` is true when it saved.
     SaveFinished { saved: bool },
+    /// A new file could not be made before it opened.
+    MakeFailed,
 }
 
 /// Why downloading an editor program did not finish.
@@ -115,6 +117,8 @@ pub struct FileView {
     seen_file: Option<(SystemTime, u64)>,
     /// The pointer shape the editor asks for over its area.
     cursor: CursorShape,
+    /// Whether this view makes an empty file before opening it.
+    new_file: bool,
     focus_handle: FocusHandle,
     /// Whether the first look at the file has started.
     started: bool,
@@ -179,6 +183,7 @@ impl FileView {
             reloading: false,
             seen_file: None,
             cursor: CursorShape::Arrow,
+            new_file: false,
             focus_handle: cx.focus_handle(),
             started: false,
             area: (1.0, 1.0, 1.0),
@@ -199,6 +204,14 @@ impl FileView {
             events_task: None,
             update_check: None,
         }
+    }
+
+    /// A view for a new file at `path`: it makes the empty file with its editor before
+    /// opening it.
+    pub fn new_file(back: impl Into<SharedString>, path: &Path, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new(back, path, cx);
+        view.new_file = true;
+        view
     }
 
     /// A view showing `preview` without starting an editor. The picture tool uses this.
@@ -278,6 +291,10 @@ impl FileView {
         self.state = FileState::Starting;
         self.save = SaveStatus::Clean;
         cx.notify();
+        if self.new_file {
+            self.prepare_new(kind, cx);
+            return;
+        }
         let path = self.path.clone();
         let check = cx.background_spawn(async move {
             if !path.is_file() {
@@ -296,9 +313,56 @@ impl FileView {
                     cx.notify();
                 }
                 Prepared::Missing => view.start_download(cx),
-                Prepared::Installed(program) => {
-                    let (width, height, scale) = view.area;
-                    view.start_program(program, true, width, height, scale, cx);
+                Prepared::Installed(program) => view.open_with_editor(kind, program, true, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// Finds the editor for a new file, downloading it first when it is not on this computer.
+    fn prepare_new(&mut self, kind: FileKind, cx: &mut Context<Self>) {
+        let check = cx.background_spawn(async move { fetch::installed(kind) });
+        self.start_task = Some(cx.spawn(async move |this, cx| {
+            let installed = check.await;
+            this.update(cx, |view, cx| match installed {
+                Some(program) => view.open_with_editor(kind, program, true, cx),
+                None => view.start_download(cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// Opens the file with its editor, or makes the empty file first for a new file.
+    fn open_with_editor(
+        &mut self,
+        kind: FileKind,
+        program: PathBuf,
+        installed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (width, height, scale) = self.area;
+        if !self.new_file {
+            self.start_program(program, installed, width, height, scale, cx);
+            return;
+        }
+        self.state = FileState::Starting;
+        self.save = SaveStatus::Clean;
+        cx.notify();
+        let path = self.path.clone();
+        let program_for_make = program.clone();
+        let making = cx.background_spawn(async move {
+            blank_editors::new_file::make_empty(kind, &program_for_make, &path)
+        });
+        self.start_task = Some(cx.spawn(async move |this, cx| {
+            let made = making.await;
+            this.update(cx, |view, cx| match made {
+                Ok(()) => {
+                    view.new_file = false;
+                    view.start_program(program, installed, width, height, scale, cx);
+                }
+                Err(error) => {
+                    tracing::warn!(?error, "could not make a new file");
+                    cx.emit(FileEvent::MakeFailed);
                 }
             })
             .ok();
@@ -380,8 +444,9 @@ impl FileView {
         self.download_cancel = None;
         match outcome {
             FetchOutcome::Done(program) => {
-                let (width, height, scale) = self.area;
-                self.start_program(program, false, width, height, scale, cx);
+                if let Some(kind) = self.kind {
+                    self.open_with_editor(kind, program, false, cx);
+                }
             }
             FetchOutcome::Cancelled => {}
             FetchOutcome::NoConnection | FetchOutcome::BrokenOff | FetchOutcome::WrongHash => {

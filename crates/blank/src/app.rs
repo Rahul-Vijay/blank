@@ -1342,6 +1342,10 @@ impl BlankWindow {
         match event {
             FileEvent::Back => self.close_file(cx),
             FileEvent::SaveFinished { saved } => self.file_save_finished(*saved, cx),
+            FileEvent::MakeFailed => {
+                self.close_file(cx);
+                self.show_toast(crate::new_file::COULD_NOT_MAKE, ToastTone::Bad, None, cx);
+            }
         }
     }
 
