@@ -116,12 +116,37 @@ pub(crate) async fn list_settings(
 
 /// Reads the views a list's comment declares, or none when it is not a list.
 pub(crate) async fn list_views(conn: &mut PgConnection, id: &str) -> anyhow::Result<ListViews> {
-    let settings = list_settings(conn, id).await?;
-    Ok(ListViews::read(
-        settings
-            .as_ref()
-            .and_then(|settings| settings.get("show_as")),
-    ))
+    let settings = list_settings(&mut *conn, id).await?;
+    list_views_with(conn, id, settings.as_ref()).await
+}
+
+/// Reads the views a list's comment declares, keeping only each view whose named
+/// columns the list's view has and whose day column holds a date or a day with a time.
+pub(crate) async fn list_views_with(
+    conn: &mut PgConnection,
+    id: &str,
+    settings: Option<&Json>,
+) -> anyhow::Result<ListViews> {
+    let views = ListViews::read(settings.and_then(|settings| settings.get("show_as")));
+    if views.board.is_none() && views.calendar.is_none() {
+        return Ok(views);
+    }
+    let shape: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.name, t.typname::text \
+           FROM blank.list_shape($1) s JOIN pg_type t ON t.oid = s.type_id",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the list's columns for its views")?;
+    let columns: Vec<(String, bool)> = shape
+        .into_iter()
+        .map(|(name, type_name)| {
+            let day = matches!(type_name.as_str(), "date" | "timestamp" | "timestamptz");
+            (name, day)
+        })
+        .collect();
+    Ok(views.on_columns(&columns))
 }
 
 /// A positive number the AI wrote, or `None` when the value is not one.
@@ -202,11 +227,7 @@ pub(crate) async fn list_columns_and_edit(
 ) -> anyhow::Result<ListColumns> {
     let kinds = sheet_kinds(&mut *conn).await?;
     let settings = list_settings(&mut *conn, id).await?;
-    let views = ListViews::read(
-        settings
-            .as_ref()
-            .and_then(|settings| settings.get("show_as")),
-    );
+    let views = list_views_with(&mut *conn, id, settings.as_ref()).await?;
     let shape: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
             .bind(id)

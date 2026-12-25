@@ -3,7 +3,7 @@
 use anyhow::Context;
 use blank_core::{
     BoardCardRow, BoardMove, BoardPage, CalendarAdd, CalendarItemRow, CalendarPage, DayMove,
-    EditDecl, FieldKind, Filter, Json, ListViews, SheetRef,
+    EditDecl, FieldKind, Filter, Json, SheetRef,
 };
 use sqlx::PgConnection;
 
@@ -39,7 +39,7 @@ pub(crate) async fn read_board(
     asked: &ListNarrow,
 ) -> anyhow::Result<BoardPage> {
     let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
-    let views = ListViews::read(settings.as_ref().and_then(|s| s.get("show_as")));
+    let views = crate::lists::list_views_with(&mut *conn, &asked.list, settings.as_ref()).await?;
     let Some(view) = views.board else {
         return Ok(BoardPage::default());
     };
@@ -164,7 +164,7 @@ pub(crate) async fn read_calendar(
     last_day: String,
 ) -> anyhow::Result<CalendarPage> {
     let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
-    let views = ListViews::read(settings.as_ref().and_then(|s| s.get("show_as")));
+    let views = crate::lists::list_views_with(&mut *conn, &asked.list, settings.as_ref()).await?;
     let Some(view) = views.calendar else {
         return Ok(CalendarPage::default());
     };

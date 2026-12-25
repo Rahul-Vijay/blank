@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 use blank_core::{
-    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, ListViews, Origin, RowRef,
-    Sheet, SheetRef, parse_json,
+    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, Origin, RowRef, Sheet,
+    SheetRef, parse_json,
 };
 use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
@@ -851,7 +851,7 @@ pub(crate) async fn list_declaration(
         .await
         .context("read the list's shown columns")?;
 
-    let views = ListViews::read(settings.get("show_as"));
+    let views = crate::lists::list_views_with(&mut *conn, list_id, Some(&settings)).await?;
     let in_view = |column: &str| {
         views.board.as_ref().is_some_and(|view| view.by == column)
             || views

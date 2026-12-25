@@ -109,6 +109,59 @@ impl ListViews {
             ListViewKind::Calendar => self.calendar.is_some(),
         }
     }
+
+    /// The views whose named columns the list has. `columns` holds each column's name
+    /// and whether it is a day: a date or a day with a time. A board or calendar that
+    /// names a column not there is left out, as is a calendar whose `"day"` is not a
+    /// day.
+    pub fn on_columns(&self, columns: &[(String, bool)]) -> ListViews {
+        ListViews {
+            board: self
+                .board
+                .as_ref()
+                .filter(|board| {
+                    has_column(columns, &board.by)
+                        && board
+                            .name
+                            .as_deref()
+                            .is_none_or(|name| has_column(columns, name))
+                        && board
+                            .detail
+                            .as_deref()
+                            .is_none_or(|name| has_column(columns, name))
+                        && board
+                            .amount
+                            .as_deref()
+                            .is_none_or(|name| has_column(columns, name))
+                })
+                .cloned(),
+            calendar: self
+                .calendar
+                .as_ref()
+                .filter(|calendar| {
+                    has_day_column(columns, &calendar.day)
+                        && calendar
+                            .name
+                            .as_deref()
+                            .is_none_or(|name| has_column(columns, name))
+                        && calendar
+                            .detail
+                            .as_deref()
+                            .is_none_or(|name| has_column(columns, name))
+                })
+                .cloned(),
+        }
+    }
+}
+
+/// Whether `columns` holds `name`.
+fn has_column(columns: &[(String, bool)], name: &str) -> bool {
+    columns.iter().any(|(column, _)| column == name)
+}
+
+/// Whether `columns` holds `name` as a day: a date or a day with a time.
+fn has_day_column(columns: &[(String, bool)], name: &str) -> bool {
+    columns.iter().any(|(column, day)| column == name && *day)
 }
 
 /// How a person arranged a list for themselves: its columns and the view they chose.
