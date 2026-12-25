@@ -153,6 +153,16 @@ impl Tour {
         Self { cards, at }
     }
 
+    /// Moves to the next card, or ends the tour after the last one.
+    fn next(&mut self, cx: &mut Context<Self>) {
+        if self.at + 1 < self.cards.len() {
+            self.at += 1;
+            cx.notify();
+        } else {
+            cx.emit(TourEvent::Ended);
+        }
+    }
+
     /// Ends the tour.
     fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(TourEvent::Ended);
@@ -210,6 +220,23 @@ impl Tour {
                     .text_body()
                     .text_color(colors.ink)
                     .child(card.words.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .mt(px(12.0))
+                    .child(div().text_meta().text_color(colors.hint).child(format!(
+                        "{} of {}",
+                        self.at + 1,
+                        self.cards.len()
+                    )))
+                    .child(
+                        Button::new(("tour-next", entity), card.button())
+                            .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
+                    ),
             )
             .into_any_element()
     }
