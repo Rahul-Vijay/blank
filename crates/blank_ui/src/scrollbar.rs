@@ -87,6 +87,17 @@ fn offset_after_drag(thumb: Thumb, local: Pixels, grab: Pixels, max: Pixels) -> 
     -(max * (start / travel))
 }
 
+/// The scroll offset after a click on the track: one screenful toward either end.
+fn offset_after_page(current: Pixels, viewport: Pixels, max: Pixels, before: bool) -> Pixels {
+    let scrolled = -current;
+    let next = if before {
+        (scrolled - viewport).max(px(0.0))
+    } else {
+        (scrolled + viewport).min(max)
+    };
+    -next
+}
+
 fn is_shown(axis: Axis, scroll: &ScrollHandle) -> bool {
     axis.offset(scroll.max_offset()) > px(0.0) && axis.length(scroll.bounds().size) > px(0.0)
 }
@@ -231,9 +242,16 @@ impl RenderOnce for Scrollbar {
                                 grab: local - thumb.start,
                             });
                         });
-                        window.refresh();
-                        cx.stop_propagation();
+                    } else {
+                        let current = axis.offset(down_handle.offset());
+                        let viewport = axis.length(down_handle.bounds().size);
+                        let max = axis.offset(down_handle.max_offset());
+                        let next = offset_after_page(current, viewport, max, local < thumb.start);
+                        let offset = axis.with_offset(down_handle.offset(), next);
+                        down_handle.set_offset(offset);
                     }
+                    window.refresh();
+                    cx.stop_propagation();
                 });
 
                 let move_hitbox = hitbox.clone();
