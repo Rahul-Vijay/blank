@@ -173,6 +173,8 @@ pub struct BuildFoot {
     pub count: Option<String>,
     /// When the AI began, in seconds since 1970. `None` shows `0:00`.
     pub started: Option<u64>,
+    /// When the AI last showed a sign of life while quiet, in seconds since 1970.
+    pub quiet: Option<u64>,
 }
 
 /// What the first-run view shows.
@@ -743,38 +745,47 @@ fn build_foot(
         Some(count) => format!("{count} · {clock}"),
         None => clock,
     };
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w_full()
-        .child(ProgressLine::new(foot.progress))
-        .child(
+    let mut root = div().flex().flex_col().flex_none().w_full();
+    if let Some(quiet) = foot.quiet {
+        let minutes = (now.saturating_sub(quiet) / 60).max(3);
+        root = root.child(
             div()
-                .mt(px(8.0))
-                .flex()
-                .items_center()
-                .justify_between()
+                .mb(px(12.0))
                 .w_full()
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .whitespace_nowrap()
-                        .child(left),
-                )
-                .child(
-                    div()
-                        .id("first-run-stop")
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .whitespace_nowrap()
-                        .cursor_pointer()
-                        .hover(move |style| style.text_color(colors.ink))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Stop)))
-                        .child("Stop"),
-                ),
-        )
+                .min_w_0()
+                .text_meta()
+                .text_color(colors.ink)
+                .child(format!(
+                    "Your AI has been quiet for {minutes} minutes. It may still be working. You can wait, or stop and try again."
+                )),
+        );
+    }
+    root.child(ProgressLine::new(foot.progress)).child(
+        div()
+            .mt(px(8.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .whitespace_nowrap()
+                    .child(left),
+            )
+            .child(
+                div()
+                    .id("first-run-stop")
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(move |style| style.text_color(colors.ink))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Stop)))
+                    .child("Stop"),
+            ),
+    )
 }
 
 /// The time since `started` as minutes and two-digit seconds, such as `2:41`. With no

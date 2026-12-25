@@ -952,6 +952,7 @@ impl BlankWindow {
                             progress: (done as f32 + 0.4) / (steps as f32 + 0.6),
                             count: Some(format!("{done} of {steps}")),
                             started: turn.started,
+                            quiet: turn.quiet,
                         };
                         (rows, foot)
                     }
@@ -965,6 +966,7 @@ impl BlankWindow {
                             progress: 0.04,
                             count: None,
                             started: turn.and_then(|turn| turn.started),
+                            quiet: turn.and_then(|turn| turn.quiet),
                         };
                         (rows, foot)
                     }

@@ -2434,6 +2434,20 @@ mod macos {
             progress,
             count: count.map(str::to_string),
             started: Some(FIRST_RUN_NOW - clock_seconds),
+            quiet: None,
+        }
+    }
+
+    /// The foot of a sample build that has been quiet for `quiet_minutes` whole minutes.
+    fn first_run_quiet_foot(
+        progress: f32,
+        count: Option<&str>,
+        clock_seconds: u64,
+        quiet_minutes: u64,
+    ) -> BuildFoot {
+        BuildFoot {
+            quiet: Some(FIRST_RUN_NOW - quiet_minutes * 60),
+            ..first_run_foot(progress, count, clock_seconds)
         }
     }
 
@@ -2653,6 +2667,22 @@ mod macos {
                     (8.0 + 0.4) / (8.0 + 0.6),
                     Some("8 of 8"),
                     245,
+                )),
+                pane: PaneContent::NothingYet { working: true },
+            },
+        )
+    }
+
+    fn first_run_build_quiet(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Build {
+                rows: first_run_step_rows(3, true, None),
+                foot: Some(first_run_quiet_foot(
+                    (3.0 + 0.4) / (8.0 + 0.6),
+                    Some("3 of 8"),
+                    245,
+                    4,
                 )),
                 pane: PaneContent::NothingYet { working: true },
             },
@@ -8628,6 +8658,12 @@ mod macos {
                 name: "first-run-build-all",
                 size: (1440.0, 900.0),
                 build: first_run_build_all,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-build-quiet",
+                size: (1440.0, 900.0),
+                build: first_run_build_quiet,
                 hover: None,
             },
             Scene {
