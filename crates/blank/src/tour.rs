@@ -1,5 +1,7 @@
 //! The guided tour shown after a first run's approval.
 
+use blank_core::{Place, TodayItem, Workspace};
+
 /// What one card of the tour lights up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -62,4 +64,136 @@ pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
         "Is it in another app or a spreadsheet today? Ask in the bar whenever you are ready and Blank moves it in for you.",
     ));
     cards
+}
+
+/// The cards a tour starts with: the steps of the newest approved item on Today that
+/// has any, for tabs in the workspace, then Blank's own.
+pub fn first_run_cards(
+    workspace: &Workspace,
+    today: &[TodayItem],
+    bar_shown: bool,
+) -> Vec<TourCard> {
+    let mut cards = Vec::new();
+    let steps = today
+        .iter()
+        .rev()
+        .find(|item| item.state == blank_core::ItemState::Approved && !item.tour.is_empty())
+        .map(|item| item.tour.as_slice())
+        .unwrap_or(&[]);
+    for step in steps {
+        if let Some(index) = mark_index(workspace, &step.at) {
+            cards.push(TourCard::new(
+                Spot::Tab(index),
+                step.title.clone(),
+                step.words.clone(),
+            ));
+        }
+    }
+    cards.extend(own_cards(bar_shown));
+    cards
+}
+
+/// The mark in the top bar that `place` names, when the workspace has it.
+fn mark_index(workspace: &Workspace, place: &Place) -> Option<usize> {
+    match place {
+        Place::Today => Some(0),
+        Place::Page(id) => workspace
+            .pages
+            .iter()
+            .position(|page| &page.id == id)
+            .map(|index| index + 1),
+        Place::List(id) => workspace
+            .lists
+            .iter()
+            .position(|list| &list.id == id)
+            .map(|index| index + 1 + workspace.pages.len()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blank_core::{ItemState, ListSummary, TourStep};
+
+    fn list(id: &str) -> ListSummary {
+        ListSummary {
+            id: id.to_string(),
+            name: id.to_string(),
+            count: None,
+            aside: None,
+            scopes: Vec::new(),
+            tiles: Vec::new(),
+            views: Vec::new(),
+        }
+    }
+
+    fn item(id: i64, state: ItemState, tour: Vec<TourStep>) -> TodayItem {
+        TodayItem {
+            id,
+            state,
+            name: String::new(),
+            about: None,
+            meta: String::new(),
+            plan: String::new(),
+            done: None,
+            amount: None,
+            count: None,
+            approved: None,
+            refused: None,
+            proof: None,
+            tour,
+        }
+    }
+
+    #[test]
+    fn cards_follow_the_newest_approved_tour_and_the_workspace() {
+        let workspace = Workspace {
+            pages: Vec::new(),
+            lists: vec![list("leads"), list("jobs")],
+            day: None,
+        };
+        let today = vec![
+            item(
+                1,
+                ItemState::Approved,
+                vec![TourStep {
+                    at: Place::List("leads".to_string()),
+                    title: "Old".to_string(),
+                    words: "Old words".to_string(),
+                }],
+            ),
+            item(
+                2,
+                ItemState::Waiting,
+                vec![TourStep {
+                    at: Place::List("jobs".to_string()),
+                    title: "Waiting".to_string(),
+                    words: "Waiting words".to_string(),
+                }],
+            ),
+            item(
+                3,
+                ItemState::Approved,
+                vec![
+                    TourStep {
+                        at: Place::List("jobs".to_string()),
+                        title: "Jobs".to_string(),
+                        words: "Jobs words".to_string(),
+                    },
+                    TourStep {
+                        at: Place::List("gone".to_string()),
+                        title: "Gone".to_string(),
+                        words: "Gone words".to_string(),
+                    },
+                ],
+            ),
+        ];
+        let cards = first_run_cards(&workspace, &today, true);
+        assert_eq!(cards.len(), 4);
+        assert_eq!(cards[0].spot, Spot::Tab(2));
+        assert_eq!(cards[0].title, "Jobs");
+        assert_eq!(cards[1].spot, Spot::BarField);
+        assert_eq!(cards[3].spot, Spot::Middle);
+        assert_eq!(cards[3].button(), "Done");
+    }
 }
