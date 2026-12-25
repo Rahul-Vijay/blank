@@ -6,8 +6,8 @@ use blank_ui::{
     Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes,
 };
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, Context, Entity, Focusable, IntoElement, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 
 use crate::actions::OpenRow;
@@ -339,6 +339,38 @@ impl ListView {
             }))
             .child("New row")
             .into_any_element()
+    }
+
+    /// Puts the keyboard on the board's first card, when the list shows its board.
+    pub(super) fn focus_board_first(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.shows_board() {
+            return false;
+        }
+        let Some(block) = self.views.board_block.clone() else {
+            return true;
+        };
+        // A fresh board view starts with its keys on no card, so the first press lands on
+        // the first card.
+        let view = cx.new(|cx| BoardView::new(block, cx));
+        let events = cx.subscribe(&view, |this: &mut ListView, _, event: &BoardEvent, cx| {
+            this.board_event(event, cx);
+        });
+        let handle = view.read(cx).focus_handle(cx);
+        self.views.board_view = Some(BoardEntry {
+            view,
+            _events: events,
+        });
+        handle.focus(window, cx);
+        window.on_next_frame(move |window, cx| {
+            window.focus(&handle, cx);
+            handle.dispatch_action(&crate::board_view::MoveDown, window, cx);
+        });
+        cx.notify();
+        true
     }
 
     /// The switch between the list and its board, when the list declares a board.

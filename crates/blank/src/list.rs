@@ -467,8 +467,13 @@ impl ListView {
         self.search_debounce = Some(task);
     }
 
-    /// Down in the search field puts the keyboard on the first row, as Down on the window does.
+    /// Down in the search field puts the keyboard on the first row, or the board's first
+    /// card, as Down on the window does.
     fn on_search_down(&mut self, _: &ListSearchDown, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_board_first(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(handle) = self.window_focus.clone() {
             window.focus(&handle, cx);
         }
