@@ -19,7 +19,6 @@ use crate::{
 
 const WAIT: Duration = Duration::from_secs(60);
 const INTERRUPT_WAIT: Duration = Duration::from_secs(5);
-const TURN_WAIT: Duration = Duration::from_secs(600);
 /// How far apart the program's signs of life are told to the session.
 const LIFE_WAIT: Duration = Duration::from_secs(1);
 const NOT_INSTALLED: &str = "Codex is not installed on this computer.";
@@ -338,7 +337,6 @@ async fn ask(
         .pointer("/turn/id")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let deadline = tokio::time::Instant::now() + TURN_WAIT;
     let mut last_activity = Some("think".to_string());
     let mut last_message: Option<String> = None;
     let mut written = String::new();
@@ -415,9 +413,6 @@ async fn ask(
                     }
                 }
             },
-            _ = tokio::time::sleep_until(deadline) => {
-                return Some(failed_closed(TurnFailure::Agent, NO_ANSWER));
-            }
         }
     }
 }
