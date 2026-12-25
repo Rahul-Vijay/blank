@@ -1943,6 +1943,28 @@ mod macos {
         .into()
     }
 
+    fn blank_window_list_views_calendar_only(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_list_window(
+            jobs_with_calendar(ListViewKind::Calendar, false),
+            sample_jobs_calendar(None),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    fn blank_window_list_views_calendar_more(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_list_window(
+            jobs_with_calendar(ListViewKind::Calendar, true),
+            sample_jobs_calendar(Some(1240)),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -9329,6 +9351,30 @@ mod macos {
             Scene {
                 name: "window-list-views-calendar",
                 size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar-only",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_only,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar-more",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_more,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar-plus",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar,
+                hover: Some((806.0, 466.0)),
+            },
+            Scene {
+                name: "window-list-views-calendar-900",
+                size: (900.0, 900.0),
                 build: blank_window_list_views_calendar,
                 hover: None,
             },
