@@ -52,6 +52,9 @@ const ROW_PAD: f32 = 10.0;
 /// The room between a list's content and the window's edge.
 const ROW_EDGE: f32 = PAGE_EDGE + ROW_PAD;
 
+/// The room a sideways table leaves at the right for the gap and the `Columns` action.
+const COLUMNS_EDGE: f32 = ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM;
+
 /// How long after the last change to a list's search text its rows are read again.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -1544,7 +1547,14 @@ impl ListView {
         let Some(page) = self.page.as_ref() else {
             return div().into_any_element();
         };
-        let geometry = self.table_geometry(page, self.list_room_width(window));
+        let list_width = self.list_room_width(window);
+        let geometry = self.table_geometry(page, list_width);
+        let room_width = list_width - COLUMNS_EDGE;
+        let offset_x = if geometry.sideways {
+            self.sideways_handle().offset().x
+        } else {
+            px(0.0)
+        };
         let row = &page.rows[row_index];
         let can_delete = page.edit.as_ref().is_some_and(|edit| edit.can_delete);
         let has_selection = !self.selected.is_empty();
@@ -1584,7 +1594,7 @@ impl ListView {
             .gap(px(COLUMN_GAP))
             .h(px(sizes::ROW_HEIGHT))
             .pl(px(ROW_EDGE))
-            .pr(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
+            .pr(px(COLUMNS_EDGE))
             .when(line, |this| {
                 this.border_b_1().border_color(if ticked {
                     colors.pick_line
@@ -1610,6 +1620,19 @@ impl ListView {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.open_row(row_index, cx)));
         }
+        let mut sideways_cells = geometry.sideways.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(offset_x)
+                .w(px(geometry.table_width))
+                .flex()
+                .items_center()
+                .gap(px(COLUMN_GAP))
+                .pl(px(ROW_EDGE))
+                .pr(px(COLUMNS_EDGE))
+        });
         for (index, column) in page.columns.iter().enumerate() {
             let room = self.rooms[index];
             let is_name = self.name_column == Some(index);
@@ -1634,35 +1657,50 @@ impl ListView {
             } else if matches!(column.kind, ColumnKind::Date | ColumnKind::Flag) {
                 row_cell = row_cell.text_color(colors.soft);
             }
-            if !is_name && let Some(at) = page.opens(row_index, index) {
+            let cell = if !is_name && let Some(at) = page.opens(row_index, index) {
                 row_cell = row_cell.flex();
                 row_cell = match side {
                     Side::Left => row_cell.justify_start(),
                     Side::Right => row_cell.justify_end(),
                     Side::Center => row_cell.justify_center(),
                 };
-                element = element.child(
-                    row_cell.child(
-                        div()
-                            .id(("list-cell", index))
-                            .min_w_0()
-                            .truncate()
-                            .cursor_pointer()
-                            .hover(|style| style.underline())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if this.picked_row != Some(row_index) {
-                                    this.picked_row = Some(row_index);
-                                    cx.notify();
-                                }
-                                cx.emit(ListEvent::Opened(at.clone()));
-                            }))
-                            .child(text),
-                    ),
-                );
+                row_cell.child(
+                    div()
+                        .id(("list-cell", index))
+                        .min_w_0()
+                        .truncate()
+                        .cursor_pointer()
+                        .hover(|style| style.underline())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if this.picked_row != Some(row_index) {
+                                this.picked_row = Some(row_index);
+                                cx.notify();
+                            }
+                            cx.emit(ListEvent::Opened(at.clone()));
+                        }))
+                        .child(text),
+                )
             } else {
-                element = element.child(row_cell.child(text));
+                row_cell.child(text)
+            };
+            if let Some(cells) = sideways_cells.take() {
+                sideways_cells = Some(cells.child(cell));
+            } else {
+                element = element.child(cell);
             }
+        }
+        if let Some(cells) = sideways_cells {
+            element = element.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(-offset_x)
+                    .w(px(room_width))
+                    .overflow_hidden()
+                    .child(cells),
+            );
         }
         if let Some(tick) = tick {
             element = element.child(
@@ -1836,7 +1874,7 @@ impl ListView {
             .collect();
         let count = least.len();
         let gaps = COLUMN_GAP * count.saturating_sub(1) as f32;
-        let overhead = ROW_EDGE + ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM + gaps;
+        let overhead = ROW_EDGE + COLUMNS_EDGE + gaps;
         let sum: f32 = least.iter().sum();
         let sideways = count > 0 && sum > (viewport_width - overhead).max(0.0);
         let table_width = if sideways {
@@ -2097,7 +2135,7 @@ impl Render for ListView {
             .h_full()
             .w(px(geometry.table_width))
             .pl(px(ROW_EDGE))
-            .pr(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
+            .pr(px(COLUMNS_EDGE))
             .when(offset_x != px(0.0), |row| row.relative().left(offset_x));
         for (index, column) in page.columns.iter().enumerate() {
             header_row = header_row.child(self.column_header_cell(
@@ -2138,7 +2176,7 @@ impl Render for ListView {
                     .right_0()
                     .top_0()
                     .h_full()
-                    .w(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
+                    .w(px(COLUMNS_EDGE))
                     .flex()
                     .items_center()
                     .justify_end()
