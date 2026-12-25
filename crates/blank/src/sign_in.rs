@@ -234,7 +234,55 @@ impl SignInView {
                     .pr(px(72.0))
                     .child(div().mb(px(16.0)).child(app_icon(colors, mode))),
             )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(120.0))
+                    .right(px(28.0))
+                    .bottom(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_body()
+                    .text_color(colors.hint)
+                    .child(format!("Blank {}", blank_core::APP_VERSION))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(20.0))
+                            .child(link(
+                                "sign-in-privacy",
+                                "Privacy",
+                                "https://runblank.com/privacy",
+                                colors,
+                            ))
+                            .child(link(
+                                "sign-in-terms",
+                                "Terms",
+                                "https://runblank.com/terms",
+                                colors,
+                            )),
+                    ),
+            )
     }
+}
+
+/// A bottom-line link that opens `address` in the person's browser.
+fn link(
+    id: &'static str,
+    label: &'static str,
+    address: &'static str,
+    colors: ThemeColors,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .text_body()
+        .text_color(colors.hint)
+        .hover(move |style| style.text_color(colors.ink))
+        .on_click(move |_, _, cx| cx.open_url(address))
+        .child(label)
 }
 
 /// The app icon at 520 px with its shadow behind it.
