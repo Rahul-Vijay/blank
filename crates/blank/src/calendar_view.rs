@@ -405,6 +405,27 @@ fn day_text(day: Day) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
 }
 
+/// The first and last days of the grid of `year` and `month` for `weeks` weeks, each
+/// starting on a Monday.
+fn grid_span(year: i32, month: u8, weeks: usize) -> (String, String) {
+    let first = Day {
+        year,
+        month,
+        day: 1,
+    };
+    let start = add_days(first, -(first_weekday(year, month) as i64));
+    let end = add_days(start, weeks as i64 * 7 - 1);
+    (day_text(start), day_text(end))
+}
+
+/// The first and last days, as `YYYY-MM-DD`, of the grid of the month `day` falls in,
+/// when `day` is a real day.
+pub fn month_span(day: &str) -> Option<(String, String)> {
+    let day = parse_day(day)?;
+    let weeks = weeks_in_month(day.year, day.month);
+    Some(grid_span(day.year, day.month, weeks))
+}
+
 /// The day written as Today's title writes it, such as `Wednesday, December 23`.
 fn day_heading(day: Day) -> String {
     format!(
@@ -544,6 +565,14 @@ impl CalendarView {
     /// one.
     pub fn set_weeks(&mut self, weeks: Option<usize>) {
         self.weeks = weeks;
+    }
+
+    /// The first and last days, as `YYYY-MM-DD`, of the grid the shown month covers.
+    pub fn shown_span(&self) -> (String, String) {
+        let year = self.selected.year;
+        let month = self.selected.month;
+        let weeks = weeks_in_month(year, month).max(self.weeks.unwrap_or(0));
+        grid_span(year, month, weeks)
     }
 
     /// Turns to the month `delta` months away, keeping the keys on the same day number or
@@ -1342,6 +1371,23 @@ mod tests {
         assert_eq!(month_len(2028, 2), 29);
         assert_eq!(weeks_in_month(2028, 2), 5);
         assert_eq!(weekday(day("2026-12-20")), 6);
+    }
+
+    #[test]
+    fn a_month_span_covers_the_whole_grid_from_monday_to_sunday() {
+        assert_eq!(
+            month_span("2026-12-20"),
+            Some(("2026-11-30".to_string(), "2027-01-03".to_string()))
+        );
+        assert_eq!(
+            month_span("2027-02-10"),
+            Some(("2027-02-01".to_string(), "2027-02-28".to_string()))
+        );
+        assert_eq!(
+            month_span("2026-11-01"),
+            Some(("2026-10-26".to_string(), "2026-12-06".to_string()))
+        );
+        assert_eq!(month_span("not a day"), None);
     }
 
     #[test]
