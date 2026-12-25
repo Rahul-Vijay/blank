@@ -11435,6 +11435,43 @@ mod macos {
         Ok(())
     }
 
+    /// Days from 1 January 1970 to a day written `YYYY-MM-DD`.
+    fn calendar_day_number(text: &str) -> Option<i64> {
+        let mut parts = text.split('-');
+        let year: i64 = parts.next()?.parse().ok()?;
+        let month: i64 = parts.next()?.parse().ok()?;
+        let day: i64 = parts.next()?.parse().ok()?;
+        let year = if month <= 2 { year - 1 } else { year };
+        let era = if year >= 0 { year } else { year - 399 } / 400;
+        let year_of_era = year - era * 400;
+        let month_part = month + if month > 2 { -3 } else { 9 };
+        let day_of_year = (153 * month_part + 2) / 5 + day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        Some(era * 146_097 + day_of_era - 719_468)
+    }
+    /// Where a day's cell sits in a list's calendar at 1440 × 900: left, top, width, height.
+    fn calendar_cell_box(day: &str, span: &(String, String)) -> Option<(f32, f32, f32, f32)> {
+        let start = calendar_day_number(&span.0)?;
+        let end = calendar_day_number(&span.1)?;
+        let current = calendar_day_number(day)?;
+        if !(start..=end).contains(&current) {
+            return None;
+        }
+        let days = end - start + 1;
+        if days <= 0 || !(days as u64).is_multiple_of(7) {
+            return None;
+        }
+        let offset = current - start;
+        let width = 1388.0 / 7.0;
+        let height = 640.0 / (days / 7) as f32;
+        Some((
+            26.0 + (offset % 7) as f32 * width,
+            160.0 + (offset / 7) as f32 * height,
+            width,
+            height,
+        ))
+    }
+
     fn settle(cx: &VisualTestAppContext) {
         for _ in 0..25 {
             cx.run_until_parked();
@@ -13056,6 +13093,7 @@ mod macos {
             }
         }
         if let Some((name, list_view)) = with_calendar {
+            let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
             cx.simulate_click(
                 window.into(),
                 point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
@@ -13079,6 +13117,117 @@ mod macos {
                 })
                 .unwrap_or(0);
             calendar.opened = Some(format!("clicked Calendar on \"{name}\", {items} items"));
+            let today = cx
+                .read(|cx| store.read(cx).date().map(str::to_string))
+                .ok_or_else(|| anyhow::anyhow!("the workspace did not say today"))?;
+            let span = cx
+                .read(|cx| list_view.read(cx).calendar_span(cx))
+                .ok_or_else(|| anyhow::anyhow!("the list's calendar did not say its month"))?;
+            let (left, top, width, _) = calendar_cell_box(&today, &span)
+                .ok_or_else(|| anyhow::anyhow!("today is not on the calendar's grid"))?;
+            let plus = point(px(left + width - 13.0), px(top + 13.0));
+            cx.simulate_mouse_move(window.into(), plus, None, Modifiers::default());
+            settle(cx);
+            cx.simulate_mouse_down(window.into(), plus, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(window.into(), plus, MouseButton::Left, Modifiers::default());
+            wait_until(cx, "the new-row form to open from a day's plus", |cx| {
+                list_view.read(cx).form().is_some()
+            })?;
+            settle(cx);
+            let form = cx
+                .read(|cx| list_view.read(cx).form().cloned())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("the calendar's day did not open the new-row form")
+                })?;
+            let added_title = "A job added from the calendar";
+            cx.simulate_input(window.into(), added_title);
+            settle(cx);
+            cx.simulate_keystrokes(window.into(), "tab");
+            settle(cx);
+            cx.simulate_keystrokes(window.into(), "enter");
+            settle(cx);
+            cx.simulate_input(window.into(), "a");
+            std::thread::sleep(Duration::from_millis(400));
+            settle(cx);
+            cx.simulate_keystrokes(window.into(), "enter");
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                form.update(cx, |form, cx| form.focus_add_for_scene(window, cx));
+            })?;
+            settle(cx);
+            cx.simulate_keystrokes(window.into(), "enter");
+            wait_until(cx, "the new row to appear on the calendar", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Added."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                let shown = list_view.read(cx).calendar_page().is_some_and(|page| {
+                    page.items
+                        .iter()
+                        .any(|item| item.name == added_title && item.day == today)
+                });
+                told && shown
+            })?;
+            settle(cx);
+            calendar.added = Some(format!(
+                "added \"{added_title}\" from the plus on {today}, it shows on that day"
+            ));
+            cx.simulate_click(
+                window.into(),
+                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(
+                cx,
+                "the list's rows again after adding from the calendar",
+                |cx| {
+                    let list = list_view.read(cx);
+                    !list.shows_calendar()
+                        && list.saved_view() == Some(ListViewKind::List)
+                        && list.row_count() == Some(rows_before + 1)
+                },
+            )?;
+            settle(cx);
+            cx.simulate_click(
+                window.into(),
+                point(px(1274.0), px(72.0)),
+                Modifiers::default(),
+            );
+            settle(cx);
+            cx.simulate_input(window.into(), added_title);
+            wait_until(cx, "the added row to show under the search", |cx| {
+                list_view.read(cx).row_count() == Some(1)
+            })?;
+            settle(cx);
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.move_cursor_to_end(true, cx));
+            });
+            settle(cx);
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.open_row_menu_for_scene(0, cx));
+            });
+            settle(cx);
+            cx.simulate_keystrokes(window.into(), "enter");
+            wait_until(cx, "the added row to be deleted from its menu", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Deleted."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                told && list_view.read(cx).row_count() == Some(0)
+            })?;
+            settle(cx);
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.clear_search_and_filters(cx));
+            });
+            wait_until(cx, "the list's rows to come back after the delete", |cx| {
+                list_view.read(cx).row_count() == Some(rows_before)
+            })?;
+            settle(cx);
+            calendar.deleted = Some(format!(
+                "deleted it from its menu: \"Deleted.\" with Undo, {rows_before} rows again"
+            ));
         }
 
         Ok((
