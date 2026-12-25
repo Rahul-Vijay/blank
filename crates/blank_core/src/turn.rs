@@ -102,6 +102,37 @@ pub struct TurnStep {
     pub done: bool,
 }
 
+/// One tab the top bar would have for a workspace a turn's preview shows: a list or a
+/// page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnTab {
+    /// Stays the same when the list or page is renamed.
+    pub id: String,
+    /// The name people see.
+    pub name: String,
+}
+
+/// The newest list or page of a turn's preview, and what it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TurnNewest {
+    /// The newest list: its id and the words above its columns, in order.
+    List { id: String, columns: Vec<String> },
+    /// The newest page: its id and how many blocks each of its rows holds, top to bottom.
+    Page { id: String, rows: Vec<usize> },
+}
+
+/// How the workspace would look after the parts of a turn's change that passed so far.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnPreview {
+    /// The lists the workspace would have, in the order the top bar shows them.
+    pub lists: Vec<TurnTab>,
+    /// The pages it would have, in the same way.
+    pub pages: Vec<TurnTab>,
+    /// The newest list or page, when there is one.
+    pub newest: Option<TurnNewest>,
+}
+
 /// One turn: what a person asked the AI for, and what became of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
@@ -118,6 +149,10 @@ pub struct Turn {
     pub quiet: Option<u64>,
     /// The AI's plan for the turn, in order. Empty when the AI gave none.
     pub steps: Vec<TurnStep>,
+    /// How the workspace would look after the parts tried so far. Kept by the server
+    /// only, like the steps.
+    #[serde(default)]
+    pub preview: Option<Box<TurnPreview>>,
     /// What the AI is doing right now, as a short code such as `read`. Only while it runs.
     pub activity: Option<String>,
     /// The AI's last words, once it completed.
@@ -136,6 +171,9 @@ impl Turn {
         self.quiet = self.quiet.or(known.quiet);
         if self.steps.is_empty() {
             self.steps = known.steps.clone();
+        }
+        if self.preview.is_none() {
+            self.preview = known.preview.clone();
         }
     }
 

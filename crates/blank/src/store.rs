@@ -1961,6 +1961,7 @@ mod tests {
             started: None,
             quiet: None,
             steps: Vec::new(),
+            preview: None,
             activity: None,
             summary: None,
             failure: None,

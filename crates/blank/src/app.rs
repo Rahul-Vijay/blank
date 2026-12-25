@@ -3817,6 +3817,7 @@ mod tests {
             started: None,
             quiet: None,
             steps: Vec::new(),
+            preview: None,
             activity: activity.map(str::to_string),
             summary: None,
             failure: None,

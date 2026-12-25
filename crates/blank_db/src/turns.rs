@@ -111,6 +111,7 @@ fn turn(row: TurnDbRow) -> anyhow::Result<Turn> {
         started: None,
         quiet: None,
         steps: Vec::new(),
+        preview: None,
         activity,
         summary,
         failure,

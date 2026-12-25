@@ -38,7 +38,7 @@ pub use block::{
 pub use page::{Page, PageSummary};
 
 pub use today::{Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayItem, keep_places};
-pub use turn::{Turn, TurnFailure, TurnState};
+pub use turn::{Turn, TurnFailure, TurnNewest, TurnPreview, TurnState, TurnStep, TurnTab};
 
 /// Human-readable application name.
 pub const APP_NAME: &str = "blank";
