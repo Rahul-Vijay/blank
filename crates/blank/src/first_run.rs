@@ -831,7 +831,8 @@ fn clock_text(started: Option<u64>, now: u64) -> String {
 }
 
 /// The pane's strip: a tab for each list and page of `preview`, with the newest marked,
-/// followed by the turning ring and quiet bars while the build runs.
+/// followed by the turning ring and quiet bars while the build runs. With no tab and no
+/// ring it holds three quiet bars, so it never stands empty.
 fn pane_strip(preview: Option<&TurnPreview>, working: bool, colors: ThemeColors) -> Div {
     let mut strip = div()
         .flex()
@@ -877,6 +878,11 @@ fn pane_strip(preview: Option<&TurnPreview>, working: bool, colors: ThemeColors)
                 .child(strip_bar(colors)),
         );
         strip = strip.child(strip_bar(colors)).child(strip_bar(colors));
+    } else if preview.is_none_or(|preview| preview.lists.is_empty() && preview.pages.is_empty()) {
+        strip = strip
+            .child(strip_bar(colors))
+            .child(strip_bar(colors))
+            .child(strip_bar(colors));
     }
     strip
 }
