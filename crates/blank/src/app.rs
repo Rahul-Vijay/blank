@@ -24,8 +24,8 @@ use gpui::{
 use crate::{
     actions::{
         CloseWindow, Dismiss, FocusListSearch, FocusNext, FocusPrev, MoveDown, MovePageDown,
-        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewWindow, OpenFile, OpenRow, OpenSettings,
-        PasteInBar, Quit, UndoHandChange,
+        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewExcelFile, NewWindow, OpenFile, OpenRow,
+        OpenSettings, PasteInBar, Quit, UndoHandChange,
     },
     attention,
     bar::{Bar, BarEvent},
@@ -185,6 +185,8 @@ pub struct BlankWindow {
     file: Option<ShownFile>,
     /// A file handed to the window on the sign-in screen, shown once the person is signed in.
     waiting_file: Option<PathBuf>,
+    /// The kind of new file asked for on the sign-in screen, opened once the person is signed in.
+    pub(crate) waiting_new_file: Option<blank_editor_wire::FileKind>,
     /// An ask waiting for the open file to save before it is sent.
     pending_ask: Option<PendingAsk>,
     /// The next number for an ask waiting for a save.
@@ -357,6 +359,7 @@ impl BlankWindow {
             settings: None,
             file: None,
             waiting_file: None,
+            waiting_new_file: None,
             pending_ask: None,
             next_ask_wait: 0,
             file_work_active: false,
@@ -703,7 +706,7 @@ impl BlankWindow {
     }
 
     /// The sign-in screen the window shows, or `None` when it shows the workspace.
-    fn sign_in_screen(&self, cx: &App) -> Option<SignInScreen> {
+    pub(crate) fn sign_in_screen(&self, cx: &App) -> Option<SignInScreen> {
         if let Some(screen) = &self.sign_in_preview {
             return Some(screen.clone());
         }
@@ -718,6 +721,9 @@ impl BlankWindow {
         let Some(screen) = self.sign_in_screen(cx) else {
             if let Some(path) = self.waiting_file.take() {
                 self.open_file_from_outside(&path, cx);
+            }
+            if let Some(kind) = self.waiting_new_file.take() {
+                self.ask_new_file(kind, cx);
             }
             return;
         };
@@ -1245,6 +1251,26 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Shows a new file at `path` in the window's file screen, which makes it as an empty file
+    /// before opening it.
+    pub(crate) fn show_new_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        tracing::info!("a new file opened in the editor view");
+        let back = self.back_title(cx);
+        let view = cx.new(|cx| FileView::new_file(back, path, cx));
+        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| {
+            this.file_event(event, cx);
+        });
+        self.file = Some(ShownFile {
+            view,
+            _events: events,
+        });
+        if self.file_work_active {
+            self.lock_shown_file(cx);
+        }
+        self.send_waiting_ask(cx);
+        cx.notify();
+    }
+
     /// Shows a file handed to this window from outside it: the menu, a drop, the command
     /// line, Finder or a second start. A file that cannot be shown is told in a toast, and
     /// a file handed over on the sign-in screen waits until the person is signed in.
@@ -1572,6 +1598,16 @@ impl BlankWindow {
                 .ok();
         })
         .detach();
+    }
+
+    /// The File menu or the bar asks for a new Excel file: asks where to put it.
+    fn new_excel_file_action(
+        &mut self,
+        _: &NewExcelFile,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_new_file(blank_editor_wire::FileKind::Sheet, cx);
     }
 
     /// A file dropped on the window: the first one Blank has an editor for is shown.
@@ -3359,6 +3395,7 @@ impl BlankWindow {
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::open_file_action))
+            .on_action(cx.listener(Self::new_excel_file_action))
             .on_drop(cx.listener(Self::files_dropped))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::paste_in_bar))
