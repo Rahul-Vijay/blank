@@ -1779,6 +1779,27 @@ mod macos {
         views_list_window(sample_workspace(), sample_leads(), None, "", window, cx)
     }
 
+    /// A wide list that declares a board, shown on its list partway across.
+    fn blank_window_list_views_sideways(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut page = sideways_print_orders();
+        page.views = Box::new(ListViews {
+            board: Some(BoardView {
+                by: "Stage".to_string(),
+                name: Some("Order".to_string()),
+                detail: Some("Notes".to_string()),
+                amount: None,
+            }),
+            calendar: None,
+        });
+        page.look.view = ListViewKind::List;
+        let view = print_orders_window(page, window, cx);
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            list.scroll_sideways_for_scene(0.5, 1040.0, cx)
+        });
+        view.into()
+    }
+
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -9172,6 +9193,12 @@ mod macos {
                 name: "window-list-no-views",
                 size: (1440.0, 900.0),
                 build: blank_window_list_no_views,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-sideways",
+                size: (1040.0, 720.0),
+                build: blank_window_list_views_sideways,
                 hover: None,
             },
             Scene {
