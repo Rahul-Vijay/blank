@@ -2,11 +2,11 @@
 
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
-use blank_ui::sizes::CORNER_CONTAINER;
+use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
 use blank_ui::{Button, TextStyles, TopBarBounds};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Context, EntityId, EventEmitter, IntoElement, Pixels, Render,
-    Size, Window, div, point, prelude::*, px,
+    AnyElement, Bounds, BoxShadow, Context, EntityId, EventEmitter, Hsla, IntoElement, Pixels,
+    Render, Size, Window, WindowControlArea, canvas, div, fill, point, prelude::*, px, size,
 };
 
 /// The cross that puts a card away: 16 px.
@@ -197,6 +197,57 @@ impl Tour {
         });
     }
 
+    fn layer(
+        &self,
+        bright: Option<Bounds<Pixels>>,
+        card: Option<AnyElement>,
+        scrim: Hsla,
+    ) -> AnyElement {
+        let placed = card.map(|body| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(body)
+                .into_any_element()
+        });
+        div()
+            .id("blank-tour")
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        paint_scrim(bounds, bright, scrim, window);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .id("blank-tour-drag")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(TOP_BAR_HEIGHT))
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .when_some(placed, |this, card| this.child(card))
+            .into_any_element()
+    }
+
     fn render_card(
         &self,
         card: &TourCard,
@@ -275,6 +326,9 @@ impl EventEmitter<TourEvent> for Tour {}
 
 impl Render for Tour {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let scrim = colors.scrim;
+
         if !self.filtered {
             if let Some(row) = self.tabs.row() {
                 let tabs = self.tabs.clone();
@@ -289,34 +343,67 @@ impl Render for Tour {
                 self.at = self.at.min(self.cards.len().saturating_sub(1));
             } else {
                 self.ask_again(window, cx);
-                return div().into_any_element();
+                return self.layer(None, None, scrim);
             }
         }
 
         let Some(card) = self.cards.get(self.at) else {
-            return div().into_any_element();
+            return self.layer(None, None, scrim);
         };
         let entity = cx.entity_id();
         let body = self.render_card(card, 292.0, entity, cx);
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(body),
-            )
-            .into_any_element()
+        self.layer(None, Some(body), scrim).into_any_element()
     }
+}
+
+/// Paints the dimming over the whole window, but not over `bright`.
+fn paint_scrim(
+    bounds: Bounds<Pixels>,
+    bright: Option<Bounds<Pixels>>,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let mut paint = |x: Pixels, y: Pixels, w: Pixels, h: Pixels| {
+        if w > px(0.0) && h > px(0.0) {
+            window.paint_quad(fill(Bounds::new(point(x, y), size(w, h)), color));
+        }
+    };
+    let Some(bright) = bright else {
+        paint(
+            bounds.left(),
+            bounds.top(),
+            bounds.size.width,
+            bounds.size.height,
+        );
+        return;
+    };
+    let left = bright.left().max(bounds.left()).min(bounds.right());
+    let right = bright.right().max(bounds.left()).min(bounds.right());
+    let top = bright.top().max(bounds.top()).min(bounds.bottom());
+    let bottom = bright.bottom().max(bounds.top()).min(bounds.bottom());
+    if left >= right || top >= bottom {
+        paint(
+            bounds.left(),
+            bounds.top(),
+            bounds.size.width,
+            bounds.size.height,
+        );
+        return;
+    }
+    paint(
+        bounds.left(),
+        bounds.top(),
+        bounds.size.width,
+        top - bounds.top(),
+    );
+    paint(
+        bounds.left(),
+        bottom,
+        bounds.size.width,
+        bounds.bottom() - bottom,
+    );
+    paint(bounds.left(), top, left - bounds.left(), bottom - top);
+    paint(right, top, bounds.right() - right, bottom - top);
 }
 
 #[cfg(test)]
