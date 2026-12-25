@@ -2,6 +2,8 @@
 
 pub mod fetch;
 
+pub mod new_file;
+
 pub use fetch::{
     EditorOffer, FetchOutcome, available_editor, check_for_update, current_target, get, installed,
     list_address, offers_from_list,
