@@ -11,7 +11,7 @@ use crate::{WorkingRing, WorkingRingSize};
 /// Height of a large button.
 const LARGE_HEIGHT: f32 = 52.0;
 
-/// Minimum width of a large button with a label.
+/// Minimum width of a large button with a label and a fill or a line.
 const LARGE_MIN_WIDTH: f32 = 232.0;
 
 /// Corner of a large button.
@@ -116,8 +116,8 @@ impl Button {
         self
     }
 
-    /// Uses the large size: 52 px high, at least 232 px wide, corner 8, label 17
-    /// semibold, in every variant.
+    /// Uses the large size: 52 px high, corner 8, label 17 semibold, in every variant.
+    /// A large button with a fill or a line is at least 232 px wide.
     pub fn large(mut self) -> Self {
         self.large = true;
         self
@@ -151,6 +151,8 @@ impl RenderOnce for Button {
         let height = if large { LARGE_HEIGHT } else { CONTROL_HEIGHT };
         let corner = if large { LARGE_CORNER } else { CORNER_CONTROL };
         let side_padding = if large { 20.0 } else { 12.0 };
+        let wide =
+            large && !icon_only && !matches!(variant, ButtonVariant::Text | ButtonVariant::Quiet);
 
         let (rest_bg, rest_border, text_color, hover_bg, hover_border, down_bg, down_border) =
             if disabled {
@@ -234,7 +236,7 @@ impl RenderOnce for Button {
             .h(px(height))
             .when(icon_only, |this| this.w(px(height)).px(px(0.0)))
             .when(!icon_only, |this| this.px(px(side_padding)))
-            .when(large && !icon_only, |this| this.min_w(px(LARGE_MIN_WIDTH)))
+            .when(wide, |this| this.min_w(px(LARGE_MIN_WIDTH)))
             .rounded(px(corner))
             .border_1()
             .border_color(rest_border)
