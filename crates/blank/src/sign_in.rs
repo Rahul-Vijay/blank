@@ -5,7 +5,10 @@ use std::fmt;
 use blank_protocol::SignInFailure;
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Logo, TextStyles, WorkingRing, WorkingRingSize};
-use gpui::{Context, Div, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
+};
 
 /// Why the last sign-in attempt did not get through, as the sign-in screen says it. It
 /// has no `Debug` that prints its words, so that another account's email is never printed
@@ -123,8 +126,69 @@ impl SignInView {
         &self.screen
     }
 
-    /// The screen asking the person to sign in.
-    fn sign_in(&self, problem: &Option<SignInProblem>, cx: &mut Context<Self>) -> Div {
+    /// The screen asking the person to sign in, before any problem came up.
+    fn sign_in_plain(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let button = Button::new("sign-in", "Sign in")
+            .large()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
+        let words = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .whitespace_nowrap()
+                    .text_size(px(72.0))
+                    .line_height(px(75.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(colors.ink)
+                    .child("Your whole business.")
+                    .child("One app."),
+            )
+            .child(
+                div()
+                    .mt(px(26.0))
+                    .text_size(px(22.0))
+                    .line_height(px(30.0))
+                    .text_color(colors.soft)
+                    .child("Describe your business. Blank builds the rest."),
+            )
+            .child(div().mt(px(44.0)).child(button))
+            .child(
+                div()
+                    .mt(px(16.0))
+                    .text_body()
+                    .text_color(colors.hint)
+                    .child("Opens in your browser."),
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(92.0))
+                    .left(px(120.0))
+                    .child(Logo::new().height(30.0)),
+            )
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .items_start()
+                    .pl(px(120.0))
+                    .child(div().mb(px(48.0)).child(words)),
+            )
+    }
+
+    /// The screen asking the person to sign in, when an attempt failed (old layout).
+    fn old_sign_in(&self, problem: &Option<SignInProblem>, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let button = Button::new("sign-in", "Sign in")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
@@ -171,11 +235,18 @@ impl SignInView {
 
 impl Render for SignInView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match &self.screen {
-            SignInScreen::SignIn { problem } => self.sign_in(problem, cx),
-            SignInScreen::Waiting => self.waiting(cx),
-        };
-        room(content)
+        let colors = cx.theme().colors;
+        let ground = linear_gradient(
+            180.0,
+            linear_color_stop(colors.sign_in_top, 0.0),
+            linear_color_stop(colors.sign_in_bottom, 1.0),
+        );
+        let page = div().relative().size_full().bg(ground);
+        match &self.screen {
+            SignInScreen::SignIn { problem: None } => page.child(self.sign_in_plain(cx)),
+            SignInScreen::SignIn { problem } => page.child(room(self.old_sign_in(problem, cx))),
+            SignInScreen::Waiting => page.child(room(self.waiting(cx))),
+        }
     }
 }
 
