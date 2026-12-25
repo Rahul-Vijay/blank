@@ -139,6 +139,9 @@ impl Bar {
     pub fn set_frameless(&mut self, frameless: bool, cx: &mut Context<Self>) {
         if self.frameless != frameless {
             self.frameless = frameless;
+            if frameless {
+                *self.plus_bounds.borrow_mut() = None;
+            }
             cx.notify();
         }
     }
@@ -198,6 +201,7 @@ impl Bar {
         cx: &mut Context<Self>,
     ) {
         let sent = one_line(self.field.read(cx).text()).into();
+        *self.plus_bounds.borrow_mut() = None;
         self.state = BarState::Working {
             sent,
             status: status.into(),
@@ -410,7 +414,27 @@ impl Bar {
                     BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
                 ])
             })
-            .when(!self.frameless, |this| this.child(self.plus_menu.clone()))
+            .when(!self.frameless, |this| {
+                let plus_bounds = self.plus_bounds.clone();
+                this.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(self.plus_menu.clone())
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    *plus_bounds.borrow_mut() = Some(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        ),
+                )
+            })
             .child(self.field.clone())
             .child(
                 Button::new(("bar-send", cx.entity_id()), "")
@@ -471,6 +495,7 @@ impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let entity = cx.entity_id();
+        *self.plus_bounds.borrow_mut() = None;
 
         let content = match &self.state {
             BarState::Done {
