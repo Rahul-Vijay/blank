@@ -79,6 +79,9 @@ mod macos {
     /// Where the `Board` choice of a list's view switch sits in a 1440 × 900 window.
     const BOARD_VIEW_CLICK: (f32, f32) = (1045.0, 72.0);
 
+    /// Where the `Calendar` choice of a list's view switch sits in a 1440 × 900 window.
+    const CALENDAR_VIEW_CLICK: (f32, f32) = (1132.0, 72.0);
+
     /// Where the `List` choice of a list's view switch sits in a 1440 × 900 window.
     const LIST_VIEW_CLICK: (f32, f32) = (974.0, 72.0);
 
@@ -13035,6 +13038,49 @@ mod macos {
             cx.update_window(again_window, |_, window, _| window.remove_window())?;
         }
 
+        let mut calendar = CalendarOutcome::default();
+        let mut with_calendar = None;
+        for list in &lists {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading a list to find one with a calendar", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            if cx.read(|cx| list_view.read(cx).calendar_page().is_some()) {
+                with_calendar = Some((list.name.clone(), list_view));
+                break;
+            }
+        }
+        if let Some((name, list_view)) = with_calendar {
+            cx.simulate_click(
+                window.into(),
+                point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list's calendar to be chosen", |cx| {
+                let list = list_view.read(cx);
+                list.shows_calendar()
+                    && list.saved_view() == Some(ListViewKind::Calendar)
+                    && list
+                        .calendar_page()
+                        .is_some_and(|calendar| !calendar.items.is_empty())
+            })?;
+            settle(cx);
+            let items = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_page()
+                        .map(|page| page.items.len())
+                })
+                .unwrap_or(0);
+            calendar.opened = Some(format!("clicked Calendar on \"{name}\", {items} items"));
+        }
+
         Ok((
             saved,
             decided,
@@ -13062,7 +13108,7 @@ mod macos {
                 action: hand_action,
             },
             board,
-            CalendarOutcome::default(),
+            calendar,
         ))
     }
 
