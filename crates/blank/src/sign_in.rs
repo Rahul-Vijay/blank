@@ -324,6 +324,8 @@ fn app_icon(colors: ThemeColors, mode: ThemeMode, layout: Layout) -> Option<Div>
     Some(
         div()
             .absolute()
+            .top_0()
+            .left_0()
             .size_full()
             .flex()
             .flex_col()
