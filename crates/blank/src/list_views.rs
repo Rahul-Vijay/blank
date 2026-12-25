@@ -3,12 +3,13 @@
 use blank_core::{Block, BoardCard, BoardColumn, BoardPage, ListViewKind};
 use blank_ui::{PickChoice, Segmented, SegmentedEvent, ToastTone, icons};
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, SharedString, Subscription, Window, prelude::*,
+    AnyElement, Context, Entity, IntoElement, SharedString, Subscription, Window, div, prelude::*,
+    px,
 };
 
 use crate::board_view::{BoardEvent, BoardView};
 
-use super::{ListEvent, ListNotice, ListView};
+use super::{ListEvent, ListNotice, ListView, ROW_EDGE};
 
 /// How narrow a window is before the switch shows only its icons.
 const NARROW_VIEW_WIDTH: f32 = 1000.0;
@@ -98,6 +99,11 @@ impl ListView {
         }
     }
 
+    /// Whether the list is showing its board in place of its rows.
+    pub(super) fn shows_board(&self) -> bool {
+        self.shown_view() == ListViewKind::Board
+    }
+
     /// A page has arrived: once it carries the clicked view, the override is done.
     pub(super) fn sync_views_after_show(&mut self) {
         let Some(target) = self.views.view_override else {
@@ -158,6 +164,26 @@ impl ListView {
         if let BoardEvent::Opened(at) = event {
             cx.emit(ListEvent::Opened(at.clone()));
         }
+    }
+
+    /// The board in place of the rows and the column names.
+    pub(super) fn render_board_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = div().flex().flex_col().flex_1().min_h_0();
+        if self.views.board_block.is_some() {
+            let view = self.ensure_board_view(cx);
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(ROW_EDGE))
+                    .pt(px(12.0))
+                    .pb(px(8.0))
+                    .child(view),
+            );
+        }
+        body.into_any_element()
     }
 
     /// The switch between the list and its board, when the list declares a board.

@@ -2191,6 +2191,7 @@ impl Render for ListView {
 
         let choices = self.current_choices();
         let finding = choices.is_finding();
+        let board_shown = self.shows_board();
         let list_width = self.list_room_width(window);
         let geometry = self.table_geometry(page, list_width);
         let room_width = list_width - COLUMNS_EDGE;
@@ -2202,7 +2203,7 @@ impl Render for ListView {
             self.sideways_handle()
         };
         let header_scroll = table_scroll.clone();
-        if geometry.sideways {
+        if !board_shown && geometry.sideways {
             self.sync_room_scroll(&table_scroll, geometry.table_width, list_width);
             root = root.child(self.room_scroll_probe(&geometry, room_width));
         }
@@ -2279,6 +2280,11 @@ impl Render for ListView {
                 Some((self.room_width.clone(), cx.entity().downgrade())),
             ));
         let header = self.with_add_column_form(header);
+        let header = if board_shown {
+            div().into_any_element()
+        } else {
+            header.into_any_element()
+        };
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
         if page.rows.is_empty() {
@@ -2296,7 +2302,11 @@ impl Render for ListView {
                             cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
                         )),
                 );
-                let bar = self.rows_scrollbar(&bar_scroll, bar_room);
+                let bar = if board_shown {
+                    div().into_any_element()
+                } else {
+                    self.rows_scrollbar(&bar_scroll, bar_room)
+                };
                 if let Some(form) = self.form.clone() {
                     return root
                         .child(header)
@@ -2314,7 +2324,11 @@ impl Render for ListView {
                 }
                 return root.child(header).child(bar).child(body);
             }
-            let bar = self.rows_scrollbar(&bar_scroll, bar_room);
+            let bar = if board_shown {
+                div().into_any_element()
+            } else {
+                self.rows_scrollbar(&bar_scroll, bar_room)
+            };
             if let Some(form) = self.form.clone() {
                 return root.child(header).child(bar).child(
                     div()
@@ -2347,6 +2361,10 @@ impl Render for ListView {
                     .text_color(colors.soft)
                     .child("This list is empty."),
             );
+        }
+
+        if board_shown {
+            return root.child(self.render_board_body(cx));
         }
 
         if let Some(form) = self.form.clone() {
