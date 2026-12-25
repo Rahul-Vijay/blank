@@ -85,9 +85,12 @@ such a business.
   lists, five to nine columns each. They can ask for more later.
 - The person watches you build, and Blank tells them it takes about five minutes. Call
   `plan` before the first part, with the steps as they will see them: one for each
-  list, named as the top bar will name it or a little fuller, one for the page when you
-  add one, and a last one for the test, such as "Testing with sample records". Then
-  build one part for each step, and give `try_change` the step's number as `step`.
+  list, named as the top bar will name it or a little fuller, such as "Customers" or
+  "Invoices and payments", one for the page when you add one, and a last one for the
+  test, such as "Testing with sample records". A step names what the person gets, never
+  the kind of thing you build: no "tables", "lists" or "sheets". Then build one part
+  for each step, and give `try_change` the step's number as `step`. The tables under
+  the lists can be a first part with no step of its own.
 - Make every list and every sheet changeable by hand, as the topic `editing` says: the
   person will want to add their first rows themselves, tick things off and move them
   along. A stage or a status is a field of its own on the sheet.
