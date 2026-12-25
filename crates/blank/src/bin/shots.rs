@@ -11305,6 +11305,8 @@ mod macos {
         dragged: Option<String>,
         /// Clicking List and finding the list as it was.
         listed: Option<String>,
+        /// Closing on Board and opening the window again on Board.
+        reopened: Option<String>,
     }
 
     type LiveOutcome = (
@@ -12474,7 +12476,7 @@ mod macos {
                 break;
             }
         }
-        if let Some((_id, name, list_view)) = with_board {
+        if let Some((id, name, list_view)) = with_board {
             let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
             cx.simulate_click(
                 window.into(),
@@ -12710,6 +12712,39 @@ mod macos {
             board.listed = Some(format!(
                 "clicked List on \"{name}\", the list shows its {rows_before} rows again"
             ));
+            cx.simulate_click(
+                window.into(),
+                point(px(BOARD_VIEW_CLICK.0), px(BOARD_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list's board to be chosen again", |cx| {
+                let list = list_view.read(cx);
+                list.shows_board() && list.saved_view() == Some(ListViewKind::Board)
+            })?;
+            settle(cx);
+            cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+            let (again_window, again_view) = open_live_window(cx, store)?;
+            cx.update(|cx| {
+                again_view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading the list again on its saved view", |cx| {
+                !again_view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let reopened = cx.read(|cx| {
+                let list = again_view.read(cx).list().clone();
+                let list = list.read(cx);
+                list.shows_board() && list.saved_view() == Some(ListViewKind::Board)
+            });
+            if !reopened {
+                anyhow::bail!(
+                    "the list did not open on its board after the window was opened again"
+                );
+            }
+            board.reopened = Some(format!(
+                "closed \"{name}\" on Board and opened the window again on Board"
+            ));
+            cx.update_window(again_window, |_, window, _| window.remove_window())?;
         }
 
         Ok((
@@ -13414,6 +13449,9 @@ mod macos {
             println!("list board: {line}");
         }
         if let Some(line) = board.listed {
+            println!("list board: {line}");
+        }
+        if let Some(line) = board.reopened {
             println!("list board: {line}");
         }
 
