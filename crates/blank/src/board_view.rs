@@ -13,8 +13,8 @@ use blank_ui::{
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div,
     DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
-    KeyBinding, MouseButton, MouseUpEvent, Pixels, Point, Render, ScrollHandle, Subscription,
-    Window, actions, canvas, div, prelude::*, px, relative, svg,
+    KeyBinding, KeyDownEvent, MouseButton, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
+    Subscription, Window, actions, canvas, div, prelude::*, px, relative, svg,
 };
 
 actions!(
@@ -707,6 +707,17 @@ impl BoardView {
         }
     }
 
+    /// Escape stops a drag in progress without moving the card.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_none() || event.keystroke.key != "escape" {
+            return;
+        }
+        cx.stop_active_drag(window);
+        self.finish_drag(cx);
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     /// Watches mouse releases in the window so a drag ends even outside the board.
     fn drag_tracker(&self, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
@@ -1158,6 +1169,7 @@ impl Render for BoardView {
             .track_focus(&self.focus_handle)
             .key_context("Board")
             .relative()
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_drag_move::<CardDrag>(move |event: &DragMoveEvent<CardDrag>, _window, cx| {
                 let pointer = event.event.position;
                 drag_moves
