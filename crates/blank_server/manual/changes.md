@@ -86,6 +86,32 @@ DROP TABLE org.suppliers;
 - Dropping a table or a column that holds values cannot be undone by a script, so it
   is refused. Say so in plain words instead of trying another way.
 
+## A change in parts
+
+A change that makes several things is built in parts, so that you write each part once.
+A new workspace is such a change, and so is a new area with several lists.
+
+- Try the first part with `try_change` as usual. Its answer ends with a number.
+- Try the next part with `after` set to that number, and with `up` and `down` for the
+  new part alone. Blank runs the parts before it first, tries yours on top of them and
+  says what your part adds. Its answer ends with a new number, which stands for
+  everything so far.
+- Go on like that. One part is one thing a person would name: a list with its tables
+  and its sheet, a page, a rule. A part's down undoes that part alone.
+- When a part fails, nothing of it is kept and the number before it still stands. Write
+  that part again, with the same `after`. Never send an earlier part again.
+- When an earlier part needs a correction, do not write it again either. Add a small
+  part on top that alters what it made, with a down that alters it back.
+- When the last part has passed, call `propose_change` once with its number in `tried`.
+  The person gets one row on Today, and one approval makes all of it. Undoing takes all
+  of it back.
+
+To see the parts work together, try sample rows on top of them: call `try_change` with
+`after`, `rows` and `checks`, and no scripts. The rows are in place while the checks
+run, and `look` shows any screen with them in it, by the number the answer gives. That
+number is for testing alone, and nothing can be built on it. Go on with the number
+before it, and propose that one, so that no sample row reaches the person's workspace.
+
 ## What propose_change takes
 
 - `title`: one plain sentence for the record, such as "Add a list of suppliers".
@@ -102,3 +128,6 @@ and its first rows, a new status and the things that move into it), give the row
 with stands for the rows too. They are tried and applied after the structure change, as
 one step with it, and the person approves once. Never tell the person to approve and
 then ask again.
+
+In a change built in parts, give the rows with the last part. They are applied after
+all the parts.

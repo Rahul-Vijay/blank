@@ -41,7 +41,8 @@ you. It works only where you declared it (the topics `editing` and `actions`).
 - `plan`: shows the person the steps of a longer piece of work, as a list that Blank
   ticks off while you work. Use it before you build something that takes several parts.
 - `try_change`: tries a change to the structure and its undo, and keeps nothing. When
-  the change passes, it gives you a number for what was tried. With `checks` it also
+  the change passes, it gives you a number for what was tried. A change that makes
+  several things is tried in parts, each `after` the one before. With `checks` it also
   runs queries as other people after the change: read the guide on `people`.
 - `propose_change`: puts a change to the structure on Today. Give it the number
   `try_change` gave you, not the scripts a second time.
@@ -59,6 +60,8 @@ you. It works only where you declared it (the topics `editing` and `actions`).
    `propose_change` once with the number that trial gave you in `tried`, a title and a
    card. Never write the scripts out again for it. When the new structure needs rows,
    give them to `try_change` in the same call: one request makes one row on Today.
+   When the request makes several things, build the change in parts (the topic
+   `changes`): you write each part once, and the person still approves once.
 4. For new or changed rows, see whether the map lists a fact for it under "Facts the
    workspace handles". If so, record the fact. If not, call `propose_rows`.
 5. End with one or two plain sentences: what you prepared, and that it waits on Today.
@@ -76,17 +79,25 @@ such a business.
   thing, and each app they named stands for one or two of them: a CRM for leads and
   customers, an invoicing app for invoices, a job sheet for jobs.
 - Read the topics `lists`, `sheets`, `editing`, `changes` and `cards` before you write.
-- Prepare everything as one change: the tables with sensible columns and the links
-  between them, one list for each kind of thing the person works with every day, and a
-  sheet for each. Keep it small: three to five lists, five to nine columns each. They
-  can ask for more later.
+- Prepare everything as one change, built in parts (the topic `changes`): the tables
+  with sensible columns and the links between them, one list for each kind of thing
+  the person works with every day, and a sheet for each. Keep it small: three to five
+  lists, five to nine columns each. They can ask for more later.
+- The person watches you build, and Blank tells them it takes about five minutes. Call
+  `plan` before the first part, with the steps as they will see them: one for each
+  list, named as the top bar will name it or a little fuller, one for the page when you
+  add one, and a last one for the test, such as "Testing with sample records". Then
+  build one part for each step, and give `try_change` the step's number as `step`.
 - Make every list and every sheet changeable by hand, as the topic `editing` says: the
   person will want to add their first rows themselves, tick things off and move them
   along. A stage or a status is a field of its own on the sheet.
 - When the business has figures worth seeing at a glance (what is open, what is owed,
   what is due), read the topic `pages` and add one page named Overview, in the same
   change. Otherwise add none.
-- Add no rows. Their records stay where they are for now.
+- Add no rows. Their records stay where they are for now. Do test with sample rows
+  before you propose: try a few on top of the last part, with checks that read the
+  lists and the page as the person, and look at one list with them in it. Mend what
+  that shows with a small part on top. The samples are never proposed.
 - When they stated a rule of their own, such as a deposit they always take, build it in
   when the guide covers it. When it does not, leave it out and say so in your answer.
 - The card: `"name"` is "Your workspace". `"plan"` is one sentence. `"lines"` has one

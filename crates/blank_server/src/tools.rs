@@ -172,24 +172,32 @@ const TOOLS: &[Tool] = &[
                       in the order you will do them, each named in a few plain words for the \
                       person: what they will get, not how you make it. Use it when the work \
                       takes several parts, such as building a new workspace. A small request \
-                      needs no plan. Calling plan again replaces the list: a step that was \
-                      done keeps its tick when its name is unchanged.",
+                      needs no plan. Give a step's number to try_change as step, and Blank \
+                      ticks it when that try passes. Calling plan again replaces the list: a \
+                      step that was done keeps its tick when its name is unchanged.",
         takes: plan_takes,
     },
     Tool {
         name: "try_change",
         description: "Tries a change to the workspace's structure and keeps nothing. up is the \
-                      SQL script that makes the change and down the script that undoes it. \
-                      rows, when given, are the row changes that go with the change, tried \
-                      after up and before down, in the shape the guide on rows describes. \
-                      checks, when given, are queries each run as one person after up and the \
-                      rows, each thrown away after it runs: the guide on people says how to \
-                      use them. Blank runs up, then the rows, then the checks, then down inside \
-                      a transaction that is rolled back, and says what the change would add, \
-                      remove or alter, what each check gave, or why the change cannot be used. \
-                      Read the guide on changes first. Call this until the change passes. Its \
-                      answer then ends with a number for what was tried: give that number to \
-                      propose_change as tried.",
+                      SQL script that makes the change and down the script that undoes it. A \
+                      change that makes several things is tried in parts: give after, the \
+                      number an earlier try answered with, and up and down for the new part \
+                      alone, and Blank tries the part on top of everything that number stands \
+                      for. rows, when given, are the row changes that go with the change, \
+                      tried after up and before down, in the shape the guide on rows \
+                      describes. checks, when given, are queries each run as one person after \
+                      up and the rows, each thrown away after it runs: the guide on people \
+                      says how to use them. With after you may leave up and down out and give \
+                      only rows or checks, to test what you have built so far with sample \
+                      records. step, when given, is the number of a step of your plan: Blank \
+                      ticks it for the person when the try passes. Blank runs up, then the \
+                      rows, then the checks, then down inside a transaction that is rolled \
+                      back, and says what the change would add, remove or alter, what each \
+                      check gave, or why the change cannot be used. Read the guide on changes \
+                      first. Call this until the change passes. Its answer then ends with a \
+                      number for what was tried: give that number to propose_change as tried, \
+                      or to the next part as after.",
         takes: try_change_takes,
     },
     Tool {
@@ -198,13 +206,15 @@ const TOOLS: &[Tool] = &[
                       a person's yes. Nothing changes until they approve, and they can undo \
                       it afterwards. Give tried, the number try_change answered with, in \
                       place of up, down and rows: Blank then proposes exactly what was tried, \
-                      and you do not write the scripts again. Send up, down and rows yourself \
-                      only when you did not try the change, or when Blank says it no longer \
-                      has it. rows, when given, are the row changes that go with the \
-                      change: approving applies them after the change, and undoing takes them \
-                      back before it, as one step with the change. Blank tries the change and \
-                      the rows first, the way try_change does, and refuses what does not pass. \
-                      card is what the row on Today says: read the guide on cards.",
+                      and you do not write the scripts again. For a change tried in parts, \
+                      give the number of the last part: it stands for all of them. Send up, \
+                      down and rows yourself only when you did not try the change, or when \
+                      Blank says it no longer has it. rows, when given, are the row changes \
+                      that go with the change: approving applies them after the change, and \
+                      undoing takes them back before it, as one step with the change. Blank \
+                      tries the change and the rows first, the way try_change does, and \
+                      refuses what does not pass. card is what the row on Today says: read \
+                      the guide on cards.",
         takes: propose_change_takes,
     },
     Tool {
@@ -636,7 +646,10 @@ fn plan(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
     };
     let n = names.len();
     shared.set_plan(turn, names);
-    Said::yes(format!("The person now sees these {n} steps."))
+    Said::yes(format!(
+        "The person now sees these {n} steps. Give a step's number to try_change as step, \
+         and Blank ticks it when that try passes."
+    ))
 }
 
 /// Checks the steps of a plan and gives their names, trimmed, or what to say about them.
@@ -762,10 +775,22 @@ fn try_change_takes() -> Value {
                 "description": "The SQL script that undoes it and leaves the workspace \
                                 exactly as it was.",
             },
+            "after": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number an earlier try_change answered with. This try then \
+                                runs on top of everything that number stands for, and up and \
+                                down hold the new part alone.",
+            },
+            "step": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number of the step of your plan that this try finishes, \
+                                counted from 1. Blank ticks it when the try passes.",
+            },
             "rows": rows_takes(),
             "checks": checks_takes(),
         },
-        "required": ["up", "down"],
         "additionalProperties": false,
     })
 }
@@ -1215,7 +1240,8 @@ fn propose_change_takes() -> Value {
                 "type": "integer",
                 "minimum": 1,
                 "description": "The number try_change answered with for a change that \
-                                passed. Leave out up, down and rows when you give it.",
+                                passed. For a change tried in parts, the number of the last \
+                                part. Leave out up, down and rows when you give it.",
             },
             "up": {
                 "type": "string",
