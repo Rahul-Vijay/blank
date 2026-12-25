@@ -2239,6 +2239,7 @@ impl BlankWindow {
                         this.load_list(cx);
                         cx.notify();
                     }
+                    ListNotice::ViewChanged => cx.notify(),
                 },
             ));
         }
@@ -3703,10 +3704,23 @@ impl Render for BlankWindow {
             }
         }
         if active_list.is_some() {
+            let switch = self
+                .list
+                .update(cx, |list, cx| list.views_switch(window, cx));
             let search = self
                 .list
                 .update(cx, |list, cx| list.search_element(window, cx));
-            header = header.field(search);
+            let field = match switch {
+                Some(switch) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(switch)
+                    .child(search)
+                    .into_any_element(),
+                None => search,
+            };
+            header = header.field(field);
             let filter = Button::new("list-filter-action", "Filter")
                 .plain()
                 .on_click(cx.listener(|this, _, _, cx| {

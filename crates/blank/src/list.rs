@@ -7,6 +7,8 @@ use std::{
 
 #[path = "list_columns.rs"]
 mod list_columns;
+#[path = "list_views.rs"]
+mod list_views;
 
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
@@ -70,6 +72,8 @@ pub enum ListNotice {
     /// What a person chose to find rows by changed, so the list is read again. The
     /// selection is cleared when `clear_selection` is true.
     FindChanged { clear_selection: bool },
+    /// The person clicked the switch between the list and its board.
+    ViewChanged,
 }
 
 impl EventEmitter<ListNotice> for ListView {}
@@ -254,6 +258,8 @@ pub struct ListView {
     more: bool,
     /// Whether the rows after these have been asked for and have not come yet.
     asked: bool,
+    /// The switch between the list's views and the board it shows.
+    views: list_views::ListViewState,
 }
 
 impl Default for ListView {
@@ -297,6 +303,7 @@ impl Default for ListView {
             picked_row: None,
             more: false,
             asked: false,
+            views: list_views::ListViewState::default(),
         }
     }
 }
@@ -317,6 +324,7 @@ impl ListView {
             self.selection_bar = None;
             self.selection_events = None;
             self.search_debounce = None;
+            self.views.clear();
             self.drop_filter_bar();
             let text = self
                 .choices
@@ -850,6 +858,7 @@ impl ListView {
         self.drop_filter_bar();
         self.matching.set(None);
         self.page = None;
+        self.views.clear();
         self.rooms.clear();
         self.name_column = None;
         self.problem = None;
