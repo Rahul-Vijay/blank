@@ -2504,6 +2504,25 @@ mod macos {
         }
     }
 
+    /// A preview with the five sample lists, an Overview page, and the Overview page with
+    /// rows of 3, 2 and 4 blocks as the newest.
+    fn preview_page_newest() -> TurnPreview {
+        TurnPreview {
+            lists: vec![
+                preview_tab("customers", "Customers"),
+                preview_tab("orders", "Orders"),
+                preview_tab("products", "Products"),
+                preview_tab("invoices", "Invoices"),
+                preview_tab("expenses", "Expenses"),
+            ],
+            pages: vec![preview_tab("overview", "Overview")],
+            newest: Some(TurnNewest::Page {
+                id: "overview".to_string(),
+                rows: vec![3, 2, 4],
+            }),
+        }
+    }
+
     /// The sample build's step names, all ticked, as the ready screen shows them.
     fn first_run_step_rows_done() -> Vec<FirstRunRow> {
         FIRST_RUN_STEPS
@@ -2719,6 +2738,24 @@ mod macos {
                 )),
                 pane: PaneContent::Preview {
                     preview: preview_five_lists_invoices(),
+                    working: true,
+                },
+            },
+        )
+    }
+
+    fn first_run_build_page(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Build {
+                rows: first_run_step_rows(5, true, None),
+                foot: Some(first_run_foot(
+                    (5.0 + 0.4) / (8.0 + 0.6),
+                    Some("5 of 8"),
+                    203,
+                )),
+                pane: PaneContent::Preview {
+                    preview: preview_page_newest(),
                     working: true,
                 },
             },
@@ -8745,6 +8782,12 @@ mod macos {
                 name: "first-run-build-quiet",
                 size: (1440.0, 900.0),
                 build: first_run_build_quiet,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-build-page",
+                size: (1440.0, 900.0),
+                build: first_run_build_page,
                 hover: None,
             },
             Scene {

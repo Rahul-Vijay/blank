@@ -922,7 +922,11 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
                     let name = preview_name(&preview.lists, id);
                     (strip, newest_list_view(&name, columns, colors), false)
                 }
-                _ => (strip, nothing_yet_view(colors), true),
+                Some(TurnNewest::Page { id, rows }) => {
+                    let name = preview_name(&preview.pages, id);
+                    (strip, newest_page_view(&name, rows, colors), false)
+                }
+                None => (strip, nothing_yet_view(colors), true),
             }
         }
     };
@@ -1074,6 +1078,63 @@ fn newest_list_view(name: &str, columns: &[String], colors: ThemeColors) -> Div 
         );
     }
     view
+}
+
+/// The newest page in the pane: its name over at most four rows of boxes, with at most
+/// six boxes in each row.
+fn newest_page_view(name: &str, rows: &[usize], colors: ThemeColors) -> Div {
+    let head = div().flex().flex_none().items_center().h(px(28.0)).child(
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(16.0))
+            .line_height(px(22.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(colors.ink)
+            .child(name.to_string()),
+    );
+    let mut view = div().flex().flex_col().w_full().child(head);
+    for blocks in rows.iter().take(4) {
+        let mut row = div().flex().flex_none().gap(px(10.0)).mt(px(10.0));
+        for _ in 0..(*blocks).min(6) {
+            row = row.child(page_box(colors));
+        }
+        view = view.child(row);
+    }
+    view
+}
+
+/// One box in a page's row: 66 px high with a quiet line border, holding a short bar and
+/// a taller one 12 px under it.
+fn page_box(colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .flex_basis(px(0.0))
+        .min_w_0()
+        .h(px(66.0))
+        .p(px(12.0))
+        .border_1()
+        .border_color(colors.line)
+        .rounded(px(CORNER_CONTAINER))
+        .overflow_hidden()
+        .child(
+            div()
+                .h(px(8.0))
+                .w(relative(0.60))
+                .rounded(px(CORNER_MARK))
+                .bg(colors.bone),
+        )
+        .child(
+            div()
+                .mt(px(12.0))
+                .h(px(12.0))
+                .w(relative(0.36))
+                .rounded(px(CORNER_MARK))
+                .bg(colors.bone),
+        )
 }
 
 /// One quiet bar in the pane's strip: 48 by 8 px, the mark corner, in `bone`.
