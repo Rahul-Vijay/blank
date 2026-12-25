@@ -171,6 +171,14 @@ pub struct ThemeColors {
     pub tag: Hsla,
     /// The key inside a key hint.
     pub key: Hsla,
+    /// The top of the sign-in ground.
+    pub sign_in_top: Hsla,
+    /// The bottom of the sign-in ground.
+    pub sign_in_bottom: Hsla,
+    /// The far shadow under the sign-in icon.
+    pub sign_in_shade: Hsla,
+    /// The near shadow under the sign-in icon.
+    pub sign_in_shade_near: Hsla,
 }
 
 impl ThemeColors {
@@ -233,6 +241,10 @@ impl ThemeColors {
             knob: rgb(0xeceef0).into(),
             tag: rgb(0x474d55).into(),
             key: rgb(0x676c73).into(),
+            sign_in_top: rgb(0x1d2733).into(),
+            sign_in_bottom: rgb(0x161d26).into(),
+            sign_in_shade: rgba(0x0000008c).into(),
+            sign_in_shade_near: rgba(0x00000000).into(),
         }
     }
 
@@ -295,6 +307,10 @@ impl ThemeColors {
             knob: rgb(0xffffff).into(),
             tag: rgb(0x2b3440).into(),
             key: rgb(0x4f5967).into(),
+            sign_in_top: rgb(0xfcfdfe).into(),
+            sign_in_bottom: rgb(0xedf1f5).into(),
+            sign_in_shade: rgba(0x121c284d).into(),
+            sign_in_shade_near: rgba(0x121c2833).into(),
         }
     }
 
