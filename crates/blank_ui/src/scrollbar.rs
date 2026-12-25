@@ -2,8 +2,9 @@
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, DispatchPhase, ElementId, HitboxBehavior, IntoElement, MouseMoveEvent, Pixels,
-    Point, RenderOnce, ScrollHandle, Window, canvas, fill, point, prelude::*, px, size,
+    App, Bounds, DispatchPhase, ElementId, HitboxBehavior, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, ScrollHandle, Window,
+    canvas, fill, point, prelude::*, px, size,
 };
 
 /// The bar's thickness across its direction.
@@ -27,10 +28,24 @@ impl Axis {
         }
     }
 
+    fn along(self, point: Point<Pixels>) -> Pixels {
+        match self {
+            Axis::Horizontal => point.x,
+            Axis::Vertical => point.y,
+        }
+    }
+
     fn offset(self, offset: Point<Pixels>) -> Pixels {
         match self {
             Axis::Horizontal => offset.x,
             Axis::Vertical => offset.y,
+        }
+    }
+
+    fn with_offset(self, offset: Point<Pixels>, along: Pixels) -> Point<Pixels> {
+        match self {
+            Axis::Horizontal => point(along, offset.y),
+            Axis::Vertical => point(offset.x, along),
         }
     }
 }
@@ -61,6 +76,17 @@ fn thumb_geometry(track: Pixels, viewport: Pixels, max: Pixels, offset: Pixels) 
     })
 }
 
+/// Where the pointer drags the scroll offset to: the thumb keeps `grab` px between its
+/// start and the pointer.
+fn offset_after_drag(thumb: Thumb, local: Pixels, grab: Pixels, max: Pixels) -> Pixels {
+    let travel = thumb.track - thumb.length;
+    if travel <= px(0.0) || max <= px(0.0) {
+        return px(0.0);
+    }
+    let start = (local - grab).clamp(px(0.0), travel);
+    -(max * (start / travel))
+}
+
 fn is_shown(axis: Axis, scroll: &ScrollHandle) -> bool {
     axis.offset(scroll.max_offset()) > px(0.0) && axis.length(scroll.bounds().size) > px(0.0)
 }
@@ -74,8 +100,14 @@ fn thumb_for(axis: Axis, scroll: &ScrollHandle, track: Pixels) -> Option<Thumb> 
     )
 }
 
+#[derive(Clone, Copy)]
+struct Drag {
+    grab: Pixels,
+}
+
 #[derive(Default)]
 struct Memory {
+    drag: Option<Drag>,
     hovered: bool,
 }
 
@@ -138,7 +170,12 @@ impl RenderOnce for Scrollbar {
         let strong_color = colors.soft;
         let prepaint_handle = scroll.clone();
         let prepaint_state = state.clone();
-        let move_state = state;
+        let paint_state = state.clone();
+        let down_handle = scroll.clone();
+        let down_state = state.clone();
+        let move_handle = scroll.clone();
+        let move_state = state.clone();
+        let up_state = state;
         let bar = canvas(
             move |bounds, window, _cx| {
                 let thumb = thumb_for(axis, &prepaint_handle, axis.length(bounds.size));
@@ -151,11 +188,12 @@ impl RenderOnce for Scrollbar {
                 let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
                 (hitbox, thumb)
             },
-            move |bounds, (hitbox, thumb), window, _cx| {
+            move |bounds, (hitbox, thumb), window, cx| {
                 let Some(thumb) = thumb else {
                     return;
                 };
-                let color = if hitbox.is_hovered(window) {
+                let dragging = paint_state.read(cx).drag.is_some();
+                let color = if dragging || hitbox.is_hovered(window) {
                     strong_color
                 } else {
                     rest_color
@@ -174,9 +212,46 @@ impl RenderOnce for Scrollbar {
                 window
                     .paint_quad(fill(thumb_bounds, color).corner_radii(px(THUMB_THICKNESS / 2.0)));
 
+                let down_hitbox = hitbox.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble
+                        || event.button != MouseButton::Left
+                        || !down_hitbox.is_hovered(window)
+                    {
+                        return;
+                    }
+                    let Some(thumb) = thumb_for(axis, &down_handle, axis.length(bounds.size))
+                    else {
+                        return;
+                    };
+                    let local = axis.along(event.position) - axis.along(bounds.origin);
+                    if local >= thumb.start && local <= thumb.start + thumb.length {
+                        down_state.update(cx, |memory, _| {
+                            memory.drag = Some(Drag {
+                                grab: local - thumb.start,
+                            });
+                        });
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                });
+
                 let move_hitbox = hitbox.clone();
-                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    if let Some(drag) = move_state.read(cx).drag {
+                        if let Some(thumb) = thumb_for(axis, &move_handle, axis.length(bounds.size))
+                        {
+                            let local = axis.along(event.position) - axis.along(bounds.origin);
+                            let max = axis.offset(move_handle.max_offset());
+                            let next = offset_after_drag(thumb, local, drag.grab, max);
+                            let offset = axis.with_offset(move_handle.offset(), next);
+                            move_handle.set_offset(offset);
+                        }
+                        window.refresh();
+                        cx.stop_propagation();
                         return;
                     }
                     let hovered = move_hitbox.is_hovered(window);
@@ -184,6 +259,19 @@ impl RenderOnce for Scrollbar {
                     if hovered != was_hovered {
                         move_state.update(cx, |memory, _| memory.hovered = hovered);
                         window.refresh();
+                    }
+                });
+
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let was_dragging = up_state
+                        .update(cx, |memory, _| memory.drag.take())
+                        .is_some();
+                    if was_dragging {
+                        window.refresh();
+                        cx.stop_propagation();
                     }
                 });
             },
