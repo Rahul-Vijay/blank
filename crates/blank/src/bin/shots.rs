@@ -13192,9 +13192,12 @@ mod macos {
                 },
             )?;
             settle(cx);
-            cx.simulate_click(window, point(px(1274.0), px(72.0)), Modifiers::default());
+            cx.update_window(window, |_, window, cx| {
+                list_view.update(cx, |list, cx| list.focus_search(window, cx));
+            })?;
             settle(cx);
             cx.simulate_input(window, added_title);
+            cx.advance_clock(Duration::from_millis(300));
             wait_until(cx, "the added row to show under the search", |cx| {
                 list_view.read(cx).row_count() == Some(1)
             })?;
