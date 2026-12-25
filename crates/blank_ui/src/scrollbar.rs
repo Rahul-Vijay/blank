@@ -162,12 +162,10 @@ impl RenderOnce for Scrollbar {
             let state = state.clone();
             let handle = scroll.clone();
             return canvas(
-                move |_, window, _| {
+                move |_, _window, cx| {
                     if is_shown(axis, &handle) {
                         let state = state.clone();
-                        window.on_next_frame(move |_, cx| {
-                            state.update(cx, |_, cx| cx.notify());
-                        });
+                        cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
                     }
                 },
                 |_, _, _, _| {},
@@ -188,13 +186,11 @@ impl RenderOnce for Scrollbar {
         let move_state = state.clone();
         let up_state = state;
         let bar = canvas(
-            move |bounds, window, _cx| {
+            move |bounds, window, cx| {
                 let thumb = thumb_for(axis, &prepaint_handle, axis.length(bounds.size));
                 if !is_shown(axis, &prepaint_handle) {
                     let state = prepaint_state.clone();
-                    window.on_next_frame(move |_, cx| {
-                        state.update(cx, |_, cx| cx.notify());
-                    });
+                    cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
                 }
                 let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
                 (hitbox, thumb)
