@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_core::{TurnNewest, TurnPreview};
+use blank_core::{TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize,
@@ -909,14 +909,22 @@ fn pane_tab(name: &str, newest: bool, colors: ThemeColors) -> Div {
 /// The pane on the right: a bordered container holding a 36 px strip above the workspace
 /// view. `content` says what the strip and view show.
 fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
-    let (strip, view) = match content {
-        PaneContent::NothingYet { working } => {
-            (pane_strip(None, *working, colors), nothing_yet_view(colors))
-        }
-        PaneContent::Preview { preview, working } => (
-            pane_strip(Some(preview), *working, colors),
+    let (strip, view, dim) = match content {
+        PaneContent::NothingYet { working } => (
+            pane_strip(None, *working, colors),
             nothing_yet_view(colors),
+            true,
         ),
+        PaneContent::Preview { preview, working } => {
+            let strip = pane_strip(Some(preview), *working, colors);
+            match &preview.newest {
+                Some(TurnNewest::List { id, columns }) => {
+                    let name = preview_name(&preview.lists, id);
+                    (strip, newest_list_view(&name, columns, colors), false)
+                }
+                _ => (strip, nothing_yet_view(colors), true),
+            }
+        }
     };
     div()
         .flex()
@@ -949,10 +957,123 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
                         .flex_1()
                         .min_h_0()
                         .overflow_hidden()
-                        .opacity(0.55)
+                        .when(dim, |this| this.opacity(0.55))
                         .child(view),
                 ),
         )
+}
+
+/// The name a preview's lists or pages give `id`.
+fn preview_name(tabs: &[TurnTab], id: &str) -> String {
+    tabs.iter()
+        .find(|tab| tab.id == id)
+        .map(|tab| tab.name.clone())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// The width share of a list's column: the first takes 1.4 and every other takes 1.
+fn list_share(column: usize) -> f32 {
+    if column == 0 { 1.4 } else { 1.0 }
+}
+
+/// The width of a bar in column `column` of row `row`, as a share of the column, from the
+/// sample table, taking the column's number modulo four.
+fn list_bar_width(row: usize, column: usize) -> f32 {
+    const WIDTHS: [[f32; 4]; 7] = [
+        [62.0, 48.0, 30.0, 40.0],
+        [48.0, 70.0, 36.0, 44.0],
+        [70.0, 40.0, 52.0, 36.0],
+        [54.0, 58.0, 34.0, 48.0],
+        [66.0, 44.0, 40.0, 30.0],
+        [50.0, 62.0, 46.0, 40.0],
+        [58.0, 36.0, 50.0, 44.0],
+    ];
+    WIDTHS[row][column % 4] / 100.0
+}
+
+/// The newest list in the pane: its name and empty box over a header of at most six
+/// column names and seven empty rows. A list with no columns shows only the head row and
+/// the seven row lines.
+fn newest_list_view(name: &str, columns: &[String], colors: ThemeColors) -> Div {
+    let columns = &columns[..columns.len().min(6)];
+    let head = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .h(px(28.0))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(16.0))
+                .line_height(px(22.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.ink)
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(66.0))
+                .h(px(22.0))
+                .border_1()
+                .border_color(colors.line)
+                .rounded(px(CORNER_CONTROL)),
+        );
+    let mut view = div().flex().flex_col().w_full().child(head);
+    if !columns.is_empty() {
+        view = view.child(
+            div()
+                .mt(px(8.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(8.0))
+                .border_b_1()
+                .border_color(colors.line)
+                .children(columns.iter().enumerate().map(|(column, name)| {
+                    div()
+                        .flex_grow(list_share(column))
+                        .flex_shrink(1.0)
+                        .flex_basis(px(0.0))
+                        .min_w_0()
+                        .truncate()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child(name.clone())
+                })),
+        );
+    }
+    for row in 0..7 {
+        view = view.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(34.0))
+                .gap(px(12.0))
+                .border_b_1()
+                .border_color(colors.line)
+                .children(columns.iter().enumerate().map(move |(column, _)| {
+                    div()
+                        .flex_grow(list_share(column))
+                        .flex_shrink(1.0)
+                        .flex_basis(px(0.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .h(px(8.0))
+                                .w(relative(list_bar_width(row, column)))
+                                .rounded(px(CORNER_MARK))
+                                .bg(colors.bone),
+                        )
+                })),
+        );
+    }
+    view
 }
 
 /// One quiet bar in the pane's strip: 48 by 8 px, the mark corner, in `bone`.

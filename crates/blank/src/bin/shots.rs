@@ -2477,6 +2477,33 @@ mod macos {
         }
     }
 
+    /// A preview with the five sample lists, an Overview page, and the Invoices list with
+    /// seven columns as the newest.
+    fn preview_five_lists_invoices() -> TurnPreview {
+        TurnPreview {
+            lists: vec![
+                preview_tab("customers", "Customers"),
+                preview_tab("orders", "Orders"),
+                preview_tab("products", "Products"),
+                preview_tab("invoices", "Invoices"),
+                preview_tab("expenses", "Expenses"),
+            ],
+            pages: vec![preview_tab("overview", "Overview")],
+            newest: Some(TurnNewest::List {
+                id: "invoices".to_string(),
+                columns: vec![
+                    "Invoice".to_string(),
+                    "Customer".to_string(),
+                    "Issued".to_string(),
+                    "Due".to_string(),
+                    "Total".to_string(),
+                    "Paid".to_string(),
+                    "Status".to_string(),
+                ],
+            }),
+        }
+    }
+
     /// The sample build's step names, all ticked, as the ready screen shows them.
     fn first_run_step_rows_done() -> Vec<FirstRunRow> {
         FIRST_RUN_STEPS
@@ -2690,7 +2717,10 @@ mod macos {
                     Some("8 of 8"),
                     245,
                 )),
-                pane: PaneContent::NothingYet { working: true },
+                pane: PaneContent::Preview {
+                    preview: preview_five_lists_invoices(),
+                    working: true,
+                },
             },
         )
     }
