@@ -141,13 +141,15 @@ enum ChangeOutcome {
     SetSelection { count: usize },
     /// One card moved to another column of the list's board.
     MoveCard,
+    /// One item moved to another day of the list's calendar.
+    MoveItem,
 }
 
 impl ChangeOutcome {
     /// How many rows the change touches, for a log line.
     fn rows(self) -> usize {
         match self {
-            Self::DeleteRow | Self::MoveCard => 1,
+            Self::DeleteRow | Self::MoveCard | Self::MoveItem => 1,
             Self::DeleteSelection { count } | Self::SetSelection { count } => count,
         }
     }
@@ -158,7 +160,7 @@ impl ChangeOutcome {
             Self::DeleteRow => "Deleted.".to_string(),
             Self::DeleteSelection { count: 1 } => "Deleted 1 row.".to_string(),
             Self::DeleteSelection { count } => format!("Deleted {count} rows."),
-            Self::SetSelection { .. } | Self::MoveCard => "Saved.".to_string(),
+            Self::SetSelection { .. } | Self::MoveCard | Self::MoveItem => "Saved.".to_string(),
         }
     }
 
@@ -168,7 +170,7 @@ impl ChangeOutcome {
             Self::DeleteRow | Self::DeleteSelection { .. } => {
                 "This could not be deleted, and nothing was changed.".to_string()
             }
-            Self::SetSelection { .. } | Self::MoveCard => {
+            Self::SetSelection { .. } | Self::MoveCard | Self::MoveItem => {
                 "This could not be saved, and nothing was changed.".to_string()
             }
         })
@@ -180,7 +182,7 @@ impl ChangeOutcome {
             Self::DeleteRow | Self::DeleteSelection { .. } => {
                 "Blank could not delete this. Nothing was changed."
             }
-            Self::SetSelection { .. } | Self::MoveCard => {
+            Self::SetSelection { .. } | Self::MoveCard | Self::MoveItem => {
                 "Blank could not save this. Nothing was changed."
             }
         }

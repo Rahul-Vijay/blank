@@ -15,7 +15,7 @@ use gpui::{
 
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
-use crate::calendar_view::{self, CalendarView};
+use crate::calendar_view::{self, CalendarEvent, CalendarView};
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
@@ -32,9 +32,11 @@ struct BoardEntry {
     _events: Subscription,
 }
 
-/// The calendar view showing a list's calendar, and the watch on the month it shows.
+/// The calendar view showing a list's calendar, the watch on the month it shows and the
+/// subscription to what it tells the list.
 struct CalendarEntry {
     view: Entity<CalendarView>,
+    _events: Subscription,
     _months: Subscription,
 }
 
@@ -389,7 +391,7 @@ impl ListView {
     /// The calendar view, made the first time the calendar is shown.
     fn ensure_calendar_view(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<CalendarView> {
         if let Some(entry) = self.views.calendar_view.as_ref() {
@@ -417,11 +419,19 @@ impl ListView {
             view.set_move_enabled(moving, cx);
             view
         });
+        let events = cx.subscribe_in(
+            &view,
+            window,
+            |this: &mut ListView, _, event: &CalendarEvent, window, cx| {
+                this.calendar_event(event, window, cx);
+            },
+        );
         let months = cx.observe(&view, |this: &mut ListView, _, cx| {
             this.calendar_month_changed(cx);
         });
         self.views.calendar_view = Some(CalendarEntry {
             view: view.clone(),
+            _events: events,
             _months: months,
         });
         view
@@ -446,6 +456,64 @@ impl ListView {
             _events: events,
         });
         view
+    }
+
+    /// Takes what the calendar tells the list.
+    fn calendar_event(
+        &mut self,
+        event: &CalendarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CalendarEvent::Opened(at) => cx.emit(ListEvent::Opened(at.clone())),
+            CalendarEvent::AddOn { day } => {
+                let Some(field) = self
+                    .views
+                    .calendar
+                    .as_ref()
+                    .and_then(|calendar| calendar.add.as_ref())
+                    .map(|add| add.field.clone())
+                else {
+                    return;
+                };
+                self.open_new_row_with_values(&[(&field, day.as_str())], window, cx);
+            }
+            CalendarEvent::Moved { row, day } => {
+                let change = {
+                    let Some(calendar) = self.views.calendar.as_ref() else {
+                        return;
+                    };
+                    let Some(move_day) = calendar.move_day.as_ref() else {
+                        return;
+                    };
+                    let Some(item) = calendar
+                        .items
+                        .iter()
+                        .find(|item| item.row_key.as_ref() == Some(row))
+                    else {
+                        return;
+                    };
+                    let value = if move_day.time {
+                        match &item.time {
+                            Some(time) => format!("{day} {time}"),
+                            None => day.clone(),
+                        }
+                    } else {
+                        day.clone()
+                    };
+                    let mut set = JsonMap::new();
+                    set.insert(move_day.column.clone(), Json::String(value));
+                    let mut change = JsonMap::new();
+                    change.insert("op".to_string(), Json::String("update".to_string()));
+                    change.insert("table".to_string(), Json::String(move_day.table.clone()));
+                    change.insert("key".to_string(), row.clone());
+                    change.insert("set".to_string(), Json::Object(set));
+                    Json::Object(change)
+                };
+                self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
+            }
+        }
     }
 
     /// Takes what the board tells the list.
