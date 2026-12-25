@@ -7241,6 +7241,105 @@ mod macos {
         }
     }
 
+    /// The sample print orders list with enough columns and widths to stand wider than its
+    /// window.
+    fn sideways_print_orders() -> ListPage {
+        let sample = sample_print_orders();
+        let picks = [0usize, 11, 3, 2, 4, 1, 5, 6, 8, 10];
+        let mut columns: Vec<ListColumn> = picks
+            .iter()
+            .map(|&index| sample.columns[index].clone())
+            .collect();
+        columns[0].grow = Some(2.0);
+        columns[1].width = Some(110.0);
+        columns[2].width = Some(130.0);
+        columns[3].width = Some(210.0);
+        columns[4].width = Some(190.0);
+        columns[5].grow = Some(3.0);
+        columns[6].width = Some(100.0);
+        columns[6].align = Some("right".to_string());
+        columns[7].width = Some(80.0);
+        columns[7].align = Some("right".to_string());
+        columns[8].width = Some(90.0);
+        columns[9].width = Some(70.0);
+        let rows = sample
+            .rows
+            .into_iter()
+            .map(|row| picks.iter().map(|&index| row[index].clone()).collect())
+            .collect();
+        let mut edit = sample.edit.expect("the sample print orders are editable");
+        edit.fields = picks
+            .iter()
+            .map(|&index| edit.fields[index].clone())
+            .collect();
+        ListPage {
+            columns,
+            rows,
+            edit: Some(edit),
+            ..Default::default()
+        }
+    }
+
+    fn sideways_list(window: &mut Window, cx: &mut App) -> AnyView {
+        print_orders_window(sideways_print_orders(), window, cx).into()
+    }
+
+    fn sideways_list_middle(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sideways_print_orders(), window, cx);
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            list.scroll_sideways_for_scene(0.5, 1040.0, cx)
+        });
+        view.into()
+    }
+
+    fn sideways_list_end(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = print_orders_window(sideways_print_orders(), window, cx);
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            list.scroll_sideways_for_scene(1.0, 1040.0, cx)
+        });
+        view.into()
+    }
+
+    fn sideways_list_edit(window: &mut Window, cx: &mut App) -> AnyView {
+        let view =
+            cx.new(|cx| BlankWindow::new(print_orders_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("print_orders".to_string()), cx);
+        });
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            let mut page = sideways_print_orders();
+            page.columns[0].sheet = Some("order".to_string());
+            page.keys = page
+                .rows
+                .iter()
+                .map(|_| vec![Some("1".to_string())])
+                .collect();
+            list.set_list("print_orders", cx);
+            list.show(page, cx);
+            list.set_picked_row(Some(0), cx);
+            list.scroll_sideways_for_scene(0.45, 864.0, cx);
+        });
+        view.update(cx, |view, cx| {
+            view.open_list_row(
+                SheetRef {
+                    kind: "order".to_string(),
+                    key: "1".to_string(),
+                },
+                cx,
+            );
+        });
+        if let Some(sheet) = view.read(cx).sheet().cloned() {
+            sheet.update(cx, |sheet, cx| {
+                sheet.show(sample_order_sheet(), cx);
+                sheet.preview_edit(0, stored("\"Spring menu tasting\""), window, cx);
+            });
+        }
+        view.into()
+    }
+
     /// Opens the sample print orders list in a window without a store.
     fn print_orders_window(
         page: ListPage,
@@ -9843,6 +9942,36 @@ mod macos {
                 name: "list-layout-form-760",
                 size: (760.0, 900.0),
                 build: layout_list_form,
+                hover: None,
+            },
+            Scene {
+                name: "list-sideways-start",
+                size: (1040.0, 720.0),
+                build: sideways_list,
+                hover: None,
+            },
+            Scene {
+                name: "list-sideways-middle",
+                size: (1040.0, 720.0),
+                build: sideways_list_middle,
+                hover: None,
+            },
+            Scene {
+                name: "list-sideways-end",
+                size: (1040.0, 720.0),
+                build: sideways_list_end,
+                hover: None,
+            },
+            Scene {
+                name: "list-sideways-narrow",
+                size: (620.0, 720.0),
+                build: sideways_list,
+                hover: None,
+            },
+            Scene {
+                name: "list-sideways-edit",
+                size: (1440.0, 900.0),
+                build: sideways_list_edit,
                 hover: None,
             },
             Scene {

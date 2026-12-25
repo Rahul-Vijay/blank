@@ -637,6 +637,25 @@ impl ListView {
         bar
     }
 
+    /// Scrolls the table sideways to `fraction` of the way across `viewport_width`, for
+    /// pictures.
+    pub fn scroll_sideways_for_scene(
+        &mut self,
+        fraction: f32,
+        viewport_width: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        let geometry = self.table_geometry(page, viewport_width);
+        let max = (geometry.table_width - viewport_width).max(0.0);
+        let handle = self.sideways_handle();
+        let offset = handle.offset();
+        handle.set_offset(point(px(-max * fraction), offset.y));
+        cx.notify();
+    }
+
     /// Puts the list into a chosen sort, search, filters and view, for pictures.
     pub fn set_find_for_scene(
         &mut self,
