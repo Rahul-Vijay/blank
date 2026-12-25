@@ -1,12 +1,16 @@
 //! One board block: its columns of cards, shown side by side.
 
+use std::{cell::Cell, rc::Rc};
+
 use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
-use blank_theme::ActiveTheme;
-use blank_ui::{EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
+use blank_theme::{ActiveTheme, ThemeColors};
+use blank_ui::{
+    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, UI_FONT, icons, ui_font_features,
+};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyBinding, Render, ScrollHandle, Subscription, Window, actions, div,
-    prelude::*, px, relative,
+    AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle, Div, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, Pixels, Render,
+    ScrollHandle, Subscription, Window, actions, canvas, div, prelude::*, px, relative, svg,
 };
 
 actions!(
@@ -255,10 +259,77 @@ pub struct BoardView {
     keyboard_here: bool,
     /// Keeps the board's focus listeners connected.
     _focus_subscriptions: Vec<Subscription>,
+    /// The card being dragged, when one is.
+    drag: Option<DragState>,
+}
+
+/// A card being dragged to another column.
+#[derive(Clone)]
+struct CardDrag {
+    /// The card's own spot.
+    from: Spot,
+    /// The card as the board shows it.
+    card: BoardCard,
+}
+
+/// What a drag in progress knows.
+struct DragState {
+    /// The card's own spot.
+    spot: Spot,
+}
+
+/// A copy of a card following the pointer while it is dragged.
+struct CardGhost {
+    /// The card as the board shows it.
+    card: BoardCard,
+    /// How wide the card is drawn.
+    width: Pixels,
+    /// The card's fill.
+    background: Hsla,
+}
+
+impl Render for CardGhost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .w(self.width)
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(self.background)
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
+            .font_family(UI_FONT)
+            .text_body()
+            .font_features(ui_font_features())
+            .text_color(colors.ink)
+            .child(card_content(&self.card, true, colors))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(6.0))
+                    .right(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.0))
+                    .child(
+                        svg()
+                            .data(icons::ELLIPSIS)
+                            .flex_none()
+                            .size(px(17.0))
+                            .text_color(colors.soft),
+                    ),
+            )
+    }
 }
 
 /// The words of one card: its name, then its detail and amount when they are there.
-fn card_content(card: &BoardCard, has_menu: bool, colors: blank_theme::ThemeColors) -> Div {
+fn card_content(card: &BoardCard, has_menu: bool, colors: ThemeColors) -> Div {
     let mut content = div()
         .flex()
         .flex_col()
@@ -321,6 +392,7 @@ impl BoardView {
             observe_menus: true,
             keyboard_here: false,
             _focus_subscriptions: Vec::new(),
+            drag: None,
         };
         view.show(block, cx);
         view
@@ -576,6 +648,15 @@ impl BoardView {
             .flatten()
             .flatten()
             .any(|menu| menu.read(cx).is_open())
+    }
+
+    /// Notes that the card at `spot` has started to be dragged.
+    fn begin_drag(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            return;
+        }
+        self.drag = Some(DragState { spot });
+        cx.notify();
     }
 
     /// The card at `spot`, when there is one.
@@ -838,6 +919,11 @@ impl BoardView {
             .get(column_index)
             .and_then(|column| column.get(card_index))
             .and_then(|menu| menu.clone());
+        let has_menu = menu.is_some();
+        let dragging = self.drag.as_ref().is_some_and(|drag| drag.spot == spot);
+        let background = if is_cursor { colors.pick } else { colors.tile };
+        let card_width = Rc::new(Cell::new(px(0.0)));
+        let measured_width = card_width.clone();
         let click_opens = opens.clone();
         let mut element = div()
             .id((
@@ -850,20 +936,61 @@ impl BoardView {
             .rounded(px(6.0))
             .border_1()
             .border_color(colors.edge)
-            .bg(if is_cursor { colors.pick } else { colors.tile })
+            .bg(background)
             .hover(move |style| style.border_color(colors.edge_over))
+            .when(dragging, |this| this.opacity(0.4))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.focus_handle, cx);
                 this.click_card(spot, click_opens.clone(), cx);
             }))
-            .child(card_content(card, menu.is_some(), colors).id((
+            .child(card_content(card, has_menu, colors).id((
                 gpui::ElementId::from(("board-card-hit", column_index)),
                 card_index.to_string(),
             )))
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        measured_width.set(px(f32::from(bounds.size.width) + 2.0));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .when_some(menu, |this, menu| {
                 this.child(div().absolute().top(px(6.0)).right(px(6.0)).child(menu))
             });
-        if opens.is_some() {
+        if has_menu {
+            let preview_width = card_width.clone();
+            let board = cx.entity().downgrade();
+            element = element.cursor(CursorStyle::OpenHand).on_drag(
+                CardDrag {
+                    from: spot,
+                    card: card.clone(),
+                },
+                move |drag: &CardDrag, _offset, window, cx| {
+                    let width = preview_width.get();
+                    let preview = drag.card.clone();
+                    if let Some(board) = board.upgrade() {
+                        let handle = board.update(cx, |this, cx| {
+                            this.begin_drag(drag.from, cx);
+                            this.focus_handle.clone()
+                        });
+                        window.focus(&handle, cx);
+                        window.defer(cx, |window, cx| {
+                            cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
+                        });
+                    }
+                    cx.new(|_| CardGhost {
+                        card: preview,
+                        width,
+                        background,
+                    })
+                },
+            );
+        } else if opens.is_some() {
             element = element.cursor_pointer();
         }
         element.into_any_element()
@@ -920,6 +1047,7 @@ impl Render for BoardView {
             .id(("board-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
             .key_context("Board")
+            .relative()
             .on_action(cx.listener(Self::on_move_down))
             .on_action(cx.listener(Self::on_move_up))
             .on_action(cx.listener(Self::on_move_left))
