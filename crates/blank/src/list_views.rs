@@ -641,6 +641,23 @@ impl ListView {
             .into_any_element()
     }
 
+    /// Puts the keyboard on the calendar, when the list shows its calendar.
+    pub(super) fn focus_calendar_first(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.shows_calendar() {
+            return false;
+        }
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            let handle = entry.view.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
+            cx.notify();
+        }
+        true
+    }
+
     /// Puts the keyboard on the board's first card, when the list shows its board.
     pub(super) fn focus_board_first(
         &mut self,

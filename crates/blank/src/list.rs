@@ -474,6 +474,10 @@ impl ListView {
             cx.stop_propagation();
             return;
         }
+        if self.focus_calendar_first(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(handle) = self.window_focus.clone() {
             window.focus(&handle, cx);
         }
