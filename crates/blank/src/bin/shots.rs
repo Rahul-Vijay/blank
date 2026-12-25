@@ -11029,7 +11029,9 @@ mod macos {
         deleted: String,
         /// Step 5: moving a card on the page's board and taking it back.
         moved: String,
-        /// Step 6: running the page's action and taking it back.
+        /// Step 6: dragging a card on the page's board and taking it back.
+        dragged: String,
+        /// Step 7: running the page's action and taking it back.
         action: String,
     }
 
@@ -11976,11 +11978,13 @@ mod macos {
             .row
             .clone()
             .ok_or_else(|| anyhow::anyhow!("the first card on the page board has no row key"))?;
-        let target_name = columns
+        let (target_column, target_name) = columns
             .iter()
             .enumerate()
-            .find(|(index, column)| *index != old_column && !column.value.is_empty())
-            .map(|(_, column)| column.name.clone())
+            .find_map(|(index, column)| {
+                (index != old_column && !column.value.is_empty())
+                    .then(|| (index, column.name.clone()))
+            })
             .ok_or_else(|| anyhow::anyhow!("the page board has no other column to move to"))?;
         let card_in_column = |cx: &App, column: &str| -> bool {
             let Some(page) = view.read(cx).page().read(cx).shown_page() else {
@@ -12050,7 +12054,78 @@ mod macos {
             card.name
         );
 
-        // Step 6: run the page's action and take it back.
+        // Step 6: drag a card on the page's board and take it back.
+        let (press, release) = cx
+            .read(|cx| {
+                board_view
+                    .read(cx)
+                    .drag_points_for_scene(old_column, target_column)
+            })
+            .ok_or_else(|| anyhow::anyhow!("the page board did not place its columns"))?;
+        cx.simulate_mouse_down(
+            window.into(),
+            press,
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            window.into(),
+            point(press.x + px(20.0), press.y),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            window.into(),
+            release,
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            window.into(),
+            release,
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        let dragged_words = format!("Moved to {target_name}.");
+        wait_until(cx, "the dragged card to move", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == dragged_words
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.as_deref() == Some(blank::attention::UNDO)
+            });
+            told && card_in_column(cx, &target_name) && !card_in_column(cx, &old_name)
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-dragged-light.png",
+            &mut saved,
+        )?;
+        cx.simulate_keystrokes(window.into(), "cmd-z");
+        wait_until(cx, "taking the dragged card back with Cmd+Z", |cx| {
+            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                toast.words == "Taken back."
+                    && toast.tone == blank_ui::ToastTone::Good
+                    && toast.action.is_none()
+            });
+            told && card_in_column(cx, &old_name) && !card_in_column(cx, &target_name)
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-drag-taken-back-light.png",
+            &mut saved,
+        )?;
+        let hand_dragged = format!(
+            "dragged \"{}\" to {target_name} and took it back with Cmd+Z",
+            card.name
+        );
+
+        // Step 7: run the page's action and take it back.
         let action_index = page
             .rows
             .iter()
@@ -12132,6 +12207,7 @@ mod macos {
                 added: hand_added,
                 deleted: hand_deleted,
                 moved: hand_moved,
+                dragged: hand_dragged,
                 action: hand_action,
             },
         ))
@@ -12793,6 +12869,7 @@ mod macos {
         println!("hand change: {}", hand.added);
         println!("hand change: {}", hand.deleted);
         println!("page: {}", hand.moved);
+        println!("page: {}", hand.dragged);
         println!("page: {}", hand.action);
 
         Ok(())
