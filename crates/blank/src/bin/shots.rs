@@ -5426,6 +5426,48 @@ mod macos {
         }
     }
 
+    /// Every icon in the Lucide home at 16 px with its name under it.
+    fn icons_sheet(_window: &mut Window, cx: &mut App) -> AnyView {
+        struct IconsSheet;
+
+        impl Render for IconsSheet {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                div()
+                    .size_full()
+                    .bg(colors.bg)
+                    .text_color(colors.ink)
+                    .font_family(UI_FONT)
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
+                    .font_features(ui_font_features())
+                    .p(px(24.0))
+                    .grid()
+                    .grid_cols(6)
+                    .gap(px(16.0))
+                    .items_center()
+                    .children(icons::ALL.iter().map(|icon| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.0))
+                            .w(px(96.0))
+                            .child(
+                                gpui::svg()
+                                    .data(icon.svg)
+                                    .flex_none()
+                                    .size(px(16.0))
+                                    .text_color(colors.ink),
+                            )
+                            .child(div().text_meta().text_color(colors.soft).child(icon.name))
+                    }))
+            }
+        }
+
+        cx.new(|_| IconsSheet).into()
+    }
+
     /// Opens the sample leads list with three toasts stacked above the bar.
     fn toasts_over_list(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
@@ -9760,6 +9802,12 @@ mod macos {
                 name: "window-file-reading-only",
                 size: (1440.0, 900.0),
                 build: file_reading_only,
+                hover: None,
+            },
+            Scene {
+                name: "icons",
+                size: (760.0, 300.0),
+                build: icons_sheet,
                 hover: None,
             },
         ]
