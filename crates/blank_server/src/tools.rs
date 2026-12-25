@@ -2,8 +2,9 @@
 
 use blank_core::{ItemState, SheetRef, TodayItem};
 use blank_db::{
-    ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, FactOutcome, MOST_READ_ROWS,
-    MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen, ScreenView,
+    ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
+    MOST_READ_ROWS, MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen,
+    ScreenView,
 };
 use blank_editors::FileKind;
 use blank_protocol::{LookAt, LookContent, LookSize, LookView, LookWorkspace};
@@ -715,12 +716,17 @@ async fn withdraw(db: &Database, actor: &str, given: Value) -> Said {
 }
 
 /// The two scripts of a change to the structure, the row changes that go with it and the
-/// checks to run after them.
+/// checks to run after them. With `after` the scripts may be left out: the change then
+/// stands on what was tried before.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChangeAsked {
-    up: String,
-    down: String,
+    #[serde(default)]
+    up: Option<String>,
+    #[serde(default)]
+    down: Option<String>,
+    #[serde(default)]
+    after: Option<i64>,
     #[serde(default)]
     rows: Option<Vec<Value>>,
     #[serde(default)]
@@ -868,15 +874,39 @@ fn optional_checks(checks: Option<Vec<CheckAsked>>) -> Result<Option<Vec<DryRunC
 
 /// Tries a change to the structure and its undo, with any row changes that go with it,
 /// and says what the change would do. A change that passes is kept for a short time under
-/// a number, so that it can be proposed without its scripts sent again.
+/// a number, so that it can be proposed without its scripts sent again. With `after`, a
+/// new part is tried on top of everything an earlier try stands for.
 async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
     let asked: ChangeAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
     };
-    if let Err(said) = scripts(&asked.up, &asked.down) {
-        return said;
-    }
+    let after = asked.after;
+    let scripts_given = asked.up.is_some() || asked.down.is_some();
+    let (up, down) = if scripts_given {
+        let (Some(up), Some(down)) = (asked.up, asked.down) else {
+            return if after.is_some() {
+                Said::no("Give up and down together.")
+            } else {
+                Said::no("Give the up and down scripts. Only a try with after may leave them out.")
+            };
+        };
+        if let Err(said) = scripts(&up, &down) {
+            return said;
+        }
+        (Some(up), Some(down))
+    } else {
+        match after {
+            Some(_) => {
+                return Said::no("There is nothing to try. Give up and down, rows or checks.");
+            }
+            None => {
+                return Said::no(
+                    "Give the up and down scripts. Only a try with after may leave them out.",
+                );
+            }
+        }
+    };
     let rows = match optional_rows(asked.rows) {
         Ok(rows) => rows,
         Err(said) => return said,
@@ -885,35 +915,118 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
         Ok(checks) => checks,
         Err(said) => return said,
     };
+    if let Some(after) = after {
+        let up = up.expect("both scripts are given");
+        let down = down.expect("both scripts are given");
+        let Some(kept) = tried.get(after) else {
+            return Said::no(format!(
+                "Blank no longer has the change tried as {after}. Start again with the first \
+                 part, without after."
+            ));
+        };
+        if kept.rows.is_some() {
+            return Said::no(format!(
+                "Nothing can be built on {after}: it carries row changes. Build on the number \
+                 before it, and give rows with the last part only."
+            ));
+        }
+        let trial = match db
+            .dry_run_with_before(
+                kept.up.clone(),
+                up.clone(),
+                down.clone(),
+                rows.clone(),
+                checks,
+            )
+            .await
+        {
+            Ok(trial) => trial,
+            Err(error) => return broke(error),
+        };
+        if let Some(problem) = trial.problem() {
+            return Said::no(after_failure(&problem, &trial, after));
+        }
+        let has_rows = rows.is_some();
+        let number = tried.keep(Tried {
+            up: join_scripts(&kept.up, &up),
+            down: join_scripts(&down, &kept.down),
+            rows,
+        });
+        let mut text = format!(
+            "This part works on top of {after}, and its undo puts everything back as {after} \
+             left it.\n{}\nTried as {number}: everything {after} stands for, and this part. To \
+             put it all on Today call propose_change with tried set to {number}, a title and a \
+             card. Do not send any part again.",
+            with_checks(&would(&trial), &trial)
+        );
+        if !has_rows {
+            text.push_str(&format!(
+                " To build more on top of it first, call try_change with after set to {number} \
+                 and the new part alone."
+            ));
+        }
+        return Said::yes(text);
+    }
+    let up = up.expect("both scripts are given");
+    let down = down.expect("both scripts are given");
     let trial = match (checks, &rows) {
         (Some(checks), _) => {
-            db.dry_run_with_checks(asked.up.clone(), asked.down.clone(), rows.clone(), checks)
+            db.dry_run_with_checks(up.clone(), down.clone(), rows.clone(), checks)
                 .await
         }
         (None, Some(rows)) => {
-            db.dry_run_with_rows(asked.up.clone(), asked.down.clone(), rows.clone())
+            db.dry_run_with_rows(up.clone(), down.clone(), rows.clone())
                 .await
         }
-        (None, None) => db.dry_run(asked.up.clone(), asked.down.clone()).await,
+        (None, None) => db.dry_run(up.clone(), down.clone()).await,
     };
     match trial {
         Ok(trial) => match trial.problem() {
             Some(problem) => Said::no(refused_change(&problem, &trial)),
             None => {
-                let number = tried.keep(Tried {
-                    up: asked.up,
-                    down: asked.down,
-                    rows,
-                });
-                Said::yes(format!(
+                let has_rows = rows.is_some();
+                let number = tried.keep(Tried { up, down, rows });
+                let mut text = format!(
                     "The change works, and its undo puts everything back.\n{}\nTried as \
                      {number}. To put it on Today call propose_change with tried set to \
                      {number}, a title and a card. Do not send the scripts again.",
                     with_checks(&would(&trial), &trial)
-                ))
+                );
+                if !has_rows {
+                    text.push_str(&format!(
+                        " To build more on top of it first, call try_change with after set to \
+                         {number} and the new part alone."
+                    ));
+                }
+                Said::yes(text)
             }
         },
         Err(error) => broke(error),
+    }
+}
+
+/// Joins two scripts so that running the result runs `first` and then `second`, whether or
+/// not `first` ends with a semicolon or inside a comment line.
+fn join_scripts(first: &str, second: &str) -> String {
+    format!("{first}\n;\n{second}")
+}
+
+/// What a try with `after` says when one of its scripts, its undo or its rows fails.
+fn after_failure(problem: &str, trial: &DryRun, after: i64) -> String {
+    let said = refused_change(problem, trial);
+    if matches!(
+        trial.failure.as_ref().map(|failure| failure.step),
+        Some(DryRunStep::Before)
+    ) {
+        format!(
+            "{said}\nThe workspace has changed since {after} was tried. Start again with the \
+             first part, without after."
+        )
+    } else {
+        format!(
+            "{said}\nNothing of this try was kept. {after} still stands: send only this part \
+             again, with after set to {after}."
+        )
     }
 }
 
