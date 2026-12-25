@@ -129,7 +129,12 @@ impl SignInView {
 
     /// The screen asking the person to sign in, with a problem's sentence below the
     /// button when an attempt failed.
-    fn sign_in(&self, problem: &Option<SignInProblem>, cx: &mut Context<Self>) -> Div {
+    fn sign_in(
+        &self,
+        problem: &Option<SignInProblem>,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = cx.theme().colors;
         let button = Button::new("sign-in", "Sign in")
             .large()
@@ -148,18 +153,19 @@ impl SignInView {
                 .child("Opens in your browser."),
         };
         let words = words()
-            .child(headline(colors))
+            .child(headline(colors, layout))
             .child(line(
                 "Describe your business. Blank builds the rest.",
                 colors,
+                layout,
             ))
-            .child(div().mt(px(44.0)).child(button))
+            .child(div().mt(px(layout.button_gap())).child(button))
             .child(after_button);
-        self.frame(words, colors, cx.theme().mode)
+        self.frame(words, colors, cx.theme().mode, layout)
     }
 
     /// The screen waiting for the person to finish in their browser.
-    fn waiting(&self, cx: &mut Context<Self>) -> Div {
+    fn waiting(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let open_again = Button::new("sign-in-open-browser", "Open the browser again")
             .large()
@@ -169,20 +175,21 @@ impl SignInView {
             .large()
             .quiet()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Cancel)));
+        let (line_size, line_height) = layout.line();
         let words = words()
-            .child(headline(colors))
+            .child(headline(colors, layout))
             .child(
                 div()
                     .mt(px(26.0))
                     .flex()
                     .items_start()
                     .gap(px(12.0))
-                    .text_size(px(22.0))
-                    .line_height(px(30.0))
+                    .text_size(px(line_size))
+                    .line_height(px(line_height))
                     .text_color(colors.soft)
                     .child(
                         div()
-                            .h(px(30.0))
+                            .h(px(line_height))
                             .flex()
                             .flex_none()
                             .items_center()
@@ -192,52 +199,52 @@ impl SignInView {
             )
             .child(
                 div()
-                    .mt(px(44.0))
+                    .mt(px(layout.button_gap()))
                     .flex()
                     .gap(px(12.0))
                     .child(open_again)
                     .child(cancel),
             );
-        self.frame(words, colors, cx.theme().mode)
+        self.frame(words, colors, cx.theme().mode, layout)
     }
 
-    /// The logo, `words` block and icon on the window.
-    fn frame(&self, words: Div, colors: ThemeColors, mode: ThemeMode) -> Div {
-        div()
-            .relative()
-            .size_full()
-            .child(
+    /// The logo, `words` block, icon and bottom line on the window.
+    fn frame(&self, words: Div, colors: ThemeColors, mode: ThemeMode, layout: Layout) -> Div {
+        let mut page = div().relative().size_full().child(
+            div()
+                .absolute()
+                .top(px(layout.logo_top()))
+                .left(px(layout.left()))
+                .child(Logo::new().height(LOGO_HEIGHT)),
+        );
+        page = if layout.block_under_logo() {
+            page.child(
                 div()
                     .absolute()
-                    .top(px(92.0))
-                    .left(px(120.0))
-                    .child(Logo::new().height(30.0)),
+                    .top(px(layout.logo_top() + LOGO_HEIGHT + 24.0))
+                    .left(px(layout.left()))
+                    .child(words),
             )
-            .child(
+        } else {
+            page.child(
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
                     .justify_center()
                     .items_start()
-                    .pl(px(120.0))
+                    .pl(px(layout.left()))
                     .child(div().mb(px(48.0)).child(words)),
             )
-            .child(
+        };
+        if let Some(icon) = app_icon(colors, mode, layout) {
+            page = page.child(icon);
+        }
+        if layout.show_footer() {
+            page = page.child(
                 div()
                     .absolute()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .items_end()
-                    .pr(px(72.0))
-                    .child(div().mb(px(16.0)).child(app_icon(colors, mode))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(120.0))
+                    .left(px(layout.left()))
                     .right(px(28.0))
                     .bottom(px(22.0))
                     .flex()
@@ -264,7 +271,9 @@ impl SignInView {
                                 colors,
                             )),
                     ),
-            )
+            );
+        }
+        page
     }
 }
 
@@ -285,11 +294,12 @@ fn link(
         .child(label)
 }
 
-/// The app icon at 520 px with its shadow behind it.
-fn app_icon(colors: ThemeColors, mode: ThemeMode) -> Div {
-    let tile = 416.0;
+/// The app icon's picture at the size the window gives it, with its shadow behind.
+fn app_icon(colors: ThemeColors, mode: ThemeMode, layout: Layout) -> Option<Div> {
+    let (tile, right_edge) = layout.icon()?;
     let side = tile / 0.8;
     let margin = (side - tile) / 2.0;
+    let right = right_edge - margin;
     let shadows = if mode == ThemeMode::Dark {
         vec![BoxShadow::new(px(0.0), px(50.0), colors.sign_in_shade).blur_radius(px(70.0))]
     } else {
@@ -298,7 +308,7 @@ fn app_icon(colors: ThemeColors, mode: ThemeMode) -> Div {
             BoxShadow::new(px(0.0), px(8.0), colors.sign_in_shade_near).blur_radius(px(14.0)),
         ]
     };
-    div()
+    let picture = div()
         .relative()
         .size(px(side))
         .child(
@@ -310,7 +320,18 @@ fn app_icon(colors: ThemeColors, mode: ThemeMode) -> Div {
                 .rounded(px(tile * 0.225))
                 .shadow(shadows),
         )
-        .child(img(app_icon_image()).size(px(side)))
+        .child(img(app_icon_image()).size(px(side)));
+    Some(
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .items_end()
+            .pr(px(right))
+            .child(div().mb(px(16.0)).child(picture)),
+    )
 }
 
 /// The app icon's 1024 px picture.
@@ -331,14 +352,95 @@ fn words() -> Div {
     div().flex().flex_col().items_start()
 }
 
+/// Height of the lockup at the top left.
+const LOGO_HEIGHT: f32 = 30.0;
+
+/// The measures the screen takes at the window's size.
+#[derive(Clone, Copy)]
+struct Layout {
+    width: f32,
+    height: f32,
+}
+
+impl Layout {
+    /// The measures at a window `width` and `height`.
+    fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+
+    /// The left edge everything starts at.
+    fn left(&self) -> f32 {
+        if self.width >= 1200.0 {
+            120.0
+        } else if self.width >= 800.0 {
+            64.0
+        } else {
+            32.0
+        }
+    }
+
+    /// The headline's text size and line height.
+    fn headline(&self) -> (f32, f32) {
+        if self.width >= 1200.0 {
+            (72.0, 75.0)
+        } else if self.width >= 800.0 {
+            (56.0, 60.0)
+        } else {
+            (40.0, 44.0)
+        }
+    }
+
+    /// The line's text size and line height.
+    fn line(&self) -> (f32, f32) {
+        if self.width >= 800.0 {
+            (22.0, 30.0)
+        } else {
+            (17.0, 24.0)
+        }
+    }
+
+    /// The gap above the buttons.
+    fn button_gap(&self) -> f32 {
+        if self.width >= 800.0 { 44.0 } else { 28.0 }
+    }
+
+    /// How far the logo is from the window's top.
+    fn logo_top(&self) -> f32 {
+        if self.height >= 700.0 { 92.0 } else { 56.0 }
+    }
+
+    /// Whether the words block starts under the logo instead of centred.
+    fn block_under_logo(&self) -> bool {
+        self.height < 560.0
+    }
+
+    /// Whether the bottom line shows.
+    fn show_footer(&self) -> bool {
+        self.height >= 480.0
+    }
+
+    /// The icon's tile size and its right edge from the window's right.
+    fn icon(&self) -> Option<(f32, f32)> {
+        let (tile, right_edge): (f32, f32) = if self.width >= 1200.0 {
+            (416.0, 124.0)
+        } else if self.width >= 1000.0 {
+            (300.0, 80.0)
+        } else {
+            return None;
+        };
+        Some((tile.min(self.height / 2.0), right_edge))
+    }
+}
+
 /// The two-line headline.
-fn headline(colors: ThemeColors) -> Div {
+fn headline(colors: ThemeColors, layout: Layout) -> Div {
+    let (size, line_height) = layout.headline();
     div()
         .flex()
         .flex_col()
         .whitespace_nowrap()
-        .text_size(px(72.0))
-        .line_height(px(75.0))
+        .text_size(px(size))
+        .line_height(px(line_height))
         .font_weight(FontWeight::BOLD)
         .text_color(colors.ink)
         .child("Your whole business.")
@@ -346,18 +448,21 @@ fn headline(colors: ThemeColors) -> Div {
 }
 
 /// The line under the headline.
-fn line(text: &str, colors: ThemeColors) -> Div {
+fn line(text: &str, colors: ThemeColors, layout: Layout) -> Div {
+    let (size, line_height) = layout.line();
     div()
         .mt(px(26.0))
-        .text_size(px(22.0))
-        .line_height(px(30.0))
+        .text_size(px(size))
+        .line_height(px(line_height))
         .text_color(colors.soft)
         .child(text.to_string())
 }
 
 impl Render for SignInView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let size = window.viewport_size();
+        let layout = Layout::new(f32::from(size.width), f32::from(size.height));
         let ground = linear_gradient(
             180.0,
             linear_color_stop(colors.sign_in_top, 0.0),
@@ -365,8 +470,8 @@ impl Render for SignInView {
         );
         let page = div().relative().size_full().bg(ground);
         match &self.screen {
-            SignInScreen::SignIn { problem } => page.child(self.sign_in(problem, cx)),
-            SignInScreen::Waiting => page.child(self.waiting(cx)),
+            SignInScreen::SignIn { problem } => page.child(self.sign_in(problem, layout, cx)),
+            SignInScreen::Waiting => page.child(self.waiting(layout, cx)),
         }
     }
 }
