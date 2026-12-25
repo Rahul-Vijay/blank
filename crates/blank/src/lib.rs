@@ -23,6 +23,7 @@ pub mod list_form;
 pub mod list_select;
 pub mod list_tiles;
 pub mod look;
+pub mod new_file;
 pub mod page;
 pub mod picture;
 pub mod quote;
