@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 use blank_core::{
-    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, Origin, RowRef, Sheet,
-    SheetRef, parse_json,
+    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, ListViews, Origin, RowRef,
+    Sheet, SheetRef, parse_json,
 };
 use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
@@ -798,8 +798,8 @@ pub(crate) async fn sheet_declaration(
 }
 
 /// Reads a list's "rows", "edit", "add" and "delete" declarations, checking them against
-/// the tables and the list's shown columns. `None` when the declaration is missing or
-/// wrong, or when it names nothing a person may change.
+/// the tables, the list's shown columns and the columns its views name. `None` when the
+/// declaration is missing or wrong, or when it names nothing a person may change.
 pub(crate) async fn list_declaration(
     conn: &mut PgConnection,
     list_id: &str,
@@ -851,10 +851,18 @@ pub(crate) async fn list_declaration(
         .await
         .context("read the list's shown columns")?;
 
+    let views = ListViews::read(settings.get("show_as"));
+    let in_view = |column: &str| {
+        views.board.as_ref().is_some_and(|view| view.by == column)
+            || views
+                .calendar
+                .as_ref()
+                .is_some_and(|view| view.day == column)
+    };
     let mut columns = Vec::new();
     if let Some(Json::Object(edit)) = settings.get("edit") {
         for (view_name, value) in edit {
-            if !shown.iter().any(|shown| shown == view_name) {
+            if !shown.iter().any(|shown| shown == view_name) && !in_view(view_name) {
                 continue;
             }
             let Some(decl) = EditDecl::read(Some(value)) else {
