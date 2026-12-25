@@ -2070,6 +2070,9 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         }
         None => None,
     };
+    if asked.as_view.is_some() && list.is_none() {
+        return Said::no("The as key goes with list, the id of a list.");
+    }
     let named = u8::from(list.is_some())
         + u8::from(page.is_some())
         + u8::from(sheet.is_some())
@@ -2084,9 +2087,6 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
     }
     if asked.form.is_some() && list.is_none() {
         return Said::no("The form key goes with list, the id of a list.");
-    }
-    if asked.as_view.is_some() && list.is_none() {
-        return Said::no("The as key goes with list, the id of a list.");
     }
     let as_view = match asked.as_view.as_deref() {
         None => None,
