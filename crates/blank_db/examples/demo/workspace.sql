@@ -74,6 +74,10 @@ SELECT j.title AS "Job", c.name AS "Customer", j.owner AS "Owner", j.starts_on A
  ORDER BY coalesce(j.finished_on, j.starts_on) DESC NULLS LAST, j.id DESC;
 COMMENT ON VIEW org.job_list IS
     '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"},
+               "show_as": {"board": {"by": "Owner", "name": "Job", "detail": "Customer",
+                                     "amount": "Price"},
+                           "calendar": {"day": "Starts", "name": "Job",
+                                        "detail": "Customer"}},
                "links": {"Job": {"sheet": "job", "key": "job_id"},
                          "Customer": {"sheet": "customer", "key": "customer_id"}},
                "rows": {"table": "jobs", "key": {"id": "job_id"}},
