@@ -8442,6 +8442,24 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "sign-in-1100",
+                size: (1100.0, 720.0),
+                build: sign_in,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-900",
+                size: (900.0, 600.0),
+                build: sign_in,
+                hover: None,
+            },
+            Scene {
+                name: "sign-in-640",
+                size: (640.0, 420.0),
+                build: sign_in,
+                hover: None,
+            },
+            Scene {
                 name: "first-run-connect-checking",
                 size: (1440.0, 900.0),
                 build: first_run_connect_checking,
