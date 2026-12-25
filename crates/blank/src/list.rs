@@ -1998,8 +1998,15 @@ impl Render for ListView {
         let choices = self.current_choices();
         let finding = choices.is_finding();
         let geometry = self.table_geometry(page, viewport_width);
-        let offset_x = if geometry.sideways {
-            self.sideways_handle().offset().x
+        let rows_empty = page.rows.is_empty();
+        let base_scroll = self.scroll.0.borrow().base_handle.clone();
+        let header_scroll = if rows_empty {
+            base_scroll.clone()
+        } else {
+            self.sideways_handle()
+        };
+        let offset_x = if geometry.sideways && !rows_empty {
+            header_scroll.offset().x
         } else {
             px(0.0)
         };
@@ -2021,6 +2028,19 @@ impl Render for ListView {
                 cx,
             ));
         }
+        let header_cells = if rows_empty {
+            div()
+                .id("list-header-scroll")
+                .w_full()
+                .h_full()
+                .overflow_x_scroll()
+                .overflow_y_scroll()
+                .track_scroll(&header_scroll)
+                .child(header_row)
+                .into_any_element()
+        } else {
+            header_row.into_any_element()
+        };
         let header = div()
             .relative()
             .flex_none()
@@ -2031,7 +2051,7 @@ impl Render for ListView {
             .border_color(colors.edge)
             .text_meta()
             .text_color(colors.soft)
-            .child(header_row)
+            .child(header_cells)
             .child(
                 div()
                     .absolute()
@@ -2042,7 +2062,7 @@ impl Render for ListView {
                     .items_center()
                     .child(self.columns_action(window, cx)),
             )
-            .child(sideways_scroll_area(self.sideways_handle(), true));
+            .child(sideways_scroll_area(header_scroll, true));
         let header = self.with_add_column_form(header);
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
@@ -2061,9 +2081,11 @@ impl Render for ListView {
                             cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
                         )),
                 );
+                let bar = Scrollbar::horizontal("list-rows-scrollbar", &base_scroll);
                 if let Some(form) = self.form.clone() {
                     return root
                         .child(header)
+                        .child(bar)
                         .child(
                             div()
                                 .id("list-nothing-form")
@@ -2075,10 +2097,11 @@ impl Render for ListView {
                         )
                         .child(body);
                 }
-                return root.child(header).child(body);
+                return root.child(header).child(bar).child(body);
             }
+            let bar = Scrollbar::horizontal("list-rows-scrollbar", &base_scroll);
             if let Some(form) = self.form.clone() {
-                return root.child(header).child(
+                return root.child(header).child(bar).child(
                     div()
                         .id("list-empty-form")
                         .flex_none()
@@ -2090,7 +2113,7 @@ impl Render for ListView {
             }
             if can_add {
                 let list = cx.entity();
-                return root.child(header).child(
+                return root.child(header).child(bar).child(
                     div().flex().flex_col().flex_1().min_h_0().child(
                         EmptyState::new("list-empty", "This list is empty.")
                             .hint("Add the first row by hand, or ask for it in the bar below.")
@@ -2100,7 +2123,7 @@ impl Render for ListView {
                     ),
                 );
             }
-            return root.child(header).child(
+            return root.child(header).child(bar).child(
                 div()
                     .pt(px(14.0))
                     .px(px(ROW_EDGE))
