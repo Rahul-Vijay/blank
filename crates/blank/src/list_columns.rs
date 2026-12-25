@@ -1093,13 +1093,13 @@ impl ListView {
                 .text_body()
                 .text_color(colors.ink)
                 .child(rename.input.clone());
-            return super::cell(room, is_name, super::column_side(column))
+            return super::cell(room, is_name, super::column_side(column), None)
                 .relative()
                 .child(editor)
                 .into_any_element();
         }
         let side = super::column_side(column);
-        let mut header_cell = super::cell(room, is_name, side).relative();
+        let mut header_cell = super::cell(room, is_name, side, None).relative();
         header_cell = match side {
             super::Side::Left => header_cell,
             super::Side::Right => header_cell.text_right(),

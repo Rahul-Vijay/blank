@@ -20,9 +20,9 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
-    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, canvas, div, prelude::*,
-    px, relative, svg, uniform_list,
+    IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Point,
+    Render, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
+    canvas, div, prelude::*, px, relative, svg, uniform_list,
 };
 
 use crate::{
@@ -1482,6 +1482,7 @@ impl ListView {
         let Some(page) = self.page.as_ref() else {
             return div().into_any_element();
         };
+        let geometry = self.table_geometry(page, f32::from(window.viewport_size().width));
         let row = &page.rows[row_index];
         let can_delete = page.edit.as_ref().is_some_and(|edit| edit.can_delete);
         let has_selection = !self.selected.is_empty();
@@ -1515,7 +1516,7 @@ impl ListView {
         let mut element = div()
             .id(("list-row", row_index))
             .relative()
-            .w_full()
+            .w(px(geometry.table_width))
             .flex()
             .items_center()
             .gap(px(COLUMN_GAP))
@@ -1563,7 +1564,7 @@ impl ListView {
             } else {
                 shown_text(column.kind, value)
             };
-            let mut row_cell = cell(room, is_name, side);
+            let mut row_cell = cell(room, is_name, side, geometry.cell_width(index));
             if is_name {
                 row_cell = row_cell.text_name().text_color(colors.ink);
             } else if column.kind == ColumnKind::Number {
@@ -1662,18 +1663,81 @@ pub(super) fn column_side(column: &ListColumn) -> Side {
     }
 }
 
-fn cell(room: ColumnRoom, is_name: bool, side: Side) -> Div {
+/// The least width a column may have and still be read, in pixels.
+fn column_least(room: ColumnRoom, is_name: bool) -> f32 {
+    let least = match room {
+        ColumnRoom::Fixed(chars) => chars as f32 * 8.0 + 8.0,
+        ColumnRoom::Pixels(width) => width,
+        ColumnRoom::Share(_) => 160.0,
+    };
+    if is_name { least.max(120.0) } else { least }
+}
+
+/// The width of the whole table and of each of its columns for this window.
+struct TableGeometry {
+    least: Vec<f32>,
+    table_width: f32,
+    sideways: bool,
+}
+
+impl TableGeometry {
+    /// A column's width when the table stands sideways; `None` while it fits.
+    fn cell_width(&self, index: usize) -> Option<f32> {
+        self.sideways
+            .then(|| self.least.get(index).copied().unwrap_or(0.0))
+    }
+}
+
+impl ListView {
+    /// Works out how wide the table and each column are across this window.
+    fn table_geometry(&self, page: &ListPage, viewport_width: f32) -> TableGeometry {
+        let least: Vec<f32> = page
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                let room = self
+                    .rooms
+                    .get(index)
+                    .copied()
+                    .unwrap_or(ColumnRoom::Share(1.0));
+                column_least(room, self.name_column == Some(index))
+            })
+            .collect();
+        let count = least.len();
+        let gaps = COLUMN_GAP * count.saturating_sub(1) as f32;
+        let overhead = ROW_EDGE + ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM + gaps;
+        let sum: f32 = least.iter().sum();
+        let sideways = count > 0 && sum > (viewport_width - overhead).max(0.0);
+        let table_width = if sideways {
+            sum + overhead
+        } else {
+            viewport_width
+        };
+        TableGeometry {
+            least,
+            table_width,
+            sideways,
+        }
+    }
+}
+
+fn cell(room: ColumnRoom, is_name: bool, side: Side, width: Option<f32>) -> Div {
     let cell = div().min_w_0().truncate();
-    let cell = match room {
-        ColumnRoom::Fixed(chars) => cell
-            .flex_grow(0.0)
-            .flex_shrink(1.0)
-            .flex_basis(px(chars as f32 * 8.0 + 8.0)),
-        ColumnRoom::Pixels(width) => cell.flex_grow(0.0).flex_shrink(1.0).flex_basis(px(width)),
-        ColumnRoom::Share(share) => cell
-            .flex_grow(share)
-            .flex_shrink(1.0)
-            .flex_basis(relative(0.0)),
+    let cell = if let Some(width) = width {
+        cell.flex_none().w(px(width))
+    } else {
+        match room {
+            ColumnRoom::Fixed(chars) => cell
+                .flex_grow(0.0)
+                .flex_shrink(1.0)
+                .flex_basis(px(chars as f32 * 8.0 + 8.0)),
+            ColumnRoom::Pixels(width) => cell.flex_grow(0.0).flex_shrink(1.0).flex_basis(px(width)),
+            ColumnRoom::Share(share) => cell
+                .flex_grow(share)
+                .flex_shrink(1.0)
+                .flex_basis(relative(0.0)),
+        }
     };
     let cell = match side {
         Side::Left => cell.text_left(),
@@ -1753,7 +1817,7 @@ impl ListView {
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let mut root = div().flex().flex_col().flex_1().min_h_0();
+        let mut root = div().flex().flex_col().flex_1().min_h_0().min_w_0();
         let viewport_width = f32::from(window.viewport_size().width);
         if let Some(strip) = list_tiles::tiles_strip(&self.tiles, viewport_width, cx) {
             root = root.child(strip);
@@ -2023,9 +2087,11 @@ impl Render for ListView {
                     .collect::<Vec<_>>()
             }),
         )
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(&self.scroll)
         .flex_1()
-        .min_h_0();
+        .min_h_0()
+        .min_w_0();
 
         let tracker = self.pointer_tracker(cx);
         root.child(header).child(
@@ -2035,6 +2101,7 @@ impl Render for ListView {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .child(rows)
                 .child(tracker),
         )
