@@ -875,6 +875,10 @@ impl BlankWindow {
                     });
                 }
             }
+            FirstRunEvent::Stop => {
+                tracing::info!("stopping the first run build");
+                self.stop_request(cx);
+            }
         }
         self.refresh_first_run(window, cx);
     }
@@ -2819,20 +2823,23 @@ impl BlankWindow {
         window.remove_window();
     }
 
+    /// Stops the request this window is following, as Escape does.
+    fn stop_request(&mut self, cx: &mut Context<Self>) {
+        if let (Some(request), Some(store)) = (self.request.clone(), self.store.clone()) {
+            store.update(cx, |store, cx| store.stop(&request, cx));
+        }
+    }
+
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.sign_in_screen(cx).is_some() {
             return;
         }
         if self.bar.read(cx).is_working() {
-            if let (Some(request), Some(store)) = (self.request.clone(), self.store.clone()) {
-                store.update(cx, |store, cx| store.stop(&request, cx));
-            }
+            self.stop_request(cx);
             return;
         }
         if self.first_run_step(cx) == Some(FirstRunStep::Build) {
-            if let (Some(request), Some(store)) = (self.request.clone(), self.store.clone()) {
-                store.update(cx, |store, cx| store.stop(&request, cx));
-            }
+            self.stop_request(cx);
             return;
         }
         if self.list.update(cx, |list, cx| list.dismiss(cx)) {

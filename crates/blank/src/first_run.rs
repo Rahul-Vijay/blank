@@ -59,6 +59,8 @@ pub enum FirstRunEvent {
     Pick(String),
     /// Continue was clicked for the picked AI.
     Continue,
+    /// Stop was clicked on the Build page.
+    Stop,
 }
 
 /// How one offered AI stands, as a choice row on the Connect step shows it.
@@ -332,7 +334,9 @@ impl FirstRunView {
                     .overflow_hidden()
                     .children(rows.iter().map(|row| rail_row(row, colors))),
             )
-            .when_some(foot, |this, foot| this.child(build_foot(foot, now, colors)));
+            .when_some(foot, |this, foot| {
+                this.child(build_foot(foot, now, colors, cx))
+            });
         workspace_screen(rail, pane_content, colors)
     }
 
@@ -726,8 +730,14 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// The foot of the Build rail: the progress line and, under it, the count and clock.
-fn build_foot(foot: &BuildFoot, now: u64, colors: ThemeColors) -> Div {
+/// The foot of the Build rail: the progress line and, under it, the count and clock at the
+/// left and `Stop` at the right.
+fn build_foot(
+    foot: &BuildFoot,
+    now: u64,
+    colors: ThemeColors,
+    cx: &mut Context<FirstRunView>,
+) -> Div {
     let clock = clock_text(foot.started, now);
     let left = match &foot.count {
         Some(count) => format!("{count} · {clock}"),
@@ -752,6 +762,17 @@ fn build_foot(foot: &BuildFoot, now: u64, colors: ThemeColors) -> Div {
                         .text_color(colors.soft)
                         .whitespace_nowrap()
                         .child(left),
+                )
+                .child(
+                    div()
+                        .id("first-run-stop")
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(move |style| style.text_color(colors.ink))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Stop)))
+                        .child("Stop"),
                 ),
         )
 }
