@@ -89,6 +89,9 @@ const ANSWER_WAIT: Duration = Duration::from_secs(15);
 /// How long the program may take to end by itself once its input is closed.
 const END_WAIT: Duration = Duration::from_secs(5);
 
+/// How far apart the program's signs of life are told to the session.
+const LIFE_WAIT: Duration = Duration::from_secs(1);
+
 /// How long the thread that waits for a program to end rests between checks, so it wakes no
 /// more than five times a second.
 const WATCH_WAIT: Duration = Duration::from_millis(200);
@@ -416,6 +419,7 @@ async fn run(start: Start, wires: Wires) {
         program: None,
         known_name,
         first_turn: true,
+        alive: None,
         events,
     };
     loop {
@@ -473,6 +477,8 @@ struct Adapter {
     known_name: Option<String>,
     /// Whether no request has been taken yet.
     first_turn: bool,
+    /// When the program's last sign of life was told to the session.
+    alive: Option<Instant>,
     events: mpsc::UnboundedSender<Event>,
 }
 
@@ -723,6 +729,14 @@ impl Adapter {
         authentication_failed: &mut bool,
         rate_limit: &mut bool,
     ) -> Option<Ending> {
+        let now = Instant::now();
+        if self
+            .alive
+            .is_none_or(|at| now.duration_since(at) >= LIFE_WAIT)
+        {
+            self.alive = Some(now);
+            let _ = self.events.send(Event::Alive);
+        }
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return None;
         };
@@ -983,6 +997,7 @@ fn arguments(start: &Start, resume: Option<&str>) -> Vec<OsString> {
         "--input-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--tools",
         "",
         "--strict-mcp-config",

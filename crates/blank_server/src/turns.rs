@@ -440,6 +440,7 @@ async fn heard(
             None
         }
         Event::Ended(ending) => Some(ending),
+        Event::Alive => None,
     }
 }
 

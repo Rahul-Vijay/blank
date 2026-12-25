@@ -71,6 +71,8 @@ pub enum Event {
     Named(String),
     /// The request is over.
     Ended(Ending),
+    /// The AI's program just sent something, so it is alive.
+    Alive,
 }
 
 /// How a request ended.
