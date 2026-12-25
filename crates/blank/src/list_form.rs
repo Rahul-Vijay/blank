@@ -420,6 +420,39 @@ impl NewRowForm {
         self
     }
 
+    /// Starts the named fields with these values, as if a person had picked or typed them.
+    /// A name the form does not have, or a value a field cannot hold, is left out.
+    pub fn start_fields(&mut self, values: &[(&str, &str)], cx: &mut Context<Self>) {
+        for (name, value) in values {
+            let Some(field) = self.fields.iter_mut().find(|field| field.key == *name) else {
+                continue;
+            };
+            if let Some(snapshot) = starting_snapshot(&field.spec, value) {
+                apply_snapshot(&mut field.control, snapshot, cx);
+            }
+        }
+        self.focus_target = Some(self.start_target(cx));
+        cx.notify();
+    }
+
+    /// Whether none of the fields holds a value.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        !self.fields.iter().any(|field| field_has_value(field, cx))
+    }
+
+    /// Gives the keyboard to the first field with no value yet, or the first field.
+    pub fn focus_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_target = None;
+        let index = self.start_target(cx);
+        if let Some(target) = self
+            .tab_order(cx)
+            .get(index)
+            .map(|place| place.target.clone())
+        {
+            window.focus(&target, cx);
+        }
+    }
+
     /// Closes the form without changing anything.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         cx.emit(FormEvent::Closed);
@@ -538,6 +571,17 @@ impl NewRowForm {
             };
         }
         target
+    }
+
+    /// The tab stop of the first field with no value yet, or of the first field when all
+    /// have a value.
+    fn start_target(&self, cx: &App) -> usize {
+        let field = self
+            .fields
+            .iter()
+            .position(|field| !field_has_value(field, cx))
+            .unwrap_or(0);
+        self.target_of_field(field)
     }
 
     /// Makes every control again, switched off when `disabled` is true, keeping its value.
@@ -1276,6 +1320,52 @@ fn control_element(field: &FormField, window: &Window, cx: &App, disabled: bool)
         FormControl::Choice { pick } | FormControl::Link { pick, .. } => {
             marked(div().w_full().child(pick.clone()), missing, colors).into_any_element()
         }
+    }
+}
+
+/// What a field starts with, when it can hold `value`.
+fn starting_snapshot(spec: &FieldSpec, value: &str) -> Option<FieldSnapshot> {
+    if value.is_empty() {
+        return None;
+    }
+    match spec.kind {
+        FieldKind::Text | FieldKind::Email | FieldKind::Phone | FieldKind::Web => {
+            Some(FieldSnapshot::Text(value.to_string()))
+        }
+        FieldKind::LongText => Some(FieldSnapshot::LongText(value.to_string())),
+        FieldKind::Number | FieldKind::Money | FieldKind::Percent => {
+            Some(FieldSnapshot::Number(value.to_string()))
+        }
+        FieldKind::Date => Some(FieldSnapshot::Date(Some(value.to_string()))),
+        FieldKind::Moment => Some(FieldSnapshot::Moment {
+            day: Some(value.to_string()),
+            time: String::new(),
+        }),
+        FieldKind::Flag => match value {
+            "true" => Some(FieldSnapshot::Flag(true)),
+            "false" => Some(FieldSnapshot::Flag(false)),
+            _ => None,
+        },
+        FieldKind::Choice => spec
+            .choices
+            .iter()
+            .any(|choice| choice == value)
+            .then(|| FieldSnapshot::Choice(Some(value.to_string()))),
+        FieldKind::Link | FieldKind::File => None,
+    }
+}
+
+/// Whether a field holds a value right now.
+fn field_has_value(field: &FormField, cx: &App) -> bool {
+    match &field.control {
+        FormControl::Text { input, .. } => !input.read(cx).text().is_empty(),
+        FormControl::LongText { input } => !input.read(cx).text().is_empty(),
+        FormControl::Number { input } => input.read(cx).value().is_some(),
+        FormControl::Date { picker } => picker.read(cx).day().is_some(),
+        FormControl::Moment { picker, .. } => picker.read(cx).day().is_some(),
+        FormControl::Flag { tick } => tick.read(cx).is_ticked(),
+        FormControl::Choice { pick } => pick.read(cx).chosen().is_some(),
+        FormControl::Link { feed, .. } => feed.chosen.is_some(),
     }
 }
 

@@ -888,6 +888,36 @@ impl ListView {
         if self.form.is_some() {
             return;
         }
+        self.start_new_row(&[], window, cx);
+    }
+
+    /// Opens the short form for a new row with some fields already filled in, each value
+    /// given by the form field's name and the text it starts with. A form already open with
+    /// nothing in it is replaced; one with a value stays and takes the keyboard.
+    pub fn open_new_row_with_values(
+        &mut self,
+        values: &[(&str, &str)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = self.form.clone() {
+            if form.read(cx).is_empty(cx) {
+                self.close_form();
+            } else {
+                form.update(cx, |form, cx| form.focus_start(window, cx));
+                return;
+            }
+        }
+        self.start_new_row(values, window, cx);
+    }
+
+    /// Builds the new-row form, starting its fields from `values` where they match.
+    fn start_new_row(
+        &mut self,
+        values: &[(&str, &str)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(page) = self.page.as_ref() else {
             return;
         };
@@ -936,6 +966,9 @@ impl ListView {
                 .collect();
             cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx).with_slots(slots))
         };
+        if !values.is_empty() {
+            form.update(cx, |form, cx| form.start_fields(values, cx));
+        }
         let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
             FormEvent::Added { change } => {
                 let change = *change;
