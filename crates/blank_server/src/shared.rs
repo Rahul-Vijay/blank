@@ -77,6 +77,16 @@ fn unix_secs() -> u64 {
         .unwrap_or_default()
 }
 
+/// What ticking a step of a turn's plan did.
+pub(crate) enum StepTicked {
+    /// The step is marked done.
+    Ticked,
+    /// The plan has no step with that number.
+    NoSuchStep,
+    /// There is no plan to tick.
+    NoPlan,
+}
+
 /// What the worker that runs the turns is told.
 pub(crate) enum Nudge {
     /// A turn waits to be run.
@@ -1326,6 +1336,35 @@ impl Shared {
         if found {
             self.tell_status();
         }
+    }
+
+    /// Marks step `step`, counted from 1, of the plan of the turn with this id done, and
+    /// tells the app when one was ticked.
+    pub(crate) fn tick_step(&self, id: Option<i64>, step: i64) -> StepTicked {
+        let Some(id) = id else {
+            return StepTicked::NoPlan;
+        };
+        {
+            let mut turns = self.turns.lock().unwrap();
+            let Some(turn) = turns.iter_mut().find(|turn| turn.id == id) else {
+                return StepTicked::NoPlan;
+            };
+            if turn.steps.is_empty() {
+                return StepTicked::NoPlan;
+            }
+            if step < 1 {
+                return StepTicked::NoSuchStep;
+            }
+            let Some(at) = usize::try_from(step - 1)
+                .ok()
+                .filter(|at| *at < turn.steps.len())
+            else {
+                return StepTicked::NoSuchStep;
+            };
+            turn.steps[at].done = true;
+        }
+        self.tell_status();
+        StepTicked::Ticked
     }
 
     /// Tells the app where the server stands now.

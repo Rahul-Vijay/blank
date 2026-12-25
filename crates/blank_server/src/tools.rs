@@ -12,7 +12,12 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::files::FileError;
-use crate::{manual, shared::Shared, tried::Tried, tried::TriedChanges};
+use crate::{
+    manual,
+    shared::{Shared, StepTicked},
+    tried::Tried,
+    tried::TriedChanges,
+};
 
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
 const MOST_SAID: usize = 80_000;
@@ -293,7 +298,7 @@ pub(crate) async fn call(
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
         "plan" => plan(given, shared, turn),
-        "try_change" => try_change(db, given, tried).await,
+        "try_change" => try_change(db, given, tried, shared, turn).await,
         "propose_change" => propose_change(db, actor, given, tried).await,
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
@@ -728,6 +733,8 @@ struct ChangeAsked {
     #[serde(default)]
     after: Option<i64>,
     #[serde(default)]
+    step: Option<i64>,
+    #[serde(default)]
     rows: Option<Vec<Value>>,
     #[serde(default)]
     checks: Option<Vec<CheckAsked>>,
@@ -876,12 +883,19 @@ fn optional_checks(checks: Option<Vec<CheckAsked>>) -> Result<Option<Vec<DryRunC
 /// and says what the change would do. A change that passes is kept for a short time under
 /// a number, so that it can be proposed without its scripts sent again. With `after`, a
 /// new part is tried on top of everything an earlier try stands for.
-async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
+async fn try_change(
+    db: &Database,
+    given: Value,
+    tried: &TriedChanges,
+    shared: &Shared,
+    turn: Option<i64>,
+) -> Said {
     let asked: ChangeAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
     };
     let after = asked.after;
+    let step = asked.step;
     let scripts_given = asked.up.is_some() || asked.down.is_some();
     if scripts_given && asked.up.is_some() != asked.down.is_some() {
         return Said::no(if after.is_some() {
@@ -944,6 +958,7 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
                              {number} and the new part alone."
                         ));
                     }
+                    add_step(&mut text, shared, turn, step);
                     Said::yes(text)
                 }
             },
@@ -982,6 +997,7 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
             text.push_str(&format!(
                 "\nNothing new was tried, so there is no new number. Go on with {after}."
             ));
+            add_step(&mut text, shared, turn, step);
             return Said::yes(text);
         };
         let trial = match db
@@ -1015,6 +1031,7 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
              built on {number}. If the rows are samples, go on with {after} and propose {after}: \
              the rows are then left out."
         ));
+        add_step(&mut text, shared, turn, step);
         return Said::yes(text);
     };
     let trial = match db
@@ -1052,6 +1069,7 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
              and the new part alone."
         ));
     }
+    add_step(&mut text, shared, turn, step);
     Said::yes(text)
 }
 
@@ -1059,6 +1077,20 @@ async fn try_change(db: &Database, given: Value, tried: &TriedChanges) -> Said {
 /// not `first` ends with a semicolon or inside a comment line.
 fn join_scripts(first: &str, second: &str) -> String {
     format!("{first}\n;\n{second}")
+}
+
+/// Ticks a step of the turn's plan when `step` was given and adds what happened to `text`.
+fn add_step(text: &mut String, shared: &Shared, turn: Option<i64>, step: Option<i64>) {
+    let Some(step) = step else {
+        return;
+    };
+    let line = match shared.tick_step(turn, step) {
+        StepTicked::Ticked => format!("Step {step} of your plan is ticked."),
+        StepTicked::NoSuchStep => format!("Your plan has no step {step}, so none was ticked."),
+        StepTicked::NoPlan => "You gave no plan, so no step was ticked.".to_string(),
+    };
+    text.push('\n');
+    text.push_str(&line);
 }
 
 /// The script run in place of a new part's scripts when only rows or checks are tried.
