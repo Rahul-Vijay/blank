@@ -248,12 +248,17 @@ async fn run(
     next: TurnWork,
 ) {
     let TurnWork {
-        turn,
+        mut turn,
         agent,
         session: named,
         said,
         context,
     } = next;
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default();
+    turn.started = Some(started);
     let thread = turn.thread;
     tracing::info!(turn = turn.id, thread, %agent, "a turn begins");
     shared.keep(turn.clone());

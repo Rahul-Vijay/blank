@@ -1958,6 +1958,7 @@ mod tests {
             id,
             thread: 1,
             state,
+            started: None,
             activity: None,
             summary: None,
             failure: None,

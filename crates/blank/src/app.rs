@@ -3814,6 +3814,7 @@ mod tests {
             id: 1,
             thread: 1,
             state,
+            started: None,
             activity: activity.map(str::to_string),
             summary: None,
             failure: None,

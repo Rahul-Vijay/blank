@@ -101,6 +101,9 @@ pub struct Turn {
     /// one stopped.
     pub thread: i64,
     pub state: TurnState,
+    /// When the AI began to work on it, in seconds since 1970 (UTC). `None` while the turn
+    /// still waits its own turn.
+    pub started: Option<u64>,
     /// What the AI is doing right now, as a short code such as `read`. Only while it runs.
     pub activity: Option<String>,
     /// The AI's last words, once it completed.
@@ -109,4 +112,12 @@ pub struct Turn {
     pub failure: Option<TurnFailure>,
     /// The same in the AI's own words, when it gave any.
     pub error: Option<String>,
+}
+
+impl Turn {
+    /// Keeps what only the server knows from `known`, the turn it held before. The
+    /// database keeps none of it.
+    pub fn keep_server_side(&mut self, known: &Turn) {
+        self.started = self.started.or(known.started);
+    }
 }

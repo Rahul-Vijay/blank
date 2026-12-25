@@ -108,6 +108,7 @@ fn turn(row: TurnDbRow) -> anyhow::Result<Turn> {
         id,
         thread,
         state,
+        started: None,
         activity,
         summary,
         failure,

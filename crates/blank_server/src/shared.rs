@@ -1145,6 +1145,8 @@ impl Shared {
         match turns.iter().position(|known| known.id >= turn.id) {
             Some(at) if turns[at].id == turn.id => {
                 if rank(turn.state) >= rank(turns[at].state) {
+                    let mut turn = turn;
+                    turn.keep_server_side(&turns[at]);
                     turns[at] = turn;
                 }
             }
