@@ -1,6 +1,6 @@
 //! What the calls for an action and for a column's values are asked with and answer.
 
-use blank_core::{Origin, ValueCount};
+use blank_core::{Filter, Origin, ValueCount};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,6 +15,22 @@ pub struct Act {
     /// The answers to what the action asks for first, by name.
     #[serde(default)]
     pub input: Value,
+}
+
+/// Which rows of a list's board to read.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardOf {
+    /// The list's id.
+    pub list: String,
+    /// The process whose rows to read. `None` reads the whole list.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Words a person typed. Only the first 200 characters count.
+    #[serde(default)]
+    pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
 }
 
 /// Asks for the different values of one shown column of a list, or its scope column, with

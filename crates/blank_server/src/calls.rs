@@ -5,8 +5,8 @@ use std::sync::Arc;
 use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
-    Ask, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice, PictureAnswer, RowsOf,
-    SheetFound, SignInCode, SignInRedirect, TodayRows, call, code,
+    Ask, BoardOf, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice, PictureAnswer,
+    RowsOf, SheetFound, SignInCode, SignInRedirect, TodayRows, call, code,
 };
 use serde_json::Value;
 
@@ -123,6 +123,20 @@ pub(crate) async fn answer(
                     .await
                     .map_err(find_failed)
                 }
+            })
+            .await
+        }
+        name if name == call::Board::NAME => {
+            reply::<call::Board, _, _>(params, |asked: BoardOf| async move {
+                open(shared)?
+                    .board(blank_db::ListNarrow {
+                        list: asked.list,
+                        scope: asked.scope,
+                        search: asked.search,
+                        filters: asked.filters,
+                    })
+                    .await
+                    .map_err(find_failed)
             })
             .await
         }

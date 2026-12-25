@@ -1,11 +1,11 @@
 //! The calls the app can make.
 
-use blank_core::{ListPage, SheetRef};
+use blank_core::{BoardPage, ListPage, SheetRef};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    Ask, Asked, Decided, Decision, Halt, Nothing, RowsOf, SheetFound, SignInCode, SignInRedirect,
-    SignInUrl, TodayRows,
+    Ask, Asked, BoardOf, Decided, Decision, Halt, Nothing, RowsOf, SheetFound, SignInCode,
+    SignInRedirect, SignInUrl, TodayRows,
 };
 
 /// One call: its name on the wire, what it is asked with and what it answers.
@@ -118,6 +118,15 @@ impl Method for Rows {
     const NAME: &'static str = "rows";
     type Params = RowsOf;
     type Answer = ListPage;
+}
+
+/// Some rows of one list's board.
+pub struct Board;
+
+impl Method for Board {
+    const NAME: &'static str = "board";
+    type Params = BoardOf;
+    type Answer = BoardPage;
 }
 
 /// One thing's sheet.

@@ -15,14 +15,14 @@ use blank_client::{
 use blank_core::ListLook;
 use blank_core::ListQuery;
 use blank_core::{
-    APP_ID, AiSetup, AiStanding, AiState, ItemState, ListPage, ListSummary, PageSummary, Sheet,
-    SheetRef, TodayItem, Turn, TurnState,
+    APP_ID, AiSetup, AiStanding, AiState, BoardPage, ItemState, ListPage, ListSummary, PageSummary,
+    Sheet, SheetRef, TodayItem, Turn, TurnState,
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, AiPick, Ask, Asked, ContextItem, Decided, Decision, Failure, Halt, Lists,
-    LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode, SignInRedirect,
-    Status, TodayRows, WorkspacePhase, call, code,
+    AccountStanding, AiPick, Ask, Asked, BoardOf, ContextItem, Decided, Decision, Failure, Halt,
+    Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode,
+    SignInRedirect, Status, TodayRows, WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -1265,6 +1265,26 @@ impl Store {
             filters: query.filters,
         };
         let page = self.open_link()?.call::<call::Rows>(asked);
+        Some(cx.background_spawn(page))
+    }
+
+    /// Reads a list's board rows, narrowed by a process, search words and filters. `None`
+    /// while the workspace is not open.
+    pub fn board(
+        &self,
+        id: &str,
+        scope: Option<&str>,
+        search: Option<&str>,
+        filters: Vec<blank_core::Filter>,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<BoardPage>>> {
+        let asked = BoardOf {
+            list: id.to_string(),
+            scope: scope.map(str::to_string),
+            search: search.map(str::to_string),
+            filters,
+        };
+        let page = self.open_link()?.call::<call::Board>(asked);
         Some(cx.background_spawn(page))
     }
 
