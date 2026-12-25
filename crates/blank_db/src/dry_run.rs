@@ -3,7 +3,8 @@ use crate::org_schema::{self, SchemaItem};
 use crate::workspace::{MOST_ROW_CHARS, ReadRows, cut_rows, trimmed_query};
 use anyhow::Context;
 use blank_core::{
-    History, ListPage, ListSummary, Origin, Page, PageSummary, Sheet, SheetRef, TodayItem,
+    BoardPage, CalendarPage, History, ListPage, ListSummary, ListViewKind, Origin, Page,
+    PageSummary, Sheet, SheetRef, TodayItem,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgDatabaseError;
@@ -14,8 +15,13 @@ use sqlx::{AssertSqlSafe, PgConnection};
 pub enum Screen {
     /// What Today shows.
     Today,
-    /// One list, by its id.
-    List { list: String },
+    /// One list, by its id, shown as its columns unless `view` asks for its board or its
+    /// calendar. `month` is `YYYY-MM` for a calendar; `None` is this month.
+    List {
+        list: String,
+        view: Option<ListViewKind>,
+        month: Option<String>,
+    },
     /// One sheet, by its kind and key.
     Sheet { kind: String, key: String },
     /// One page, by its id.
@@ -42,6 +48,8 @@ pub enum ScreenView {
     List {
         summary: ListSummary,
         page: ListPage,
+        board: Option<Box<BoardPage>>,
+        calendar: Option<Box<CalendarPage>>,
     },
     Sheet {
         sheet: Sheet,
@@ -66,6 +74,10 @@ pub enum ScreenProblem {
     UnknownSheet { kind: String, key: String },
     /// There is no page with this id.
     UnknownPage(String),
+    /// The list has no board to show.
+    NoBoard,
+    /// The list has no calendar to show.
+    NoCalendar,
     /// The tried change could not be applied for the look.
     Trial(String),
 }
@@ -85,6 +97,14 @@ impl ScreenProblem {
             ),
             ScreenProblem::UnknownPage(page) => {
                 format!("There is no page named {} in this workspace.", flat(page))
+            }
+            ScreenProblem::NoBoard => {
+                "This list has no board. Give it one with \"show_as\": see the guide on lists."
+                    .to_string()
+            }
+            ScreenProblem::NoCalendar => {
+                "This list has no calendar. Give it one with \"show_as\": see the guide on lists."
+                    .to_string()
             }
             ScreenProblem::Trial(why) => {
                 let why = flat(why);
@@ -1037,7 +1057,7 @@ async fn load_screen(
     };
     let view = match screen {
         Screen::Today => ScreenView::Today(db.today().await?),
-        Screen::List { list } => {
+        Screen::List { list, .. } => {
             let Some(summary) = workspace
                 .lists
                 .iter()
@@ -1047,7 +1067,12 @@ async fn load_screen(
                 return Ok(Err(ScreenProblem::UnknownList(list.clone())));
             };
             let page = crate::lists::read_list_page(&mut *conn, list, None, SCREEN_ROWS, 0).await?;
-            ScreenView::List { summary, page }
+            ScreenView::List {
+                summary,
+                page,
+                board: None,
+                calendar: None,
+            }
         }
         Screen::Sheet { kind, key } => {
             let Some(mut sheet) = crate::sheets::read_sheet(&mut *conn, kind, key).await? else {

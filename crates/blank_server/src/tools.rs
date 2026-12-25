@@ -1194,6 +1194,8 @@ async fn build_preview(
                 list.id.clone(),
                 Screen::List {
                     list: list.id.clone(),
+                    view: None,
+                    month: None,
                 },
             ));
         }
@@ -1212,7 +1214,14 @@ async fn build_preview(
         Some((id, screen)) => Some(newest_of(db, up, id, screen).await?),
         None => match earlier_newest {
             Some(TurnNewest::List { id, .. }) => {
-                let (shown, screen) = (id.clone(), Screen::List { list: id });
+                let (shown, screen) = (
+                    id.clone(),
+                    Screen::List {
+                        list: id,
+                        view: None,
+                        month: None,
+                    },
+                );
                 Some(newest_of(db, up, shown, screen).await?)
             }
             Some(TurnNewest::Page { id, .. }) => {
@@ -2056,10 +2065,14 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         (Some(list), _, _) => (
             Screen::List {
                 list: list.to_string(),
+                view: None,
+                month: None,
             },
             LookAt::List {
                 list: list.to_string(),
                 form: asked.form.unwrap_or(false),
+                view: None,
+                month: None,
             },
         ),
         (_, Some(page), _) => (
@@ -2108,7 +2121,17 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         },
         view: match loaded.view {
             ScreenView::Today(items) => LookView::Today { items },
-            ScreenView::List { summary, page } => LookView::List { summary, page },
+            ScreenView::List {
+                summary,
+                page,
+                board,
+                calendar,
+            } => LookView::List {
+                summary,
+                page,
+                board,
+                calendar,
+            },
             ScreenView::Sheet { sheet, history } => LookView::Sheet { sheet, history },
             ScreenView::Page(page) => LookView::Page { page },
         },
@@ -2136,7 +2159,7 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
 fn picture_shows(screen: &LookAt, content: &LookContent) -> String {
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     match screen {
-        LookAt::List { list, form } => {
+        LookAt::List { list, form, .. } => {
             let name = match &content.view {
                 LookView::List { summary, .. } => summary.name.clone(),
                 _ => list.clone(),

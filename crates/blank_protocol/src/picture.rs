@@ -1,6 +1,9 @@
 //! What the server and the app say to ask for a picture of a screen and answer it.
 
-use blank_core::{History, ListPage, ListSummary, Page, PageSummary, Sheet, TodayItem};
+use blank_core::{
+    BoardPage, CalendarPage, History, ListPage, ListSummary, ListViewKind, Page, PageSummary,
+    Sheet, TodayItem,
+};
 use serde::{Deserialize, Serialize};
 
 /// Which screen a picture shows.
@@ -9,11 +12,16 @@ use serde::{Deserialize, Serialize};
 pub enum LookAt {
     /// What Today shows.
     Today,
-    /// One list, by its id. `form` opens its new-row form under the rows.
+    /// One list, by its id. `form` opens its new-row form under the rows. `view` shows
+    /// it as its board or its calendar, with the calendar on `month` when given.
     List {
         list: String,
         #[serde(default, skip_serializing_if = "is_false")]
         form: bool,
+        #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+        view: Option<ListViewKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        month: Option<String>,
     },
     /// One sheet, by its kind and key.
     Sheet { kind: String, key: String },
@@ -59,6 +67,12 @@ pub enum LookView {
     List {
         summary: ListSummary,
         page: ListPage,
+        /// The list's board rows, when the look asked for its board.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board: Option<Box<BoardPage>>,
+        /// The list's calendar rows, when the look asked for its calendar.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        calendar: Option<Box<CalendarPage>>,
     },
     Sheet {
         sheet: Sheet,
