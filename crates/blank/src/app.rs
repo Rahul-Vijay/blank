@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use blank_core::{
@@ -12,13 +14,13 @@ use blank_protocol::{AccountStanding, Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, TopBar,
-    TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, ui_font_features,
+    TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, Global,
-    KeyDownEvent, Menu, MenuItem, PathPromptOptions, Stateful, Subscription, SystemMenuType,
-    SystemNotification, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions,
-    div, point, prelude::*, px, relative, size,
+    KeyDownEvent, Menu, MenuItem, PathPromptOptions, Pixels, Stateful, Subscription,
+    SystemMenuType, SystemNotification, Task, TitlebarOptions, WeakEntity, Window, WindowBounds,
+    WindowOptions, canvas, div, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -224,6 +226,10 @@ pub struct BlankWindow {
     completion_watch: Option<Subscription>,
     /// The toast stack drawn above the bar on every view of the workspace.
     toasts: Entity<ToastHolder>,
+    /// Where the top bar's tabs were last drawn, for the tour.
+    top_bar_bounds: TopBarBounds,
+    /// Where the bar was last drawn, in window coordinates, for the tour.
+    bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Tells when a toast's action was clicked.
     _toast_events: Subscription,
     /// What each shown toast's action does, by the toast's id.
@@ -383,6 +389,8 @@ impl BlankWindow {
             toast_actions: HashMap::new(),
             shown_tells: Vec::new(),
             next_toast: 0,
+            top_bar_bounds: TopBarBounds::new(),
+            bar_bounds: Rc::new(RefCell::new(None)),
             last_hand_change: None,
             updates: None,
             _updates_observation: None,
@@ -3551,6 +3559,7 @@ impl Render for BlankWindow {
         }
 
         top_bar = top_bar
+            .record_tabs(self.top_bar_bounds.clone())
             .settings(self.settings.is_some())
             .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
 
@@ -3799,7 +3808,28 @@ impl Render for BlankWindow {
                     }),
             )
             .when(first_run_step.is_none() && ai_allowed, |this| {
-                this.child(self.bar.clone())
+                let drawn = self.bar_bounds.clone();
+                this.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w_full()
+                        .child(self.bar.clone())
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    *drawn.borrow_mut() = Some(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        ),
+                )
             });
         root.into_any_element()
     }
