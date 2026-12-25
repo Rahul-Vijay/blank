@@ -134,6 +134,10 @@ pub struct CalendarItem {
     /// The key of the sheet the item opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The key of the table row behind the item, when it has one. An item with a row may
+    /// be moved to another day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<Value>,
 }
 
 /// How a chart draws its series.
@@ -767,6 +771,7 @@ fn calendar_block(object: &Map<String, Value>) -> Option<Block> {
             detail,
             sheet,
             key,
+            row: None,
         });
         if items.len() == MOST_ITEMS {
             break;
@@ -1197,6 +1202,7 @@ mod tests {
                     detail: "Crestline".to_string(),
                     sheet: Some("job".to_string()),
                     key: Some("31".to_string()),
+                    row: None,
                 }],
             })
         );

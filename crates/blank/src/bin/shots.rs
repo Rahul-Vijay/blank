@@ -6187,6 +6187,7 @@ mod macos {
             detail: detail.to_string(),
             sheet: Some("job".to_string()),
             key: Some(key.to_string()),
+            row: None,
         }
     }
 
