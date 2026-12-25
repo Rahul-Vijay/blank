@@ -504,7 +504,9 @@ impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let entity = cx.entity_id();
-        *self.plus_bounds.borrow_mut() = None;
+        if self.frameless || matches!(self.state, BarState::Working { .. }) {
+            *self.plus_bounds.borrow_mut() = None;
+        }
 
         let content = match &self.state {
             BarState::Done {
