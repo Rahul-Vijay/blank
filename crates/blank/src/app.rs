@@ -901,7 +901,6 @@ impl BlankWindow {
                         rows: vec![FirstRunRow {
                             state: FirstRunRowState::Working,
                             words: words.to_string(),
-                            beside: String::new(),
                         }],
                         foot: None,
                         pane: PaneContent::NothingYet { working: true },
@@ -935,7 +934,6 @@ impl BlankWindow {
                                 FirstRunRow {
                                     state,
                                     words: step.name.clone(),
-                                    beside: String::new(),
                                 }
                             })
                             .collect();
@@ -944,7 +942,6 @@ impl BlankWindow {
                             rows.push(FirstRunRow {
                                 state: FirstRunRowState::Working,
                                 words: status,
-                                beside: String::new(),
                             });
                         }
                         let steps = turn.steps.len();
@@ -960,7 +957,6 @@ impl BlankWindow {
                         let rows = vec![FirstRunRow {
                             state: FirstRunRowState::Working,
                             words: status,
-                            beside: String::new(),
                         }];
                         let foot = BuildFoot {
                             progress: 0.04,
@@ -978,31 +974,49 @@ impl BlankWindow {
                 }
             }
             FirstRunStep::Ready => {
-                let mut rows = Vec::new();
                 let mut asking: Vec<&TodayItem> =
                     store.today().iter().filter(|item| item.asks()).collect();
                 asking.sort_by_key(|item| item.id);
-                for item in asking {
-                    match item.proof.as_ref().filter(|proof| !proof.lines.is_empty()) {
-                        Some(proof) => {
-                            for line in &proof.lines {
-                                rows.push(FirstRunRow {
-                                    state: FirstRunRowState::Prepared,
-                                    words: line.name.clone(),
-                                    beside: line.detail.clone(),
-                                });
+                let sub = asking
+                    .first()
+                    .map(|item| item.plan.trim())
+                    .filter(|plan| !plan.is_empty())
+                    .map(str::to_string);
+                let rows = match store.turns().last().filter(|turn| !turn.steps.is_empty()) {
+                    Some(turn) => turn
+                        .steps
+                        .iter()
+                        .map(|step| FirstRunRow {
+                            state: FirstRunRowState::Done,
+                            words: step.name.clone(),
+                        })
+                        .collect(),
+                    None => {
+                        let mut rows = Vec::new();
+                        for item in asking {
+                            match item.proof.as_ref().filter(|proof| !proof.lines.is_empty()) {
+                                Some(proof) => {
+                                    for line in &proof.lines {
+                                        rows.push(FirstRunRow {
+                                            state: FirstRunRowState::Done,
+                                            words: line.name.clone(),
+                                        });
+                                    }
+                                }
+                                None => rows.push(FirstRunRow {
+                                    state: FirstRunRowState::Done,
+                                    words: item.name.clone(),
+                                }),
                             }
                         }
-                        None => rows.push(FirstRunRow {
-                            state: FirstRunRowState::Prepared,
-                            words: item.name.clone(),
-                            beside: item.meta.clone(),
-                        }),
+                        rows
                     }
-                }
+                };
                 FirstRunScreen::Ready {
                     rows,
+                    sub,
                     approving: store.is_approving_all(),
+                    pane: PaneContent::NothingYet { working: false },
                 }
             }
         };

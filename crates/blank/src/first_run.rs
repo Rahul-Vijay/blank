@@ -8,7 +8,7 @@ use std::{
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize,
-    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, ROW_HEIGHT},
+    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
 };
 use gpui::{
     BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
@@ -137,30 +137,24 @@ pub enum ConnectState {
     },
 }
 
-/// How one row of a first-run list stands.
+/// How one row of a first-run rail stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirstRunRowState {
     /// Waiting its turn.
     Later,
-    /// Being prepared now.
+    /// Under way now.
     Working,
-    /// Prepared and waiting for a person.
-    Prepared,
-    /// Could not be prepared.
-    Failed,
     /// Ticked off as done.
     Done,
 }
 
-/// One row of a first-run list.
+/// One row of a first-run rail.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FirstRunRow {
     /// How the row stands.
     pub state: FirstRunRowState,
-    /// The words at the start of the row.
+    /// The words shown on the row.
     pub words: String,
-    /// The short text at the end of the row.
-    pub beside: String,
 }
 
 /// The foot of the Build rail: how far the work is and how long it has run.
@@ -196,12 +190,16 @@ pub enum FirstRunScreen {
         /// What the pane on the right shows.
         pane: PaneContent,
     },
-    /// The workspace is ready to approve, with the rows given.
+    /// The workspace is ready to approve, in the same rail and pane layout.
     Ready {
-        /// The rows to show.
+        /// The rows of the rail, all in the done form, in order.
         rows: Vec<FirstRunRow>,
+        /// The sentence shown under the title, when there is one.
+        sub: Option<String>,
         /// Whether an approval is under way.
         approving: bool,
+        /// What the pane on the right shows.
+        pane: PaneContent,
     },
 }
 
@@ -296,7 +294,12 @@ impl FirstRunView {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, _cx| this.tick = None);
+            let _ = this.update(cx, |this, cx| {
+                this.tick = None;
+                if this.needs_clock() {
+                    this.ensure_tick(cx);
+                }
+            });
         }));
     }
 
@@ -346,26 +349,45 @@ impl FirstRunView {
     fn ready(
         &self,
         rows: &[FirstRunRow],
+        sub: &Option<String>,
         approving: bool,
+        pane_content: &PaneContent,
         logo: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let look = if approving {
-            ListLook::Approved
-        } else {
-            ListLook::Waiting
-        };
         let button = Button::new(
             "first-run-approve",
             if approving { "Approving" } else { "Approve" },
         )
         .working(approving)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
-        column()
-            .child(title("Your workspace is ready.", colors, logo))
-            .child(list(rows, look, colors))
-            .child(div().mt(px(22.0)).child(button))
+        let mut rail = rail()
+            .when(logo, |this| {
+                this.child(div().mb(px(22.0)).child(Logo::new().height(18.0)))
+            })
+            .child(rail_title("Your workspace is ready.", colors));
+        if let Some(sub) = sub {
+            rail = rail.child(rail_sub(sub, Some(6), colors));
+        }
+        let rail = rail
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .mt(px(16.0))
+                    .children(rows.iter().map(|row| rail_row(row, colors))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .flex_none()
+                    .mt(px(18.0))
+                    .child(button),
+            );
+        workspace_screen(rail, pane_content, colors)
     }
 
     /// The screen for describing the business.
@@ -590,9 +612,12 @@ impl Render for FirstRunView {
             FirstRunScreen::Build { rows, foot, pane } => {
                 self.build(rows, foot.as_ref(), pane, logo, cx)
             }
-            FirstRunScreen::Ready { rows, approving } => {
-                room(self.ready(rows, *approving, logo, cx))
-            }
+            FirstRunScreen::Ready {
+                rows,
+                sub,
+                approving,
+                pane,
+            } => self.ready(rows, sub, *approving, pane, logo, cx),
         }
     }
 }
@@ -658,7 +683,7 @@ fn rail_sub(text: &str, lines: Option<usize>, colors: ThemeColors) -> Div {
 /// ellipsis, 26 px high.
 fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
     let (mark, words_colour, words_weight) = match row.state {
-        FirstRunRowState::Done | FirstRunRowState::Prepared => (
+        FirstRunRowState::Done => (
             Mark::new(MarkKind::Check).into_any_element(),
             colors.ink,
             FontWeight::NORMAL,
@@ -676,11 +701,6 @@ fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
                 .text_color(colors.edge)
                 .into_any_element(),
             colors.soft,
-            FontWeight::NORMAL,
-        ),
-        FirstRunRowState::Failed => (
-            Mark::new(MarkKind::Fail).into_any_element(),
-            colors.ink,
             FontWeight::NORMAL,
         ),
     };
@@ -1001,146 +1021,4 @@ fn sentence(text: &str, colour: Hsla) -> Div {
         .text_color(colour)
         .text_center()
         .child(text.to_string())
-}
-
-/// How a first-run list is shown: while work goes on, waiting for a yes, or after a yes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ListLook {
-    /// Work is under way.
-    Progress,
-    /// The AI prepared the rows and they wait for a yes.
-    Waiting,
-    /// The rows were approved.
-    Approved,
-}
-
-/// The list of rows, at most 416 px wide and 22 px under what is above it.
-fn list(rows: &[FirstRunRow], look: ListLook, colors: ThemeColors) -> Div {
-    let (shown, more) = if rows.len() > 6 {
-        (&rows[..5], Some(rows.len() - 5))
-    } else {
-        (rows, None)
-    };
-    let waiting = look == ListLook::Waiting;
-    let line = if waiting {
-        colors.wait_line
-    } else {
-        colors.line
-    };
-    let mut list = div()
-        .w_full()
-        .max_w(px(416.0))
-        .mt(px(22.0))
-        .border_1()
-        .border_color(line)
-        .when(waiting, |this| this.bg(colors.wait_fill))
-        .rounded(px(CORNER_CONTAINER))
-        .overflow_hidden();
-    for (index, row) in shown.iter().enumerate() {
-        list = list.child(list_row(row, index, look, line, colors));
-    }
-    if let Some(more) = more {
-        list = list.child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(24.0))
-                .px(px(14.0))
-                .border_t_1()
-                .border_color(line)
-                .text_meta()
-                .text_color(colors.soft)
-                .child(format!("and {more} more")),
-        );
-    }
-    list
-}
-
-/// One row of a list, 34 px high.
-fn list_row(
-    row: &FirstRunRow,
-    index: usize,
-    look: ListLook,
-    line: Hsla,
-    colors: ThemeColors,
-) -> Div {
-    let approved = look == ListLook::Approved;
-    let (mark, words_colour, words_weight, beside_colour) = match row.state {
-        FirstRunRowState::Later => (
-            svg()
-                .data(LATER_RING)
-                .flex_none()
-                .size(px(12.0))
-                .text_color(colors.edge)
-                .into_any_element(),
-            colors.soft,
-            FontWeight::NORMAL,
-            colors.soft,
-        ),
-        FirstRunRowState::Working => (
-            WorkingRing::new(WorkingRingSize::Small).into_any_element(),
-            colors.ink,
-            FontWeight::MEDIUM,
-            colors.soft,
-        ),
-        FirstRunRowState::Prepared | FirstRunRowState::Done => {
-            let mark = if approved {
-                svg()
-                    .data(LATER_RING)
-                    .flex_none()
-                    .size(px(12.0))
-                    .text_color(colors.ink)
-                    .into_any_element()
-            } else {
-                Mark::new(MarkKind::Ring).into_any_element()
-            };
-            let colour = if approved { colors.ink } else { colors.wait };
-            let beside = if approved { colors.soft } else { colors.wait };
-            (mark, colour, FontWeight::NORMAL, beside)
-        }
-        FirstRunRowState::Failed => (
-            Mark::new(MarkKind::Fail).into_any_element(),
-            colors.ink,
-            FontWeight::NORMAL,
-            colors.soft,
-        ),
-    };
-
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(ROW_HEIGHT))
-        .px(px(14.0))
-        .gap(px(12.0))
-        .when(row.state == FirstRunRowState::Working, |this| {
-            this.bg(colors.band)
-        })
-        .when(
-            matches!(
-                row.state,
-                FirstRunRowState::Prepared | FirstRunRowState::Done
-            ) && look == ListLook::Progress,
-            |this| this.bg(colors.wait_fill),
-        )
-        .when(index > 0, |this| this.border_t_1().border_color(line))
-        .child(div().flex_none().size(px(12.0)).child(mark))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_body()
-                .font_weight(words_weight)
-                .text_color(words_colour)
-                .child(row.words.clone()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .text_meta()
-                .text_color(beside_colour)
-                .child(row.beside.clone()),
-        )
 }

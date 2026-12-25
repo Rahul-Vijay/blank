@@ -69,9 +69,8 @@ mod macos {
     /// Where the first offered AI's row sits in the 1440 × 900 first-run choice.
     const FIRST_RUN_FIRST_ROW_CLICK: (f32, f32) = (720.0, 497.0);
 
-    /// Where the button `Approve` sits in the 1440 × 900 first-run window with two prepared
-    /// rows and one held row.
-    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (720.0, 564.0);
+    /// Where the button `Approve` sits in the 1440 × 900 first-run window with two proof rows.
+    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (61.0, 298.0);
 
     /// The list the first-run stand-in prepares.
     const FIRST_RUN_LIST_NAME: &str = "Orders";
@@ -2396,12 +2395,11 @@ mod macos {
         "Testing with sample records",
     ];
 
-    /// A row of the build rail.
+    /// A row of the first-run rail.
     fn first_run_rail_row(state: FirstRunRowState, words: &str) -> FirstRunRow {
         FirstRunRow {
             state,
             words: words.to_string(),
-            beside: String::new(),
         }
     }
 
@@ -2451,27 +2449,20 @@ mod macos {
         }
     }
 
-    /// A row in a first-run list.
-    fn first_run_row(state: FirstRunRowState, words: &str, beside: &str) -> FirstRunRow {
-        FirstRunRow {
-            state,
-            words: words.to_string(),
-            beside: beside.to_string(),
-        }
+    /// The sample build's step names, all ticked, as the ready screen shows them.
+    fn first_run_step_rows_done() -> Vec<FirstRunRow> {
+        FIRST_RUN_STEPS
+            .iter()
+            .map(|name| first_run_rail_row(FirstRunRowState::Done, name))
+            .collect()
     }
 
-    /// The four prepared rows shown in most of the ready pictures.
-    fn first_run_prepared_rows() -> Vec<FirstRunRow> {
-        vec![
-            first_run_row(FirstRunRowState::Prepared, "Leads", "HubSpot"),
-            first_run_row(FirstRunRowState::Prepared, "Invoices", "QuickBooks"),
-            first_run_row(FirstRunRowState::Prepared, "Jobs", "Google Sheet"),
-            first_run_row(
-                FirstRunRowState::Prepared,
-                "Take a 40% deposit on jobs over $15,000",
-                "Your rule",
-            ),
-        ]
+    /// The names of the sample proof lines, all ticked, as the ready screen shows them.
+    fn first_run_proof_rows() -> Vec<FirstRunRow> {
+        ["Orders", "Order status", "Customers", "Products and stock"]
+            .into_iter()
+            .map(|name| first_run_rail_row(FirstRunRowState::Done, name))
+            .collect()
     }
 
     fn first_run_connect_checking(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -2689,33 +2680,29 @@ mod macos {
         )
     }
 
+    /// The sentence under the ready title in most ready pictures.
+    const FIRST_RUN_READY_SUB: &str = "Add lists for customers, orders, products and stock, invoices and payments, and expenses, with an overview page and a rule for low stock.";
+
     fn first_run_ready(_window: &mut Window, cx: &mut App) -> AnyView {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
-                rows: first_run_prepared_rows(),
+                rows: first_run_step_rows_done(),
+                sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: false,
+                pane: PaneContent::NothingYet { working: false },
             },
         )
     }
 
-    fn first_run_ready_eight(_window: &mut Window, cx: &mut App) -> AnyView {
-        let mut rows = first_run_prepared_rows();
-        rows.extend([
-            first_run_row(FirstRunRowState::Prepared, "Customers", "HubSpot"),
-            first_run_row(FirstRunRowState::Prepared, "Quotes", "Google Sheet"),
-            first_run_row(FirstRunRowState::Prepared, "Payments", "QuickBooks"),
-            first_run_row(
-                FirstRunRowState::Prepared,
-                "Remind you 3 days before an invoice is due",
-                "Your rule",
-            ),
-        ]);
+    fn first_run_ready_proof(_window: &mut Window, cx: &mut App) -> AnyView {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
-                rows,
+                rows: first_run_proof_rows(),
+                sub: Some("Add a list of orders with their status.".to_string()),
                 approving: false,
+                pane: PaneContent::NothingYet { working: false },
             },
         )
     }
@@ -2724,20 +2711,16 @@ mod macos {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
-                rows: first_run_prepared_rows(),
+                rows: first_run_step_rows_done(),
+                sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: true,
+                pane: PaneContent::NothingYet { working: false },
             },
         )
     }
 
     fn first_run_ready_small(_window: &mut Window, cx: &mut App) -> AnyView {
-        first_run_scene(
-            cx,
-            FirstRunScreen::Ready {
-                rows: first_run_prepared_rows(),
-                approving: false,
-            },
-        )
+        first_run_ready(_window, cx)
     }
 
     /// A window without a store, put on `step` of a first run showing `screen`.
@@ -2822,8 +2805,10 @@ mod macos {
         blank_window_first_run(
             FirstRunStep::Ready,
             FirstRunScreen::Ready {
-                rows: first_run_prepared_rows(),
+                rows: first_run_step_rows_done(),
+                sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: false,
+                pane: PaneContent::NothingYet { working: false },
             },
             window,
             cx,
@@ -8679,9 +8664,9 @@ mod macos {
                 hover: None,
             },
             Scene {
-                name: "first-run-ready-eight",
+                name: "first-run-ready-proof",
                 size: (1440.0, 900.0),
-                build: first_run_ready_eight,
+                build: first_run_ready_proof,
                 hover: None,
             },
             Scene {
@@ -8692,7 +8677,7 @@ mod macos {
             },
             Scene {
                 name: "first-run-ready-small",
-                size: (640.0, 320.0),
+                size: (1024.0, 640.0),
                 build: first_run_ready_small,
                 hover: None,
             },
@@ -8746,7 +8731,7 @@ mod macos {
             },
             Scene {
                 name: "window-first-run-ready-small",
-                size: (640.0, 420.0),
+                size: (1024.0, 640.0),
                 build: window_first_run_ready,
                 hover: None,
             },
@@ -11378,7 +11363,7 @@ mod macos {
         store: &Entity<Store>,
         output_dir: &Path,
     ) -> Result<FirstRunOutcome> {
-        let (window, view) = open_live_window(cx, store)?;
+        let (window, _view) = open_live_window(cx, store)?;
         let result = (|| -> Result<FirstRunOutcome> {
             let mut saved = Vec::new();
 
