@@ -25,6 +25,8 @@ WizardStyle=modern
 
 [Files]
 Source: "blank.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE-lucide.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Blank"; Filename: "{app}\blank.exe"; WorkingDir: "{app}"

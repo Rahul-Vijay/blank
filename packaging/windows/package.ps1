@@ -30,6 +30,7 @@ if (-not $iscc) {
 }
 if (-not $iscc) { throw 'Inno Setup 6 was not found. Install it and try again.' }
 
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ('blank-setup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $previousVersion = $env:BLANK_VERSION
@@ -37,6 +38,8 @@ try {
     Copy-Item -LiteralPath $binaryPath -Destination (Join-Path $stage 'blank.exe')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'blank.iss') -Destination (Join-Path $stage 'blank.iss')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'blank.ico') -Destination (Join-Path $stage 'blank.ico')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'NOTICE.md') -Destination (Join-Path $stage 'NOTICE.md')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'crates\blank_ui\assets\icons\LICENSE-lucide.txt') -Destination (Join-Path $stage 'LICENSE-lucide.txt')
     $env:BLANK_VERSION = $Version
     $name = "Blank-$Version-windows-x64-setup"
     & $iscc '/Q' "/O$outDir" "/F$name" (Join-Path $stage 'blank.iss')
