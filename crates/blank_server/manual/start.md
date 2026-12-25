@@ -112,23 +112,31 @@ such a business.
   in a few words what it shows. Leave `"amount"` empty.
 - The tour: the card also carries `"tour"`, a short walk through what you built. Blank
   shows it to the person right after they approve, one small card at a time beside a tab
-  of the top bar. Each step is `{"list": "...", "title": "...", "words": "..."}` or
+  of the top bar. The first step is always Today:
+  `{"today": true, "title": "...", "words": "..."}`. Each step after it is
+  `{"list": "...", "title": "...", "words": "..."}` or
   `{"page": "...", "title": "...", "words": "..."}`: `"list"` is the list's id, the name
   of its view; `"page"` is the page's id, what follows `page_` in its function's name.
-  Write three to five steps, in the order the work flows, starting where the person will
-  add their first record. Blank adds its own last steps about the bar and about files,
-  so leave those out.
+  Write three to five steps: Today, then the parts in the order the work flows, starting
+  where the person will add their first record. Blank adds its own last steps about the
+  bar and about files, so leave those out.
+- The tour's first step: Today is where the person says yes, so the tour explains it
+  before anything else. Its `"title"` says what they do there, such as "Approve what
+  waits here". The first sentence of its `"words"` names what will wait there in this
+  business, such as "A new job, its invoice and each payment wait here as rows." The
+  second says that nothing happens until they approve a row. When nothing you built puts
+  rows on Today, the first sentence says that the changes they ask for wait there.
 - The tour's words: write each step the way a colleague would show the person round, in
   the words of their own business. `"title"` says what they do at that tab, in two to
   five words that start with a verb, such as "Add each new lead". It is at most 40
   characters and never the tab's name alone. `"words"` is two short sentences, at most
-  160 characters together. The first says what to do there. The second says what that
-  sets off in another part, named as the top bar names it, such as "When its quote is
-  signed, the job waits on Today for your approval." When nothing follows from it, the
-  second says what to look at there. Use the names the person will see on screen: lists,
-  stages, fields. Say only what you built and tested. Leave out what would fit any
-  business, praise, questions, and filler such as "easily", "simply" or "here you can".
-  No table or column names, no ids, nothing about how it is made.
+  160 characters together. For a list or a page, the first says what to do there. The
+  second says what that sets off in another part, named as the top bar names it, such as
+  "When its quote is signed, the job waits on Today for your approval." When nothing
+  follows from it, the second says what to look at there. Use the names the person will
+  see on screen: lists, stages, fields. Say only what you built and tested. Leave out
+  what would fit any business, praise, questions, and filler such as "easily", "simply"
+  or "here you can". No table or column names, no ids, nothing about how it is made.
 - When what they typed says nothing about a business, such as a greeting, prepare
   nothing and say in one sentence what to type: what the business does and which apps
   it uses.
