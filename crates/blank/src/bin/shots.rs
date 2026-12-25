@@ -77,10 +77,10 @@ mod macos {
     const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (61.0, 282.0);
 
     /// Where the `Board` choice of a list's view switch sits in a 1440 × 900 window.
-    const BOARD_VIEW_CLICK: (f32, f32) = (1143.0, 72.0);
+    const BOARD_VIEW_CLICK: (f32, f32) = (1045.0, 72.0);
 
     /// Where the `List` choice of a list's view switch sits in a 1440 × 900 window.
-    const LIST_VIEW_CLICK: (f32, f32) = (1070.0, 72.0);
+    const LIST_VIEW_CLICK: (f32, f32) = (974.0, 72.0);
 
     /// The list the first-run stand-in prepares.
     const FIRST_RUN_LIST_NAME: &str = "Orders";
