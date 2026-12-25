@@ -287,9 +287,17 @@ impl ListView {
                     .flex_1()
                     .min_h_0()
                     .px(px(ROW_EDGE))
-                    .pt(px(12.0))
                     .pb(px(8.0))
-                    .child(view),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            // The board part keeps room for a title; a list's board has none.
+                            .mt(px(-32.0))
+                            .child(view),
+                    ),
             );
         }
         if let Some(total) = self.views.board.as_ref().and_then(|board| board.total) {
