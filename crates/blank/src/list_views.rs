@@ -32,9 +32,10 @@ struct BoardEntry {
     _events: Subscription,
 }
 
-/// The calendar view showing a list's calendar.
+/// The calendar view showing a list's calendar, and the watch on the month it shows.
 struct CalendarEntry {
     view: Entity<CalendarView>,
+    _months: Subscription,
 }
 
 /// What a list keeps for its switch and its board.
@@ -281,6 +282,9 @@ impl ListView {
 
     /// The first and last days the shown calendar month covers, as `YYYY-MM-DD`.
     pub fn calendar_span(&self, cx: &App) -> Option<(String, String)> {
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            return Some(entry.view.read(cx).shown_span());
+        }
         let today = self.calendar_today(cx)?;
         calendar_view::month_span(&today)
     }
@@ -309,7 +313,23 @@ impl ListView {
         self.views.calendar_problem = Some(reason.into());
         self.views.calendar = None;
         self.views.calendar_block = None;
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            entry
+                .view
+                .update(cx, |view, cx| view.set_block(&empty_calendar_block(), cx));
+        }
         cx.notify();
+    }
+
+    /// Reads the month the calendar turned to, when it changed.
+    fn calendar_month_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.views.calendar_view.as_ref() else {
+            return;
+        };
+        let span = entry.view.read(cx).shown_span();
+        if self.views.calendar_span.as_ref() != Some(&span) {
+            self.reload_calendar(cx);
+        }
     }
 
     /// Reads the list's calendar rows for the month it shows, when it declares a calendar.
@@ -397,7 +417,13 @@ impl ListView {
             view.set_move_enabled(moving, cx);
             view
         });
-        self.views.calendar_view = Some(CalendarEntry { view: view.clone() });
+        let months = cx.observe(&view, |this: &mut ListView, _, cx| {
+            this.calendar_month_changed(cx);
+        });
+        self.views.calendar_view = Some(CalendarEntry {
+            view: view.clone(),
+            _months: months,
+        });
         view
     }
 
