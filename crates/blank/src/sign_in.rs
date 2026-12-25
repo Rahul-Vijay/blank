@@ -126,12 +126,26 @@ impl SignInView {
         &self.screen
     }
 
-    /// The screen asking the person to sign in, before any problem came up.
-    fn sign_in_plain(&self, cx: &mut Context<Self>) -> Div {
+    /// The screen asking the person to sign in, with a problem's sentence below the
+    /// button when an attempt failed.
+    fn sign_in(&self, problem: &Option<SignInProblem>, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let button = Button::new("sign-in", "Sign in")
             .large()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
+        let after_button = match problem {
+            Some(problem) => div()
+                .mt(px(16.0))
+                .max_w(px(520.0))
+                .text_body()
+                .text_color(colors.bad)
+                .child(problem.line()),
+            None => div()
+                .mt(px(16.0))
+                .text_body()
+                .text_color(colors.hint)
+                .child("Opens in your browser."),
+        };
         let words = div()
             .flex()
             .flex_col()
@@ -157,13 +171,7 @@ impl SignInView {
                     .child("Describe your business. Blank builds the rest."),
             )
             .child(div().mt(px(44.0)).child(button))
-            .child(
-                div()
-                    .mt(px(16.0))
-                    .text_body()
-                    .text_color(colors.hint)
-                    .child("Opens in your browser."),
-            );
+            .child(after_button);
 
         div()
             .relative()
@@ -185,21 +193,6 @@ impl SignInView {
                     .pl(px(120.0))
                     .child(div().mb(px(48.0)).child(words)),
             )
-    }
-
-    /// The screen asking the person to sign in, when an attempt failed (old layout).
-    fn old_sign_in(&self, problem: &Option<SignInProblem>, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        let button = Button::new("sign-in", "Sign in")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
-        let mut page = column().child(title_with_logo(colors)).child(sub(
-            "Your browser opens for this. Come back here when you are done.",
-            colors,
-        ));
-        if let Some(problem) = problem {
-            page = page.child(sentence(&problem.line(), colors));
-        }
-        page.child(div().mt(px(22.0)).child(button))
     }
 
     /// The screen waiting for the person to finish in their browser.
@@ -243,8 +236,7 @@ impl Render for SignInView {
         );
         let page = div().relative().size_full().bg(ground);
         match &self.screen {
-            SignInScreen::SignIn { problem: None } => page.child(self.sign_in_plain(cx)),
-            SignInScreen::SignIn { problem } => page.child(room(self.old_sign_in(problem, cx))),
+            SignInScreen::SignIn { problem } => page.child(self.sign_in(problem, cx)),
             SignInScreen::Waiting => page.child(room(self.waiting(cx))),
         }
     }
@@ -278,42 +270,11 @@ fn logo() -> Div {
     div().mb(px(32.0)).child(Logo::new())
 }
 
-/// The sign-in title: the words "Sign in to" with Blank's lockup as the last word.
-fn title_with_logo(colors: ThemeColors) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .child(title("Sign in to", colors))
-        .child(Logo::new().height(24.0))
-}
-
 /// The title line in the large first-run size.
 fn title(text: &str, colors: ThemeColors) -> Div {
     div()
         .text_hello()
         .text_color(colors.ink)
-        .text_center()
-        .child(text.to_string())
-}
-
-/// The sub line, centred 6 px under the title.
-fn sub(text: &str, colors: ThemeColors) -> Div {
-    div()
-        .mt(px(6.0))
-        .text_body()
-        .text_color(colors.soft)
-        .text_center()
-        .child(text.to_string())
-}
-
-/// A sentence under the sub line, at most 416 px wide and wrapped.
-fn sentence(text: &str, colors: ThemeColors) -> Div {
-    div()
-        .mt(px(22.0))
-        .max_w(px(416.0))
-        .text_body()
-        .text_color(colors.bad)
         .text_center()
         .child(text.to_string())
 }
