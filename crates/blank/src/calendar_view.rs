@@ -1023,6 +1023,23 @@ impl Render for CalendarView {
                             }));
                     }
                     cell = cell.child(inner);
+                    if self.move_enabled {
+                        let focus = colors.focus;
+                        cell = cell.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .drag_over::<CalendarDrag>(move |style, drag, _, _| {
+                                    if drag.day != day {
+                                        style.border_2().border_color(focus)
+                                    } else {
+                                        style
+                                    }
+                                }),
+                        );
+                    }
                 }
                 row = row.child(cell);
             }
