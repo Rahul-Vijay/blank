@@ -5263,6 +5263,74 @@ mod macos {
         Ok(())
     }
 
+    /// Pictures a list's calendar with a day opened, the new-row form opened from a day's
+    /// plus, and an item being dragged to another day.
+    fn list_calendar_pictures(
+        cx: &mut VisualTestAppContext,
+        output_dir: &Path,
+        palette_name: &str,
+    ) -> Result<()> {
+        let open = |cx: &mut VisualTestAppContext| {
+            cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
+                let root = blank_window_list_views_calendar(window, cx);
+                cx.new(|_| SceneView(root))
+            })
+        };
+        let save = |cx: &mut VisualTestAppContext,
+                    window: gpui::AnyWindowHandle,
+                    name: &str|
+         -> Result<()> {
+            let image = cx.capture_screenshot(window)?;
+            let path = output_dir.join(format!("{name}-{palette_name}.png"));
+            image.save(&path)?;
+            println!("{} {}x{}", path.display(), image.width(), image.height());
+            Ok(())
+        };
+
+        let window = open(cx)?;
+        cx.run_until_parked();
+        let day = point(px(125.0), px(672.0));
+        cx.simulate_mouse_down(window.into(), day, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(window.into(), day, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        save(cx, window.into(), "list-calendar-day-open")?;
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+
+        let window = open(cx)?;
+        cx.run_until_parked();
+        let plus = point(px(806.0), px(466.0));
+        cx.simulate_mouse_move(window.into(), plus, None, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(window.into(), plus, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(window.into(), plus, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        save(cx, window.into(), "list-calendar-form-open")?;
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+
+        let window = open(cx)?;
+        cx.run_until_parked();
+        let from = point(px(125.0), px(497.0));
+        let to = point(px(522.0), px(526.0));
+        cx.simulate_mouse_down(window.into(), from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            window.into(),
+            point(px(145.0), px(497.0)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            window.into(),
+            to,
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        save(cx, window.into(), "list-calendar-drag")?;
+        cx.simulate_mouse_up(window.into(), to, MouseButton::Left, Modifiers::default());
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+        Ok(())
+    }
+
     /// Pictures a wide board's scrollbar at its start and partway along, and a board that
     /// fits with no bar.
     fn board_scroll_pictures(
@@ -11357,6 +11425,7 @@ mod macos {
             }
             board_drag_pictures(&mut cx, &output_dir, palette_name)?;
             board_scroll_pictures(&mut cx, &output_dir, palette_name)?;
+            list_calendar_pictures(&mut cx, &output_dir, palette_name)?;
         }
 
         Ok(())
