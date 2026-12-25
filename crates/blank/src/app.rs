@@ -1019,11 +1019,22 @@ impl BlankWindow {
                         rows
                     }
                 };
+                let pane = match store
+                    .turns()
+                    .last()
+                    .and_then(|turn| turn.preview.as_deref())
+                {
+                    Some(preview) => PaneContent::Preview {
+                        preview: preview.clone(),
+                        working: false,
+                    },
+                    None => PaneContent::NothingYet { working: false },
+                };
                 FirstRunScreen::Ready {
                     rows,
                     sub,
                     approving: store.is_approving_all(),
-                    pane: PaneContent::NothingYet { working: false },
+                    pane,
                 }
             }
         };

@@ -2791,7 +2791,10 @@ mod macos {
                 rows: first_run_step_rows_done(),
                 sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: false,
-                pane: PaneContent::NothingYet { working: false },
+                pane: PaneContent::Preview {
+                    preview: preview_five_lists_invoices(),
+                    working: false,
+                },
             },
         )
     }
@@ -2803,7 +2806,10 @@ mod macos {
                 rows: first_run_proof_rows(),
                 sub: Some("Add a list of orders with their status.".to_string()),
                 approving: false,
-                pane: PaneContent::NothingYet { working: false },
+                pane: PaneContent::Preview {
+                    preview: preview_two_tabs(),
+                    working: false,
+                },
             },
         )
     }
@@ -2815,7 +2821,10 @@ mod macos {
                 rows: first_run_step_rows_done(),
                 sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: true,
-                pane: PaneContent::NothingYet { working: false },
+                pane: PaneContent::Preview {
+                    preview: preview_five_lists_invoices(),
+                    working: false,
+                },
             },
         )
     }
@@ -2834,7 +2843,10 @@ mod macos {
                 rows: first_run_step_rows_done(),
                 sub: Some(FIRST_RUN_READY_SUB_FOUR_LINES.to_string()),
                 approving: false,
-                pane: PaneContent::NothingYet { working: false },
+                pane: PaneContent::Preview {
+                    preview: preview_two_tabs(),
+                    working: false,
+                },
             },
         )
     }
@@ -2927,7 +2939,10 @@ mod macos {
                 rows: first_run_step_rows_done(),
                 sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: false,
-                pane: PaneContent::NothingYet { working: false },
+                pane: PaneContent::Preview {
+                    preview: preview_five_lists_invoices(),
+                    working: false,
+                },
             },
             window,
             cx,
@@ -2941,7 +2956,10 @@ mod macos {
                 rows: first_run_step_rows_done(),
                 sub: Some(FIRST_RUN_READY_SUB_FOUR_LINES.to_string()),
                 approving: false,
-                pane: PaneContent::NothingYet { working: false },
+                pane: PaneContent::Preview {
+                    preview: preview_two_tabs(),
+                    working: false,
+                },
             },
             window,
             cx,

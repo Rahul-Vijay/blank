@@ -373,11 +373,16 @@ impl FirstRunView {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
         let mut rail = rail()
             .when(logo, |this| {
-                this.child(div().mb(px(22.0)).child(Logo::new().height(18.0)))
+                this.child(
+                    div()
+                        .flex_none()
+                        .mb(px(22.0))
+                        .child(Logo::new().height(18.0)),
+                )
             })
-            .child(rail_title("Your workspace is ready.", colors));
+            .child(rail_title("Your workspace is ready.", colors).flex_none());
         if let Some(sub) = sub {
-            rail = rail.child(rail_sub(sub, Some(6), colors));
+            rail = rail.child(rail_sub(sub, Some(6), colors).flex_none());
         }
         let rail = rail
             .child(
@@ -872,10 +877,6 @@ fn pane_strip(preview: Option<&TurnPreview>, working: bool, colors: ThemeColors)
                 .child(strip_bar(colors)),
         );
         strip = strip.child(strip_bar(colors)).child(strip_bar(colors));
-    } else {
-        for _ in 0..3 {
-            strip = strip.child(strip_bar(colors));
-        }
     }
     strip
 }
