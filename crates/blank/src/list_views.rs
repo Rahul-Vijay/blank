@@ -6,8 +6,8 @@ use blank_ui::{
     Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes,
 };
 use gpui::{
-    AnyElement, Context, Entity, Focusable, IntoElement, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 
 use crate::actions::OpenRow;
@@ -130,8 +130,21 @@ impl ListView {
     }
 
     /// Whether the list is showing its board in place of its rows.
-    pub(super) fn shows_board(&self) -> bool {
+    pub fn shows_board(&self) -> bool {
         self.shown_view() == ListViewKind::Board
+    }
+
+    /// The view the page read last has saved for this list.
+    pub fn saved_view(&self) -> Option<ListViewKind> {
+        self.page.as_ref().map(|page| page.look.view)
+    }
+
+    /// The focus handle of the board view, when the board has been made.
+    pub fn board_focus_handle(&self, cx: &App) -> Option<FocusHandle> {
+        self.views
+            .board_view
+            .as_ref()
+            .map(|entry| entry.view.read(cx).focus_handle(cx))
     }
 
     /// Whether the board is by the column the list's tabs are made from. Its tabs are
