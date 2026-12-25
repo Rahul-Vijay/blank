@@ -3702,7 +3702,7 @@ impl Render for BlankWindow {
         // A list split into two or more processes offers them beside its title, unless
         // its board is by that same column and is on screen.
         if let Some(list) = active_list.filter(|list| list.scopes.len() > 1)
-            && !self.list.read(cx).board_by_scope()
+            && !(self.list.read(cx).shows_board() && self.list.read(cx).board_by_scope())
         {
             let all = HeaderScope::new("scope-all", "All")
                 .chosen(chosen_scope.is_none())

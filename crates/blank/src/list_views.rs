@@ -161,13 +161,9 @@ impl ListView {
             .and_then(|entry| entry.view.read(cx).drag_points_for_scene(from, to))
     }
 
-    /// Whether the board is by the column the list's tabs are made from. Its tabs are
-    /// hidden and it reads every row. That column is not among the shown columns, while a
-    /// column the person hid is named in their look.
+    /// Whether the board is by the column the list's tabs are made from. That column is
+    /// not among the shown columns, while a column the person hid is named in their look.
     pub(crate) fn board_by_scope(&self) -> bool {
-        if !self.shows_board() {
-            return false;
-        }
         let Some(page) = self.page.as_ref() else {
             return false;
         };
