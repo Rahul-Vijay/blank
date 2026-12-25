@@ -31,7 +31,7 @@ const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const LOGO_MIN_HEIGHT: f32 = 520.0;
 
 /// The width of the rail at the left of the Build and Ready screens.
-const RAIL_WIDTH: f32 = 232.0;
+const RAIL_WIDTH: f32 = 264.0;
 
 /// What the pane on the right of the Build and Ready screens shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -635,7 +635,7 @@ fn room(content: Div) -> Div {
         .child(content)
 }
 
-/// The rail at the left of the Build and Ready screens: 232 px wide, full height, with its
+/// The rail at the left of the Build and Ready screens: 264 px wide, full height, with its
 /// padding inside.
 fn rail() -> Div {
     div()
