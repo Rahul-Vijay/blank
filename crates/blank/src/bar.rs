@@ -3,14 +3,16 @@ use std::{cell::RefCell, rc::Rc};
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
 use blank_ui::{
-    Button, RowMenu, RowMenuItem, TextInput, TextInputEvent, TextStyles, WorkingRing,
+    Button, RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent, TextStyles, WorkingRing,
     WorkingRingSize,
 };
 use gpui::{
-    App, Bounds, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    Action, App, Bounds, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Window, canvas, div,
     fill, point, prelude::*, px, size,
 };
+
+use crate::actions::{NewExcelFile, NewPdf, NewWordFile, OpenFile};
 
 /// The height of one line of the reply and of what was asked.
 const REPLY_LINE_HEIGHT: f32 = 18.0;
@@ -78,6 +80,7 @@ pub struct Bar {
     /// Where the plus button was last drawn, in window coordinates.
     plus_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     _subscription: Subscription,
+    _plus_subscription: Subscription,
 }
 
 impl Bar {
@@ -100,6 +103,17 @@ impl Bar {
             .icon(PLUS)
             .upward()
         });
+        let plus_subscription = cx.subscribe_in(&plus_menu, window, |_, _, event, window, cx| {
+            let RowMenuEvent::Taken(index) = *event;
+            let action: Box<dyn Action> = match index {
+                0 => Box::new(OpenFile),
+                1 => Box::new(NewExcelFile),
+                2 => Box::new(NewWordFile),
+                3 => Box::new(NewPdf),
+                _ => return,
+            };
+            window.dispatch_action(action, cx);
+        });
 
         Self {
             field,
@@ -110,6 +124,7 @@ impl Bar {
             reply_scroll: ScrollHandle::new(),
             plus_bounds: Rc::new(RefCell::new(None)),
             _subscription: subscription,
+            _plus_subscription: plus_subscription,
         }
     }
 
