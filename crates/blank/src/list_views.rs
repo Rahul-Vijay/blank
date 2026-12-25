@@ -111,6 +111,23 @@ impl ListView {
         self.shown_view() == ListViewKind::Board
     }
 
+    /// Whether the board is by the column the list's tabs are made from. Its tabs are
+    /// hidden and it reads every row. That column is not among the shown columns, while a
+    /// column the person hid is named in their look.
+    pub(crate) fn board_by_scope(&self) -> bool {
+        if !self.shows_board() {
+            return false;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return false;
+        };
+        let Some(board) = page.views.board.as_ref() else {
+            return false;
+        };
+        !page.columns.iter().any(|column| column.name == board.by)
+            && !page.look.hidden.iter().any(|name| name == &board.by)
+    }
+
     /// A page has arrived: once it carries the clicked view, the override is done.
     pub(super) fn sync_views_after_show(&mut self) {
         self.views.board_problem = None;

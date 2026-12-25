@@ -2317,9 +2317,14 @@ impl BlankWindow {
                     list.set_more(more, cx);
                 });
                 if board_declared {
+                    let board_scope = if this.list.read(cx).board_by_scope() {
+                        None
+                    } else {
+                        scope.clone()
+                    };
                     board_read = store_for_board.read(cx).board(
                         &id,
-                        scope.as_deref(),
+                        board_scope.as_deref(),
                         search.as_deref(),
                         filters,
                         cx,
@@ -3694,8 +3699,11 @@ impl Render for BlankWindow {
 
         let chosen_scope = self.current_scope();
         let mut header = ViewHeader::new(title);
-        // A list split into two or more processes offers them beside its title.
-        if let Some(list) = active_list.filter(|list| list.scopes.len() > 1) {
+        // A list split into two or more processes offers them beside its title, unless
+        // its board is by that same column and is on screen.
+        if let Some(list) = active_list.filter(|list| list.scopes.len() > 1)
+            && !self.list.read(cx).board_by_scope()
+        {
             let all = HeaderScope::new("scope-all", "All")
                 .chosen(chosen_scope.is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.choose_scope(None, cx)));
