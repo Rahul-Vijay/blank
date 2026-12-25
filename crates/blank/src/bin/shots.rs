@@ -11301,6 +11301,8 @@ mod macos {
         moved: Option<String>,
         /// Taking the card's move back with Cmd+Z.
         taken_back: Option<String>,
+        /// Dragging a card to the other column and taking it back with Cmd+Z.
+        dragged: Option<String>,
         /// Clicking List and finding the list as it was.
         listed: Option<String>,
     }
@@ -12589,6 +12591,110 @@ mod macos {
                     }
                 }
             }
+            if board_before.move_to.is_some() {
+                let has_unset = board_before.cards.iter().any(|card| card.column.is_none());
+                let mut columns: Vec<(Option<String>, String)> = Vec::new();
+                if has_unset {
+                    columns.push((None, "Not set".to_string()));
+                }
+                for value in &board_before.columns {
+                    columns.push((Some(value.clone()), value.clone()));
+                }
+                let source = columns.iter().enumerate().find_map(|(index, (value, _))| {
+                    board_before
+                        .cards
+                        .iter()
+                        .find(|card| &card.column == value)
+                        .map(|card| (index, card.clone()))
+                });
+                if let Some((from_index, drag_card)) = source
+                    && let Some((to_index, (to_value, to_name))) = columns
+                        .iter()
+                        .enumerate()
+                        .find(|(index, (_, value))| *index != from_index && !value.is_empty())
+                    && let Some(drag_key) = drag_card.row_key.clone()
+                {
+                    let points = cx.read(|cx| {
+                        list_view
+                            .read(cx)
+                            .board_drag_points_for_scene(from_index, to_index, cx)
+                    });
+                    let (press, release) = points.ok_or_else(|| {
+                        anyhow::anyhow!("the list's board did not place its columns")
+                    })?;
+                    cx.simulate_mouse_down(
+                        window.into(),
+                        press,
+                        MouseButton::Left,
+                        Modifiers::default(),
+                    );
+                    cx.simulate_mouse_move(
+                        window.into(),
+                        point(press.x + px(20.0), press.y),
+                        Some(MouseButton::Left),
+                        Modifiers::default(),
+                    );
+                    cx.simulate_mouse_move(
+                        window.into(),
+                        release,
+                        Some(MouseButton::Left),
+                        Modifiers::default(),
+                    );
+                    cx.simulate_mouse_up(
+                        window.into(),
+                        release,
+                        MouseButton::Left,
+                        Modifiers::default(),
+                    );
+                    wait_until(cx, "the dragged card to move on the list's board", |cx| {
+                        let told = view.read(cx).last_toast().is_some_and(|toast| {
+                            toast.words == "Saved."
+                                && toast.tone == blank_ui::ToastTone::Good
+                                && toast.action.as_deref() == Some(blank::attention::UNDO)
+                        });
+                        let moved = list_view
+                            .read(cx)
+                            .board_page()
+                            .and_then(|board| {
+                                board
+                                    .cards
+                                    .iter()
+                                    .find(|card| card.row_key.as_ref() == Some(&drag_key))
+                            })
+                            .is_some_and(|card| &card.column == to_value);
+                        told && moved
+                    })?;
+                    settle(cx);
+                    cx.simulate_keystrokes(window.into(), "cmd-z");
+                    wait_until(
+                        cx,
+                        "taking the dragged card back on the list's board with Cmd+Z",
+                        |cx| {
+                            let told = view.read(cx).last_toast().is_some_and(|toast| {
+                                toast.words == "Taken back."
+                                    && toast.tone == blank_ui::ToastTone::Good
+                                    && toast.action.is_none()
+                            });
+                            let back = list_view
+                                .read(cx)
+                                .board_page()
+                                .and_then(|board| {
+                                    board
+                                        .cards
+                                        .iter()
+                                        .find(|card| card.row_key.as_ref() == Some(&drag_key))
+                                })
+                                .is_some_and(|card| card.column == drag_card.column);
+                            told && back
+                        },
+                    )?;
+                    settle(cx);
+                    board.dragged = Some(format!(
+                        "dragged \"{}\" to {to_name} and took it back with Cmd+Z",
+                        drag_card.name
+                    ));
+                }
+            }
             cx.simulate_click(
                 window.into(),
                 point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
@@ -13302,6 +13408,9 @@ mod macos {
             println!("list board: {line}");
         }
         if let Some(line) = board.taken_back {
+            println!("list board: {line}");
+        }
+        if let Some(line) = board.dragged {
             println!("list board: {line}");
         }
         if let Some(line) = board.listed {

@@ -6,8 +6,8 @@ use blank_ui::{
     Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::actions::OpenRow;
@@ -145,6 +145,20 @@ impl ListView {
             .board_view
             .as_ref()
             .map(|entry| entry.view.read(cx).focus_handle(cx))
+    }
+
+    /// Where to press on the first card of the board's column `from` and let go on the
+    /// column `to`, for the walk-through's drag.
+    pub fn board_drag_points_for_scene(
+        &self,
+        from: usize,
+        to: usize,
+        cx: &App,
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        self.views
+            .board_view
+            .as_ref()
+            .and_then(|entry| entry.view.read(cx).drag_points_for_scene(from, to))
     }
 
     /// Whether the board is by the column the list's tabs are made from. Its tabs are
