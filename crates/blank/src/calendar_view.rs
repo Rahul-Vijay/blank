@@ -286,6 +286,7 @@ pub enum CalendarEvent {
 #[derive(Clone)]
 struct CalendarDrag {
     row: Json,
+    day: Day,
     name: String,
     detail: String,
     width: Rc<Cell<f32>>,
@@ -958,6 +959,7 @@ impl Render for CalendarView {
                                 let entity = cx.entity().downgrade();
                                 let drag = CalendarDrag {
                                     row,
+                                    day,
                                     name: entry.item.name.clone(),
                                     detail: entry.item.detail.clone(),
                                     width: width.clone(),
@@ -1006,6 +1008,19 @@ impl Render for CalendarView {
                             );
                         }
                         inner = inner.child(list);
+                    }
+                    if self.move_enabled {
+                        cell =
+                            cell.on_drop(cx.listener(move |this, drag: &CalendarDrag, _, cx| {
+                                if drag.day != day {
+                                    cx.emit(CalendarEvent::Moved {
+                                        row: drag.row.clone(),
+                                        day: day_text(day),
+                                    });
+                                }
+                                this.dragging = None;
+                                cx.notify();
+                            }));
                     }
                     cell = cell.child(inner);
                 }
