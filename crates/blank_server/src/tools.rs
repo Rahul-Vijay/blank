@@ -1601,7 +1601,9 @@ fn check_tour(tour: &Value) -> Result<(), Said> {
             "A tour has at most {MOST_TOUR_STEPS} steps. Pick the parts the person will use most."
         )));
     }
-    for step in steps {
+    let mut first_is_today = true;
+    let mut today_after_first = false;
+    for (at, step) in steps.iter().enumerate() {
         let Some(fields) = step.as_object() else {
             return Err(Said::no(
                 "Each tour step needs \"title\" and \"words\" as text and one of \"today\": \
@@ -1616,11 +1618,11 @@ fn check_tour(tour: &Value) -> Result<(), Said> {
         };
         let title = text("title");
         let words = text("words");
-        let place = match (fields.get("today"), fields.get("list"), fields.get("page")) {
-            (Some(Value::Bool(true)), None, None) => true,
-            (None, _, None) if text("list").is_some() => true,
-            (None, None, _) if text("page").is_some() => true,
-            _ => false,
+        let (place, today) = match (fields.get("today"), fields.get("list"), fields.get("page")) {
+            (Some(Value::Bool(true)), None, None) => (true, true),
+            (None, _, None) if text("list").is_some() => (true, false),
+            (None, None, _) if text("page").is_some() => (true, false),
+            _ => (false, false),
         };
         let (Some(title), Some(words), true) = (title, words, place) else {
             return Err(Said::no(
@@ -1628,6 +1630,11 @@ fn check_tour(tour: &Value) -> Result<(), Said> {
                  true, \"list\" or \"page\".",
             ));
         };
+        if at == 0 {
+            first_is_today = today;
+        } else if today {
+            today_after_first = true;
+        }
         if title.chars().count() > MOST_TOUR_TITLE {
             return Err(Said::no(format!(
                 "A tour step's \"title\" is at most {MOST_TOUR_TITLE} characters."
@@ -1638,6 +1645,15 @@ fn check_tour(tour: &Value) -> Result<(), Said> {
                 "A tour step's \"words\" are at most {MOST_TOUR_WORDS} characters."
             )));
         }
+    }
+    if !steps.is_empty() && !first_is_today {
+        return Err(Said::no(
+            "A tour's first step is for Today: {\"today\": true, \"title\": \"...\", \"words\": \
+             \"...\"}.",
+        ));
+    }
+    if today_after_first {
+        return Err(Said::no("Only a tour's first step is for Today."));
     }
     Ok(())
 }
@@ -2377,6 +2393,21 @@ mod tests {
             wrong
         );
         assert_eq!(
+            refused(card(
+                json!([{"list": "jobs", "title": "Jobs", "words": "W"}])
+            )),
+            "A tour's first step is for Today: {\"today\": true, \"title\": \"...\", \"words\": \
+             \"...\"}."
+        );
+        assert_eq!(
+            refused(card(json!([
+                {"today": true, "title": "Today", "words": "W"},
+                {"list": "jobs", "title": "Jobs", "words": "W"},
+                {"today": true, "title": "Again", "words": "W"}
+            ]))),
+            "Only a tour's first step is for Today."
+        );
+        assert_eq!(
             refused(card(json!([{
                 "list": "jobs",
                 "title": "é".repeat(41),
@@ -2395,9 +2426,10 @@ mod tests {
 
         assert!(card_text(&card(json!([]))).is_ok());
         assert!(
-            card_text(&card(
-                json!([{"list": "jobs", "title": "é".repeat(40), "words": "é".repeat(160)}])
-            ))
+            card_text(&card(json!([
+                {"today": true, "title": "Today", "words": "Approve what waits."},
+                {"list": "jobs", "title": "é".repeat(40), "words": "é".repeat(160)}
+            ])))
             .is_ok()
         );
         assert!(
