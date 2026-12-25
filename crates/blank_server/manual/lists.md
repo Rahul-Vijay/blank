@@ -73,6 +73,62 @@ What a person arranges for themselves (their own order, hidden columns and names
 still sits on top of your layout. When the window is too narrow for every column,
 trailing columns are left out as they are for any list.
 
+## Showing a list as a board or a calendar
+
+The same rows can be shown in more than one way. Give a list `"show_as"`, and a switch
+beside its search field lets each person turn the table into a board or a calendar and
+back. Blank remembers what each person chose for each list.
+
+```sql
+COMMENT ON VIEW org.job_list IS
+    '{"list": {"name": "Jobs", "order": 2,
+               "show_as": {
+                   "board": {"by": "Stage", "name": "Job", "detail": "Customer",
+                             "amount": "Price"},
+                   "calendar": {"day": "Starts", "name": "Job",
+                                "detail": "Customer"}}}}';
+```
+
+Every value is the name of one of the view's columns. Give one of the two or both.
+
+A board shows each row as a card, in one column for each value of `"by"`:
+
+- `"by"`: needed. An enum column gives a board column for every value of the enum, in
+  the enum's order, also the ones no row has. So does a text column whose `"edit"`
+  entry has `"choices"`. Any other column gives only the values the rows hold. It may
+  be the list's `"scope"` column.
+- `"name"`: the card's first line. Without it, the list's first column.
+- `"detail"`: a quiet line under the name.
+- `"amount"`: a short text under that, such as a price or a day.
+
+A calendar shows each row on its day, a month at a time:
+
+- `"day"`: needed. A date column, or one that holds a day and a time.
+- `"name"` and `"detail"`: as on a card.
+
+What a person can do there follows from the list's `"rows"` and `"edit"` (the guide on
+`editing`):
+
+- When `"edit"` names the `"by"` column, a person can drag a card to another column.
+  Blank then sets that column of the row to the value of the column the card lands in.
+- When `"edit"` names the `"day"` column, a person can drag an item to another day; a
+  time of day is kept. When the list also lets rows be added, a click on a day opens
+  the new-row form with that day filled in.
+- Both are changes by hand, so the rules of the table hold. Leave the column out of
+  `"edit"` when it must not be set by hand: the board or the calendar still shows, and
+  nothing in it can be dragged.
+
+The search field, the filters and the list's tabs narrow a board and a calendar as they
+narrow the table. A board shows up to 500 rows, a calendar up to 500 for a month.
+
+Give a board to a list whose rows move through steps, such as a stage or a status. Give
+a calendar to a list whose rows have a day people plan by, such as a start, a visit or
+a due date. Leave `"show_as"` out for a list with neither. A view that names a column
+the list does not have is left out, and the other one stays.
+
+When a person asks for a board or a calendar of what a list holds, this is the answer.
+Do not make a second list or a page for the same rows.
+
 ## Settings
 
 All are optional, inside `{"list": {...}}`.
@@ -81,6 +137,7 @@ All are optional, inside `{"list": {...}}`.
 - `"order"`: a number. Lists stand in the top bar lowest first.
 - `"layout"`: how you arrange the list's columns (above) and its new-row form
   (the guide on `editing`).
+- `"show_as"`: the list also shown as a board, a calendar or both (above).
 - `"formats"`: a `to_char` pattern for a number or date column, by column name:
   `"FM$999,999,990"` writes whole dollars, `"FM$999,999,990.00"` writes the cents too.
 - `"links"`: the cells that open a sheet. `{"Customer": {"sheet": "customer", "key":

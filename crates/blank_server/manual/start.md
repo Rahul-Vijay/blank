@@ -173,8 +173,13 @@ its own parts, and a screen you leave unarranged gets a plain default.
   shows what was shipped and what is still owed.
 - A step the person will take again and again gets a button: marking an invoice as
   paid, turning a lead into a customer, closing a job. Read the topic `actions`.
-- When the person asks to see how things stand (an overview, a dashboard, a chart, a
-  board, a calendar), make a page. Read the topic `pages`.
+- When the person asks to see how things stand (an overview, a dashboard, a chart),
+  make a page. Read the topic `pages`.
+- When the person asks for a board or a calendar of one kind of thing (jobs by stage,
+  visits by day), or for a switch between a list and its board, give that list
+  `"show_as"`. Read the topic `lists`. Never make a second list for the same rows.
+- In a first build, give `"show_as"` to each list that plainly calls for it: a board
+  where the rows move through steps, a calendar where they have a day people plan by.
 - Build what the person would be annoyed to have to ask for. A document with items
   keeps its lines (what, how many, the price of each) and works its total out from
   them. A thing that moves through steps has a status that follows it to the end: when

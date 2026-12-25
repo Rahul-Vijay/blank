@@ -167,6 +167,10 @@ another column: Blank then sets the named column of that row to the `"value"` of
 column the card lands in. That is a change by hand, so the rules of the table hold.
 Leave `"move"` out when a status must not be set by hand.
 
+A board on a page is for an overview beside figures and charts. When the person wants
+the rows of one list as a board, give that list `"show_as"` (the guide on `lists`): it
+needs no function, and the list's search and filters work on it.
+
 A calendar: things by their day.
 
 ```json
@@ -176,6 +180,10 @@ A calendar: things by their day.
 ```
 
 `"day"` is `YYYY-MM-DD`. Give the items of the last month and the next three.
+
+A calendar on a page only shows. When the person wants to plan the rows of one list by
+day, to move them and to add from a day, give that list `"show_as"` (the guide on
+`lists`).
 
 Text: a heading, a few words, or both.
 
