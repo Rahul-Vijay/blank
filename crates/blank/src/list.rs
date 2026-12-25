@@ -2055,11 +2055,15 @@ impl Render for ListView {
             .child(
                 div()
                     .absolute()
-                    .right(px(ROW_EDGE))
+                    .right_0()
                     .top_0()
                     .h_full()
+                    .w(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
                     .flex()
                     .items_center()
+                    .justify_end()
+                    .pr(px(ROW_EDGE))
+                    .bg(colors.bg)
                     .child(self.columns_action(window, cx)),
             )
             .child(sideways_scroll_area(header_scroll, true));
