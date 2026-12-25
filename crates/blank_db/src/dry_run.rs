@@ -1034,6 +1034,78 @@ const SCREEN_ROWS: u32 = 500;
 /// How many lines of a record's history a picture reads at first.
 const SCREEN_HISTORY: u32 = 20;
 
+/// How many days the month `month` of `year` has.
+fn month_length(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        _ => 28,
+    }
+}
+
+/// The weekday of `day` in `month` of `year`, Monday as 0 through Sunday as 6.
+fn weekday(year: i32, month: u32, day: u32) -> u32 {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if month < 3 { year - 1 } else { year };
+    let sunday = (y + y / 4 - y / 100 + y / 400 + OFFSETS[(month - 1) as usize] + day as i32 - 1)
+        .rem_euclid(7);
+    ((sunday + 6) % 7) as u32
+}
+
+/// The first and last days, as `YYYY-MM-DD`, of the Monday-to-Sunday grid of the month
+/// `month`, written `YYYY-MM`.
+fn month_span(month: &str) -> Option<(String, String)> {
+    let bytes = month.as_bytes();
+    if bytes.len() != 7 || bytes[4] != b'-' {
+        return None;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| at != 4 && !byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let year = month[0..4].parse::<i32>().ok()?;
+    let mon = month[5..7].parse::<u32>().ok()?;
+    if year < 1 || !(1..=12).contains(&mon) {
+        return None;
+    }
+    let length = month_length(year, mon);
+    let offset = weekday(year, mon, 1);
+    let weeks = (offset + length).div_ceil(7);
+    let (start_year, start_month, start_day) = if offset == 0 {
+        (year, mon, 1)
+    } else {
+        let (prev_year, prev_month) = if mon == 1 {
+            (year - 1, 12)
+        } else {
+            (year, mon - 1)
+        };
+        (
+            prev_year,
+            prev_month,
+            month_length(prev_year, prev_month) + 1 - offset,
+        )
+    };
+    let end_index = weeks * 7 - offset;
+    let (end_year, end_month, end_day) = if end_index <= length {
+        (year, mon, end_index)
+    } else {
+        let (next_year, next_month) = if mon == 12 {
+            (year + 1, 1)
+        } else {
+            (year, mon + 1)
+        };
+        (next_year, next_month, end_index - length)
+    };
+    Some((
+        format!("{start_year:04}-{start_month:02}-{start_day:02}"),
+        format!("{end_year:04}-{end_month:02}-{end_day:02}"),
+    ))
+}
+
 /// Loads one screen on `conn`, as the person the workspace is open as sees it.
 async fn load_screen(
     db: &Database,
@@ -1057,7 +1129,7 @@ async fn load_screen(
     };
     let view = match screen {
         Screen::Today => ScreenView::Today(db.today().await?),
-        Screen::List { list, .. } => {
+        Screen::List { list, view, month } => {
             let Some(summary) = workspace
                 .lists
                 .iter()
@@ -1067,11 +1139,55 @@ async fn load_screen(
                 return Ok(Err(ScreenProblem::UnknownList(list.clone())));
             };
             let page = crate::lists::read_list_page(&mut *conn, list, None, SCREEN_ROWS, 0).await?;
+            let mut board = None;
+            let mut calendar = None;
+            match view {
+                Some(ListViewKind::Board) => {
+                    if page.views.board.is_none() {
+                        return Ok(Err(ScreenProblem::NoBoard));
+                    }
+                    let narrow = crate::views::ListNarrow {
+                        list: list.clone(),
+                        scope: None,
+                        search: None,
+                        filters: Vec::new(),
+                    };
+                    board = Some(Box::new(
+                        crate::views::read_board(&mut *conn, &narrow).await?,
+                    ));
+                }
+                Some(ListViewKind::Calendar) => {
+                    if page.views.calendar.is_none() {
+                        return Ok(Err(ScreenProblem::NoCalendar));
+                    }
+                    let month = match month {
+                        Some(month) => month.clone(),
+                        None => workspace
+                            .date
+                            .as_deref()
+                            .and_then(|date| date.get(..7))
+                            .unwrap_or("1970-01")
+                            .to_string(),
+                    };
+                    let (first, last) =
+                        month_span(&month).context("read the calendar month for a look")?;
+                    let narrow = crate::views::ListNarrow {
+                        list: list.clone(),
+                        scope: None,
+                        search: None,
+                        filters: Vec::new(),
+                    };
+                    calendar = Some(Box::new(
+                        crate::views::read_calendar(&mut *conn, &narrow, first, last).await?,
+                    ));
+                }
+                _ => {}
+            }
             ScreenView::List {
                 summary,
                 page,
-                board: None,
-                calendar: None,
+                board,
+                calendar,
             }
         }
         Screen::Sheet { kind, key } => {
