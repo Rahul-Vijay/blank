@@ -12,7 +12,10 @@ use blank_agent::{Ending, Event, How, Session, Start, Tools, TurnInput};
 use blank_core::{AiChoice, Turn, TurnFailure, TurnState};
 use blank_db::{Database, NewTurn, TurnEnd, TurnWork};
 use blank_protocol::{Ask, Asked, Failure, Nothing, Notice, code};
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{Notify, mpsc},
+    time::Instant,
+};
 
 use crate::{
     manual,
@@ -262,6 +265,7 @@ async fn run(
     let thread = turn.thread;
     tracing::info!(turn = turn.id, thread, %agent, "a turn begins");
     shared.keep(turn.clone());
+    let watch = shared.begin_silence(turn.id);
     shared.tell_status();
     shared.begin_file_turn(turn.id, &context);
     let _file_turn = FileTurnEnd {
@@ -325,7 +329,7 @@ async fn run(
         context,
         view,
     }) {
-        follow(shared, db, &mut session, nudges, turn.id, thread).await
+        follow(shared, db, &mut session, nudges, &watch, turn.id, thread).await
     } else {
         // The session went away before it could be handed the request.
         None
@@ -376,18 +380,29 @@ async fn follow(
     db: &Database,
     session: &mut Session,
     nudges: &mut mpsc::UnboundedReceiver<Nudge>,
+    watch: &Notify,
     id: i64,
     thread: i64,
 ) -> Option<Ending> {
     // Once a stop was asked for: when the AI must have stopped by.
     let mut stop_by: Option<Instant> = None;
     loop {
+        let quiet = async {
+            match shared.silence_deadline(id) {
+                Some(at) => tokio::time::sleep_until(at.into()).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
         tokio::select! {
             event = session.next() => {
-                if let Some(ending) = heard(shared, db, id, thread, event?).await {
+                let event = event?;
+                shared.sign_of_life(id);
+                if let Some(ending) = heard(shared, db, id, thread, event).await {
                     return Some(ending);
                 }
             }
+            _ = watch.notified() => {}
+            _ = quiet => shared.judge_quiet(id),
             nudge = nudges.recv(), if stop_by.is_none() => match nudge {
                 Some(Nudge::Stop(turn)) if turn == id => {
                     tracing::info!(turn = id, "a turn that runs is told to stop");
@@ -451,6 +466,7 @@ async fn heard(
 
 /// Ends a turn: keeps how it went, and tells the app.
 async fn end(shared: &Shared, db: &Database, turn: Turn, how: TurnEnd) {
+    shared.end_silence(turn.id);
     // The AI's words are not logged, only how the turn ended.
     tracing::info!(
         turn = turn.id,

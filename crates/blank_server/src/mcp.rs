@@ -113,6 +113,27 @@ fn hello(params: &Value) -> Value {
     })
 }
 
+/// A call to one of Blank's tools that is open for its turn until it ends, however it ends.
+struct ToolCall<'a> {
+    shared: &'a Shared,
+    turn: i64,
+}
+
+impl<'a> ToolCall<'a> {
+    /// Opens the call for `turn`, if there is one.
+    fn begin(shared: &'a Shared, turn: Option<i64>) -> Option<ToolCall<'a>> {
+        let turn = turn?;
+        shared.tool_call_begins(turn);
+        Some(ToolCall { shared, turn })
+    }
+}
+
+impl Drop for ToolCall<'_> {
+    fn drop(&mut self) {
+        self.shared.tool_call_ends(self.turn);
+    }
+}
+
 /// Runs the tool a call names, and gives what the tool says.
 async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i64, String)> {
     let name = params
@@ -132,9 +153,12 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
     let actor = shared
         .actor_of_tools(shown)
         .unwrap_or_else(|| format!("ai:{}", shared.agent()));
-    let said = match begin(shared, turn, name).await {
-        Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared, turn).await,
-        Err(why) => Said::no(why),
+    let said = {
+        let _call = ToolCall::begin(shared, turn);
+        match begin(shared, turn, name).await {
+            Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared, turn).await,
+            Err(why) => Said::no(why),
+        }
     };
     if said.changed {
         // Today has a new row. Every window reads it again.

@@ -21,7 +21,7 @@ use blank_protocol::{
     PictureAsked, SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 
 use crate::{files::FileTurn, sign_in::SignIn, tried::TriedChanges};
 
@@ -47,6 +47,35 @@ const NO_WINDOW: &str = "No window of Blank is open, so there is no picture.";
 
 /// How many turns that are over the app is told of. Turns that are not over are all told.
 pub(crate) const KEPT_TURNS: u32 = 8;
+
+/// How long a running turn may go without a sign of life from its AI before it is quiet.
+const QUIET_AFTER: Duration = Duration::from_secs(180);
+
+/// What the server knows of a running turn's signs of life.
+struct Signs {
+    /// When the AI last showed a sign of life, on a clock that cannot jump.
+    last: Instant,
+    /// The same time on the wall clock, in seconds since 1970 (UTC).
+    at: u64,
+    /// How many calls to Blank's tools from the turn's session are open now.
+    open: usize,
+    /// Wakes whoever judges the turn's silence when a sign of life comes.
+    woken: Arc<Notify>,
+}
+
+/// Whether a turn that last showed life at `last` is quiet at `now`, with `open` calls to
+/// Blank's tools open. While a call is open the turn is not quiet.
+fn is_quiet(last: Instant, now: Instant, open: usize) -> bool {
+    open == 0 && now.saturating_duration_since(last) >= QUIET_AFTER
+}
+
+/// The wall clock's time now, in seconds since 1970 (UTC).
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default()
+}
 
 /// What the worker that runs the turns is told.
 pub(crate) enum Nudge {
@@ -129,6 +158,8 @@ pub(crate) struct Shared {
     /// The work asked of the AI, as the app is told it: what is not over and the last of
     /// what is, oldest first.
     turns: Mutex<Vec<Turn>>,
+    /// What the server knows of the signs of life of the turns that run, by turn id.
+    signs: Mutex<HashMap<i64, Signs>>,
     /// How each offered AI stands, as the last look found it. An AI is missing until it
     /// was looked at.
     ais: Mutex<HashMap<String, AiStanding>>,
@@ -199,6 +230,7 @@ impl Shared {
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
+            signs: Mutex::new(HashMap::new()),
             ais: Mutex::new(HashMap::new()),
             looking: Mutex::new(false),
             look_cond: Condvar::new(),
@@ -1142,11 +1174,18 @@ impl Shared {
     /// last few are kept.
     pub(crate) fn keep(&self, turn: Turn) {
         let mut turns = self.turns.lock().unwrap();
+        let mut turn = turn;
+        let over = turn.state.is_over();
+        if over {
+            turn.quiet = None;
+        }
         match turns.iter().position(|known| known.id >= turn.id) {
             Some(at) if turns[at].id == turn.id => {
                 if rank(turn.state) >= rank(turns[at].state) {
-                    let mut turn = turn;
                     turn.keep_server_side(&turns[at]);
+                    if over {
+                        turn.quiet = None;
+                    }
                     turns[at] = turn;
                 }
             }
@@ -1161,6 +1200,114 @@ impl Shared {
             }
             !goes
         });
+    }
+
+    /// Begins watching the silence of the turn with this id as it starts to run. Gives what
+    /// wakes the watcher when a sign of life comes.
+    pub(crate) fn begin_silence(&self, turn: i64) -> Arc<Notify> {
+        let woken = Arc::new(Notify::new());
+        let signs = Signs {
+            last: Instant::now(),
+            at: unix_secs(),
+            open: 0,
+            woken: woken.clone(),
+        };
+        self.signs.lock().unwrap().insert(turn, signs);
+        woken
+    }
+
+    /// Stops watching the silence of the turn with this id once it is over.
+    pub(crate) fn end_silence(&self, turn: i64) {
+        self.signs.lock().unwrap().remove(&turn);
+    }
+
+    /// Notes a sign of life from the turn's AI: every event its session tells, and every
+    /// call to Blank's tools from its session when it begins and when it ends. The turn is
+    /// no longer quiet, and the app is told when it was.
+    pub(crate) fn sign_of_life(&self, turn: i64) {
+        self.note_life(turn, |_| {});
+    }
+
+    /// Notes that a call to one of Blank's tools from the turn's session began. While a call
+    /// is open the turn is not quiet.
+    pub(crate) fn tool_call_begins(&self, turn: i64) {
+        self.note_life(turn, |signs| signs.open += 1);
+    }
+
+    /// Notes that a call to one of Blank's tools from the turn's session ended.
+    pub(crate) fn tool_call_ends(&self, turn: i64) {
+        self.note_life(turn, |signs| signs.open = signs.open.saturating_sub(1));
+    }
+
+    /// Notes a sign of life of the running turn with this id, with `change` to its open tool
+    /// calls, and wakes whoever watches its silence.
+    fn note_life(&self, turn: i64, change: impl FnOnce(&mut Signs)) {
+        let was_quiet = {
+            let mut turns = self.turns.lock().unwrap();
+            let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
+                return;
+            };
+            if known.state != TurnState::Running {
+                return;
+            }
+            let mut all = self.signs.lock().unwrap();
+            let Some(signs) = all.get_mut(&turn) else {
+                return;
+            };
+            change(signs);
+            signs.last = Instant::now();
+            signs.at = unix_secs();
+            let was_quiet = known.quiet.take().is_some();
+            signs.woken.notify_one();
+            was_quiet
+        };
+        if was_quiet {
+            tracing::info!(turn, "a turn's AI showed a sign of life");
+            self.tell_status();
+        }
+    }
+
+    /// When the running turn with this id is next to be judged quiet, or `None` while it is
+    /// already quiet, has a call to Blank's tools open, or is not running.
+    pub(crate) fn silence_deadline(&self, turn: i64) -> Option<Instant> {
+        let turns = self.turns.lock().unwrap();
+        let known = turns.iter().find(|known| known.id == turn)?;
+        if known.state != TurnState::Running || known.quiet.is_some() {
+            return None;
+        }
+        let signs = self.signs.lock().unwrap();
+        let signs = signs.get(&turn)?;
+        if signs.open > 0 {
+            None
+        } else {
+            Some(signs.last + QUIET_AFTER)
+        }
+    }
+
+    /// Makes the turn with this id quiet if 180 seconds have passed without a sign of life
+    /// and no call to Blank's tools is open, and tells the app.
+    pub(crate) fn judge_quiet(&self, turn: i64) {
+        let at = {
+            let mut turns = self.turns.lock().unwrap();
+            let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
+                return;
+            };
+            if known.state != TurnState::Running || known.quiet.is_some() {
+                return;
+            }
+            let all = self.signs.lock().unwrap();
+            let Some(signs) = all.get(&turn) else {
+                return;
+            };
+            if !is_quiet(signs.last, Instant::now(), signs.open) {
+                return;
+            }
+            let at = signs.at;
+            known.quiet = Some(at);
+            at
+        };
+        tracing::info!(turn, quiet = at, "a turn's AI has gone quiet");
+        self.tell_status();
     }
 
     /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
@@ -1454,5 +1601,13 @@ mod tests {
         standing.state = AiState::Ready;
         shared.found(standing);
         assert_eq!(shared.status().setup.failed, None);
+    }
+
+    #[test]
+    fn a_turn_is_quiet_after_three_minutes_with_no_tool_call_open() {
+        let last = Instant::now();
+        assert!(!is_quiet(last, last + Duration::from_secs(179), 0));
+        assert!(is_quiet(last, last + Duration::from_secs(180), 0));
+        assert!(!is_quiet(last, last + Duration::from_secs(181), 1));
     }
 }

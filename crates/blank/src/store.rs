@@ -1959,6 +1959,7 @@ mod tests {
             thread: 1,
             state,
             started: None,
+            quiet: None,
             steps: Vec::new(),
             activity: None,
             summary: None,

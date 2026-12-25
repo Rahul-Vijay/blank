@@ -113,6 +113,9 @@ pub struct Turn {
     /// When the AI began to work on it, in seconds since 1970 (UTC). `None` while the turn
     /// still waits its own turn.
     pub started: Option<u64>,
+    /// When the AI last showed a sign of life, in seconds since 1970 (UTC), while the turn
+    /// is quiet, and nothing otherwise.
+    pub quiet: Option<u64>,
     /// The AI's plan for the turn, in order. Empty when the AI gave none.
     pub steps: Vec<TurnStep>,
     /// What the AI is doing right now, as a short code such as `read`. Only while it runs.
@@ -130,6 +133,7 @@ impl Turn {
     /// database keeps none of it.
     pub fn keep_server_side(&mut self, known: &Turn) {
         self.started = self.started.or(known.started);
+        self.quiet = self.quiet.or(known.quiet);
         if self.steps.is_empty() {
             self.steps = known.steps.clone();
         }
