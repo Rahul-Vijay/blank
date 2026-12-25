@@ -24,11 +24,12 @@ mod macos {
     use blank::tour::{Spot, TourCard, own_cards};
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
     use blank_core::{
-        ActionButton, AiSetup, AiStanding, AiState, AskField, ColumnKind, Fact, FailedSetup,
-        FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListPage, ListScope,
-        ListSummary, Memory, Place, Proof, ProofLine, QuotePiece, SetupFailure as CoreSetupFailure,
-        SetupStep as CoreSetupStep, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
-        TurnNewest, TurnPreview, TurnTab, Workspace, parse_json,
+        ActionButton, AiSetup, AiStanding, AiState, AskField, BoardCardRow, BoardPage, BoardView,
+        ColumnKind, Fact, FailedSetup, FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn,
+        ListPage, ListScope, ListSummary, ListViewKind, ListViews, Memory, Place, Proof, ProofLine,
+        QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
+        SheetField, SheetGroup, SheetRef, SheetRow, TodayItem, TurnNewest, TurnPreview, TurnTab,
+        Workspace, parse_json,
     };
     use blank_editor_wire::FileKind;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
@@ -1601,6 +1602,98 @@ mod macos {
         });
         view.focus_handle(cx).focus(window, cx);
         view.into()
+    }
+
+    /// The sample leads with a board by stage and the view `view` chosen.
+    fn leads_with_board(view: ListViewKind) -> ListPage {
+        let mut page = sample_leads();
+        page.look.view = view;
+        page.views = Box::new(ListViews {
+            board: Some(BoardView {
+                by: "Stage".to_string(),
+                name: Some("Customer".to_string()),
+                detail: Some("Next step".to_string()),
+                amount: Some("Value".to_string()),
+            }),
+            calendar: None,
+        });
+        page
+    }
+
+    /// The sample leads' rows as a board by stage, with the move menu for each card.
+    fn sample_leads_board() -> BoardPage {
+        BoardPage {
+            columns: ["New", "Talking", "Quote sent", "Signed", "Deposit paid"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            cards: sample_leads()
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| BoardCardRow {
+                    column: row[1].clone(),
+                    name: row[0].clone().unwrap_or_default(),
+                    detail: row[2].clone().unwrap_or_default(),
+                    amount: row[5].clone().unwrap_or_default(),
+                    row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
+                    opens: None,
+                })
+                .collect(),
+            move_to: Some(blank_core::BoardMove {
+                table: "leads".to_string(),
+                column: "process".to_string(),
+            }),
+            total: None,
+        }
+    }
+
+    /// A window on the leads list with `page` shown and, when given, its board rows.
+    fn views_list_window(
+        workspace: Workspace,
+        page: ListPage,
+        board: Option<BoardPage>,
+        search: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.show(page, cx);
+                if let Some(board) = board {
+                    list.show_board(board, cx);
+                }
+                if !search.is_empty() {
+                    list.set_find_for_scene(None, search, Vec::new(), None, false, cx);
+                }
+            });
+        });
+        view.into()
+    }
+
+    fn blank_window_list_views_list(window: &mut Window, cx: &mut App) -> AnyView {
+        views_list_window(
+            sample_workspace(),
+            leads_with_board(ListViewKind::List),
+            None,
+            "",
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_views_board(window: &mut Window, cx: &mut App) -> AnyView {
+        views_list_window(
+            sample_workspace(),
+            leads_with_board(ListViewKind::Board),
+            Some(sample_leads_board()),
+            "",
+            window,
+            cx,
+        )
     }
 
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
@@ -8948,6 +9041,18 @@ mod macos {
                 name: "window-reply-small",
                 size: (640.0, 420.0),
                 build: blank_window_reply_long,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-list",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_list,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-board",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_board,
                 hover: None,
             },
             Scene {
