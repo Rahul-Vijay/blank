@@ -1,7 +1,10 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window,
-    WindowControlArea, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
+    SharedString, Window, WindowControlArea, canvas, div, prelude::*, px,
 };
 
 use crate::sizes::TOP_BAR_HEIGHT;
@@ -120,6 +123,57 @@ impl RenderOnce for TopBarStep {
     }
 }
 
+/// Where the top bar and its marks were drawn, in window coordinates.
+#[derive(Clone, Debug, Default)]
+pub struct TopBarBounds {
+    inner: Rc<RefCell<TopBarBoundsState>>,
+}
+
+#[derive(Debug, Default)]
+struct TopBarBoundsState {
+    bar: Option<Bounds<Pixels>>,
+    row: Option<Bounds<Pixels>>,
+    marks: Vec<Option<Bounds<Pixels>>>,
+}
+
+impl TopBarBounds {
+    /// Creates an empty record of where the top bar and its marks are drawn.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Where the whole bar was drawn.
+    pub fn bar(&self) -> Option<Bounds<Pixels>> {
+        self.inner.borrow().bar
+    }
+
+    /// Where the clipped row that holds the marks was drawn.
+    pub fn row(&self) -> Option<Bounds<Pixels>> {
+        self.inner.borrow().row
+    }
+
+    /// Where the mark at `index` in the bar was drawn.
+    pub fn mark(&self, index: usize) -> Option<Bounds<Pixels>> {
+        self.inner.borrow().marks.get(index).copied().flatten()
+    }
+
+    fn set_bar(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().bar = Some(bounds);
+    }
+
+    fn set_row(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().row = Some(bounds);
+    }
+
+    fn set_mark(&self, index: usize, bounds: Bounds<Pixels>) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.marks.len() <= index {
+            inner.marks.resize(index + 1, None);
+        }
+        inner.marks[index] = Some(bounds);
+    }
+}
+
 /// The top bar: a draggable strip holding either the workspace's logo, beta label, view
 /// marks and at most one notice at its right end, or a centred row of steps.
 #[derive(IntoElement, Default)]
@@ -132,6 +186,7 @@ pub struct TopBar {
     settings: bool,
     settings_active: bool,
     on_settings_click: Option<ClickHandler>,
+    bounds: Option<TopBarBounds>,
 }
 
 impl TopBar {
@@ -179,6 +234,12 @@ impl TopBar {
         self
     }
 
+    /// Records where the bar, its marks row and its marks are drawn.
+    pub fn record_tabs(mut self, bounds: TopBarBounds) -> Self {
+        self.bounds = Some(bounds);
+        self
+    }
+
     /// Registers a click handler for the Settings button.
     pub fn on_settings_click(
         mut self,
@@ -206,6 +267,7 @@ impl RenderOnce for TopBar {
             settings,
             settings_active,
             on_settings_click,
+            bounds,
         } = self;
         let has_steps = !steps.is_empty();
         let notice = if has_steps { None } else { notice };
@@ -214,7 +276,51 @@ impl RenderOnce for TopBar {
         let aside = if has_steps { None } else { aside };
         let show_brand = brand && !has_steps;
 
-        div()
+        let marks: Vec<AnyElement> = marks
+            .into_iter()
+            .enumerate()
+            .map(|(index, mark)| {
+                let mut wrapper = div().relative().flex_none().h_full().child(mark);
+                if let Some(bounds) = bounds.as_ref() {
+                    let cell = bounds.clone();
+                    wrapper = wrapper.child(
+                        canvas(
+                            move |bounds, _, _| cell.set_mark(index, bounds),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    );
+                }
+                wrapper.into_any_element()
+            })
+            .collect();
+
+        let mut row = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap(px(22.0))
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .children(marks);
+        if let Some(bounds) = bounds.as_ref() {
+            let cell = bounds.clone();
+            row = row.child(
+                canvas(move |bounds, _, _| cell.set_row(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            );
+        }
+
+        let mut bar = div()
             .relative()
             .flex()
             .flex_row()
@@ -248,18 +354,7 @@ impl RenderOnce for TopBar {
                         ),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_stretch()
-                    .gap(px(22.0))
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .children(marks),
-            )
+            .child(row)
             .when_some(notice, |this, notice| this.child(notice))
             .when_some(aside, |this, aside| {
                 this.child(
@@ -330,7 +425,18 @@ impl RenderOnce for TopBar {
                                 .child(button),
                         ),
                 )
-            })
+            });
+        if let Some(bounds) = bounds.as_ref() {
+            let cell = bounds.clone();
+            bar = bar.child(
+                canvas(move |bounds, _, _| cell.set_bar(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            );
+        }
+        bar
     }
 }
 

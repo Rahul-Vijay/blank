@@ -52,7 +52,7 @@ pub use pick_list::{PickChoice, PickList, PickListEvent, PickListSize};
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
 pub use tick_box::{TickBox, TickBoxEvent, bind_control_keys};
-pub use top_bar::{StepState, TopBar, TopBarMark, TopBarNotice, TopBarStep};
+pub use top_bar::{StepState, TopBar, TopBarBounds, TopBarMark, TopBarNotice, TopBarStep};
 pub use view_header::{HeaderScope, ViewHeader};
 pub use working_ring::{WorkingRing, WorkingRingSize};
 
