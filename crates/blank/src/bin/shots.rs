@@ -1696,6 +1696,89 @@ mod macos {
         )
     }
 
+    fn leads_with_board_by(view: ListViewKind, by: &str) -> ListPage {
+        let mut page = leads_with_board(view);
+        if let Some(board) = page.views.board.as_mut() {
+            board.by = by.to_string();
+        }
+        page
+    }
+
+    fn leads_board_named(names: &[&str], total: Option<u64>) -> BoardPage {
+        let mut board = sample_leads_board();
+        board
+            .cards
+            .retain(|card| names.contains(&card.name.as_str()));
+        board.total = total;
+        board
+    }
+
+    fn blank_window_list_views_board_search(window: &mut Window, cx: &mut App) -> AnyView {
+        views_list_window(
+            sample_workspace(),
+            leads_with_board(ListViewKind::Board),
+            Some(leads_board_named(
+                &["Crestline Roof", "Redwood Solar", "Harbor Plumbing"],
+                None,
+            )),
+            "o",
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_views_board_not_set(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut board = sample_leads_board();
+        board.cards[0].column = None;
+        views_list_window(
+            sample_workspace(),
+            leads_with_board(ListViewKind::Board),
+            Some(board),
+            "",
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_views_board_more(window: &mut Window, cx: &mut App) -> AnyView {
+        views_list_window(
+            sample_workspace(),
+            leads_with_board(ListViewKind::Board),
+            Some(leads_board_named(
+                &["Crestline Roof", "Redwood Solar"],
+                Some(1240),
+            )),
+            "",
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_views_board_scopes(window: &mut Window, cx: &mut App) -> AnyView {
+        let scopes = ["Commercial", "Repairs", "Renewals"];
+        let mut board = sample_leads_board();
+        board.columns = scopes.iter().map(|name| (*name).to_string()).collect();
+        for (index, card) in board.cards.iter_mut().enumerate() {
+            card.column = Some(scopes[index % scopes.len()].to_string());
+        }
+        board.move_to = Some(blank_core::BoardMove {
+            table: "leads".to_string(),
+            column: "process".to_string(),
+        });
+        views_list_window(
+            split_workspace(),
+            leads_with_board_by(ListViewKind::Board, "Process"),
+            Some(board),
+            "",
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_no_views(window: &mut Window, cx: &mut App) -> AnyView {
+        views_list_window(sample_workspace(), sample_leads(), None, "", window, cx)
+    }
+
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -9053,6 +9136,42 @@ mod macos {
                 name: "window-list-views-board",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_board,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-board-search",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_board_search,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-board-not-set",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_board_not_set,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-board-more",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_board_more,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-board-scopes",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_board_scopes,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-900",
+                size: (900.0, 900.0),
+                build: blank_window_list_views_list,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-no-views",
+                size: (1440.0, 900.0),
+                build: blank_window_list_no_views,
                 hover: None,
             },
             Scene {
