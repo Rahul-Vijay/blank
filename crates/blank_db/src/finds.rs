@@ -75,17 +75,7 @@ impl Database {
         let sort = asked.sort;
         let search = asked.search;
         let filters = asked.filters;
-        let words: Vec<String> = search
-            .as_deref()
-            .map(|text| {
-                text.chars()
-                    .take(200)
-                    .collect::<String>()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let words = search_words(search.as_deref());
         let filters_json = filters_to_json(&filters).to_string();
         let sort_column = sort.as_ref().map(|sort| sort.column.clone());
         let sort_descending = sort.as_ref().is_some_and(|sort| sort.descending);
@@ -190,8 +180,23 @@ impl Database {
     }
 }
 
+/// Splits a person's search text into the words every matching row must show. Only the
+/// first 200 characters count.
+pub(crate) fn search_words(search: Option<&str>) -> Vec<String> {
+    search
+        .map(|text| {
+            text.chars()
+                .take(200)
+                .collect::<String>()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Turns filters into the JSON the database reads, with every value bound.
-fn filters_to_json(filters: &[Filter]) -> Json {
+pub(crate) fn filters_to_json(filters: &[Filter]) -> Json {
     let items: Vec<Json> = filters
         .iter()
         .map(|filter| {

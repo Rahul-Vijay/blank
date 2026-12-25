@@ -95,7 +95,10 @@ pub(crate) async fn read_only<T>(
 }
 
 /// Reads a list's settings as its comment wrote them, when it is a list.
-async fn list_settings(conn: &mut PgConnection, id: &str) -> anyhow::Result<Option<Json>> {
+pub(crate) async fn list_settings(
+    conn: &mut PgConnection,
+    id: &str,
+) -> anyhow::Result<Option<Json>> {
     let settings: Option<String> = sqlx::query_scalar(
         "SELECT blank.list_settings(obj_description(c.oid, 'pg_class'))::text \
            FROM pg_class c \
