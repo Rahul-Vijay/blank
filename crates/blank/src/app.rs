@@ -3562,6 +3562,9 @@ impl Render for BlankWindow {
         let first_run_step = self.first_run_step(cx);
         let first_run_showing = first_run_step.is_some();
         let ai_allowed = self.ai_allowed(cx);
+        if first_run_step.is_some() || !ai_allowed {
+            *self.bar_bounds.borrow_mut() = None;
+        }
         let mut top_bar = TopBar::new();
         if let Some(step) = first_run_step {
             let states = match step {

@@ -38,6 +38,9 @@ const BOX_LINE: f32 = 2.0;
 const TAB_CARD_GAP: f32 = 12.0;
 /// A card above the bar or its plus sits this far above the bright part.
 const BAR_CARD_GAP: f32 = 10.0;
+/// How many frames the tour waits for a part that has not been drawn yet before leaving its
+/// card out.
+const BOUNDS_WAIT_FRAMES: u32 = 6;
 /// The bar's strip around its one-line field: 16 px at each side, a 1 px top line and 8 px
 /// above the field, and 12 px under it.
 const BAR_SIDE_PADDING: f32 = 16.0;
@@ -187,6 +190,8 @@ pub struct Tour {
     filtered: bool,
     /// Whether a redraw is already asked for once bounds have been drawn.
     waiting: bool,
+    /// How many frames in a row the tour has waited for missing bounds.
+    waits: u32,
     tabs: TopBarBounds,
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     bar: Entity<Bar>,
@@ -210,6 +215,7 @@ impl Tour {
             at,
             filtered,
             waiting: false,
+            waits: 0,
             tabs,
             bar_bounds,
             bar,
@@ -426,21 +432,28 @@ impl Render for Tour {
         let viewport = window.viewport_size();
 
         if !self.filtered {
-            if let Some(row) = self.tabs.row() {
-                let tabs = self.tabs.clone();
-                let viewport = window.viewport_size();
-                self.cards.retain(|card| match card.spot {
-                    Spot::Tab(index) => tabs
-                        .mark(index)
-                        .is_some_and(|mark| tab_on_screen(mark, row, viewport)),
-                    _ => true,
+            let row = self.tabs.row();
+            let missing = row.is_none()
+                || self.cards.iter().any(|card| match card.spot {
+                    Spot::Tab(index) => self.tabs.mark(index).is_none(),
+                    _ => false,
                 });
-                self.filtered = true;
-                self.at = self.at.min(self.cards.len().saturating_sub(1));
-            } else {
+            if missing && self.waits < BOUNDS_WAIT_FRAMES {
+                self.waits += 1;
                 self.ask_again(window, cx);
                 return self.layer(None, None, viewport, scrim, line, cx);
             }
+            self.cards.retain(|card| match card.spot {
+                Spot::Tab(index) => row.is_some_and(|row| {
+                    self.tabs
+                        .mark(index)
+                        .is_some_and(|mark| tab_on_screen(mark, row, viewport))
+                }),
+                _ => true,
+            });
+            self.filtered = true;
+            self.at = self.at.min(self.cards.len().saturating_sub(1));
+            self.waits = 0;
         }
 
         let Some(card) = self.cards.get(self.at).cloned() else {
@@ -489,9 +502,22 @@ impl Render for Tour {
             }
         };
         let Some(placement) = placement else {
+            if self.waits < BOUNDS_WAIT_FRAMES {
+                self.waits += 1;
+                self.ask_again(window, cx);
+                return self.layer(None, None, viewport, scrim, line, cx);
+            }
+            self.cards.remove(self.at);
+            self.at = self.at.min(self.cards.len().saturating_sub(1));
+            self.waits = 0;
+            if self.cards.is_empty() {
+                cx.emit(TourEvent::Ended);
+                return self.layer(None, None, viewport, scrim, line, cx);
+            }
             self.ask_again(window, cx);
             return self.layer(None, None, viewport, scrim, line, cx);
         };
+        self.waits = 0;
         self.layer(bright, Some((body, placement)), viewport, scrim, line, cx)
             .into_any_element()
     }

@@ -172,6 +172,10 @@ impl TopBarBounds {
         }
         inner.marks[index] = Some(bounds);
     }
+
+    fn clear_marks(&self) {
+        self.inner.borrow_mut().marks.clear();
+    }
 }
 
 /// The top bar: a draggable strip holding either the workspace's logo, beta label, view
@@ -275,6 +279,9 @@ impl RenderOnce for TopBar {
         let marks = if has_steps { Vec::new() } else { marks };
         let aside = if has_steps { None } else { aside };
         let show_brand = brand && !has_steps;
+        if has_steps && let Some(bounds) = bounds.as_ref() {
+            bounds.clear_marks();
+        }
 
         let marks: Vec<AnyElement> = marks
             .into_iter()
