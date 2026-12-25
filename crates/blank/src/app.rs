@@ -2282,29 +2282,69 @@ impl BlankWindow {
             .get(&id)
             .map(|choices| choices.query())
             .unwrap_or_default();
+        let search = query.search.clone();
+        let filters = query.filters.clone();
         let Some(read) = store
             .read(cx)
             .list_find(&id, scope.as_deref(), rows, 0, query, cx)
         else {
             return;
         };
+        let store_for_board = store.clone();
         self.list_load = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
+            let mut board_read = None;
             this.update(cx, |this: &mut BlankWindow, cx| {
-                this.list_load = None;
                 if this.place != Place::List(id.clone()) {
                     return;
                 }
-                this.list.update(cx, |list, cx| match result {
-                    Ok(page) => {
-                        // A read that comes back full may have rows after it.
-                        let more = page.rows.len() as u64 >= u64::from(rows);
-                        list.set_list(id.clone(), cx);
-                        list.show(page, cx);
-                        list.set_more(more, cx);
+                let page = match result {
+                    Ok(page) => page,
+                    Err(error) => {
+                        this.list_load = None;
+                        this.list
+                            .update(cx, |list, cx| list.fail(format!("{error:#}"), cx));
+                        cx.notify();
+                        return;
                     }
+                };
+                let board_declared = page.views.board.is_some();
+                // A read that comes back full may have rows after it.
+                let more = page.rows.len() as u64 >= u64::from(rows);
+                this.list.update(cx, |list, cx| {
+                    list.set_list(id.clone(), cx);
+                    list.show(page, cx);
+                    list.set_more(more, cx);
+                });
+                if board_declared {
+                    board_read = store_for_board.read(cx).board(
+                        &id,
+                        scope.as_deref(),
+                        search.as_deref(),
+                        filters,
+                        cx,
+                    );
+                }
+                if board_read.is_none() {
+                    this.list_load = None;
+                }
+                cx.notify();
+            })
+            .ok();
+            let Some(asked) = board_read else {
+                return;
+            };
+            let answer = asked.await;
+            this.update(cx, |this: &mut BlankWindow, cx| {
+                if this.place != Place::List(id.clone()) {
+                    return;
+                }
+                this.list_load = None;
+                this.list.update(cx, |list, cx| match answer {
+                    Ok(board) => list.show_board(board, cx),
                     Err(error) => list.fail(format!("{error:#}"), cx),
                 });
+                cx.notify();
             })
             .ok();
         }));

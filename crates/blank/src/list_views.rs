@@ -1,6 +1,6 @@
 //! A list's switch between its rows and its board, and the board itself.
 
-use blank_core::ListViewKind;
+use blank_core::{BoardPage, ListViewKind};
 use blank_ui::{PickChoice, Segmented, SegmentedEvent, ToastTone, icons};
 use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, prelude::*};
 
@@ -20,6 +20,8 @@ pub(super) struct ListViewState {
     view_override: Option<ListViewKind>,
     /// Counts view clicks so late answers for older clicks are ignored.
     view_saves: u64,
+    /// The rows of the list's board, when it declares one.
+    board: Option<BoardPage>,
 }
 
 impl ListViewState {
@@ -27,6 +29,7 @@ impl ListViewState {
     pub(super) fn clear(&mut self) {
         self.view_override = None;
         self.view_saves = self.view_saves.wrapping_add(1);
+        self.board = None;
     }
 }
 
@@ -92,6 +95,17 @@ impl ListView {
         if page.look.view == target || !drawable {
             self.views.view_override = None;
         }
+    }
+
+    /// The rows of the list's board that were read last, when the list declares a board.
+    pub fn board_page(&self) -> Option<&BoardPage> {
+        self.views.board.as_ref()
+    }
+
+    /// Shows the board rows read for this list.
+    pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
+        self.views.board = Some(board);
+        cx.notify();
     }
 
     /// The switch between the list and its board, when the list declares a board.
