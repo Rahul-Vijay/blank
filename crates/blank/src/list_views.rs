@@ -1,15 +1,17 @@
 //! A list's switch between its rows and its board, and the board itself.
 
 use blank_core::{Block, BoardCard, BoardColumn, BoardPage, ListViewKind};
-use blank_ui::{PickChoice, Segmented, SegmentedEvent, ToastTone, icons};
+use blank_theme::ActiveTheme;
+use blank_ui::{PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes};
 use gpui::{
     AnyElement, Context, Entity, IntoElement, SharedString, Subscription, Window, div, prelude::*,
     px,
 };
 
+use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
 
-use super::{ListEvent, ListNotice, ListView, ROW_EDGE};
+use super::{ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
 /// How narrow a window is before the switch shows only its icons.
 const NARROW_VIEW_WIDTH: f32 = 1000.0;
@@ -168,7 +170,22 @@ impl ListView {
 
     /// The board in place of the rows and the column names.
     pub(super) fn render_board_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let can_add = self
+            .page
+            .as_ref()
+            .and_then(|page| page.edit.as_ref())
+            .is_some_and(|edit| edit.can_add);
         let mut body = div().flex().flex_col().flex_1().min_h_0();
+        if let Some(form) = self.form.clone() {
+            body = body.child(
+                div()
+                    .flex_none()
+                    .mx(px(PAGE_EDGE - 6.0))
+                    .mt(px(8.0))
+                    .mb(px(7.0))
+                    .child(form),
+            );
+        }
         if self.views.board_block.is_some() {
             let view = self.ensure_board_view(cx);
             body = body.child(
@@ -183,7 +200,38 @@ impl ListView {
                     .child(view),
             );
         }
+        if can_add && self.form.is_none() {
+            body = body.child(self.board_new_row(cx));
+        }
         body.into_any_element()
+    }
+
+    /// The `New row` line under the board, when the list lets a person add a row.
+    fn board_new_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let focus = self.new_row_focus.clone().unwrap_or_else(|| {
+            let handle = cx.focus_handle().tab_stop(true);
+            self.new_row_focus = Some(handle.clone());
+            handle
+        });
+        div()
+            .id("list-new-row")
+            .w_full()
+            .flex()
+            .items_center()
+            .h(px(sizes::ROW_HEIGHT))
+            .px(px(ROW_EDGE))
+            .text_body()
+            .text_color(colors.soft)
+            .cursor_pointer()
+            .track_focus(&focus)
+            .hover(move |style| style.bg(colors.hover).text_color(colors.ink))
+            .on_click(cx.listener(|this, _, window, cx| this.open_new_row(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenRow, window, cx| {
+                this.open_new_row(window, cx);
+            }))
+            .child("New row")
+            .into_any_element()
     }
 
     /// The switch between the list and its board, when the list declares a board.
