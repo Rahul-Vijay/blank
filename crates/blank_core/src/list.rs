@@ -1028,6 +1028,70 @@ mod tests {
     }
 
     #[test]
+    fn a_view_that_names_a_missing_column_is_left_out() {
+        let columns: Vec<(String, bool)> = [
+            ("Job", false),
+            ("Customer", false),
+            ("Owner", false),
+            ("Starts", true),
+            ("Price", false),
+        ]
+        .into_iter()
+        .map(|(name, day)| (name.to_string(), day))
+        .collect();
+        let views = ListViews {
+            board: Some(BoardView {
+                by: "Owner".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+                amount: Some("Price".to_string()),
+            }),
+            calendar: Some(CalendarView {
+                day: "Starts".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+            }),
+        };
+        assert_eq!(views.on_columns(&columns), views);
+        for missing in ["by", "name", "detail", "amount"] {
+            let mut board = views.board.clone().unwrap();
+            match missing {
+                "by" => board.by = "Gone".to_string(),
+                "name" => board.name = Some("Gone".to_string()),
+                "detail" => board.detail = Some("Gone".to_string()),
+                _ => board.amount = Some("Gone".to_string()),
+            }
+            let kept = ListViews {
+                board: Some(board),
+                calendar: views.calendar.clone(),
+            }
+            .on_columns(&columns);
+            assert_eq!(kept.board, None);
+            assert_eq!(kept.calendar, views.calendar);
+        }
+        let wrong_day = ListViews {
+            board: views.board.clone(),
+            calendar: Some(CalendarView {
+                day: "Job".to_string(),
+                name: Some("Gone".to_string()),
+                detail: None,
+            }),
+        };
+        assert_eq!(wrong_day.on_columns(&columns).calendar, None);
+        let wrong_detail = ListViews {
+            board: views.board.clone(),
+            calendar: Some(CalendarView {
+                day: "Starts".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Gone".to_string()),
+            }),
+        };
+        let kept = wrong_detail.on_columns(&columns);
+        assert_eq!(kept.calendar, None);
+        assert_eq!(kept.board, views.board);
+    }
+
+    #[test]
     fn a_look_keeps_a_view_the_list_has() {
         let views = ListViews {
             board: Some(BoardView {
