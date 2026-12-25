@@ -115,6 +115,15 @@ mod macos {
         keys: &'static str,
     }
 
+    /// A scene that is pictured while the pointer drags from one point to another.
+    struct DragScene {
+        name: &'static str,
+        size: (f32, f32),
+        build: fn(&mut Window, &mut App) -> AnyView,
+        from: (f32, f32),
+        to: (f32, f32),
+    }
+
     struct SceneView(AnyView);
 
     impl Render for SceneView {
@@ -6299,6 +6308,30 @@ mod macos {
         )
     }
 
+    /// The items of the `Visits and due dates` pictures when each may be moved to a day.
+    fn calendar_movable_items() -> Vec<blank_core::CalendarItem> {
+        calendar_busy_items()
+            .into_iter()
+            .map(|mut item| {
+                let key = item.key.clone().unwrap_or_default();
+                item.row = Some(parse_json(&format!(r#"{{"id":{key}}}"#)).expect("a row key"));
+                item
+            })
+            .collect()
+    }
+
+    fn calendar_move(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene_with(
+            calendar_block("Visits and due dates", calendar_movable_items()),
+            "2026-12-20",
+            false,
+            false,
+            true,
+            window,
+            cx,
+        )
+    }
+
     fn calendar_add_hover(window: &mut Window, cx: &mut App) -> AnyView {
         calendar_scene_with(
             calendar_block("Visits and due dates", calendar_busy_items()),
@@ -10390,6 +10423,26 @@ mod macos {
         ]
     }
 
+    /// The calendar drag pictures, with the pointer pressed at `from` and dragged to `to`.
+    fn drag_scenes() -> Vec<DragScene> {
+        vec![
+            DragScene {
+                name: "calendar-drag-other",
+                size: (1200.0, 760.0),
+                build: calendar_move,
+                from: (70.0, 401.0),
+                to: (400.0, 420.0),
+            },
+            DragScene {
+                name: "calendar-drag-own",
+                size: (1200.0, 760.0),
+                build: calendar_move,
+                from: (1050.0, 401.0),
+                to: (1050.0, 450.0),
+            },
+        ]
+    }
+
     pub fn run(output_dir: PathBuf) -> Result<()> {
         std::fs::create_dir_all(&output_dir)?;
 
@@ -10481,6 +10534,46 @@ mod macos {
             }
 
             scrollbar_pictures(&mut cx, &output_dir, palette_name)?;
+            for scene in drag_scenes() {
+                let (width, height) = scene.size;
+                let window =
+                    cx.open_offscreen_window(size(px(width), px(height)), |window, cx| {
+                        let root = (scene.build)(window, cx);
+                        cx.new(|_| SceneView(root))
+                    })?;
+                cx.run_until_parked();
+                cx.simulate_mouse_down(
+                    window.into(),
+                    point(px(scene.from.0), px(scene.from.1)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_move(
+                    window.into(),
+                    point(px(scene.from.0 + 4.0), px(scene.from.1)),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_move(
+                    window.into(),
+                    point(px(scene.to.0), px(scene.to.1)),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.run_until_parked();
+                let image = cx.capture_screenshot(window.into())?;
+                let path = output_dir.join(format!("{}-{}.png", scene.name, palette_name));
+                image.save(&path)?;
+                println!("{} {}x{}", path.display(), image.width(), image.height());
+                cx.simulate_mouse_up(
+                    window.into(),
+                    point(px(scene.to.0), px(scene.to.1)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+            }
         }
 
         Ok(())
