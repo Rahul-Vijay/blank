@@ -226,7 +226,7 @@ pub(crate) fn filters_to_json(filters: &[Filter]) -> Json {
 
 /// Reads a find call's database refusal into one of the plain sentences, or keeps the
 /// database error as it is.
-fn map_find_error(error: sqlx::Error) -> anyhow::Error {
+pub(crate) fn map_find_error(error: sqlx::Error) -> anyhow::Error {
     if let sqlx::Error::Database(database) = &error
         && let Some(pg) = database.try_downcast_ref::<PgDatabaseError>()
     {

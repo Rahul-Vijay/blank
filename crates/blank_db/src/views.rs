@@ -1,6 +1,10 @@
 //! Reading a list's board and calendar rows, and how their cards or items move.
 
-use blank_core::Filter;
+use anyhow::Context;
+use blank_core::{BoardCardRow, BoardMove, BoardPage, EditDecl, Filter, Json, ListViews, SheetRef};
+use sqlx::PgConnection;
+
+use crate::Database;
 
 /// Which rows of a list's board or calendar call to read: the process, search words and
 /// filters a person narrowed the list by. It has no `Debug`, so that a search text or a
@@ -14,4 +18,144 @@ pub struct ListNarrow {
     pub search: Option<String>,
     /// The conditions every matching row must hold.
     pub filters: Vec<Filter>,
+}
+
+type BoardRow = (
+    Option<String>,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+/// Reads a list's board rows on `conn`.
+pub(crate) async fn read_board(
+    conn: &mut PgConnection,
+    asked: &ListNarrow,
+) -> anyhow::Result<BoardPage> {
+    let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
+    let views = ListViews::read(settings.as_ref().and_then(|s| s.get("show_as")));
+    let Some(view) = views.board else {
+        return Ok(BoardPage::default());
+    };
+    let by = view.by;
+    let column: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT s.type_id::bigint, t.typname::text, t.typtype::text \
+           FROM blank.list_shape($1) s JOIN pg_type t ON t.oid = s.type_id \
+          WHERE s.name = $2",
+    )
+    .bind(&asked.list)
+    .bind(&by)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the board's by column")?;
+    let Some((type_id, type_name, type_kind)) = column else {
+        return Ok(BoardPage::default());
+    };
+    let mut columns = None;
+    if type_kind == "e" {
+        columns = Some(
+            sqlx::query_scalar::<_, String>(
+                "SELECT enumlabel::text FROM pg_enum \
+                  WHERE enumtypid = $1::bigint::oid ORDER BY enumsortorder",
+            )
+            .bind(type_id)
+            .fetch_all(&mut *conn)
+            .await
+            .context("read the board column's values")?,
+        );
+    } else if matches!(type_name.as_str(), "text" | "varchar") {
+        let edit = settings.as_ref().and_then(|settings| match settings {
+            Json::Object(settings) => match settings.get("edit") {
+                Some(Json::Object(edit)) => edit.get(&by),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some(choices) = EditDecl::read(edit).and_then(|decl| decl.choices) {
+            columns = Some(choices);
+        }
+    }
+    let words = crate::finds::search_words(asked.search.as_deref());
+    let filters = crate::finds::filters_to_json(&asked.filters).to_string();
+    let rows: Vec<BoardRow> = sqlx::query_as(
+        "SELECT by_value, name, detail, amount, row_key::text, open_kind, open_key, matching \
+           FROM blank.list_board_rows($1, $2, $3::text[], $4::jsonb, $5)",
+    )
+    .bind(&asked.list)
+    .bind(asked.scope.as_deref())
+    .bind(&words)
+    .bind(&filters)
+    .bind(i32::try_from(BOARD_ROWS).unwrap_or(i32::MAX))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(crate::finds::map_find_error)
+    .context("read the list's board rows")?;
+    let kinds = crate::sheets::sheet_kinds(&mut *conn).await?;
+    let matched = rows.first().map(|row| row.7).unwrap_or(0);
+    let mut cards = Vec::with_capacity(rows.len());
+    for (by_value, name, detail, amount, row_key, open_kind, open_key, _) in rows {
+        let opens = match (open_kind, open_key) {
+            (Some(kind), Some(key)) if kinds.iter().any(|known| known == &kind) => {
+                Some(SheetRef { kind, key })
+            }
+            _ => None,
+        };
+        cards.push(BoardCardRow {
+            column: by_value,
+            name,
+            detail,
+            amount,
+            row_key: crate::edits::parse_row_key(row_key.as_deref())?,
+            opens,
+        });
+    }
+    if columns.is_none() {
+        let mut found = Vec::new();
+        for card in &cards {
+            if let Some(value) = &card.column
+                && !found.contains(value)
+            {
+                found.push(value.clone());
+            }
+        }
+        columns = Some(found);
+    }
+    let declaration = crate::edits::list_declaration(&mut *conn, &asked.list).await?;
+    let move_to = declaration.and_then(|decl| {
+        decl.columns
+            .iter()
+            .find(|column| column.view_column.as_deref() == Some(by.as_str()))
+            .map(|column| BoardMove {
+                table: decl.table.clone(),
+                column: column.table_column.clone(),
+            })
+    });
+    let total = (matched > cards.len() as i64).then_some(matched.max(0) as u64);
+    Ok(BoardPage {
+        columns: columns.unwrap_or_default(),
+        cards,
+        move_to,
+        total,
+    })
+}
+
+/// How many rows or items a board or calendar call returns at most.
+pub const BOARD_ROWS: u32 = 500;
+
+impl Database {
+    /// Reads a list's board rows, narrowed by a process, search words and filters.
+    pub fn board(
+        &self,
+        asked: ListNarrow,
+    ) -> impl Future<Output = anyhow::Result<BoardPage>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| read_board(&mut *conn, &asked).await)
+                .await
+                .context("read the list's board")
+        })
+    }
 }
