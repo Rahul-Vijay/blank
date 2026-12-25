@@ -22,7 +22,7 @@ use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Point,
     Render, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
-    canvas, div, prelude::*, px, relative, svg, uniform_list,
+    canvas, div, point, prelude::*, px, relative, svg, uniform_list,
 };
 
 use crate::{
@@ -853,7 +853,11 @@ impl ListView {
 
     /// Drops the open form of a new row, if there is one.
     fn close_form(&mut self) {
-        self.form = None;
+        if self.form.take().is_some() {
+            let x = self.form_scroll.offset().x;
+            let base = self.scroll.0.borrow().base_handle.clone();
+            base.set_offset(point(x, base.offset().y));
+        }
         self.form_events = None;
     }
 
@@ -922,6 +926,9 @@ impl ListView {
                 cx.notify();
             }
         });
+        let x = self.scroll.0.borrow().base_handle.offset().x;
+        let y = self.form_scroll.offset().y;
+        self.form_scroll.set_offset(point(x, y));
         self.form = Some(form);
         self.form_events = Some(events);
         cx.notify();
@@ -2051,17 +2058,25 @@ impl Render for ListView {
 
         if let Some(form) = self.form.clone() {
             let count = page.rows.len();
-            let mut body = div()
+            let mut rows = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(geometry.table_width));
+            for row_index in 0..count {
+                rows = rows.child(self.render_row(row_index, window, cx));
+            }
+            let body = div()
                 .id("list-rows-form")
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
+                .overflow_x_scroll()
                 .overflow_y_scroll()
-                .track_scroll(&self.form_scroll);
-            for row_index in 0..count {
-                body = body.child(self.render_row(row_index, window, cx));
-            }
+                .track_scroll(&self.form_scroll)
+                .child(rows);
             let tracker = self.pointer_tracker(cx);
             let form_block = div()
                 .flex_none()
@@ -2076,6 +2091,7 @@ impl Render for ListView {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .child(body)
                     .child(tracker),
             );
