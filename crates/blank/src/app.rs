@@ -967,10 +967,17 @@ impl BlankWindow {
                         (rows, foot)
                     }
                 };
+                let pane = match turn.and_then(|turn| turn.preview.as_deref()) {
+                    Some(preview) => PaneContent::Preview {
+                        preview: preview.clone(),
+                        working: true,
+                    },
+                    None => PaneContent::NothingYet { working: true },
+                };
                 FirstRunScreen::Build {
                     rows,
                     foot: Some(foot),
-                    pane: PaneContent::NothingYet { working: true },
+                    pane,
                 }
             }
             FirstRunStep::Ready => {

@@ -27,7 +27,7 @@ mod macos {
         FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListPage, ListScope,
         ListSummary, Memory, Place, Proof, ProofLine, QuotePiece, SetupFailure as CoreSetupFailure,
         SetupStep as CoreSetupStep, Sheet, SheetField, SheetGroup, SheetRef, SheetRow, TodayItem,
-        Workspace, parse_json,
+        TurnNewest, TurnPreview, TurnTab, Workspace, parse_json,
     };
     use blank_editor_wire::FileKind;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
@@ -2449,6 +2449,34 @@ mod macos {
         }
     }
 
+    /// A tab in a turn's preview of the workspace.
+    fn preview_tab(id: &str, name: &str) -> TurnTab {
+        TurnTab {
+            id: id.to_string(),
+            name: name.to_string(),
+        }
+    }
+
+    /// A preview with a Customers list and an Orders list, the Orders list newest.
+    fn preview_two_tabs() -> TurnPreview {
+        TurnPreview {
+            lists: vec![
+                preview_tab("customers", "Customers"),
+                preview_tab("orders", "Orders"),
+            ],
+            pages: Vec::new(),
+            newest: Some(TurnNewest::List {
+                id: "orders".to_string(),
+                columns: vec![
+                    "Order".to_string(),
+                    "Customer".to_string(),
+                    "Placed".to_string(),
+                    "Total".to_string(),
+                ],
+            }),
+        }
+    }
+
     /// The sample build's step names, all ticked, as the ready screen shows them.
     fn first_run_step_rows_done() -> Vec<FirstRunRow> {
         FIRST_RUN_STEPS
@@ -2616,7 +2644,10 @@ mod macos {
                     Some("3 of 8"),
                     161,
                 )),
-                pane: PaneContent::NothingYet { working: true },
+                pane: PaneContent::Preview {
+                    preview: preview_two_tabs(),
+                    working: true,
+                },
             },
         )
     }
@@ -2675,7 +2706,10 @@ mod macos {
                     245,
                     4,
                 )),
-                pane: PaneContent::NothingYet { working: true },
+                pane: PaneContent::Preview {
+                    preview: preview_two_tabs(),
+                    working: true,
+                },
             },
         )
     }
@@ -2809,7 +2843,10 @@ mod macos {
                     Some("3 of 8"),
                     161,
                 )),
-                pane: PaneContent::NothingYet { working: true },
+                pane: PaneContent::Preview {
+                    preview: preview_two_tabs(),
+                    working: true,
+                },
             },
             window,
             cx,

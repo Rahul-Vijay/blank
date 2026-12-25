@@ -5,6 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use blank_core::{TurnNewest, TurnPreview};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize,
@@ -40,6 +41,14 @@ pub enum PaneContent {
     /// in the strip while `working` is true.
     NothingYet {
         /// Whether the strip shows a turning ring.
+        working: bool,
+    },
+    /// The last turn's preview of the workspace, with a tab for each list and page and the
+    /// newest one marked.
+    Preview {
+        /// How the workspace would look after the parts finished so far.
+        preview: TurnPreview,
+        /// Whether the build is still running.
         working: bool,
     },
 }
@@ -816,12 +825,9 @@ fn clock_text(started: Option<u64>, now: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The pane on the right: a bordered container holding a 36 px strip above the workspace
-/// view. `content` says what the strip and view show.
-fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
-    let (working, view) = match content {
-        PaneContent::NothingYet { working } => (*working, nothing_yet_view(colors)),
-    };
+/// The pane's strip: a tab for each list and page of `preview`, with the newest marked,
+/// followed by the turning ring and quiet bars while the build runs.
+fn pane_strip(preview: Option<&TurnPreview>, working: bool, colors: ThemeColors) -> Div {
     let mut strip = div()
         .flex()
         .flex_none()
@@ -831,6 +837,30 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
         .gap(px(18.0))
         .border_b_1()
         .border_color(colors.line);
+    if let Some(preview) = preview {
+        let newest_list = match &preview.newest {
+            Some(TurnNewest::List { id, .. }) => Some(id.as_str()),
+            _ => None,
+        };
+        let newest_page = match &preview.newest {
+            Some(TurnNewest::Page { id, .. }) => Some(id.as_str()),
+            _ => None,
+        };
+        for tab in &preview.lists {
+            strip = strip.child(pane_tab(
+                &tab.name,
+                newest_list == Some(tab.id.as_str()),
+                colors,
+            ));
+        }
+        for tab in &preview.pages {
+            strip = strip.child(pane_tab(
+                &tab.name,
+                newest_page == Some(tab.id.as_str()),
+                colors,
+            ));
+        }
+    }
     if working {
         strip = strip.child(
             div()
@@ -847,6 +877,47 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
             strip = strip.child(strip_bar(colors));
         }
     }
+    strip
+}
+
+/// One tab in the pane's strip: the name in 13 px on 18, medium, on one line, with the
+/// ink colour and a 2 px line on the strip's bottom edge when it is the newest.
+fn pane_tab(name: &str, newest: bool, colors: ThemeColors) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .text_strong()
+        .text_color(if newest { colors.ink } else { colors.soft })
+        .whitespace_nowrap()
+        .child(name.to_string())
+        .when(newest, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(-1.0))
+                    .h(px(2.0))
+                    .bg(colors.ink),
+            )
+        })
+}
+
+/// The pane on the right: a bordered container holding a 36 px strip above the workspace
+/// view. `content` says what the strip and view show.
+fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
+    let (strip, view) = match content {
+        PaneContent::NothingYet { working } => {
+            (pane_strip(None, *working, colors), nothing_yet_view(colors))
+        }
+        PaneContent::Preview { preview, working } => (
+            pane_strip(Some(preview), *working, colors),
+            nothing_yet_view(colors),
+        ),
+    };
     div()
         .flex()
         .flex_col()
