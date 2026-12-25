@@ -21,6 +21,7 @@ mod macos {
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
     use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
     use blank::today::Today;
+    use blank::tour::{Spot, TourCard, own_cards};
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
     use blank_core::{
         ActionButton, AiSetup, AiStanding, AiState, AskField, ColumnKind, Fact, FailedSetup,
@@ -915,6 +916,48 @@ mod macos {
     fn blank_window(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx))
             .into()
+    }
+
+    fn tour_cards() -> Vec<TourCard> {
+        let mut cards = vec![
+            TourCard::new(
+                Spot::Tab(1),
+                "Your customers",
+                "Every person who asked about a job lives here. Open a name to see the calls, emails and quotes behind it.",
+            ),
+            TourCard::new(
+                Spot::Tab(2),
+                "Work in progress",
+                "Each job moves from quoted to booked to done. The dates and people on every row come from what you typed or told Blank.",
+            ),
+            TourCard::new(
+                Spot::Tab(3),
+                "Money owed",
+                "Invoices you sent and what has come back. The status column changes as payments arrive.",
+            ),
+        ];
+        cards.extend(own_cards(true));
+        cards
+    }
+
+    fn blank_window_tour(at: usize, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.set_tour_preview(tour_cards(), at, window, cx);
+        });
+        view.into()
+    }
+
+    fn blank_window_tour_tab(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_tour(1, window, cx)
+    }
+
+    fn blank_window_tour_files(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_tour(4, window, cx)
+    }
+
+    fn blank_window_tour_last(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_tour(5, window, cx)
     }
 
     /// A window showing the file view in `preview`.
@@ -8119,6 +8162,24 @@ mod macos {
                 name: "window-day",
                 size: (1440.0, 900.0),
                 build: blank_window_day,
+                hover: None,
+            },
+            Scene {
+                name: "window-tour-tab",
+                size: (1440.0, 900.0),
+                build: blank_window_tour_tab,
+                hover: None,
+            },
+            Scene {
+                name: "window-tour-files",
+                size: (1440.0, 900.0),
+                build: blank_window_tour_files,
+                hover: None,
+            },
+            Scene {
+                name: "window-tour-last",
+                size: (1440.0, 900.0),
+                build: blank_window_tour_last,
                 hover: None,
             },
             Scene {
