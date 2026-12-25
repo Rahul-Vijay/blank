@@ -141,6 +141,16 @@ pub fn first_run_cards(
             ));
         }
     }
+    if !cards.iter().any(|card| card.spot == Spot::Tab(0)) {
+        cards.insert(
+            0,
+            TourCard::new(
+                Spot::Tab(0),
+                "Approve what waits here",
+                "Changes you ask for and work Blank prepares wait here, one row each. Nothing happens until you press a row's button.",
+            ),
+        );
+    }
     cards.extend(own_cards(bar_shown));
     cards
 }
@@ -707,6 +717,11 @@ mod tests {
                 ItemState::Approved,
                 vec![
                     TourStep {
+                        at: Place::Today,
+                        title: "Start on Today".to_string(),
+                        words: "Today words".to_string(),
+                    },
+                    TourStep {
                         at: Place::List("jobs".to_string()),
                         title: "Jobs".to_string(),
                         words: "Jobs words".to_string(),
@@ -720,12 +735,25 @@ mod tests {
             ),
         ];
         let cards = first_run_cards(&workspace, &today, true);
-        assert_eq!(cards.len(), 4);
-        assert_eq!(cards[0].spot, Spot::Tab(2));
-        assert_eq!(cards[0].title, "Jobs");
-        assert_eq!(cards[1].spot, Spot::BarField);
-        assert_eq!(cards[3].spot, Spot::Middle);
-        assert_eq!(cards[3].button(), "Done");
+        assert_eq!(cards.len(), 5);
+        assert_eq!(cards[0].spot, Spot::Tab(0));
+        assert_eq!(cards[0].title, "Start on Today");
+        assert_eq!(cards[1].spot, Spot::Tab(2));
+        assert_eq!(cards[1].title, "Jobs");
+        assert_eq!(cards[2].spot, Spot::BarField);
+        assert_eq!(cards[4].spot, Spot::Middle);
+        assert_eq!(cards[4].button(), "Done");
+
+        let without_today = first_run_cards(&workspace, &today[..1], true);
+        assert_eq!(without_today.len(), 5);
+        assert_eq!(without_today[0].spot, Spot::Tab(0));
+        assert_eq!(without_today[0].title, "Approve what waits here");
+        assert_eq!(
+            without_today[0].words,
+            "Changes you ask for and work Blank prepares wait here, one row each. Nothing happens until you press a row's button."
+        );
+        assert_eq!(without_today[1].spot, Spot::Tab(1));
+        assert_eq!(without_today[1].title, "Old");
     }
 
     #[test]
