@@ -1,7 +1,8 @@
 //! A list's switch between its rows and its board, and the board itself.
 
 use blank_core::{
-    Block, BoardCard, BoardColumn, BoardPage, Json, JsonMap, ListViewKind, ListViews,
+    Block, BoardCard, BoardColumn, BoardPage, CalendarItem, CalendarPage, Json, JsonMap,
+    ListViewKind, ListViews,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -14,6 +15,7 @@ use gpui::{
 
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
+use crate::calendar_view;
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
@@ -49,6 +51,18 @@ pub(super) struct ListViewState {
     board_block: Option<Block>,
     /// Why the board's rows could not be read, when they could not.
     board_problem: Option<String>,
+    /// The rows of the list's calendar, when it declares one.
+    calendar: Option<CalendarPage>,
+    /// The calendar's items as the calendar view was last given them.
+    calendar_block: Option<Block>,
+    /// Why the calendar's rows could not be read, when they could not.
+    calendar_problem: Option<String>,
+    /// Counts calendar reads so late answers for older reads are ignored.
+    calendar_reads: u64,
+    /// The span of days the calendar was last asked for.
+    calendar_span: Option<(String, String)>,
+    /// Today's day for pictures, when the window has no store.
+    scene_today: Option<String>,
 }
 
 impl ListViewState {
@@ -60,6 +74,11 @@ impl ListViewState {
         self.board_view = None;
         self.board_block = None;
         self.board_problem = None;
+        self.calendar = None;
+        self.calendar_block = None;
+        self.calendar_problem = None;
+        self.calendar_reads = self.calendar_reads.wrapping_add(1);
+        self.calendar_span = None;
     }
 }
 
@@ -192,6 +211,7 @@ impl ListView {
     /// A page has arrived: once it carries the clicked view, the override is done.
     pub(super) fn sync_views_after_show(&mut self) {
         self.views.board_problem = None;
+        self.views.calendar_problem = None;
         let Some(target) = self.views.view_override else {
             return;
         };
@@ -231,6 +251,102 @@ impl ListView {
         self.views.board = None;
         self.views.board_block = None;
         cx.notify();
+    }
+
+    /// The calendar rows that were read last, when the list declares a calendar.
+    pub fn calendar_page(&self) -> Option<&CalendarPage> {
+        self.views.calendar.as_ref()
+    }
+
+    /// Today's day as `YYYY-MM-DD`, for pictures in a window without a store.
+    pub fn set_today_for_scene(&mut self, day: &str) {
+        self.views.scene_today = Some(day.to_string());
+    }
+
+    /// Today's day as `YYYY-MM-DD` from the store, or the day set for pictures.
+    fn calendar_today(&self, cx: &App) -> Option<String> {
+        self.store
+            .as_ref()
+            .and_then(|store| store.read(cx).date().map(str::to_string))
+            .or_else(|| self.views.scene_today.clone())
+    }
+
+    /// The first and last days the shown calendar month covers, as `YYYY-MM-DD`.
+    pub fn calendar_span(&self, cx: &App) -> Option<(String, String)> {
+        let today = self.calendar_today(cx)?;
+        calendar_view::month_span(&today)
+    }
+
+    /// Shows the calendar rows read for this list.
+    pub fn show_calendar(&mut self, mut calendar: CalendarPage, cx: &mut Context<Self>) {
+        calendar_view::order_items_by_time(&mut calendar.items);
+        let block = calendar_block(&calendar);
+        self.views.calendar = Some(calendar);
+        self.views.calendar_block = Some(block);
+        self.views.calendar_problem = None;
+        cx.notify();
+    }
+
+    /// Says why the calendar's rows could not be read, without dropping the list's rows.
+    pub fn fail_calendar(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
+        self.views.calendar_problem = Some(reason.into());
+        self.views.calendar = None;
+        self.views.calendar_block = None;
+        cx.notify();
+    }
+
+    /// Reads the list's calendar rows for the month it shows, when it declares a calendar.
+    pub(super) fn reload_calendar(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        if page.views.calendar.is_none() {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(list) = self.list_id.clone() else {
+            return;
+        };
+        let Some((first, last)) = self.calendar_span(cx) else {
+            return;
+        };
+        self.views.calendar_span = Some((first.clone(), last.clone()));
+        let query = self.current_choices().query();
+        let search = query.search;
+        let filters = query.filters;
+        let scope = self.scope.clone();
+        self.views.calendar_reads = self.views.calendar_reads.wrapping_add(1);
+        let attempt = self.views.calendar_reads;
+        let asked = store.read(cx).calendar(
+            &list,
+            scope.as_deref(),
+            search.as_deref(),
+            filters,
+            &first,
+            &last,
+            cx,
+        );
+        let Some(asked) = asked else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            this.update(cx, |this, cx| {
+                if this.views.calendar_reads != attempt
+                    || this.list_id.as_deref() != Some(list.as_str())
+                {
+                    return;
+                }
+                match answer {
+                    Ok(calendar) => this.show_calendar(calendar, cx),
+                    Err(error) => this.fail_calendar(format!("{error:#}"), cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The board view, made the first time the board is shown.
@@ -580,6 +696,34 @@ fn grouped(number: u64) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+/// A calendar's items as the calendar view draws them.
+fn calendar_block(page: &CalendarPage) -> Block {
+    let items = page
+        .items
+        .iter()
+        .map(|row| {
+            let time = row.time.as_deref().filter(|time| !time.is_empty());
+            let detail = match time {
+                Some(time) if row.detail.is_empty() => time.to_string(),
+                Some(time) => format!("{time}, {}", row.detail),
+                None => row.detail.clone(),
+            };
+            CalendarItem {
+                day: row.day.clone(),
+                name: row.name.clone(),
+                detail,
+                sheet: row.opens.as_ref().map(|at| at.kind.clone()),
+                key: row.opens.as_ref().map(|at| at.key.clone()),
+                row: page.move_day.as_ref().and(row.row_key.clone()),
+            }
+        })
+        .collect();
+    Block::Calendar {
+        title: String::new(),
+        items,
+    }
 }
 
 /// An empty board block, before the board's rows are read.

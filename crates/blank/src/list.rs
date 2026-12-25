@@ -848,6 +848,7 @@ impl ListView {
         self.more = false;
         self.asked = false;
         self.sync_views_after_show();
+        self.reload_calendar(cx);
         self.refresh_filter_count(cx);
         cx.notify();
     }
