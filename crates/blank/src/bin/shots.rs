@@ -4901,6 +4901,52 @@ mod macos {
         Ok(())
     }
 
+    /// Pictures a wide board's scrollbar at its start and partway along, and a board that
+    /// fits with no bar.
+    fn board_scroll_pictures(
+        cx: &mut VisualTestAppContext,
+        output_dir: &Path,
+        palette_name: &str,
+    ) -> Result<()> {
+        let window = cx.open_offscreen_window(size(px(960.0), px(560.0)), |window, cx| {
+            let root = board_many_scene(window, cx);
+            cx.new(|_| SceneView(root))
+        })?;
+        cx.run_until_parked();
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join(format!("board-scroll-start-{palette_name}.png"));
+        image.save(&path)?;
+        println!("{} {}x{}", path.display(), image.width(), image.height());
+        cx.simulate_event(
+            window.into(),
+            gpui::ScrollEvent {
+                position: point(px(480.0), px(240.0)),
+                delta: gpui::ScrollDelta::Pixels(point(px(-500.0), px(0.0))),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            },
+        );
+        cx.run_until_parked();
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join(format!("board-scroll-mid-{palette_name}.png"));
+        image.save(&path)?;
+        println!("{} {}x{}", path.display(), image.width(), image.height());
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+
+        let window = cx.open_offscreen_window(size(px(1200.0), px(560.0)), |window, cx| {
+            let root = board_scene_main(window, cx);
+            cx.new(|_| SceneView(root))
+        })?;
+        cx.run_until_parked();
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join(format!("board-scroll-fits-{palette_name}.png"));
+        image.save(&path)?;
+        println!("{} {}x{}", path.display(), image.width(), image.height());
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+        Ok(())
+    }
+
     /// One chart alone on the window background.
     struct ChartScene<F> {
         build: F,
@@ -10864,6 +10910,7 @@ mod macos {
                 cx.update_window(window.into(), |_, window, _| window.remove_window())?;
             }
             board_drag_pictures(&mut cx, &output_dir, palette_name)?;
+            board_scroll_pictures(&mut cx, &output_dir, palette_name)?;
         }
 
         Ok(())
