@@ -289,6 +289,7 @@ struct CalendarDrag {
     day: Day,
     name: String,
     detail: String,
+    opened: bool,
     width: Rc<Cell<f32>>,
 }
 
@@ -296,13 +297,18 @@ struct CalendarDrag {
 struct DragCopy {
     name: String,
     detail: String,
+    opened: bool,
     width: Rc<Cell<f32>>,
 }
 
 impl Render for DragCopy {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let face = item_block(&self.name, &self.detail, colors);
+        let face = if self.opened {
+            opened_row_block(&self.name, &self.detail, colors).bg(colors.bg)
+        } else {
+            item_block(&self.name, &self.detail, colors)
+        };
         div()
             .font_family(UI_FONT)
             .font_features(ui_font_features())
@@ -997,6 +1003,7 @@ impl Render for CalendarView {
                                     day,
                                     name: entry.item.name.clone(),
                                     detail: entry.item.detail.clone(),
+                                    opened: false,
                                     width: width.clone(),
                                 };
                                 div()
@@ -1016,10 +1023,12 @@ impl Render for CalendarView {
                                             });
                                             let name = drag.name.clone();
                                             let detail = drag.detail.clone();
+                                            let opened = drag.opened;
                                             let width = drag.width.clone();
                                             cx.new(|_| DragCopy {
                                                 name,
                                                 detail,
+                                                opened,
                                                 width,
                                             })
                                         },
@@ -1181,23 +1190,72 @@ impl Render for CalendarView {
             } else {
                 for (row_index, entry) in rows.iter().enumerate() {
                     let sheet = item_sheet(&entry.item);
+                    let movable = self.move_enabled && entry.item.row.is_some();
+                    let faint = self.dragging.is_some() && self.dragging == entry.item.row;
                     let mut row = opened_row_block(&entry.item.name, &entry.item.detail, colors)
                         .id(("calendar-opened-row", row_index))
-                        .when(row_index == 0, |this| this.mt(px(8.0)));
+                        .when(row_index == 0, |this| this.mt(px(8.0)))
+                        .when(faint, |this| this.opacity(0.4));
                     let handle = self.row_handles[row_index].clone();
                     row = row
                         .track_focus(&handle)
                         .on_key_down(cx.listener(Self::key_down));
                     if let Some(sheet) = sheet {
+                        if !movable {
+                            row = row.cursor_pointer();
+                        }
                         row = row
-                            .cursor_pointer()
                             .hover(move |style| style.bg(colors.hover))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 cx.emit(CalendarEvent::Opened(sheet.clone()));
                             }));
                     }
-                    section = section.child(row);
+                    let element: AnyElement = if movable {
+                        let row_value = entry.item.row.clone().expect("an item with a row");
+                        let width = Rc::new(Cell::new(0.0));
+                        let measure = width.clone();
+                        let entity = cx.entity().downgrade();
+                        let drag = CalendarDrag {
+                            row: row_value,
+                            day: opened,
+                            name: entry.item.name.clone(),
+                            detail: entry.item.detail.clone(),
+                            opened: true,
+                            width: width.clone(),
+                        };
+                        div()
+                            .flex_none()
+                            .min_w_0()
+                            .on_children_prepainted(move |children, _, _| {
+                                if let Some(bounds) = children.first() {
+                                    measure.set(f32::from(bounds.size.width));
+                                }
+                            })
+                            .child(row.cursor_grab().on_drag(
+                                drag,
+                                move |drag: &CalendarDrag, _, _, cx| {
+                                    let _ = entity.update(cx, |this, cx| {
+                                        this.dragging = Some(drag.row.clone());
+                                        cx.notify();
+                                    });
+                                    let name = drag.name.clone();
+                                    let detail = drag.detail.clone();
+                                    let opened = drag.opened;
+                                    let width = drag.width.clone();
+                                    cx.new(|_| DragCopy {
+                                        name,
+                                        detail,
+                                        opened,
+                                        width,
+                                    })
+                                },
+                            ))
+                            .into_any_element()
+                    } else {
+                        row.into_any_element()
+                    };
+                    section = section.child(element);
                 }
             }
             content = content.child(section);
