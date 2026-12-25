@@ -4,9 +4,7 @@ use gpui::{
     KeyBinding, Render, SharedString, Window, actions, div, prelude::*, px, svg,
 };
 
-use crate::TextStyles;
-
-const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+use crate::{TextStyles, icons};
 
 actions!(tick_box, [TickBoxToggle]);
 
@@ -155,7 +153,7 @@ impl Render for TickBox {
         if self.ticked {
             mark = mark.child(
                 svg()
-                    .data(CHECK)
+                    .data(icons::CHECK)
                     .flex_none()
                     .size(px(13.0))
                     .text_color(check_color),

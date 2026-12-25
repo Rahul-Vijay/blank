@@ -1,11 +1,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{App, IntoElement, RenderOnce, Styled, Window, px, svg};
 
-const RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.25" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
-const CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2 6.4l2.6 2.6L10 3.4" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-const PAUSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M4 2.5v7M8 2.5v7" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round"/></svg>"##;
-const LOOK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 1.2l4.8 4.8L6 10.8 1.2 6z" fill="#000"/></svg>"##;
-const FAIL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round"/></svg>"##;
+use crate::icons;
 
 /// The small shape at the left of a row. It tells rows apart by shape as well as colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,11 +40,11 @@ impl RenderOnce for Mark {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let (bytes, colour) = match self.kind {
-            MarkKind::Ring => (RING, colors.wait),
-            MarkKind::Check => (CHECK, colors.status_ok),
-            MarkKind::Pause => (PAUSE, colors.soft),
-            MarkKind::Look => (LOOK, colors.status_sent),
-            MarkKind::Fail => (FAIL, colors.bad),
+            MarkKind::Ring => (icons::CIRCLE_DASHED, colors.wait),
+            MarkKind::Check => (icons::CHECK, colors.status_ok),
+            MarkKind::Pause => (icons::PAUSE, colors.soft),
+            MarkKind::Look => (icons::EYE, colors.status_sent),
+            MarkKind::Fail => (icons::CIRCLE_X, colors.bad),
         };
 
         svg()

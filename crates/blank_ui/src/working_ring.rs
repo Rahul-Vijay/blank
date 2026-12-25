@@ -5,8 +5,7 @@ use gpui::{
     prelude::*, px, svg,
 };
 
-/// The ring: a 12 px circle 2 px thick with a quarter missing, in the text colour around it.
-const RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 1a5 5 0 1 1-5 5" fill="none" stroke="#000" stroke-width="2"/></svg>"##;
+use crate::icons;
 
 /// How long the ring takes to turn once.
 const TURN: Duration = Duration::from_millis(900);
@@ -48,7 +47,7 @@ impl RenderOnce for WorkingRing {
         let color = window.text_style().color;
         div().relative().flex_none().size(px(size)).child(
             svg()
-                .data(RING)
+                .data(icons::LOADER_CIRCLE)
                 .absolute()
                 .top_0()
                 .left_0()

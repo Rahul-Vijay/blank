@@ -4,11 +4,9 @@ use gpui::{
     svg,
 };
 
-use crate::TextStyles;
+use crate::{TextStyles, icons};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-
-const ARROW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M8.5 2.5L4 7l4.5 4.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// The link at the top of a sheet: an arrow and the name of the place it returns to.
 #[derive(IntoElement)]
@@ -60,7 +58,7 @@ impl RenderOnce for BackLink {
             })
             .child(
                 svg()
-                    .data(ARROW)
+                    .data(icons::ARROW_LEFT)
                     .flex_none()
                     .size(px(14.0))
                     .text_color(colors.soft)

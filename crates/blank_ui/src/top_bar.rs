@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::sizes::TOP_BAR_HEIGHT;
-use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt};
+use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt, icons};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -29,9 +29,6 @@ const STEP_GAP: f32 = 28.0;
 
 /// How far a step's number or check sits from its word.
 const STEP_MARK_GAP: f32 = 7.0;
-
-/// The gear outline for the Settings button: 16 px square, drawn with a 1.5 px stroke.
-const GEAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.94 1.69 L9.06 1.69 L9.02 3.57 A4.55 4.55 0 0 1 11.33 4.90 L12.94 3.93 L13.99 5.76 L12.35 6.67 A4.55 4.55 0 0 1 12.35 9.33 L13.99 10.24 L12.94 12.07 L11.33 11.10 A4.55 4.55 0 0 1 9.02 12.43 L9.06 14.31 L6.94 14.31 L6.98 12.43 A4.55 4.55 0 0 1 4.67 11.10 L3.06 12.07 L2.01 10.24 L3.65 9.33 A4.55 4.55 0 0 1 3.65 6.67 L2.01 5.76 L3.06 3.93 L4.67 4.90 A4.55 4.55 0 0 1 6.98 3.57 Z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
 
 /// Where one step of a [`TopBarStep`] row stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -402,7 +399,7 @@ impl RenderOnce for TopBar {
             .when(settings, |this| {
                 let mut button = Button::new("top-bar-settings-button", "")
                     .quiet()
-                    .icon_only(GEAR);
+                    .icon_only(icons::SETTINGS);
                 if let Some(handler) = on_settings_click {
                     button = button.on_click(move |event, window, cx| handler(event, window, cx));
                 }
