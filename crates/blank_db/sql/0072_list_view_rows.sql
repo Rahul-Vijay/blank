@@ -128,3 +128,55 @@ $$;
 
 REVOKE ALL ON FUNCTION blank.list_filter_where(text, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION blank.list_filter_where(text, jsonb) TO org;
+
+-- The search text a board or calendar adds to its WHERE: $3 holds the search words. A
+-- search looks at the shown columns the person did not hide, as in blank.find_list_rows.
+CREATE FUNCTION blank.list_search_where(list_id text, search_words text[]) RETURNS text
+LANGUAGE plpgsql
+STABLE
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    shown_names text[]; cell_exprs text[]; hidden_names text[]; look jsonb;
+    conds text[]; wi integer; j integer; parts text[];
+BEGIN
+    IF search_words IS NULL OR array_length(search_words, 1) IS NULL THEN
+        RETURN '';
+    END IF;
+    SELECT array_agg(s.name ORDER BY s.place),
+           array_agg(blank.list_cell_expr(list_id, s.name) ORDER BY s.place)
+      INTO shown_names, cell_exprs
+      FROM blank.list_shape(list_id) s
+     WHERE s.shown;
+    look := blank.list_look(list_id);
+    SELECT coalesce(array_agg(h.value), ARRAY[]::text[])
+      INTO hidden_names
+      FROM jsonb_array_elements_text(
+             CASE WHEN jsonb_typeof(look->'hidden') = 'array'
+                  THEN look->'hidden' ELSE '[]'::jsonb END) AS h(value);
+
+    FOR wi IN 1 .. array_length(search_words, 1) LOOP
+        IF coalesce(search_words[wi], '') <> '' THEN
+            parts := ARRAY[]::text[];
+            IF cell_exprs IS NOT NULL THEN
+                FOR j IN 1 .. array_length(cell_exprs, 1) LOOP
+                    CONTINUE WHEN shown_names[j] = ANY (hidden_names);
+                    parts := array_append(parts, format(
+                        'strpos(lower(coalesce(%s, '''')), lower(($3::text[])[%s])) > 0',
+                        cell_exprs[j], wi));
+                END LOOP;
+            END IF;
+            conds := array_append(conds, CASE
+                WHEN array_length(parts, 1) IS NULL THEN 'false'
+                ELSE '(' || array_to_string(parts, ' OR ') || ')' END);
+        END IF;
+    END LOOP;
+    IF array_length(conds, 1) IS NULL THEN
+        RETURN '';
+    END IF;
+    RETURN ' AND ' || array_to_string(conds, ' AND ');
+END
+$$;
+
+REVOKE ALL ON FUNCTION blank.list_search_where(text, text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION blank.list_search_where(text, text[]) TO org;
