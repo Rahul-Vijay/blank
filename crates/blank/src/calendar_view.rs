@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use blank_core::{Block, CalendarItem, Json, SheetRef};
+use blank_core::{Block, CalendarItem, CalendarItemRow, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles, UI_FONT, icons, ui_font_features};
 use gpui::{
@@ -424,6 +424,32 @@ pub fn month_span(day: &str) -> Option<(String, String)> {
     let day = parse_day(day)?;
     let weeks = weeks_in_month(day.year, day.month);
     Some(grid_span(day.year, day.month, weeks))
+}
+
+/// How many minutes into the day a time written as the list writes it is, such as `9:12 am`.
+fn time_minutes(text: &str) -> Option<u16> {
+    let lower = text.trim().to_ascii_lowercase();
+    let (body, afternoon) = match lower.strip_suffix(" am") {
+        Some(body) => (body, false),
+        None => (lower.strip_suffix(" pm")?, true),
+    };
+    let (hour, minute) = body.split_once(':')?;
+    let hour = hour.trim().parse::<u16>().ok()?;
+    let minute = minute.trim().parse::<u16>().ok()?;
+    if hour > 12 || minute >= 60 {
+        return None;
+    }
+    let hour = (hour % 12) + if afternoon { 12 } else { 0 };
+    Some(hour * 60 + minute)
+}
+
+/// Orders a day's rows so rows without a time stay first in their order, and rows with a
+/// time follow in the order of their times, keeping the given order on equal times.
+pub fn order_items_by_time(items: &mut [CalendarItemRow]) {
+    items.sort_by_key(|item| match item.time.as_deref().map(str::trim) {
+        Some(time) if !time.is_empty() => (true, time_minutes(time).unwrap_or(u16::MAX)),
+        _ => (false, 0),
+    });
 }
 
 /// The day written as Today's title writes it, such as `Wednesday, December 23`.
@@ -1388,6 +1414,30 @@ mod tests {
             Some(("2026-10-26".to_string(), "2026-12-06".to_string()))
         );
         assert_eq!(month_span("not a day"), None);
+    }
+
+    #[test]
+    fn rows_with_a_time_follow_rows_without_one_in_time_order() {
+        let row = |name: &str, time: Option<&str>| CalendarItemRow {
+            day: "2026-12-20".to_string(),
+            time: time.map(str::to_string),
+            name: name.to_string(),
+            detail: String::new(),
+            row_key: None,
+            opens: None,
+        };
+        let mut items = vec![
+            row("a", None),
+            row("b", Some("9:12 am")),
+            row("c", Some("2:00 pm")),
+            row("d", None),
+            row("e", Some("9:12 am")),
+            row("f", Some("12:00 pm")),
+            row("g", Some("12:05 am")),
+        ];
+        order_items_by_time(&mut items);
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["a", "d", "g", "b", "e", "f", "c"]);
     }
 
     #[test]
