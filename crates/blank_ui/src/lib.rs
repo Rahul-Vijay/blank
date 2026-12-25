@@ -26,6 +26,7 @@ pub mod badge;
 pub mod empty_state;
 
 pub mod row_menu;
+pub mod scrollbar;
 pub mod segmented;
 
 pub mod toast;
@@ -62,6 +63,7 @@ pub use badge::{Badge, BadgeTone};
 pub use empty_state::EmptyState;
 
 pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
+pub use scrollbar::Scrollbar;
 
 pub use segmented::{Segmented, SegmentedEvent};
 
