@@ -13075,6 +13075,9 @@ mod macos {
             cx.update_window(again_window, |_, window, _| window.remove_window())?;
         }
 
+        let (calendar_window, calendar_view) = open_live_window(cx, store)?;
+        let window = calendar_window;
+        let view = calendar_view;
         let mut calendar = CalendarOutcome::default();
         let mut with_calendar = None;
         for list in &lists {
@@ -13095,7 +13098,7 @@ mod macos {
         if let Some((name, list_view)) = with_calendar {
             let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
             cx.simulate_click(
-                window.into(),
+                window,
                 point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
                 Modifiers::default(),
             );
@@ -13126,10 +13129,10 @@ mod macos {
             let (left, top, width, _) = calendar_cell_box(&today, &span)
                 .ok_or_else(|| anyhow::anyhow!("today is not on the calendar's grid"))?;
             let plus = point(px(left + width - 13.0), px(top + 13.0));
-            cx.simulate_mouse_move(window.into(), plus, None, Modifiers::default());
+            cx.simulate_mouse_move(window, plus, None, Modifiers::default());
             settle(cx);
-            cx.simulate_mouse_down(window.into(), plus, MouseButton::Left, Modifiers::default());
-            cx.simulate_mouse_up(window.into(), plus, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_down(window, plus, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(window, plus, MouseButton::Left, Modifiers::default());
             wait_until(cx, "the new-row form to open from a day's plus", |cx| {
                 list_view.read(cx).form().is_some()
             })?;
@@ -13140,22 +13143,22 @@ mod macos {
                     anyhow::anyhow!("the calendar's day did not open the new-row form")
                 })?;
             let added_title = "A job added from the calendar";
-            cx.simulate_input(window.into(), added_title);
+            cx.simulate_input(window, added_title);
             settle(cx);
-            cx.simulate_keystrokes(window.into(), "tab");
+            cx.simulate_keystrokes(window, "tab");
             settle(cx);
-            cx.simulate_keystrokes(window.into(), "enter");
+            cx.simulate_keystrokes(window, "enter");
             settle(cx);
-            cx.simulate_input(window.into(), "a");
+            cx.simulate_input(window, "a");
             std::thread::sleep(Duration::from_millis(400));
             settle(cx);
-            cx.simulate_keystrokes(window.into(), "enter");
+            cx.simulate_keystrokes(window, "enter");
             settle(cx);
-            cx.update_window(window.into(), |_, window, cx| {
+            cx.update_window(window, |_, window, cx| {
                 form.update(cx, |form, cx| form.focus_add_for_scene(window, cx));
             })?;
             settle(cx);
-            cx.simulate_keystrokes(window.into(), "enter");
+            cx.simulate_keystrokes(window, "enter");
             wait_until(cx, "the new row to appear on the calendar", |cx| {
                 let told = view.read(cx).last_toast().is_some_and(|toast| {
                     toast.words == "Added."
@@ -13174,7 +13177,7 @@ mod macos {
                 "added \"{added_title}\" from the plus on {today}, it shows on that day"
             ));
             cx.simulate_click(
-                window.into(),
+                window,
                 point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
                 Modifiers::default(),
             );
@@ -13189,13 +13192,9 @@ mod macos {
                 },
             )?;
             settle(cx);
-            cx.simulate_click(
-                window.into(),
-                point(px(1274.0), px(72.0)),
-                Modifiers::default(),
-            );
+            cx.simulate_click(window, point(px(1274.0), px(72.0)), Modifiers::default());
             settle(cx);
-            cx.simulate_input(window.into(), added_title);
+            cx.simulate_input(window, added_title);
             wait_until(cx, "the added row to show under the search", |cx| {
                 list_view.read(cx).row_count() == Some(1)
             })?;
@@ -13208,7 +13207,7 @@ mod macos {
                 list_view.update(cx, |list, cx| list.open_row_menu_for_scene(0, cx));
             });
             settle(cx);
-            cx.simulate_keystrokes(window.into(), "enter");
+            cx.simulate_keystrokes(window, "enter");
             wait_until(cx, "the added row to be deleted from its menu", |cx| {
                 let told = view.read(cx).last_toast().is_some_and(|toast| {
                     toast.words == "Deleted."
@@ -13230,7 +13229,7 @@ mod macos {
             ));
 
             cx.simulate_click(
-                window.into(),
+                window,
                 point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
                 Modifiers::default(),
             );
@@ -13282,25 +13281,15 @@ mod macos {
                 px(target_box.0 + target_box.2 / 2.0),
                 px(target_box.1 + target_box.3 / 2.0),
             );
-            cx.simulate_mouse_down(
-                window.into(),
-                press,
-                MouseButton::Left,
-                Modifiers::default(),
-            );
+            cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
             cx.simulate_mouse_move(
-                window.into(),
+                window,
                 point(press.x + px(20.0), press.y),
                 Some(MouseButton::Left),
                 Modifiers::default(),
             );
-            cx.simulate_mouse_move(
-                window.into(),
-                drop,
-                Some(MouseButton::Left),
-                Modifiers::default(),
-            );
-            cx.simulate_mouse_up(window.into(), drop, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(window, drop, Some(MouseButton::Left), Modifiers::default());
+            cx.simulate_mouse_up(window, drop, MouseButton::Left, Modifiers::default());
             wait_until(cx, "the dragged calendar item to move", |cx| {
                 let told = view.read(cx).last_toast().is_some_and(|toast| {
                     toast.words == "Saved."
@@ -13316,7 +13305,7 @@ mod macos {
                 told && moved
             })?;
             settle(cx);
-            cx.simulate_keystrokes(window.into(), "cmd-z");
+            cx.simulate_keystrokes(window, "cmd-z");
             wait_until(
                 cx,
                 "taking the dragged calendar item back with Cmd+Z",
@@ -13344,11 +13333,7 @@ mod macos {
             let before_turn = cx
                 .read(|cx| list_view.read(cx).calendar_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the list's calendar rows were not there"))?;
-            cx.simulate_click(
-                window.into(),
-                point(px(1400.0), px(130.0)),
-                Modifiers::default(),
-            );
+            cx.simulate_click(window, point(px(1400.0), px(130.0)), Modifiers::default());
             wait_until(cx, "the calendar to turn to the next month", |cx| {
                 list_view
                     .read(cx)
@@ -13365,11 +13350,7 @@ mod macos {
             let after_next = cx
                 .read(|cx| list_view.read(cx).calendar_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the next month's calendar rows were not there"))?;
-            cx.simulate_click(
-                window.into(),
-                point(px(1364.0), px(130.0)),
-                Modifiers::default(),
-            );
+            cx.simulate_click(window, point(px(1364.0), px(130.0)), Modifiers::default());
             wait_until(cx, "the calendar to turn back to the month shown", |cx| {
                 list_view
                     .read(cx)
@@ -13386,7 +13367,7 @@ mod macos {
             calendar.turned = Some("turned to the next month and back".to_string());
 
             cx.simulate_click(
-                window.into(),
+                window,
                 point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
                 Modifiers::default(),
             );
@@ -13401,6 +13382,7 @@ mod macos {
                 "clicked List on \"{name}\", the list shows its {rows_before} rows again"
             ));
         }
+        cx.update_window(window, |_, window, _| window.remove_window())?;
 
         Ok((
             saved,
