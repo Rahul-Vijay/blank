@@ -1,12 +1,49 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, IntoElement, RenderOnce, SharedString, Window, canvas, div, fill, prelude::*, px,
-    size,
+    relative, size,
 };
 
 use crate::TextStyles;
 use crate::charts::{FigureFormat, format_figure_with};
 use crate::sizes::CORNER_MARK;
+
+/// A bare progress line: a 3 px track with rounded ends and its filled part.
+#[derive(IntoElement)]
+pub struct ProgressLine {
+    fraction: f32,
+}
+
+impl ProgressLine {
+    /// Creates a line filled to `fraction`, from 0 to 1.
+    pub fn new(fraction: f32) -> Self {
+        Self { fraction }
+    }
+}
+
+impl RenderOnce for ProgressLine {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let fraction = if self.fraction.is_finite() {
+            self.fraction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        div()
+            .w_full()
+            .h(px(3.0))
+            .rounded(px(2.0))
+            .bg(colors.bone)
+            .overflow_hidden()
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(fraction))
+                    .rounded(px(2.0))
+                    .bg(colors.main),
+            )
+    }
+}
 
 /// How far something is: done of a total.
 #[derive(IntoElement)]

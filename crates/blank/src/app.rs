@@ -31,8 +31,8 @@ use crate::{
     bar::{Bar, BarEvent},
     file_view::{FileEvent, FilePreview, FileView},
     first_run::{
-        ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunEvent,
-        FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
+        BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT,
+        FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     },
     list::{ListEvent, ListNotice, ListView},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
@@ -676,6 +676,17 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Gives the first-run view the time to count from, in seconds since 1970. The picture
+    /// tool uses this to hold the clock still.
+    pub fn set_first_run_clock(
+        &mut self,
+        clock: impl Fn() -> u64 + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.first_run
+            .update(cx, |view, cx| view.set_clock(clock, cx));
+    }
+
     /// Moves the keyboard to the bar's field once the frame settles.
     fn focus_bar_field(&self, window: &mut Window, cx: &mut Context<Self>) {
         let bar = self.bar.clone();
@@ -888,6 +899,7 @@ impl BlankWindow {
                             words: words.to_string(),
                             beside: String::new(),
                         }],
+                        foot: None,
                         pane: PaneContent::NothingYet { working: true },
                     }
                 } else {
@@ -901,7 +913,7 @@ impl BlankWindow {
                 let status = turn
                     .map(|turn| status_words(turn).to_string())
                     .unwrap_or_else(|| "Thinking".to_string());
-                let rows = match turn {
+                let (rows, foot) = match turn {
                     Some(turn) if !turn.steps.is_empty() => {
                         let mut seen_open = false;
                         let mut rows: Vec<FirstRunRow> = turn
@@ -923,23 +935,39 @@ impl BlankWindow {
                                 }
                             })
                             .collect();
-                        if rows.iter().all(|row| row.state == FirstRunRowState::Done) {
+                        let done = turn.steps.iter().filter(|step| step.done).count();
+                        if done == turn.steps.len() {
                             rows.push(FirstRunRow {
                                 state: FirstRunRowState::Working,
                                 words: status,
                                 beside: String::new(),
                             });
                         }
-                        rows
+                        let steps = turn.steps.len();
+                        let foot = BuildFoot {
+                            progress: (done as f32 + 0.4) / (steps as f32 + 0.6),
+                            count: Some(format!("{done} of {steps}")),
+                            started: turn.started,
+                        };
+                        (rows, foot)
                     }
-                    _ => vec![FirstRunRow {
-                        state: FirstRunRowState::Working,
-                        words: status,
-                        beside: String::new(),
-                    }],
+                    _ => {
+                        let rows = vec![FirstRunRow {
+                            state: FirstRunRowState::Working,
+                            words: status,
+                            beside: String::new(),
+                        }];
+                        let foot = BuildFoot {
+                            progress: 0.04,
+                            count: None,
+                            started: turn.and_then(|turn| turn.started),
+                        };
+                        (rows, foot)
+                    }
                 };
                 FirstRunScreen::Build {
                     rows,
+                    foot: Some(foot),
                     pane: PaneContent::NothingYet { working: true },
                 }
             }

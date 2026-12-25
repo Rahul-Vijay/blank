@@ -1,13 +1,18 @@
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    Button, Logo, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize,
+    Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, ROW_HEIGHT},
 };
 use gpui::{
     BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, relative, svg,
+    IntoElement, KeyDownEvent, Render, Task, Window, div, prelude::*, px, relative, svg,
 };
 
 use crate::{
@@ -156,8 +161,20 @@ pub struct FirstRunRow {
     pub beside: String,
 }
 
+/// The foot of the Build rail: how far the work is and how long it has run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildFoot {
+    /// How much of the work is done, from 0 to 1.
+    pub progress: f32,
+    /// The count of finished steps at the left of the clock, such as `3 of 8`. `None` shows
+    /// the clock alone.
+    pub count: Option<String>,
+    /// When the AI began, in seconds since 1970. `None` shows `0:00`.
+    pub started: Option<u64>,
+}
+
 /// What the first-run view shows.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub enum FirstRunScreen {
     /// Connect to the AI, in the state given.
     Connect(ConnectState),
@@ -170,6 +187,8 @@ pub enum FirstRunScreen {
     Build {
         /// The rows to show.
         rows: Vec<FirstRunRow>,
+        /// The foot of the rail. `None` while the workspace is still opening.
+        foot: Option<BuildFoot>,
         /// What the pane on the right shows.
         pane: PaneContent,
     },
@@ -189,6 +208,12 @@ pub struct FirstRunView {
     bar: Option<Entity<Bar>>,
     /// One keyboard focus handle for each choice row, by adapter name.
     row_focus: RefCell<HashMap<String, FocusHandle>>,
+    /// Where the view reads the time, in seconds since 1970. The picture tool fixes it.
+    clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// The last reading of the clock.
+    now: u64,
+    /// The once-a-second tick while a build shows its foot.
+    tick: Option<Task<()>>,
 }
 
 impl EventEmitter<FirstRunEvent> for FirstRunView {}
@@ -202,10 +227,15 @@ impl Default for FirstRunView {
 impl FirstRunView {
     /// A first-run view that shows the AI is being checked until it is told otherwise.
     pub fn new() -> Self {
+        let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(unix_now);
+        let now = clock();
         Self {
             screen: FirstRunScreen::Connect(ConnectState::Checking),
             bar: None,
             row_focus: RefCell::new(HashMap::new()),
+            clock,
+            now,
+            tick: None,
         }
     }
 
@@ -215,10 +245,55 @@ impl FirstRunView {
         cx.notify();
     }
 
+    /// Gives the view the time to count from, in seconds since 1970. The picture tool uses
+    /// this to hold the clock still.
+    pub fn set_clock(
+        &mut self,
+        clock: impl Fn() -> u64 + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.clock = Arc::new(clock);
+        self.now = (self.clock)();
+        cx.notify();
+    }
+
     /// Shows `screen`.
     pub fn show(&mut self, screen: FirstRunScreen, cx: &mut Context<Self>) {
         self.screen = screen;
+        self.now = (self.clock)();
+        if self.needs_clock() {
+            self.ensure_tick(cx);
+        }
         cx.notify();
+    }
+
+    /// Whether the screen shows something whose time moves.
+    fn needs_clock(&self) -> bool {
+        matches!(&self.screen, FirstRunScreen::Build { foot: Some(_), .. })
+    }
+
+    /// Starts the once-a-second tick that moves the clock while the page shows.
+    fn ensure_tick(&mut self, cx: &mut Context<Self>) {
+        if self.tick.is_some() {
+            return;
+        }
+        self.tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let keep = this.update(cx, |this, cx| {
+                    if !this.needs_clock() {
+                        return false;
+                    }
+                    this.now = (this.clock)();
+                    cx.notify();
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _cx| this.tick = None);
+        }));
     }
 
     /// The screen the view holds, as last shown.
@@ -230,11 +305,13 @@ impl FirstRunView {
     fn build(
         &self,
         rows: &[FirstRunRow],
+        foot: Option<&BuildFoot>,
         pane_content: &PaneContent,
         logo: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
+        let now = self.now;
         let rail = rail()
             .when(logo, |this| {
                 this.child(div().mb(px(22.0)).child(Logo::new().height(18.0)))
@@ -254,7 +331,8 @@ impl FirstRunView {
                     .mt(px(16.0))
                     .overflow_hidden()
                     .children(rows.iter().map(|row| rail_row(row, colors))),
-            );
+            )
+            .when_some(foot, |this, foot| this.child(build_foot(foot, now, colors)));
         workspace_screen(rail, pane_content, colors)
     }
 
@@ -503,7 +581,9 @@ impl Render for FirstRunView {
         match &self.screen {
             FirstRunScreen::Connect(state) => room(self.connect(state, window, cx)),
             FirstRunScreen::Describe { note } => room(self.describe(note, cx)),
-            FirstRunScreen::Build { rows, pane } => self.build(rows, pane, logo, cx),
+            FirstRunScreen::Build { rows, foot, pane } => {
+                self.build(rows, foot.as_ref(), pane, logo, cx)
+            }
             FirstRunScreen::Ready { rows, approving } => {
                 room(self.ready(rows, *approving, logo, cx))
             }
@@ -636,6 +716,51 @@ fn workspace_screen(rail: Div, pane_content: &PaneContent, colors: ThemeColors) 
         .overflow_hidden()
         .child(rail)
         .child(pane(pane_content, colors))
+}
+
+/// The time now in whole seconds since 1970.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0)
+}
+
+/// The foot of the Build rail: the progress line and, under it, the count and clock.
+fn build_foot(foot: &BuildFoot, now: u64, colors: ThemeColors) -> Div {
+    let clock = clock_text(foot.started, now);
+    let left = match &foot.count {
+        Some(count) => format!("{count} · {clock}"),
+        None => clock,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .child(ProgressLine::new(foot.progress))
+        .child(
+            div()
+                .mt(px(8.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .whitespace_nowrap()
+                        .child(left),
+                ),
+        )
+}
+
+/// The time since `started` as minutes and two-digit seconds, such as `2:41`. With no
+/// start time it shows `0:00`.
+fn clock_text(started: Option<u64>, now: u64) -> String {
+    let seconds = started.map_or(0, |started| now.saturating_sub(started));
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// The pane on the right: a bordered container holding a 36 px strip above the workspace

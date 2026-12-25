@@ -70,7 +70,7 @@ pub use bar_chart::BarChart;
 pub use charts::{ChartSeries, FigureFormat};
 pub use line_chart::LineChart;
 pub use number_tile::{NumberTile, TileTone};
-pub use progress_bar::ProgressBar;
+pub use progress_bar::{ProgressBar, ProgressLine};
 pub use share_chart::ShareChart;
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
 
@@ -81,8 +81,8 @@ pub mod prelude {
         ToastEvent, ToastHolder, ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
     };
     pub use crate::{
-        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, ShareChart,
-        TileTone,
+        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, ProgressLine,
+        ShareChart, TileTone,
     };
     pub use crate::{
         Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint, Logo,

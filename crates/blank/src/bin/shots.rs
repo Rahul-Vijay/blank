@@ -10,7 +10,7 @@ mod macos {
     use blank::bar::Bar;
     use blank::file_view::{DownloadFailure, FilePreview, FileState, OpenFailure};
     use blank::first_run::{
-        ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
+        BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
         FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     };
     use blank::settings::{
@@ -2229,9 +2229,16 @@ mod macos {
     /// The AI name used in the first-run pictures.
     const FIRST_RUN_AI: &str = "Stand-in";
 
+    /// The time the first-run pictures count from, in seconds since 1970.
+    const FIRST_RUN_NOW: u64 = 1_700_000_000;
+
     /// A FirstRunView holding `screen`.
     fn first_run_view(cx: &mut App, screen: FirstRunScreen) -> Entity<FirstRunView> {
-        let view = cx.new(|_| FirstRunView::new());
+        let view = cx.new(|cx| {
+            let mut view = FirstRunView::new();
+            view.set_clock(move || FIRST_RUN_NOW, cx);
+            view
+        });
         view.update(cx, |view, cx| view.show(screen, cx));
         view
     }
@@ -2421,6 +2428,15 @@ mod macos {
         rows
     }
 
+    /// The foot of a sample build whose clock reads `clock_seconds`.
+    fn first_run_foot(progress: f32, count: Option<&str>, clock_seconds: u64) -> BuildFoot {
+        BuildFoot {
+            progress,
+            count: count.map(str::to_string),
+            started: Some(FIRST_RUN_NOW - clock_seconds),
+        }
+    }
+
     /// A row in a first-run list.
     fn first_run_row(state: FirstRunRowState, words: &str, beside: &str) -> FirstRunRow {
         FirstRunRow {
@@ -2590,6 +2606,11 @@ mod macos {
             cx,
             FirstRunScreen::Build {
                 rows: first_run_step_rows(3, true, None),
+                foot: Some(first_run_foot(
+                    (3.0 + 0.4) / (8.0 + 0.6),
+                    Some("3 of 8"),
+                    161,
+                )),
                 pane: PaneContent::NothingYet { working: true },
             },
         )
@@ -2603,6 +2624,36 @@ mod macos {
                     FirstRunRowState::Working,
                     "Opening your workspace",
                 )],
+                foot: None,
+                pane: PaneContent::NothingYet { working: true },
+            },
+        )
+    }
+
+    fn first_run_build_noplan(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Build {
+                rows: vec![first_run_rail_row(
+                    FirstRunRowState::Working,
+                    "Reading your workspace",
+                )],
+                foot: Some(first_run_foot(0.04, None, 7)),
+                pane: PaneContent::NothingYet { working: true },
+            },
+        )
+    }
+
+    fn first_run_build_all(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Build {
+                rows: first_run_step_rows(8, false, Some("Looking at the screens")),
+                foot: Some(first_run_foot(
+                    (8.0 + 0.4) / (8.0 + 0.6),
+                    Some("8 of 8"),
+                    245,
+                )),
                 pane: PaneContent::NothingYet { working: true },
             },
         )
@@ -2668,6 +2719,7 @@ mod macos {
     ) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
         view.update(cx, |view, cx| {
+            view.set_first_run_clock(move || FIRST_RUN_NOW, cx);
             view.set_first_run(step, screen, window, cx);
         });
         view.into()
@@ -2724,6 +2776,11 @@ mod macos {
             FirstRunStep::Build,
             FirstRunScreen::Build {
                 rows: first_run_step_rows(3, true, None),
+                foot: Some(first_run_foot(
+                    (3.0 + 0.4) / (8.0 + 0.6),
+                    Some("3 of 8"),
+                    161,
+                )),
                 pane: PaneContent::NothingYet { working: true },
             },
             window,
@@ -5236,6 +5293,7 @@ mod macos {
                     FirstRunRowState::Working,
                     "Reading your workspace",
                 )],
+                foot: Some(first_run_foot(0.04, None, 7)),
                 pane: PaneContent::NothingYet { working: true },
             },
             window,
@@ -8561,6 +8619,24 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "first-run-build-noplan",
+                size: (1440.0, 900.0),
+                build: first_run_build_noplan,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-build-all",
+                size: (1440.0, 900.0),
+                build: first_run_build_all,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-build-small",
+                size: (1024.0, 640.0),
+                build: first_run_build,
+                hover: None,
+            },
+            Scene {
                 name: "first-run-ready",
                 size: (1440.0, 900.0),
                 build: first_run_ready,
@@ -8617,6 +8693,12 @@ mod macos {
             Scene {
                 name: "window-first-run-build",
                 size: (1440.0, 900.0),
+                build: window_first_run_build,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-build-small",
+                size: (1024.0, 640.0),
                 build: window_first_run_build,
                 hover: None,
             },
