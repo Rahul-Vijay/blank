@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Json, ListEdit, SheetRef};
+use crate::{BoardMove, Json, ListEdit, SheetRef};
 
 /// Which of a list's views a person is looking at: its columns, a board or a calendar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,6 +375,47 @@ pub struct ListPage {
     /// none.
     #[serde(default)]
     pub views: Box<ListViews>,
+}
+
+/// A board's rows, as the window draws it: the board's columns in order, its cards, and
+/// how a card may be moved.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardPage {
+    /// The values the board's columns take, in order. Values include the ones no row
+    /// holds.
+    #[serde(default)]
+    pub columns: Vec<String>,
+    /// One entry per row the call reads, at most 500.
+    #[serde(default)]
+    pub cards: Vec<BoardCardRow>,
+    /// How to move a card, when a person may. `None` when a card may not be moved.
+    #[serde(default)]
+    pub move_to: Option<BoardMove>,
+    /// How many rows match in all, when more than `cards` holds.
+    #[serde(default)]
+    pub total: Option<u64>,
+}
+
+/// One card of a list's board, from one row of its list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardCardRow {
+    /// The value of the board's `by` column, or `None` when the row has no value.
+    #[serde(default)]
+    pub column: Option<String>,
+    /// What names the card: the board's `name` column, or the list's first column.
+    pub name: String,
+    /// What stands under the name, or empty.
+    #[serde(default)]
+    pub detail: String,
+    /// The amount line, or empty.
+    #[serde(default)]
+    pub amount: String,
+    /// The row's key object for a change by hand, when the list declares its rows.
+    #[serde(default)]
+    pub row_key: Option<Json>,
+    /// What a click on the card opens, as a click on the row in the list opens it.
+    #[serde(default)]
+    pub opens: Option<SheetRef>,
 }
 
 /// How much room a column asks for across the window.
