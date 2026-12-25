@@ -8,11 +8,12 @@ use blank_theme::ActiveTheme;
 use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
 use blank_ui::{Button, TextStyles, TopBarBounds};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Context, Entity, EntityId, EventEmitter, Hsla, IntoElement,
-    Pixels, Render, Size, Window, WindowControlArea, canvas, div, fill, point, prelude::*, px,
-    size,
+    AnyElement, App, Bounds, BoxShadow, Context, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, Hsla, IntoElement, Pixels, Render, Size, Window, WindowControlArea, canvas, div,
+    fill, point, prelude::*, px, size,
 };
 
+use crate::actions::{TourClose, TourNext};
 use crate::bar::Bar;
 
 /// The cross that puts a card away: 16 px.
@@ -182,6 +183,7 @@ pub struct Tour {
     tabs: TopBarBounds,
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     bar: Entity<Bar>,
+    focus_handle: FocusHandle,
 }
 
 impl Tour {
@@ -192,6 +194,7 @@ impl Tour {
         tabs: TopBarBounds,
         bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
         bar: Entity<Bar>,
+        cx: &mut Context<Self>,
     ) -> Self {
         let at = at.min(cards.len().saturating_sub(1));
         let filtered = !cards.iter().any(|card| matches!(card.spot, Spot::Tab(_)));
@@ -203,6 +206,7 @@ impl Tour {
             tabs,
             bar_bounds,
             bar,
+            focus_handle: cx.focus_handle(),
         }
     }
 
@@ -257,6 +261,7 @@ impl Tour {
         card: Option<(AnyElement, Placement)>,
         viewport: Size<Pixels>,
         scrim: Hsla,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = f32::from(viewport.width);
         let height = f32::from(viewport.height);
@@ -289,6 +294,10 @@ impl Tour {
         div()
             .id("blank-tour")
             .occlude()
+            .track_focus(&self.focus_handle)
+            .key_context("Tour")
+            .on_action(cx.listener(|this, _: &TourNext, _, cx| this.next(cx)))
+            .on_action(cx.listener(|this, _: &TourClose, _, cx| this.close(cx)))
             .absolute()
             .top_0()
             .left_0()
@@ -393,6 +402,12 @@ impl Tour {
     }
 }
 
+impl Focusable for Tour {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl EventEmitter<TourEvent> for Tour {}
 
 impl Render for Tour {
@@ -415,12 +430,12 @@ impl Render for Tour {
                 self.at = self.at.min(self.cards.len().saturating_sub(1));
             } else {
                 self.ask_again(window, cx);
-                return self.layer(None, None, viewport, scrim);
+                return self.layer(None, None, viewport, scrim, cx);
             }
         }
 
         let Some(card) = self.cards.get(self.at).cloned() else {
-            return self.layer(None, None, viewport, scrim);
+            return self.layer(None, None, viewport, scrim, cx);
         };
         let width = if card.spot == Spot::Middle {
             MIDDLE_CARD_WIDTH
@@ -461,9 +476,9 @@ impl Render for Tour {
         };
         let Some(placement) = placement else {
             self.ask_again(window, cx);
-            return self.layer(None, None, viewport, scrim);
+            return self.layer(None, None, viewport, scrim, cx);
         };
-        self.layer(bright, Some((body, placement)), viewport, scrim)
+        self.layer(bright, Some((body, placement)), viewport, scrim, cx)
             .into_any_element()
     }
 }

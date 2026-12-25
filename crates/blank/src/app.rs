@@ -727,7 +727,8 @@ impl BlankWindow {
         let tabs = self.top_bar_bounds.clone();
         let bar_bounds = self.bar_bounds.clone();
         let bar = self.bar.clone();
-        let tour = cx.new(|_| Tour::new(cards, at, tabs, bar_bounds, bar));
+        let tour = cx.new(|cx| Tour::new(cards, at, tabs, bar_bounds, bar, cx));
+        let handle = tour.read(cx).focus_handle(cx);
         let events = cx.subscribe_in(&tour, window, |this, _, _: &TourEvent, window, cx| {
             if this.tour.is_some() {
                 this.tour = None;
@@ -737,6 +738,9 @@ impl BlankWindow {
         });
         self._tour_events = Some(events);
         self.tour = Some(tour);
+        window.defer(cx, move |window, cx| {
+            window.focus(&handle, cx);
+        });
         cx.notify();
     }
 
@@ -3011,6 +3015,10 @@ impl BlankWindow {
         if self.sign_in_screen(cx).is_some() {
             return;
         }
+        if self.tour.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         let keystroke = &event.keystroke;
         if keystroke.modifiers.platform
             || keystroke.modifiers.control
@@ -3455,7 +3463,11 @@ impl BlankWindow {
         let colors = cx.theme().colors;
         div()
             .id("blank-window")
-            .key_context("BlankWindow")
+            .key_context(if self.tour.is_some() {
+                "Tour"
+            } else {
+                "BlankWindow"
+            })
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::open_settings_action))

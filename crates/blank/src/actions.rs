@@ -33,7 +33,9 @@ actions!(
         FocusListSearch,
         ListSearchDown,
         ListSearchEscape,
-        ListFilterEscape
+        ListFilterEscape,
+        TourNext,
+        TourClose
     ]
 );
 
@@ -79,6 +81,9 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuClosed")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuOpen")),
+        KeyBinding::new("enter", TourNext, Some("Tour")),
+        KeyBinding::new("right", TourNext, Some("Tour")),
+        KeyBinding::new("escape", TourClose, Some("Tour")),
     ]);
 
     #[cfg(not(target_os = "macos"))]
@@ -125,5 +130,8 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("SheetActionForm")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuClosed")),
         KeyBinding::new("space", blank_ui::row_menu::Activate, Some("RowMenuOpen")),
+        KeyBinding::new("enter", TourNext, Some("Tour")),
+        KeyBinding::new("right", TourNext, Some("Tour")),
+        KeyBinding::new("escape", TourClose, Some("Tour")),
     ]);
 }
