@@ -24,11 +24,18 @@ const CARD_WIDTH: f32 = 292.0;
 const MIDDLE_CARD_WIDTH: f32 = 320.0;
 /// How close a card or bright part may come to the window's edge.
 const WINDOW_MARGIN: f32 = 8.0;
-/// How far the bright part grows past the part it lights.
-const BRIGHT_GROW: f32 = 2.0;
-/// A card under a tab sits this far under the top bar, and this far left of the tab.
+/// A tab's box reaches this far past its name and count, and is this tall.
+const TAB_BOX_SIDE: f32 = 8.0;
+const TAB_BOX_HEIGHT: f32 = 28.0;
+/// How far the box grows past the bar's field and the plus.
+const FIELD_BOX_GROW: f32 = 4.0;
+const PLUS_BOX_GROW: f32 = 3.0;
+/// How close a box may come to the window's edge.
+const BOX_MARGIN: f32 = 4.0;
+/// How wide the box's line is, on its own edge.
+const BOX_LINE: f32 = 2.0;
+/// A card under a tab sits this far under the top bar.
 const TAB_CARD_GAP: f32 = 12.0;
-const TAB_CARD_SHIFT: f32 = 9.0;
 /// A card above the bar or its plus sits this far above the bright part.
 const BAR_CARD_GAP: f32 = 10.0;
 /// The bar's strip around its one-line field: 16 px at each side, a 1 px top line and 8 px
@@ -261,6 +268,7 @@ impl Tour {
         card: Option<(AnyElement, Placement)>,
         viewport: Size<Pixels>,
         scrim: Hsla,
+        line: Hsla,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = f32::from(viewport.width);
@@ -306,7 +314,7 @@ impl Tour {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, _| {
-                        paint_scrim(bounds, bright, scrim, window);
+                        paint_scrim(bounds, bright, scrim, line, window);
                     },
                 )
                 .absolute()
@@ -414,6 +422,7 @@ impl Render for Tour {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let scrim = colors.scrim;
+        let line = colors.focus;
         let viewport = window.viewport_size();
 
         if !self.filtered {
@@ -430,12 +439,12 @@ impl Render for Tour {
                 self.at = self.at.min(self.cards.len().saturating_sub(1));
             } else {
                 self.ask_again(window, cx);
-                return self.layer(None, None, viewport, scrim, cx);
+                return self.layer(None, None, viewport, scrim, line, cx);
             }
         }
 
         let Some(card) = self.cards.get(self.at).cloned() else {
-            return self.layer(None, None, viewport, scrim, cx);
+            return self.layer(None, None, viewport, scrim, line, cx);
         };
         let width = if card.spot == Spot::Middle {
             MIDDLE_CARD_WIDTH
@@ -450,9 +459,10 @@ impl Render for Tour {
             Spot::Middle => Some(Placement::Middle),
             Spot::Tab(index) => match (self.tabs.mark(index), self.tabs.bar()) {
                 (Some(tab), Some(bar)) => {
-                    bright = Some(grown(tab));
+                    let lit = inside_window(tab_box(tab, bar), viewport);
+                    bright = Some(lit);
                     Some(Placement::Tab {
-                        left: f32::from(tab.left()) - TAB_CARD_SHIFT,
+                        left: f32::from(lit.left()),
                         top: f32::from(bar.bottom()) + TAB_CARD_GAP,
                     })
                 }
@@ -460,12 +470,16 @@ impl Render for Tour {
             },
             Spot::BarField | Spot::Plus => {
                 let raw = if card.spot == Spot::Plus {
-                    self.bar.read(cx).plus_bounds().or_else(|| self.bar_field())
+                    self.bar
+                        .read(cx)
+                        .plus_bounds()
+                        .map(|bounds| grown(bounds, PLUS_BOX_GROW))
+                        .or_else(|| self.bar_field().map(|bounds| grown(bounds, FIELD_BOX_GROW)))
                 } else {
-                    self.bar_field()
+                    self.bar_field().map(|bounds| grown(bounds, FIELD_BOX_GROW))
                 };
                 raw.map(|raw| {
-                    let lit = grown(raw);
+                    let lit = inside_window(raw, viewport);
                     bright = Some(lit);
                     Placement::Bar {
                         left: f32::from(lit.left()),
@@ -476,25 +490,47 @@ impl Render for Tour {
         };
         let Some(placement) = placement else {
             self.ask_again(window, cx);
-            return self.layer(None, None, viewport, scrim, cx);
+            return self.layer(None, None, viewport, scrim, line, cx);
         };
-        self.layer(bright, Some((body, placement)), viewport, scrim, cx)
+        self.layer(bright, Some((body, placement)), viewport, scrim, line, cx)
             .into_any_element()
     }
 }
 
-/// Grows a part's bounds by the tour's bright margin.
-fn grown(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+/// A tab's box: 8 px either side of its name and count, 28 px tall, centred in the top bar.
+fn tab_box(tab: Bounds<Pixels>, bar: Bounds<Pixels>) -> Bounds<Pixels> {
+    let height = px(TAB_BOX_HEIGHT);
+    let top = bar.top() + px((f32::from(bar.size.height) - TAB_BOX_HEIGHT) * 0.5);
     Bounds::new(
-        point(
-            bounds.left() - px(BRIGHT_GROW),
-            bounds.top() - px(BRIGHT_GROW),
-        ),
+        point(tab.left() - px(TAB_BOX_SIDE), top),
+        size(tab.size.width + px(TAB_BOX_SIDE * 2.0), height),
+    )
+}
+
+/// Grows a part's bounds by the box's margin.
+fn grown(bounds: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(bounds.left() - px(by), bounds.top() - px(by)),
         size(
-            bounds.size.width + px(BRIGHT_GROW * 2.0),
-            bounds.size.height + px(BRIGHT_GROW * 2.0),
+            bounds.size.width + px(by * 2.0),
+            bounds.size.height + px(by * 2.0),
         ),
     )
+}
+
+/// Keeps a box at least 4 px inside the window.
+fn inside_window(box_: Bounds<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixels> {
+    let width = f32::from(viewport.width);
+    let height = f32::from(viewport.height);
+    let box_width = f32::from(box_.size.width);
+    let box_height = f32::from(box_.size.height);
+    let left =
+        f32::from(box_.left()).clamp(BOX_MARGIN, (width - box_width - BOX_MARGIN).max(BOX_MARGIN));
+    let top = f32::from(box_.top()).clamp(
+        BOX_MARGIN,
+        (height - box_height - BOX_MARGIN).max(BOX_MARGIN),
+    );
+    Bounds::new(point(px(left), px(top)), box_.size)
 }
 
 fn clamp_left(left: f32, width: f32, viewport_width: f32) -> f32 {
@@ -502,11 +538,13 @@ fn clamp_left(left: f32, width: f32, viewport_width: f32) -> f32 {
     left.clamp(WINDOW_MARGIN, max)
 }
 
-/// Paints the dimming over the whole window, but not over `bright`.
+/// Paints the dimming over the whole window, but not over `bright`, and lines `bright`'s
+/// edge with `line`.
 fn paint_scrim(
     bounds: Bounds<Pixels>,
     bright: Option<Bounds<Pixels>>,
     color: Hsla,
+    line: Hsla,
     window: &mut Window,
 ) {
     let mut paint = |x: Pixels, y: Pixels, w: Pixels, h: Pixels| {
@@ -550,6 +588,30 @@ fn paint_scrim(
     );
     paint(bounds.left(), top, left - bounds.left(), bottom - top);
     paint(right, top, bounds.right() - right, bottom - top);
+    let width = right - left;
+    let height = bottom - top;
+    let line = |x: Pixels, y: Pixels, w: Pixels, h: Pixels, window: &mut Window| {
+        if w > px(0.0) && h > px(0.0) {
+            window.paint_quad(fill(Bounds::new(point(x, y), size(w, h)), line));
+        }
+    };
+    let thickness = px(BOX_LINE).min(width * 0.5).min(height * 0.5);
+    line(left, top, width, thickness, window);
+    line(left, bottom - thickness, width, thickness, window);
+    line(
+        left,
+        top + thickness,
+        thickness,
+        height - thickness * 2.0,
+        window,
+    );
+    line(
+        right - thickness,
+        top + thickness,
+        thickness,
+        height - thickness * 2.0,
+        window,
+    );
 }
 
 #[cfg(test)]
