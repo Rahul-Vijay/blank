@@ -40,8 +40,8 @@ mod macos {
     use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
-        Modifiers, Render, ScrollHandle, VisualTestAppContext, Window, WindowHandle, div, point,
-        prelude::*, px, size,
+        Modifiers, MouseButton, Render, ScrollHandle, VisualTestAppContext, Window, WindowHandle,
+        div, point, prelude::*, px, size,
     };
 
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
@@ -4753,6 +4753,40 @@ mod macos {
             save_scrollbar_picture(cx, window, output_dir, name, palette_name)?;
             close_scrollbar_demo(cx, window)?;
         }
+
+        let window = open_scrollbar_demo(cx, 7, 720.0, 360.0)?;
+        cx.simulate_mouse_move(
+            window.into(),
+            point(px(100.0), px(331.0)),
+            None,
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        save_scrollbar_picture(cx, window, output_dir, "scrollbar-hover", palette_name)?;
+        close_scrollbar_demo(cx, window)?;
+
+        let window = open_scrollbar_demo(cx, 7, 720.0, 360.0)?;
+        cx.simulate_mouse_down(
+            window.into(),
+            point(px(100.0), px(331.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            window.into(),
+            point(px(268.0), px(20.0)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        save_scrollbar_picture(cx, window, output_dir, "scrollbar-dragged", palette_name)?;
+        cx.simulate_mouse_up(
+            window.into(),
+            point(px(268.0), px(20.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        close_scrollbar_demo(cx, window)?;
 
         let window = open_scrollbar_demo(cx, 3, 720.0, 360.0)?;
         save_scrollbar_picture(cx, window, output_dir, "scrollbar-fits", palette_name)?;
