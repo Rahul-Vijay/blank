@@ -3,11 +3,12 @@
 use std::{cell::Cell, rc::Rc};
 
 use blank_core::{Block, CalendarItem, SheetRef};
-use blank_theme::ActiveTheme;
+use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles, icons};
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding,
-    KeyDownEvent, Render, ScrollHandle, Subscription, Window, actions, div, prelude::*, px,
+    KeyDownEvent, Render, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, div,
+    prelude::*, px,
 };
 
 actions!(
@@ -267,6 +268,11 @@ fn entries_from(items: &[CalendarItem]) -> Vec<Entry> {
 pub enum CalendarEvent {
     /// Something that opens another sheet was clicked.
     Opened(SheetRef),
+    /// The plus on `day` was clicked, asking to add something on that day.
+    AddOn {
+        /// The day as `YYYY-MM-DD`.
+        day: String,
+    },
 }
 
 /// The sheet an item opens, when it names both a kind and a key.
@@ -277,6 +283,11 @@ fn item_sheet(item: &CalendarItem) -> Option<SheetRef> {
         kind: kind.to_string(),
         key: key.to_string(),
     })
+}
+
+/// The day written `YYYY-MM-DD`.
+fn day_text(day: Day) -> String {
+    format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
 }
 
 /// The day written as Today's title writes it, such as `Wednesday, December 23`.
@@ -310,6 +321,8 @@ pub struct CalendarView {
     keyboard_inside: bool,
     /// Restores the keyboard when a focused row of the opened day is no longer drawn.
     focus_lost_subscription: Option<Subscription>,
+    /// Whether a plus is shown on each day to add something on it.
+    add_enabled: bool,
 }
 
 impl CalendarView {
@@ -342,7 +355,50 @@ impl CalendarView {
             remembered_day: None,
             keyboard_inside: false,
             focus_lost_subscription: None,
+            add_enabled: false,
         }
+    }
+
+    /// Turns the plusses that add something on a day on or off.
+    pub fn set_add_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.add_enabled != enabled {
+            self.add_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// A small plus that asks to add something on `day`.
+    fn add_plus(
+        &self,
+        id: String,
+        day: Day,
+        colors: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let day_name = day_text(day);
+        let icon_id = format!("{id}-icon");
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(CalendarEvent::AddOn {
+                    day: day_name.clone(),
+                });
+            }))
+            .child(
+                gpui::svg()
+                    .data(icons::PLUS)
+                    .id(icon_id)
+                    .flex_none()
+                    .size(px(14.0))
+                    .text_color(colors.soft)
+                    .hover(move |style| style.text_color(colors.ink)),
+            )
     }
 
     /// Gives the view a new block. It stays on the month it shows, keeps the keys where
@@ -575,6 +631,7 @@ impl Render for CalendarView {
             }));
         }
         let colors = cx.theme().colors;
+        let calendar_id = cx.entity_id().as_non_zero_u64().get();
         let year = self.selected.year;
         let month = self.selected.month;
         let len = month_len(year, month);
@@ -741,6 +798,24 @@ impl Render for CalendarView {
                                 })
                                 .child(day.day.to_string()),
                         );
+                    if self.add_enabled {
+                        let group =
+                            SharedString::from(format!("calendar-day-{calendar_id}-{index}"));
+                        inner = inner.group(group.clone()).child(
+                            self.add_plus(
+                                format!("calendar-day-add-{calendar_id}-{index}"),
+                                day,
+                                colors,
+                                cx,
+                            )
+                            .absolute()
+                            .top(px(3.0))
+                            .right(px(3.0))
+                            .size(px(20.0))
+                            .opacity(0.0)
+                            .group_hover(group, |style| style.opacity(1.0)),
+                        );
+                    }
                     let day_entries: Vec<&Entry> = self
                         .entries
                         .iter()
@@ -861,23 +936,58 @@ impl Render for CalendarView {
                     self.row_handles[index] = self.row_handles[index].clone().tab_stop(opens);
                 }
             }
-            let header = div()
-                .flex()
-                .items_baseline()
-                .gap(px(6.0))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .text_strong()
-                        .text_color(colors.ink)
-                        .child(day_heading(opened)),
-                )
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .child(rows.len().to_string()),
-                );
+            let header = if self.add_enabled {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_strong()
+                                    .text_color(colors.ink)
+                                    .child(day_heading(opened)),
+                            )
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .text_color(colors.soft)
+                                    .child(rows.len().to_string()),
+                            ),
+                    )
+                    .child(
+                        self.add_plus(
+                            format!("calendar-add-opened-{calendar_id}"),
+                            opened,
+                            colors,
+                            cx,
+                        )
+                        .size(px(18.0)),
+                    )
+            } else {
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(day_heading(opened)),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(rows.len().to_string()),
+                    )
+            };
             let mut section = div()
                 .id("calendar-opened-day")
                 .flex_none()

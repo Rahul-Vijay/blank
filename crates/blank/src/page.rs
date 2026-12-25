@@ -309,6 +309,7 @@ impl PageView {
                     key: at.key.clone(),
                 }));
             }
+            CalendarEvent::AddOn { .. } => {}
         }
     }
 
