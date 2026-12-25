@@ -6,6 +6,7 @@ pub mod chip;
 pub mod date_picker;
 pub mod field;
 pub mod fonts;
+pub mod icons;
 pub mod key_hint;
 pub mod logo;
 pub mod long_text;

@@ -1,0 +1,135 @@
+//! The Lucide icons Blank draws, each under its Lucide name.
+//!
+//! The SVG files are Lucide's own, copied unchanged from `lucide-static` 1.96.0. GPUI draws
+//! an SVG as a monochrome shape in the colour of the text around it.
+
+/// One icon from the home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Icon {
+    /// The icon's Lucide name.
+    pub name: &'static str,
+    /// The icon's SVG file.
+    pub svg: &'static [u8],
+}
+
+/// An arrow pointing down.
+pub const ARROW_DOWN: &[u8] = include_bytes!("../assets/icons/arrow-down.svg");
+/// An arrow pointing left.
+pub const ARROW_LEFT: &[u8] = include_bytes!("../assets/icons/arrow-left.svg");
+/// An arrow pointing up.
+pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
+/// A calendar page.
+pub const CALENDAR: &[u8] = include_bytes!("../assets/icons/calendar.svg");
+/// A tick.
+pub const CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
+/// A chevron pointing down.
+pub const CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.svg");
+/// A chevron pointing left.
+pub const CHEVRON_LEFT: &[u8] = include_bytes!("../assets/icons/chevron-left.svg");
+/// A chevron pointing right.
+pub const CHEVRON_RIGHT: &[u8] = include_bytes!("../assets/icons/chevron-right.svg");
+/// A dashed ring.
+pub const CIRCLE_DASHED: &[u8] = include_bytes!("../assets/icons/circle-dashed.svg");
+/// A ring with a cross in it.
+pub const CIRCLE_X: &[u8] = include_bytes!("../assets/icons/circle-x.svg");
+/// Three dots in a row.
+pub const ELLIPSIS: &[u8] = include_bytes!("../assets/icons/ellipsis.svg");
+/// An eye.
+pub const EYE: &[u8] = include_bytes!("../assets/icons/eye.svg");
+/// A board's columns.
+pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
+/// A bulleted list.
+pub const LIST: &[u8] = include_bytes!("../assets/icons/list.svg");
+/// A ring with a gap, for something working.
+pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
+/// Two pause bars.
+pub const PAUSE: &[u8] = include_bytes!("../assets/icons/pause.svg");
+/// A plus.
+pub const PLUS: &[u8] = include_bytes!("../assets/icons/plus.svg");
+/// A magnifying glass.
+pub const SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
+/// A gear.
+pub const SETTINGS: &[u8] = include_bytes!("../assets/icons/settings.svg");
+/// A cross.
+pub const X: &[u8] = include_bytes!("../assets/icons/x.svg");
+
+/// Every icon in the home, in Lucide name order.
+pub const ALL: &[Icon] = &[
+    Icon {
+        name: "arrow-down",
+        svg: ARROW_DOWN,
+    },
+    Icon {
+        name: "arrow-left",
+        svg: ARROW_LEFT,
+    },
+    Icon {
+        name: "arrow-up",
+        svg: ARROW_UP,
+    },
+    Icon {
+        name: "calendar",
+        svg: CALENDAR,
+    },
+    Icon {
+        name: "check",
+        svg: CHECK,
+    },
+    Icon {
+        name: "chevron-down",
+        svg: CHEVRON_DOWN,
+    },
+    Icon {
+        name: "chevron-left",
+        svg: CHEVRON_LEFT,
+    },
+    Icon {
+        name: "chevron-right",
+        svg: CHEVRON_RIGHT,
+    },
+    Icon {
+        name: "circle-dashed",
+        svg: CIRCLE_DASHED,
+    },
+    Icon {
+        name: "circle-x",
+        svg: CIRCLE_X,
+    },
+    Icon {
+        name: "ellipsis",
+        svg: ELLIPSIS,
+    },
+    Icon {
+        name: "eye",
+        svg: EYE,
+    },
+    Icon {
+        name: "kanban",
+        svg: KANBAN,
+    },
+    Icon {
+        name: "list",
+        svg: LIST,
+    },
+    Icon {
+        name: "loader-circle",
+        svg: LOADER_CIRCLE,
+    },
+    Icon {
+        name: "pause",
+        svg: PAUSE,
+    },
+    Icon {
+        name: "plus",
+        svg: PLUS,
+    },
+    Icon {
+        name: "search",
+        svg: SEARCH,
+    },
+    Icon {
+        name: "settings",
+        svg: SETTINGS,
+    },
+    Icon { name: "x", svg: X },
+];
