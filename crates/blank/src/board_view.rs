@@ -818,6 +818,24 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Where to press on the first card of `from` and let go on the column at `to`, for the
+    /// walk-through's drag.
+    pub fn drag_points_for_scene(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        let bounds = self.column_bounds.borrow();
+        let source = bounds.get(from)?.as_ref()?;
+        let target = bounds.get(to)?.as_ref()?;
+        let press = point(source.left() + px(40.0), source.top() + px(55.0));
+        let release = point(
+            target.left() + target.size.width * 0.5,
+            target.top() + px(100.0),
+        );
+        Some((press, release))
+    }
+
     /// Ends a drag in progress without moving the card.
     fn finish_drag(&mut self, cx: &mut Context<Self>) {
         if self.drag.take().is_some() {
