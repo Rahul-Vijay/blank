@@ -22,7 +22,7 @@ use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Point,
     Render, ScrollEvent, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle,
-    Window, canvas, div, point, prelude::*, px, relative, svg, uniform_list,
+    WeakEntity, Window, canvas, div, point, prelude::*, px, relative, svg, uniform_list,
 };
 
 use crate::{
@@ -204,6 +204,8 @@ pub struct ListView {
     form_scroll: ScrollHandle,
     /// Where the rows stand on screen, for finding the row under the pointer.
     rows_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// How wide the list's own room is, measured when it is first drawn.
+    room_width: Rc<StateCell<f32>>,
     /// The row the pointer is over.
     hovered_row: Option<usize>,
     /// Each row's menu, made when its mark is first shown.
@@ -263,6 +265,7 @@ impl Default for ListView {
             new_row_focus: None,
             form_scroll: ScrollHandle::new(),
             rows_bounds: Rc::new(RefCell::new(None)),
+            room_width: Rc::new(StateCell::new(0.0)),
             hovered_row: None,
             row_menus: Rc::new(RefCell::new(HashMap::new())),
             selected: Vec::new(),
@@ -1508,7 +1511,7 @@ impl ListView {
         let Some(page) = self.page.as_ref() else {
             return div().into_any_element();
         };
-        let geometry = self.table_geometry(page, f32::from(window.viewport_size().width));
+        let geometry = self.table_geometry(page, self.list_room_width(window));
         let row = &page.rows[row_index];
         let can_delete = page.edit.as_ref().is_some_and(|edit| edit.can_delete);
         let has_selection = !self.selected.is_empty();
@@ -1709,9 +1712,23 @@ fn sideways_delta(delta: Point<Pixels>, shift: bool, plain_horizontal: bool) -> 
 
 /// Watches the pointer scrolling over `bounds` and moves `handle` sideways by the amount
 /// `sideways_delta` gives. It catches the event before the area under it scrolls.
-fn sideways_scroll_area(handle: ScrollHandle, plain_horizontal: bool) -> AnyElement {
+fn sideways_scroll_area(
+    handle: ScrollHandle,
+    plain_horizontal: bool,
+    room: Option<(Rc<StateCell<f32>>, WeakEntity<ListView>)>,
+) -> AnyElement {
     canvas(
-        |_, _, _| {},
+        move |bounds, _, cx| {
+            if let Some((width, entity)) = room {
+                let measured = f32::from(bounds.size.width);
+                if (width.get() - measured).abs() > 0.5 {
+                    width.set(measured);
+                    cx.defer(move |cx| {
+                        let _ = entity.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            }
+        },
         move |bounds, _, window, _cx| {
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -1798,6 +1815,17 @@ impl ListView {
             least,
             table_width,
             sideways,
+        }
+    }
+
+    /// How wide the list's room is: the width it was last drawn at, or the window's width
+    /// before the first drawing.
+    fn list_room_width(&self, window: &Window) -> f32 {
+        let width = self.room_width.get();
+        if width > 0.0 {
+            width
+        } else {
+            f32::from(window.viewport_size().width)
         }
     }
 
@@ -2016,7 +2044,7 @@ impl Render for ListView {
 
         let choices = self.current_choices();
         let finding = choices.is_finding();
-        let geometry = self.table_geometry(page, viewport_width);
+        let geometry = self.table_geometry(page, self.list_room_width(window));
         let rows_empty = page.rows.is_empty();
         let base_scroll = self.scroll.0.borrow().base_handle.clone();
         let header_scroll = if rows_empty {
@@ -2085,7 +2113,11 @@ impl Render for ListView {
                     .bg(colors.bg)
                     .child(self.columns_action(window, cx)),
             )
-            .child(sideways_scroll_area(header_scroll, true));
+            .child(sideways_scroll_area(
+                header_scroll,
+                true,
+                Some((self.room_width.clone(), cx.entity().downgrade())),
+            ));
         let header = self.with_add_column_form(header);
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
@@ -2199,7 +2231,7 @@ impl Render for ListView {
                         .min_w_0()
                         .child(body)
                         .child(tracker)
-                        .child(sideways_scroll_area(scroll.clone(), false)),
+                        .child(sideways_scroll_area(scroll.clone(), false, None)),
                 )
                 .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll));
         }
@@ -2269,7 +2301,7 @@ impl Render for ListView {
                     .min_w_0()
                     .child(rows)
                     .child(tracker)
-                    .child(sideways_scroll_area(scroll.clone(), false)),
+                    .child(sideways_scroll_area(scroll.clone(), false, None)),
             )
             .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll))
     }
