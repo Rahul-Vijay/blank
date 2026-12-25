@@ -99,10 +99,21 @@ impl ListViews {
         });
         ListViews { board, calendar }
     }
+
+    /// Whether the list has `view`: always the list, and a board or calendar only when
+    /// the comment declares one.
+    pub fn has(&self, view: ListViewKind) -> bool {
+        match view {
+            ListViewKind::List => true,
+            ListViewKind::Board => self.board.is_some(),
+            ListViewKind::Calendar => self.calendar.is_some(),
+        }
+    }
 }
 
-/// How a person arranged a list's columns for themselves. Empty means the list as it was
-/// built. A column is always named by the view's own column name, never by a label.
+/// How a person arranged a list for themselves: its columns and the view they chose.
+/// Empty means the list as it was built. A column is always named by the view's own
+/// column name, never by a label.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListLook {
     /// The view's own column names in the order to show them.
@@ -114,6 +125,9 @@ pub struct ListLook {
     /// The name the person gave a column, by the view's own column name.
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
+    /// The view the person last chose for this list. `List` when they chose none.
+    #[serde(default)]
+    pub view: ListViewKind,
 }
 
 /// Why a look could not be put in place; one plain sentence for the person.
@@ -146,7 +160,10 @@ impl LookRefusal {
 impl ListLook {
     /// Whether the person has not arranged this list at all.
     pub fn is_empty(&self) -> bool {
-        self.order.is_empty() && self.hidden.is_empty() && self.labels.is_empty()
+        self.order.is_empty()
+            && self.hidden.is_empty()
+            && self.labels.is_empty()
+            && self.view == ListViewKind::List
     }
 
     /// The name a column stands under, which is the person's own name or its own name.
@@ -187,6 +204,7 @@ impl ListLook {
             order,
             hidden,
             labels,
+            view: self.view,
         }
     }
 
@@ -246,11 +264,26 @@ impl ListLook {
                 }
             }
         }
+        let view = match object.get("view") {
+            Some(Json::String(name)) if name == "board" => ListViewKind::Board,
+            Some(Json::String(name)) if name == "calendar" => ListViewKind::Calendar,
+            _ => ListViewKind::List,
+        };
         ListLook {
             order: names("order"),
             hidden: names("hidden"),
             labels,
+            view,
         }
+    }
+
+    /// The look with a chosen view the list does not have set back to the list.
+    pub fn clean_views(&self, views: &ListViews) -> ListLook {
+        let mut look = self.clone();
+        if !views.has(look.view) {
+            look.view = ListViewKind::List;
+        }
+        look
     }
 
     /// Cleans the look against the view's columns and checks that the arrangement can be
@@ -518,6 +551,7 @@ mod tests {
                 ("Gone".to_string(), "X".to_string()),
                 ("Value".to_string(), " ".to_string()),
             ]),
+            ..Default::default()
         };
         let cleaned = look.clean(&columns);
         assert_eq!(cleaned.order, vec!["Owner", "Type"]);
@@ -837,5 +871,33 @@ mod tests {
             ListViews::read(Some(&serde_json::json!("none"))),
             ListViews::default()
         );
+    }
+
+    #[test]
+    fn a_look_keeps_a_view_the_list_has() {
+        let views = ListViews {
+            board: Some(BoardView {
+                by: "Stage".to_string(),
+                name: None,
+                detail: None,
+                amount: None,
+            }),
+            calendar: None,
+        };
+        let old: Json = serde_json::json!({"order": ["Job"]});
+        assert_eq!(ListLook::from_json(Some(&old)).view, ListViewKind::List);
+        let chosen: Json = serde_json::json!({"view": "calendar"});
+        let chosen = ListLook::from_json(Some(&chosen));
+        assert_eq!(chosen.view, ListViewKind::Calendar);
+        assert!(!chosen.is_empty());
+        assert_eq!(chosen.clean_views(&views), ListLook::default());
+        let board = ListLook {
+            view: ListViewKind::Board,
+            ..Default::default()
+        };
+        assert!(!board.is_empty());
+        assert_eq!(board.clean_views(&views), board);
+        let unknown: Json = serde_json::json!({"view": "timeline"});
+        assert_eq!(ListLook::from_json(Some(&unknown)).view, ListViewKind::List);
     }
 }

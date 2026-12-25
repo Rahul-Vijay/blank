@@ -70,9 +70,13 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<ListLook>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            crate::lists::read_only(&db, async |conn| read_look(&mut *conn, &list).await)
-                .await
-                .context("read the list's look")
+            crate::lists::read_only(&db, async |conn| {
+                let look = read_look(&mut *conn, &list).await?;
+                let views = crate::lists::list_views(&mut *conn, &list).await?;
+                Ok(look.clean_views(&views))
+            })
+            .await
+            .context("read the list's look")
         })
     }
 
@@ -96,6 +100,12 @@ impl Database {
                 Ok(cleaned) => cleaned,
                 Err(why) => return Ok(LookArranged::refused(why)),
             };
+            let views = crate::lists::read_only(&db, async |conn| {
+                crate::lists::list_views(&mut *conn, &list).await
+            })
+            .await
+            .context("read the list's views")?;
+            let cleaned = cleaned.clean_views(&views);
             if cleaned.is_empty() {
                 sqlx::query("DELETE FROM blank_core.list_looks WHERE list_id = $1")
                     .bind(&list)

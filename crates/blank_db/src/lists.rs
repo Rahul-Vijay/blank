@@ -111,6 +111,14 @@ async fn list_settings(conn: &mut PgConnection, id: &str) -> anyhow::Result<Opti
     Ok(settings.as_deref().and_then(parse_json))
 }
 
+/// Reads the views a list's comment declares, or none when it is not a list.
+pub(crate) async fn list_views(conn: &mut PgConnection, id: &str) -> anyhow::Result<ListViews> {
+    let settings = list_settings(conn, id).await?;
+    Ok(ListViews::read(
+        settings.as_ref().and_then(|settings| settings.get("views")),
+    ))
+}
+
 /// A positive number the AI wrote, or `None` when the value is not one.
 fn positive(value: Option<&Json>) -> Option<f32> {
     match value? {
@@ -189,6 +197,7 @@ pub(crate) async fn list_columns_and_edit(
 ) -> anyhow::Result<ListColumns> {
     let kinds = sheet_kinds(&mut *conn).await?;
     let settings = list_settings(&mut *conn, id).await?;
+    let views = ListViews::read(settings.as_ref().and_then(|settings| settings.get("views")));
     let shape: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT name, kind, sheet FROM blank.list_columns($1)")
             .bind(id)
@@ -196,7 +205,7 @@ pub(crate) async fn list_columns_and_edit(
             .await?;
     let names: Vec<String> = shape.iter().map(|(name, _, _)| name.clone()).collect();
     let look = crate::looks::read_look(&mut *conn, id).await?;
-    let look = look.clean(&names);
+    let look = look.clean(&names).clean_views(&views);
     let places = crate::looks::places(&look, &names);
     let all_columns = shape
         .into_iter()
@@ -227,7 +236,6 @@ pub(crate) async fn list_columns_and_edit(
     {
         first.form = Some(form);
     }
-    let views = ListViews::read(settings.as_ref().and_then(|settings| settings.get("views")));
     let edit = crate::edits::list_edit(&mut *conn, id, &columns).await?;
     Ok(ListColumns {
         columns,

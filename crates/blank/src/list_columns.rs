@@ -1020,6 +1020,7 @@ fn moved_look(look: &ListLook, visible: &[String], column: &str, left: bool) -> 
         order,
         hidden: look.hidden.clone(),
         labels: look.labels.clone(),
+        view: look.view,
     })
 }
 
@@ -1035,6 +1036,7 @@ fn hidden_look(look: &ListLook, visible: &[String], column: &str) -> ListLook {
         order,
         hidden,
         labels: look.labels.clone(),
+        view: look.view,
     }
 }
 

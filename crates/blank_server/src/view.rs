@@ -733,6 +733,7 @@ mod tests {
                     labels: [("Assigned to".to_string(), "Owner".to_string())]
                         .into_iter()
                         .collect(),
+                    ..Default::default()
                 },
             },
             Found::Sheet {
