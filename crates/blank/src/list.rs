@@ -10,7 +10,7 @@ mod list_columns;
 
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
-    ListLook, ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount, columns_that_fit,
+    ListLook, ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -231,9 +231,6 @@ pub struct ListView {
     page: Option<ListPage>,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
-    figure_column: Option<usize>,
-    /// Which columns there is room for, worked out each time the list is drawn.
-    shown: Vec<bool>,
     /// What the header row keeps for the column menu and the Columns list.
     column_state: list_columns::ColumnState,
     problem: Option<String>,
@@ -281,8 +278,6 @@ impl Default for ListView {
             page: None,
             rooms: Vec::new(),
             name_column: None,
-            figure_column: None,
-            shown: Vec::new(),
             column_state: Default::default(),
             problem: None,
             scroll: UniformListScrollHandle::new(),
@@ -796,7 +791,6 @@ impl ListView {
         }
         self.rooms = page.rooms();
         self.name_column = page.name_column();
-        self.figure_column = page.figure_column();
         // The keyboard's row stays where it is while that row still exists.
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
         self.picked_row = self.picked_row.filter(|&row| row < page.rows.len());
@@ -827,7 +821,6 @@ impl ListView {
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
-        self.figure_column = None;
         self.problem = None;
         self.cursor = None;
         self.picked_row = None;
@@ -891,9 +884,6 @@ impl ListView {
                 field_of_column.push(None);
             }
         }
-        let chars = (window.viewport_size().width / px(8.0)) as u32;
-        let shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
-        self.shown = shown.clone();
         let origin = Origin::List {
             list: self.list_id.clone().unwrap_or_default(),
         };
@@ -908,7 +898,6 @@ impl ListView {
                 .columns
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| shown.get(*index).copied().unwrap_or(true))
                 .map(|(index, _)| FormSlot {
                     field: field_of_column.get(index).copied().flatten(),
                     room: self
@@ -1087,7 +1076,6 @@ impl ListView {
         self.page = None;
         self.rooms.clear();
         self.name_column = None;
-        self.figure_column = None;
         self.cursor = None;
         self.picked_row = None;
         self.more = false;
@@ -1560,9 +1548,6 @@ impl ListView {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_row(row_index, cx)));
         }
         for (index, column) in page.columns.iter().enumerate() {
-            if !self.is_shown(index) {
-                continue;
-            }
             let room = self.rooms[index];
             let is_name = self.name_column == Some(index);
             let side = column_side(column);
@@ -1655,10 +1640,6 @@ impl ListView {
             );
         }
         element.into_any_element()
-    }
-
-    fn is_shown(&self, column: usize) -> bool {
-        self.shown.get(column).copied().unwrap_or(true)
     }
 }
 
@@ -1820,10 +1801,6 @@ impl Render for ListView {
             );
         }
 
-        // A list is as wide as its window, and a character is about 8 wide.
-        let chars = (window.viewport_size().width / px(8.0)) as u32;
-        self.shown = columns_that_fit(&self.rooms, &[self.name_column, self.figure_column], chars);
-
         if self.selected.is_empty() {
             self.selection_bar = None;
             self.selection_events = None;
@@ -1897,9 +1874,6 @@ impl Render for ListView {
             .text_meta()
             .text_color(colors.soft);
         for (index, column) in page.columns.iter().enumerate() {
-            if !self.is_shown(index) {
-                continue;
-            }
             header = header.child(self.column_header_cell(index, column, window, cx));
         }
         header = header.child(self.columns_action(window, cx));
