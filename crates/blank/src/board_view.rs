@@ -839,20 +839,7 @@ impl BoardView {
             .and_then(|column| column.get(card_index))
             .and_then(|menu| menu.clone());
         let click_opens = opens.clone();
-        let mut content = card_content(card, menu.is_some(), colors)
-            .id((
-                gpui::ElementId::from(("board-card-hit", column_index)),
-                card_index.to_string(),
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
-                this.click_card(spot, click_opens.clone(), cx);
-            }));
-        if opens.is_some() {
-            content = content.cursor_pointer();
-        }
-
-        div()
+        let mut element = div()
             .id((
                 gpui::ElementId::from(("board-card", column_index)),
                 card_index.to_string(),
@@ -865,11 +852,21 @@ impl BoardView {
             .border_color(colors.edge)
             .bg(if is_cursor { colors.pick } else { colors.tile })
             .hover(move |style| style.border_color(colors.edge_over))
-            .child(content)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.click_card(spot, click_opens.clone(), cx);
+            }))
+            .child(card_content(card, menu.is_some(), colors).id((
+                gpui::ElementId::from(("board-card-hit", column_index)),
+                card_index.to_string(),
+            )))
             .when_some(menu, |this, menu| {
                 this.child(div().absolute().top(px(6.0)).right(px(6.0)).child(menu))
-            })
-            .into_any_element()
+            });
+        if opens.is_some() {
+            element = element.cursor_pointer();
+        }
+        element.into_any_element()
     }
 }
 
