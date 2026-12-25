@@ -3162,8 +3162,12 @@ fn status_words(turn: &Turn) -> &'static str {
     match turn.state {
         TurnState::Queued => "Waiting",
         TurnState::Running => match turn.activity.as_deref() {
-            Some("guide" | "workspace" | "read" | "today") => "Reading your workspace",
+            Some("guide") => "Reading how Blank works",
+            Some("workspace" | "read" | "today") => "Reading your workspace",
+            Some("plan") => "Planning",
+            Some("write") => "Writing",
             Some("try_change") => "Trying the change",
+            Some("look") => "Looking at the screens",
             Some("propose_change" | "propose_rows" | "fact") => "Preparing it for Today",
             Some("file_tools" | "file_tool") => "Working on a file",
             _ => "Thinking",
@@ -3780,15 +3784,31 @@ mod tests {
             error: None,
         };
         assert_eq!(status_words(&turn(TurnState::Queued, None)), "Waiting");
-        for activity in ["guide", "workspace", "read", "today"] {
+        assert_eq!(
+            status_words(&turn(TurnState::Running, Some("guide"))),
+            "Reading how Blank works"
+        );
+        for activity in ["workspace", "read", "today"] {
             assert_eq!(
                 status_words(&turn(TurnState::Running, Some(activity))),
                 "Reading your workspace"
             );
         }
         assert_eq!(
+            status_words(&turn(TurnState::Running, Some("plan"))),
+            "Planning"
+        );
+        assert_eq!(
+            status_words(&turn(TurnState::Running, Some("write"))),
+            "Writing"
+        );
+        assert_eq!(
             status_words(&turn(TurnState::Running, Some("try_change"))),
             "Trying the change"
+        );
+        assert_eq!(
+            status_words(&turn(TurnState::Running, Some("look"))),
+            "Looking at the screens"
         );
         for activity in ["propose_change", "propose_rows", "fact"] {
             assert_eq!(
@@ -3796,7 +3816,13 @@ mod tests {
                 "Preparing it for Today"
             );
         }
-        for activity in [None, Some("think"), Some("write"), Some("other")] {
+        for activity in ["file_tools", "file_tool"] {
+            assert_eq!(
+                status_words(&turn(TurnState::Running, Some(activity))),
+                "Working on a file"
+            );
+        }
+        for activity in [None, Some("think"), Some("other")] {
             assert_eq!(
                 status_words(&turn(TurnState::Running, activity)),
                 "Thinking"
