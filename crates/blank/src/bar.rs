@@ -164,6 +164,15 @@ impl Bar {
         self.field.focus_handle(cx).focus(window, cx);
     }
 
+    /// Opens the plus menu, for pictures.
+    pub fn preview_plus_menu_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.plus_menu.focus_handle(cx);
+        window.defer(cx, move |window, cx| {
+            handle.focus(window, cx);
+            handle.dispatch_action(&blank_ui::row_menu::Activate, window, cx);
+        });
+    }
+
     /// Whether the keyboard is in the field, so that what is typed already goes there.
     pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.field.focus_handle(cx).is_focused(window)

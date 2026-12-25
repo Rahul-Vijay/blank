@@ -3897,6 +3897,46 @@ mod macos {
         cx.new(|_| BarReplyScene { bar }).into()
     }
 
+    struct BarBottomScene {
+        bar: Entity<Bar>,
+    }
+
+    impl Render for BarBottomScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+
+            div()
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(self.bar.clone())
+        }
+    }
+
+    /// One bar with text typed in its field.
+    fn bar_typed_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_text("signed over $5,000", cx);
+            bar.focus_field(window, cx);
+        });
+        cx.new(|_| BarBottomScene { bar }).into()
+    }
+
+    /// One bar with its plus menu open above the plus.
+    fn bar_plus_open_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| bar.preview_plus_menu_open(window, cx));
+        cx.new(|_| BarBottomScene { bar }).into()
+    }
+
     use blank_ui::{
         Badge, BadgeTone, EmptyState, RowMenu, RowMenuItem, TextStyles, Toast, ToastHolder,
         ToastTone, Tooltip, bind_row_menu_keys,
@@ -8595,6 +8635,18 @@ mod macos {
                 name: "bar",
                 size: (720.0, 420.0),
                 build: bar_gallery,
+                hover: None,
+            },
+            Scene {
+                name: "bar-typed",
+                size: (720.0, 220.0),
+                build: bar_typed_scene,
+                hover: None,
+            },
+            Scene {
+                name: "bar-plus-open",
+                size: (720.0, 320.0),
+                build: bar_plus_open_scene,
                 hover: None,
             },
             Scene {
