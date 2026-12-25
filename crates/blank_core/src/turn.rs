@@ -93,6 +93,15 @@ impl TurnFailure {
     }
 }
 
+/// One step of a turn's plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnStep {
+    /// The step's name, in a few plain words for the person.
+    pub name: String,
+    /// Whether the step is done.
+    pub done: bool,
+}
+
 /// One turn: what a person asked the AI for, and what became of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
@@ -104,6 +113,8 @@ pub struct Turn {
     /// When the AI began to work on it, in seconds since 1970 (UTC). `None` while the turn
     /// still waits its own turn.
     pub started: Option<u64>,
+    /// The AI's plan for the turn, in order. Empty when the AI gave none.
+    pub steps: Vec<TurnStep>,
     /// What the AI is doing right now, as a short code such as `read`. Only while it runs.
     pub activity: Option<String>,
     /// The AI's last words, once it completed.
@@ -119,5 +130,21 @@ impl Turn {
     /// database keeps none of it.
     pub fn keep_server_side(&mut self, known: &Turn) {
         self.started = self.started.or(known.started);
+        if self.steps.is_empty() {
+            self.steps = known.steps.clone();
+        }
+    }
+
+    /// Replaces the plan with `names`, keeping the tick of a step whose name was done
+    /// before. All other steps are not done.
+    pub fn set_plan(&mut self, names: Vec<String>) {
+        let old = std::mem::take(&mut self.steps);
+        self.steps = names
+            .into_iter()
+            .map(|name| {
+                let done = old.iter().any(|step| step.done && step.name == name);
+                TurnStep { name, done }
+            })
+            .collect();
     }
 }

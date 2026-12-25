@@ -38,6 +38,8 @@ you. It works only where you declared it (the topics `editing` and `actions`).
   it only when the person asks you to throw a row away, or when they correct a
   request and your earlier row for it still waits: withdraw that row and prepare the
   right one. It cannot touch an approved row: the person undoes those themselves.
+- `plan`: shows the person the steps of a longer piece of work, as a list that Blank
+  ticks off while you work. Use it before you build something that takes several parts.
 - `try_change`: tries a change to the structure and its undo, and keeps nothing. When
   the change passes, it gives you a number for what was tried. With `checks` it also
   runs queries as other people after the change: read the guide on `people`.

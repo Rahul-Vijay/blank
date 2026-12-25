@@ -34,6 +34,12 @@ const MOST_LOGIN: usize = 63;
 /// How many row changes one proposal holds at most.
 const MOST_CHANGES: usize = 200;
 
+/// How many steps a plan holds at most.
+const MOST_STEPS: usize = 12;
+
+/// How long a step's name is at most, in characters.
+const MOST_STEP_NAME: usize = 60;
+
 /// How many checks one trial runs at most.
 const MOST_CHECKS: usize = 50;
 
@@ -152,6 +158,17 @@ const TOOLS: &[Tool] = &[
                       It refuses an approved row (the person undoes those themselves), a held \
                       row, a row already withdrawn and a number that is not there.",
         takes: withdraw_takes,
+    },
+    Tool {
+        name: "plan",
+        description: "Shows the person the steps of a longer piece of work before you start \
+                      it, as a short list that Blank ticks off while you work. Give the steps \
+                      in the order you will do them, each named in a few plain words for the \
+                      person: what they will get, not how you make it. Use it when the work \
+                      takes several parts, such as building a new workspace. A small request \
+                      needs no plan. Calling plan again replaces the list: a step that was \
+                      done keeps its tick when its name is unchanged.",
+        takes: plan_takes,
     },
     Tool {
         name: "try_change",
@@ -274,6 +291,7 @@ pub(crate) async fn call(
         "read" => read(db, given).await,
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
+        "plan" => plan(given, shared, turn),
         "try_change" => try_change(db, given, tried).await,
         "propose_change" => propose_change(db, actor, given, tried).await,
         "propose_rows" => propose_rows(db, actor, given).await,
@@ -564,6 +582,92 @@ fn today_text(items: &[TodayItem]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// What the `plan` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanAsked {
+    #[serde(default)]
+    steps: Vec<String>,
+}
+
+fn plan_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MOST_STEPS,
+                "items": {
+                    "type": "string",
+                    "maxLength": MOST_STEP_NAME,
+                },
+                "description": "The steps in the order you will do them, each a few plain \
+                                words for the person, such as Customers and orders. Up to \
+                                12, each up to 60 characters.",
+            },
+        },
+        "required": ["steps"],
+        "additionalProperties": false,
+    })
+}
+
+/// Shows the person the plan of the turn this call belongs to, and keeps the tick of a
+/// step whose name was done before.
+fn plan(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
+    let asked: PlanAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let names = match plan_names(asked.steps) {
+        Ok(names) => names,
+        Err(said) => return said,
+    };
+    let Some(turn) = turn else {
+        return Said::no("No request is under way, so Blank's tools are closed.");
+    };
+    let n = names.len();
+    shared.set_plan(turn, names);
+    Said::yes(format!("The person now sees these {n} steps."))
+}
+
+/// Checks the steps of a plan and gives their names, trimmed, or what to say about them.
+fn plan_names(steps: Vec<String>) -> Result<Vec<String>, Said> {
+    if steps.is_empty() {
+        return Err(Said::no("A plan needs at least one step."));
+    }
+    if steps.len() > MOST_STEPS {
+        return Err(Said::no(format!(
+            "That is {} steps. A plan has up to {MOST_STEPS}.",
+            steps.len()
+        )));
+    }
+    let mut names: Vec<String> = Vec::with_capacity(steps.len());
+    for (at, step) in steps.iter().enumerate() {
+        let i = at + 1;
+        let name = step.trim();
+        if name.is_empty() {
+            return Err(Said::no(format!("Step {i} has no name.")));
+        }
+        if name.chars().count() > MOST_STEP_NAME {
+            return Err(Said::no(format!(
+                "Step {i} is too long. A step's name has up to {MOST_STEP_NAME} characters."
+            )));
+        }
+        if name.contains('\n') || name.contains('\r') {
+            return Err(Said::no(format!("Step {i} must be one line.")));
+        }
+        if let Some(earlier) = names.iter().position(|known| known == name) {
+            return Err(Said::no(format!(
+                "Steps {} and {i} have the same name.",
+                earlier + 1
+            )));
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
 }
 
 /// What the `withdraw` tool takes.

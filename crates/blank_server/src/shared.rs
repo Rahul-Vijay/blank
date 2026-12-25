@@ -1163,6 +1163,24 @@ impl Shared {
         });
     }
 
+    /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
+    /// done before, and tells the app.
+    pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) {
+        let found = {
+            let mut turns = self.turns.lock().unwrap();
+            match turns.iter_mut().find(|turn| turn.id == id) {
+                Some(turn) => {
+                    turn.set_plan(names);
+                    true
+                }
+                None => false,
+            }
+        };
+        if found {
+            self.tell_status();
+        }
+    }
+
     /// Tells the app where the server stands now.
     pub(crate) fn tell_status(&self) {
         self.tell(Notice::Status(Box::new(self.status())));
