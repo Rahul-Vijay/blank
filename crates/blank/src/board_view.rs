@@ -276,6 +276,8 @@ struct CardDrag {
     from: Spot,
     /// The card as the board shows it.
     card: BoardCard,
+    /// What moving a card does.
+    move_to: BoardMove,
 }
 
 /// What a drag in progress knows.
@@ -675,6 +677,19 @@ impl BoardView {
             })
     }
 
+    /// Tells the owner about a card dropped on the column at `target`, when it can go there.
+    fn drop_card(&mut self, drag: &CardDrag, target: usize, value: &str, cx: &mut Context<Self>) {
+        if target == drag.from.column || value.is_empty() {
+            return;
+        }
+        cx.emit(BoardEvent::Moved {
+            card: Box::new(drag.card.clone()),
+            table: drag.move_to.table.clone(),
+            column: drag.move_to.column.clone(),
+            value: value.to_string(),
+        });
+    }
+
     /// Notes that the card at `spot` has started to be dragged.
     fn begin_drag(&mut self, spot: Spot, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.is_some() {
@@ -941,6 +956,7 @@ impl BoardView {
         .top_0()
         .left_0()
         .size_full();
+        let drop_value = column.value.clone();
 
         let column_box = div()
             .relative()
@@ -952,7 +968,10 @@ impl BoardView {
             .pb(px(16.0))
             .when(column_index > 0, |this| {
                 this.border_l_1().border_color(colors.line)
-            });
+            })
+            .on_drop(cx.listener(move |this, drag: &CardDrag, _window, cx| {
+                this.drop_card(drag, column_index, &drop_value, cx);
+            }));
         let column_box = match self.column_width {
             Some(width) => column_box.flex_none().w(px(width)).min_w_0(),
             None => column_box
@@ -1048,13 +1067,15 @@ impl BoardView {
             .when_some(menu, |this, menu| {
                 this.child(div().absolute().top(px(6.0)).right(px(6.0)).child(menu))
             });
-        if has_menu {
+        let move_to = if has_menu { self.move_to.clone() } else { None };
+        if let Some(move_to) = move_to {
             let preview_width = card_width.clone();
             let board = cx.entity().downgrade();
             element = element.cursor(CursorStyle::OpenHand).on_drag(
                 CardDrag {
                     from: spot,
                     card: card.clone(),
+                    move_to,
                 },
                 move |drag: &CardDrag, _offset, window, cx| {
                     let width = preview_width.get();
