@@ -21,8 +21,8 @@ use blank_ui::{
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Point,
-    Render, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
-    canvas, div, point, prelude::*, px, relative, svg, uniform_list,
+    Render, ScrollEvent, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle,
+    Window, canvas, div, point, prelude::*, px, relative, svg, uniform_list,
 };
 
 use crate::{
@@ -1670,6 +1670,60 @@ pub(super) fn column_side(column: &ListColumn) -> Side {
     }
 }
 
+/// How far a scroll event moves a table sideways, if it does. A sideways swipe moves it
+/// by its sideways part; the wheel with Shift held moves it by its wheel's part.
+fn sideways_delta(delta: Point<Pixels>, shift: bool, plain_horizontal: bool) -> Option<Pixels> {
+    if shift {
+        if delta.x != px(0.0) {
+            Some(delta.x)
+        } else if delta.y != px(0.0) {
+            Some(delta.y)
+        } else {
+            None
+        }
+    } else if plain_horizontal && delta.x != px(0.0) {
+        Some(delta.x)
+    } else {
+        None
+    }
+}
+
+/// Watches the pointer scrolling over `bounds` and moves `handle` sideways by the amount
+/// `sideways_delta` gives. It catches the event before the area under it scrolls.
+fn sideways_scroll_area(handle: ScrollHandle, plain_horizontal: bool) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let current_view = window.current_view();
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                    return;
+                }
+                let delta = event.delta.pixel_delta(window.line_height());
+                let Some(delta) = sideways_delta(delta, event.modifiers.shift, plain_horizontal)
+                else {
+                    return;
+                };
+                let max = handle.max_offset().x;
+                if max > px(0.0) {
+                    let offset = handle.offset();
+                    let x = (offset.x + delta).clamp(-max, px(0.0));
+                    if x != offset.x {
+                        handle.set_offset(point(x, offset.y));
+                        cx.notify(current_view);
+                    }
+                }
+                cx.stop_propagation();
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
 /// The least width a column may have and still be read, in pixels.
 fn column_least(room: ColumnRoom, is_name: bool) -> f32 {
     let least = match room {
@@ -1987,7 +2041,8 @@ impl Render for ListView {
                     .flex()
                     .items_center()
                     .child(self.columns_action(window, cx)),
-            );
+            )
+            .child(sideways_scroll_area(self.sideways_handle(), true));
         let header = self.with_add_column_form(header);
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
@@ -2097,7 +2152,8 @@ impl Render for ListView {
                         .min_h_0()
                         .min_w_0()
                         .child(body)
-                        .child(tracker),
+                        .child(tracker)
+                        .child(sideways_scroll_area(scroll.clone(), false)),
                 )
                 .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll));
         }
@@ -2166,7 +2222,8 @@ impl Render for ListView {
                     .min_h_0()
                     .min_w_0()
                     .child(rows)
-                    .child(tracker),
+                    .child(tracker)
+                    .child(sideways_scroll_area(scroll.clone(), false)),
             )
             .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll))
     }
