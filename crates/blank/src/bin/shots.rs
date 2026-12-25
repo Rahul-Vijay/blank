@@ -12744,6 +12744,17 @@ mod macos {
             board.reopened = Some(format!(
                 "closed \"{name}\" on Board and opened the window again on Board"
             ));
+            cx.simulate_click(
+                again_window,
+                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "returning the list to its rows", |cx| {
+                let list = again_view.read(cx).list().clone();
+                let list = list.read(cx);
+                !list.shows_board() && list.saved_view() == Some(ListViewKind::List)
+            })?;
+            settle(cx);
             cx.update_window(again_window, |_, window, _| window.remove_window())?;
         }
 
