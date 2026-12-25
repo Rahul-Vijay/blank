@@ -375,8 +375,9 @@ impl FirstRunView {
                 div()
                     .flex()
                     .flex_col()
-                    .flex_none()
+                    .min_h_0()
                     .mt(px(16.0))
+                    .overflow_hidden()
                     .children(rows.iter().map(|row| rail_row(row, colors))),
             )
             .child(

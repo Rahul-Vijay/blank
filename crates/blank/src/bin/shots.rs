@@ -2723,6 +2723,21 @@ mod macos {
         first_run_ready(_window, cx)
     }
 
+    /// The sub line of the smallest ready picture, which wraps to four lines in its rail.
+    const FIRST_RUN_READY_SUB_FOUR_LINES: &str = "Add lists for customers, orders, products, invoices and expenses, with an overview page and a rule for low stock.";
+
+    fn first_run_ready_tiny(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(
+            cx,
+            FirstRunScreen::Ready {
+                rows: first_run_step_rows_done(),
+                sub: Some(FIRST_RUN_READY_SUB_FOUR_LINES.to_string()),
+                approving: false,
+                pane: PaneContent::NothingYet { working: false },
+            },
+        )
+    }
+
     /// A window without a store, put on `step` of a first run showing `screen`.
     fn blank_window_first_run(
         step: FirstRunStep,
@@ -2807,6 +2822,20 @@ mod macos {
             FirstRunScreen::Ready {
                 rows: first_run_step_rows_done(),
                 sub: Some(FIRST_RUN_READY_SUB.to_string()),
+                approving: false,
+                pane: PaneContent::NothingYet { working: false },
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn window_first_run_ready_tiny(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_first_run(
+            FirstRunStep::Ready,
+            FirstRunScreen::Ready {
+                rows: first_run_step_rows_done(),
+                sub: Some(FIRST_RUN_READY_SUB_FOUR_LINES.to_string()),
                 approving: false,
                 pane: PaneContent::NothingYet { working: false },
             },
@@ -8682,6 +8711,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "first-run-ready-tiny",
+                size: (640.0, 420.0),
+                build: first_run_ready_tiny,
+                hover: None,
+            },
+            Scene {
                 name: "window-first-run-connect",
                 size: (1440.0, 900.0),
                 build: window_first_run_connect,
@@ -8733,6 +8768,12 @@ mod macos {
                 name: "window-first-run-ready-small",
                 size: (1024.0, 640.0),
                 build: window_first_run_ready,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-ready-tiny",
+                size: (640.0, 420.0),
+                build: window_first_run_ready_tiny,
                 hover: None,
             },
             Scene {
