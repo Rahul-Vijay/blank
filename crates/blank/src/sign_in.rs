@@ -1,13 +1,14 @@
 //! The sign-in screen shown in place of the whole window while nobody is signed in.
 
 use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use blank_protocol::SignInFailure;
-use blank_theme::{ActiveTheme, ThemeColors};
+use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{Button, Logo, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    BoxShadow, Context, Div, EventEmitter, FontWeight, Image, ImageFormat, IntoElement, Render,
+    Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 /// Why the last sign-in attempt did not get through, as the sign-in screen says it. It
@@ -154,7 +155,7 @@ impl SignInView {
             ))
             .child(div().mt(px(44.0)).child(button))
             .child(after_button);
-        self.frame(words)
+        self.frame(words, colors, cx.theme().mode)
     }
 
     /// The screen waiting for the person to finish in their browser.
@@ -197,11 +198,11 @@ impl SignInView {
                     .child(open_again)
                     .child(cancel),
             );
-        self.frame(words)
+        self.frame(words, colors, cx.theme().mode)
     }
 
-    /// The logo and `words` block on the window.
-    fn frame(&self, words: Div) -> Div {
+    /// The logo, `words` block and icon on the window.
+    fn frame(&self, words: Div, colors: ThemeColors, mode: ThemeMode) -> Div {
         div()
             .relative()
             .size_full()
@@ -222,7 +223,59 @@ impl SignInView {
                     .pl(px(120.0))
                     .child(div().mb(px(48.0)).child(words)),
             )
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .items_end()
+                    .pr(px(72.0))
+                    .child(div().mb(px(16.0)).child(app_icon(colors, mode))),
+            )
     }
+}
+
+/// The app icon at 520 px with its shadow behind it.
+fn app_icon(colors: ThemeColors, mode: ThemeMode) -> Div {
+    let tile = 416.0;
+    let side = tile / 0.8;
+    let margin = (side - tile) / 2.0;
+    let shadows = if mode == ThemeMode::Dark {
+        vec![BoxShadow::new(px(0.0), px(50.0), colors.sign_in_shade).blur_radius(px(70.0))]
+    } else {
+        vec![
+            BoxShadow::new(px(0.0), px(44.0), colors.sign_in_shade).blur_radius(px(54.0)),
+            BoxShadow::new(px(0.0), px(8.0), colors.sign_in_shade_near).blur_radius(px(14.0)),
+        ]
+    };
+    div()
+        .relative()
+        .size(px(side))
+        .child(
+            div()
+                .absolute()
+                .top(px(margin))
+                .left(px(margin))
+                .size(px(tile))
+                .rounded(px(tile * 0.225))
+                .shadow(shadows),
+        )
+        .child(img(app_icon_image()).size(px(side)))
+}
+
+/// The app icon's 1024 px picture.
+fn app_icon_image() -> Arc<Image> {
+    static IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../assets/brand/icon_512x512@2x.png").to_vec(),
+            ))
+        })
+        .clone()
 }
 
 /// The words block at the left edge.
