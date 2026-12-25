@@ -33,14 +33,15 @@ mod macos {
     use blank_editor_wire::FileKind;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
-        BackLink, Button, HeaderScope, Logo, StepState, TextInput, TopBar, TopBarMark,
+        BackLink, Button, HeaderScope, Logo, Scrollbar, StepState, TextInput, TopBar, TopBarMark,
         TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
         icons, ui_font_features,
     };
     use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
-        Modifiers, Render, VisualTestAppContext, Window, div, point, prelude::*, px, size,
+        Modifiers, Render, ScrollHandle, VisualTestAppContext, Window, WindowHandle, div, point,
+        prelude::*, px, size,
     };
 
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
@@ -4615,6 +4616,148 @@ mod macos {
 
     fn progress_bars(_window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| ProgressBarsScene).into()
+    }
+
+    /// A wide row of columns above a scrollbar to show its states.
+    struct ScrollbarDemo {
+        scroll: ScrollHandle,
+        count: usize,
+    }
+
+    impl ScrollbarDemo {
+        fn new(count: usize) -> Self {
+            Self {
+                scroll: ScrollHandle::new(),
+                count,
+            }
+        }
+
+        fn scroll_to(&mut self, fraction: f32, cx: &mut Context<Self>) {
+            let max = self.scroll.max_offset();
+            self.scroll.set_offset(point(-(max.x * fraction), px(0.0)));
+            cx.notify();
+        }
+    }
+
+    impl Render for ScrollbarDemo {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            let headings = [
+                "Quoted",
+                "Waiting",
+                "Scheduled",
+                "In progress",
+                "Review",
+                "Done",
+                "Archived",
+            ];
+            let columns = (0..self.count).map(|index| {
+                let heading = headings.get(index).copied().unwrap_or("More");
+                div()
+                    .flex_none()
+                    .w(px(180.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(colors.line)
+                    .bg(colors.tile)
+                    .p(px(12.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(div().text_meta().text_color(colors.soft).child(heading))
+                    .children((0..4).map(|_| {
+                        div()
+                            .h(px(52.0))
+                            .w_full()
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(colors.line)
+                            .bg(colors.bg)
+                    }))
+            });
+            div().size_full().bg(colors.bg).p(px(24.0)).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .h_full()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("scrollbar-demo-horizontal")
+                            .flex()
+                            .flex_row()
+                            .items_stretch()
+                            .gap(px(14.0))
+                            .w_full()
+                            .min_w_0()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(columns),
+                    )
+                    .child(Scrollbar::horizontal("scrollbar-demo-bar", &self.scroll)),
+            )
+        }
+    }
+
+    fn open_scrollbar_demo(
+        cx: &mut VisualTestAppContext,
+        count: usize,
+        width: f32,
+        height: f32,
+    ) -> Result<WindowHandle<ScrollbarDemo>> {
+        let window = cx.open_offscreen_window(size(px(width), px(height)), |_, cx| {
+            cx.new(|_| ScrollbarDemo::new(count))
+        })?;
+        cx.run_until_parked();
+        Ok(window)
+    }
+
+    fn save_scrollbar_picture(
+        cx: &mut VisualTestAppContext,
+        window: WindowHandle<ScrollbarDemo>,
+        output_dir: &Path,
+        name: &str,
+        palette_name: &str,
+    ) -> Result<()> {
+        let image = cx.capture_screenshot(window.into())?;
+        let path = output_dir.join(format!("{name}-{palette_name}.png"));
+        image.save(&path)?;
+        println!("{} {}x{}", path.display(), image.width(), image.height());
+        Ok(())
+    }
+
+    fn close_scrollbar_demo(
+        cx: &mut VisualTestAppContext,
+        window: WindowHandle<ScrollbarDemo>,
+    ) -> Result<()> {
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+        Ok(())
+    }
+
+    fn scrollbar_pictures(
+        cx: &mut VisualTestAppContext,
+        output_dir: &Path,
+        palette_name: &str,
+    ) -> Result<()> {
+        for (name, fraction) in [
+            ("scrollbar-start", 0.0),
+            ("scrollbar-middle", 0.5),
+            ("scrollbar-end", 1.0),
+        ] {
+            let window = open_scrollbar_demo(cx, 7, 720.0, 360.0)?;
+            window.update(cx, |demo, _window, cx| demo.scroll_to(fraction, cx))?;
+            cx.run_until_parked();
+            save_scrollbar_picture(cx, window, output_dir, name, palette_name)?;
+            close_scrollbar_demo(cx, window)?;
+        }
+
+        let window = open_scrollbar_demo(cx, 3, 720.0, 360.0)?;
+        save_scrollbar_picture(cx, window, output_dir, "scrollbar-fits", palette_name)?;
+        close_scrollbar_demo(cx, window)?;
+        Ok(())
     }
 
     /// One chart alone on the window background.
@@ -10195,6 +10338,8 @@ mod macos {
 
                 cx.update_window(window.into(), |_, window, _| window.remove_window())?;
             }
+
+            scrollbar_pictures(&mut cx, &output_dir, palette_name)?;
         }
 
         Ok(())
