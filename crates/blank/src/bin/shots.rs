@@ -921,6 +921,11 @@ mod macos {
     fn tour_cards() -> Vec<TourCard> {
         let mut cards = vec![
             TourCard::new(
+                Spot::Tab(0),
+                "Approve what waits here",
+                "A new job, its invoice and each payment wait here as rows. Nothing happens until you approve a row.",
+            ),
+            TourCard::new(
                 Spot::Tab(1),
                 "Add each new lead",
                 "Put every enquiry in as a lead. When its quote is signed, the job and its invoice wait on Today for your approval.",
@@ -948,16 +953,20 @@ mod macos {
         view.into()
     }
 
+    fn blank_window_tour_today(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_tour(0, window, cx)
+    }
+
     fn blank_window_tour_tab(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_tour(1, window, cx)
+        blank_window_tour(2, window, cx)
     }
 
     fn blank_window_tour_files(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_tour(4, window, cx)
+        blank_window_tour(5, window, cx)
     }
 
     fn blank_window_tour_last(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_tour(5, window, cx)
+        blank_window_tour(6, window, cx)
     }
 
     /// A window showing the file view in `preview`.
@@ -8162,6 +8171,12 @@ mod macos {
                 name: "window-day",
                 size: (1440.0, 900.0),
                 build: blank_window_day,
+                hover: None,
+            },
+            Scene {
+                name: "window-tour-today",
+                size: (1440.0, 900.0),
+                build: blank_window_tour_today,
                 hover: None,
             },
             Scene {
