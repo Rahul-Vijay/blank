@@ -1720,6 +1720,16 @@ impl ListView {
             sideways,
         }
     }
+
+    /// The handle that follows the table sideways while it scrolls. The rows use their own
+    /// handle, and the new-row form's rows use its handle.
+    fn sideways_handle(&self) -> ScrollHandle {
+        if self.form.is_some() {
+            self.form_scroll.clone()
+        } else {
+            self.scroll.0.borrow().base_handle.clone()
+        }
+    }
 }
 
 fn cell(room: ColumnRoom, is_name: bool, side: Side, width: Option<f32>) -> Div {
@@ -1926,21 +1936,51 @@ impl Render for ListView {
 
         let choices = self.current_choices();
         let finding = choices.is_finding();
-        let mut header = div()
+        let geometry = self.table_geometry(page, viewport_width);
+        let offset_x = if geometry.sideways {
+            self.sideways_handle().offset().x
+        } else {
+            px(0.0)
+        };
+        let mut header_row = div()
             .flex()
-            .flex_none()
             .items_center()
             .gap(px(COLUMN_GAP))
+            .h_full()
+            .w(px(geometry.table_width))
+            .pl(px(ROW_EDGE))
+            .pr(px(ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM))
+            .when(offset_x != px(0.0), |row| row.relative().left(offset_x));
+        for (index, column) in page.columns.iter().enumerate() {
+            header_row = header_row.child(self.column_header_cell(
+                index,
+                column,
+                geometry.cell_width(index),
+                window,
+                cx,
+            ));
+        }
+        let header = div()
+            .relative()
+            .flex_none()
             .h(px(sizes::CONTROL_HEIGHT))
-            .px(px(ROW_EDGE))
+            .w_full()
+            .overflow_hidden()
             .border_b_1()
             .border_color(colors.edge)
             .text_meta()
-            .text_color(colors.soft);
-        for (index, column) in page.columns.iter().enumerate() {
-            header = header.child(self.column_header_cell(index, column, window, cx));
-        }
-        header = header.child(self.columns_action(window, cx));
+            .text_color(colors.soft)
+            .child(header_row)
+            .child(
+                div()
+                    .absolute()
+                    .right(px(ROW_EDGE))
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(self.columns_action(window, cx)),
+            );
         let header = self.with_add_column_form(header);
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
