@@ -301,3 +301,45 @@ impl RenderOnce for Scrollbar {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(offset: Pixels) -> (Pixels, Pixels) {
+        let thumb = thumb_geometry(px(600.0), px(300.0), px(300.0), offset).unwrap();
+        (thumb.start, thumb.length)
+    }
+
+    #[test]
+    fn the_thumb_and_its_moves_follow_the_area() {
+        // Half the whole is in view: a 300 px thumb on a 600 px track.
+        assert!(thumb_geometry(px(600.0), px(300.0), px(0.0), px(0.0)).is_none());
+        assert_eq!(at(px(0.0)), (px(0.0), px(300.0)));
+        assert_eq!(at(px(-150.0)), (px(150.0), px(300.0)));
+        assert_eq!(at(px(-300.0)).0, px(300.0));
+
+        // A very long content keeps a 24 px grip.
+        let tiny = thumb_geometry(px(500.0), px(100.0), px(9900.0), px(0.0)).unwrap();
+        assert_eq!(tiny.length, px(MIN_THUMB));
+        let tiny_end = thumb_geometry(px(500.0), px(100.0), px(9900.0), px(-9900.0)).unwrap();
+        assert_eq!(tiny_end.start, px(500.0) - px(MIN_THUMB));
+
+        // Dragging keeps the grabbed point under the pointer, and clamps at both ends.
+        let thumb = thumb_geometry(px(600.0), px(300.0), px(300.0), px(0.0)).unwrap();
+        let drag = |local: f32| offset_after_drag(thumb, px(local), px(50.0), px(300.0));
+        assert_eq!(drag(200.0), px(-150.0));
+        assert_eq!(drag(-100.0), px(0.0));
+        assert_eq!(drag(1000.0), px(-300.0));
+
+        // A click on the track moves one screenful either way.
+        let page = |current: f32, before: bool| {
+            offset_after_page(px(current), px(150.0), px(600.0), before)
+        };
+        assert_eq!(page(0.0, false), px(-150.0));
+        assert_eq!(page(-300.0, false), px(-450.0));
+        assert_eq!(page(-600.0, false), px(-600.0));
+        assert_eq!(page(-600.0, true), px(-450.0));
+        assert_eq!(page(-100.0, true), px(0.0));
+    }
+}
