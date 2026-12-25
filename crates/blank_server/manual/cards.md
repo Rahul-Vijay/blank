@@ -39,6 +39,7 @@ not know that there is a database.
   list of pieces, and `"marked": true` marks the words a value was read from.
 - `"facts"`: labels and values read from the source.
 - `"lines"`: what a batch covers, one line each. `"more"` is a closing line under them.
+- `"tour"`: only on a new workspace's card; the topic `start` says how.
 
 Write every value ready to read: "Jan 4", "$6,500". Use sentence case and the person's
 own words. No table names, no column names, no ids.

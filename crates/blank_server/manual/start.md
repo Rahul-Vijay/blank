@@ -110,6 +110,18 @@ such a business.
   built in gets a line too: `"name"` says the rule in a few words, `"detail"` is
   "Your rule". A page gets a line too: `"name"` is the page's name, `"detail"` says
   in a few words what it shows. Leave `"amount"` empty.
+- The tour: the card also carries `"tour"`, a short walk through what you built. Blank
+  shows it to the person right after they approve, one small card at a time beside a tab
+  of the top bar. Each step is `{"list": "...", "title": "...", "words": "..."}` or
+  `{"page": "...", "title": "...", "words": "..."}`: `"list"` is the list's id, the name
+  of its view; `"page"` is the page's id, what follows `page_` in its function's name.
+  Write three to five steps, in the order the work flows, starting where the person will
+  add their first record. `"title"` is the tab's name as the top bar shows it, at most 40
+  characters. `"words"` is two short sentences, at most 220 characters: what the person
+  does there, and how it ties to another part, such as what a step in one list changes
+  in another. Say only what you built and tested. No table or column names, no ids,
+  nothing about how it is made. Blank adds its own last steps about the bar and about
+  files, so leave those out.
 - When what they typed says nothing about a business, such as a greeting, prepare
   nothing and say in one sentence what to type: what the business does and which apps
   it uses.
