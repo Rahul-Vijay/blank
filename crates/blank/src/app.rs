@@ -3855,7 +3855,12 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(format!("Quit {APP_NAME}"), Quit),
         ]),
-        Menu::new("File").items([MenuItem::action("Open file…", OpenFile)]),
+        Menu::new("File").items([
+            MenuItem::action("Open file…", OpenFile),
+            MenuItem::action("New Excel file…", NewExcelFile),
+            MenuItem::action("New Word file…", NewWordFile),
+            MenuItem::action("New PDF…", NewPdf),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("New Window", NewWindow),
             MenuItem::action("Close Window", CloseWindow),
