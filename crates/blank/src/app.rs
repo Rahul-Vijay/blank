@@ -24,8 +24,8 @@ use gpui::{
 use crate::{
     actions::{
         CloseWindow, Dismiss, FocusListSearch, FocusNext, FocusPrev, MoveDown, MovePageDown,
-        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewExcelFile, NewWindow, OpenFile, OpenRow,
-        OpenSettings, PasteInBar, Quit, UndoHandChange,
+        MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewExcelFile, NewPdf, NewWindow, NewWordFile,
+        OpenFile, OpenRow, OpenSettings, PasteInBar, Quit, UndoHandChange,
     },
     attention,
     bar::{Bar, BarEvent},
@@ -1608,6 +1608,21 @@ impl BlankWindow {
         cx: &mut Context<Self>,
     ) {
         self.ask_new_file(blank_editor_wire::FileKind::Sheet, cx);
+    }
+
+    /// The File menu or the bar asks for a new Word file: asks where to put it.
+    fn new_word_file_action(
+        &mut self,
+        _: &NewWordFile,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_new_file(blank_editor_wire::FileKind::Word, cx);
+    }
+
+    /// The File menu or the bar asks for a new PDF: asks where to put it.
+    fn new_pdf_action(&mut self, _: &NewPdf, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_new_file(blank_editor_wire::FileKind::Pdf, cx);
     }
 
     /// A file dropped on the window: the first one Blank has an editor for is shown.
@@ -3396,6 +3411,8 @@ impl BlankWindow {
             .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::open_file_action))
             .on_action(cx.listener(Self::new_excel_file_action))
+            .on_action(cx.listener(Self::new_word_file_action))
+            .on_action(cx.listener(Self::new_pdf_action))
             .on_drop(cx.listener(Self::files_dropped))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::paste_in_bar))
