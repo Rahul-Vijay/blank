@@ -20,7 +20,7 @@ use gpui::{
     App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, Global,
     KeyDownEvent, Menu, MenuItem, PathPromptOptions, Pixels, Stateful, Subscription,
     SystemMenuType, SystemNotification, Task, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowOptions, canvas, div, point, prelude::*, px, relative, size,
+    WindowOptions, canvas, deferred, div, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -47,6 +47,7 @@ use crate::{
     sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
+    tour::{Tour, TourCard, TourEvent},
     update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
 };
 
@@ -230,6 +231,10 @@ pub struct BlankWindow {
     top_bar_bounds: TopBarBounds,
     /// Where the bar was last drawn, in window coordinates, for the tour.
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// The tour the window is showing, when one is.
+    tour: Option<Entity<Tour>>,
+    /// Tells when the tour ended.
+    _tour_events: Option<Subscription>,
     /// Tells when a toast's action was clicked.
     _toast_events: Subscription,
     /// What each shown toast's action does, by the toast's id.
@@ -391,6 +396,8 @@ impl BlankWindow {
             next_toast: 0,
             top_bar_bounds: TopBarBounds::new(),
             bar_bounds: Rc::new(RefCell::new(None)),
+            tour: None,
+            _tour_events: None,
             last_hand_change: None,
             updates: None,
             _updates_observation: None,
@@ -696,6 +703,38 @@ impl BlankWindow {
     ) {
         self.first_run
             .update(cx, |view, cx| view.set_clock(clock, cx));
+    }
+
+    /// Shows the tour on `cards`, starting at `at`. The picture tool uses this.
+    pub fn set_tour_preview(
+        &mut self,
+        cards: Vec<TourCard>,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tour(cards, at, window, cx);
+    }
+
+    /// Shows `cards` as the window's tour, starting at `at`.
+    fn open_tour(
+        &mut self,
+        cards: Vec<TourCard>,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tour = cx.new(|_| Tour::new(cards, at));
+        let events = cx.subscribe_in(&tour, window, |this, _, _: &TourEvent, window, cx| {
+            if this.tour.is_some() {
+                this.tour = None;
+                this.focus_bar_field(window, cx);
+                cx.notify();
+            }
+        });
+        self._tour_events = Some(events);
+        self.tour = Some(tour);
+        cx.notify();
     }
 
     /// Moves the keyboard to the bar's field once the frame settles.
@@ -3831,6 +3870,9 @@ impl Render for BlankWindow {
                         ),
                 )
             });
+        if let Some(tour) = self.tour.clone() {
+            root = root.child(deferred(tour).with_priority(200));
+        }
         root.into_any_element()
     }
 }
