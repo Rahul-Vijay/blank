@@ -33,6 +33,26 @@ pub struct BoardOf {
     pub filters: Vec<Filter>,
 }
 
+/// Which rows of a list's calendar to read, for a span of days.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarOf {
+    /// The list's id.
+    pub list: String,
+    /// The first day of the span as `YYYY-MM-DD`, included.
+    pub first_day: String,
+    /// The last day of the span as `YYYY-MM-DD`, included.
+    pub last_day: String,
+    /// The process whose rows to read. `None` reads the whole list.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Words a person typed. Only the first 200 characters count.
+    #[serde(default)]
+    pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+}
+
 /// Asks for the different values of one shown column of a list, or its scope column, with
 /// their counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
