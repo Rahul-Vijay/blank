@@ -13340,6 +13340,66 @@ mod macos {
                 "dragged \"{}\" to {target_day} and took it back with Cmd+Z",
                 source.name
             ));
+
+            let before_turn = cx
+                .read(|cx| list_view.read(cx).calendar_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the list's calendar rows were not there"))?;
+            cx.simulate_click(
+                window.into(),
+                point(px(1400.0), px(130.0)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the calendar to turn to the next month", |cx| {
+                list_view
+                    .read(cx)
+                    .calendar_span(cx)
+                    .is_some_and(|shown| shown != span)
+            })?;
+            wait_until(cx, "reading the next month's items", |cx| {
+                list_view
+                    .read(cx)
+                    .calendar_page()
+                    .is_some_and(|page| page != &before_turn)
+            })?;
+            settle(cx);
+            let after_next = cx
+                .read(|cx| list_view.read(cx).calendar_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the next month's calendar rows were not there"))?;
+            cx.simulate_click(
+                window.into(),
+                point(px(1364.0), px(130.0)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the calendar to turn back to the month shown", |cx| {
+                list_view
+                    .read(cx)
+                    .calendar_span(cx)
+                    .is_some_and(|shown| shown == span)
+            })?;
+            wait_until(cx, "reading the month shown before again", |cx| {
+                list_view
+                    .read(cx)
+                    .calendar_page()
+                    .is_some_and(|page| page == &before_turn && page != &after_next)
+            })?;
+            settle(cx);
+            calendar.turned = Some("turned to the next month and back".to_string());
+
+            cx.simulate_click(
+                window.into(),
+                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list to be shown again after its calendar", |cx| {
+                let list = list_view.read(cx);
+                !list.shows_calendar()
+                    && list.saved_view() == Some(ListViewKind::List)
+                    && list.row_count() == Some(rows_before)
+            })?;
+            settle(cx);
+            calendar.listed = Some(format!(
+                "clicked List on \"{name}\", the list shows its {rows_before} rows again"
+            ));
         }
 
         Ok((
