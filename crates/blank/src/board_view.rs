@@ -4,9 +4,9 @@ use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyBinding, Render, ScrollHandle, Subscription, Window, actions, div, prelude::*,
-    px, relative,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyBinding, Render, ScrollHandle, Subscription, Window, actions, div,
+    prelude::*, px, relative,
 };
 
 actions!(
@@ -255,6 +255,51 @@ pub struct BoardView {
     keyboard_here: bool,
     /// Keeps the board's focus listeners connected.
     _focus_subscriptions: Vec<Subscription>,
+}
+
+/// The words of one card: its name, then its detail and amount when they are there.
+fn card_content(card: &BoardCard, has_menu: bool, colors: blank_theme::ThemeColors) -> Div {
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .px(px(10.0))
+        .pt(px(8.0))
+        .pb(px(9.0))
+        .child(
+            div()
+                .min_w_0()
+                .line_clamp(2)
+                .text_ellipsis()
+                .text_strong()
+                .text_color(colors.ink)
+                .when(has_menu, |this| this.pr(px(24.0)))
+                .child(card.name.clone()),
+        );
+    if !card.detail.is_empty() {
+        content = content.child(
+            div()
+                .mt(px(1.0))
+                .min_w_0()
+                .truncate()
+                .text_body()
+                .text_color(colors.soft)
+                .child(card.detail.clone()),
+        );
+    }
+    if !card.amount.is_empty() {
+        content = content.child(
+            div()
+                .mt(px(3.0))
+                .min_w_0()
+                .truncate()
+                .whitespace_nowrap()
+                .text_body()
+                .text_color(colors.ink)
+                .child(card.amount.clone()),
+        );
+    }
+    content
 }
 
 impl BoardView {
@@ -793,57 +838,16 @@ impl BoardView {
             .get(column_index)
             .and_then(|column| column.get(card_index))
             .and_then(|menu| menu.clone());
-        let mut content = div()
+        let click_opens = opens.clone();
+        let mut content = card_content(card, menu.is_some(), colors)
             .id((
                 gpui::ElementId::from(("board-card-hit", column_index)),
                 card_index.to_string(),
             ))
-            .flex()
-            .flex_col()
-            .w_full()
-            .px(px(10.0))
-            .pt(px(8.0))
-            .pb(px(9.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .text_strong()
-                    .text_color(colors.ink)
-                    .when(menu.is_some(), |this| this.pr(px(24.0)))
-                    .child(card.name.clone()),
-            );
-
-        if !card.detail.is_empty() {
-            content = content.child(
-                div()
-                    .mt(px(1.0))
-                    .min_w_0()
-                    .truncate()
-                    .text_body()
-                    .text_color(colors.soft)
-                    .child(card.detail.clone()),
-            );
-        }
-        if !card.amount.is_empty() {
-            content = content.child(
-                div()
-                    .mt(px(3.0))
-                    .min_w_0()
-                    .truncate()
-                    .whitespace_nowrap()
-                    .text_body()
-                    .text_color(colors.ink)
-                    .child(card.amount.clone()),
-            );
-        }
-
-        let click_opens = opens.clone();
-        content = content.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            window.focus(&this.focus_handle, cx);
-            this.click_card(spot, click_opens.clone(), cx);
-        }));
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.click_card(spot, click_opens.clone(), cx);
+            }));
         if opens.is_some() {
             content = content.cursor_pointer();
         }
