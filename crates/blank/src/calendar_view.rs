@@ -2,13 +2,13 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use blank_core::{Block, CalendarItem, SheetRef};
+use blank_core::{Block, CalendarItem, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, TextStyles, icons};
+use blank_ui::{Button, TextStyles, UI_FONT, icons, ui_font_features};
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding,
-    KeyDownEvent, Render, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, div,
-    prelude::*, px,
+    AnyElement, App, BoxShadow, Context, CursorStyle, EventEmitter, FocusHandle, Focusable,
+    FontWeight, IntoElement, KeyBinding, KeyDownEvent, Render, ScrollHandle, SharedString,
+    Stateful, Subscription, Window, actions, div, prelude::*, px,
 };
 
 actions!(
@@ -273,6 +273,42 @@ pub enum CalendarEvent {
         /// The day as `YYYY-MM-DD`.
         day: String,
     },
+    /// An item was let go on `day`, asking to move it there.
+    Moved {
+        /// The key of the table row behind the item.
+        row: Json,
+        /// The day it was let go on, as `YYYY-MM-DD`.
+        day: String,
+    },
+}
+
+/// What is being dragged from a day to another day.
+#[derive(Clone)]
+struct CalendarDrag {
+    row: Json,
+    name: String,
+    detail: String,
+    width: Rc<Cell<f32>>,
+}
+
+/// The copy of an item that follows the pointer while it is dragged.
+struct DragCopy {
+    name: String,
+    detail: String,
+    width: Rc<Cell<f32>>,
+}
+
+impl Render for DragCopy {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let face = item_block(&self.name, &self.detail, colors);
+        div()
+            .font_family(UI_FONT)
+            .font_features(ui_font_features())
+            .child(face.w(px(self.width.get())).shadow(vec![
+                BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ]))
+    }
 }
 
 /// The sheet an item opens, when it names both a kind and a key.
@@ -360,6 +396,10 @@ pub struct CalendarView {
     focus_lost_subscription: Option<Subscription>,
     /// Whether a plus is shown on each day to add something on it.
     add_enabled: bool,
+    /// Whether items with a row can be dragged to another day.
+    move_enabled: bool,
+    /// The row of the item being dragged right now.
+    dragging: Option<Json>,
 }
 
 impl CalendarView {
@@ -393,6 +433,16 @@ impl CalendarView {
             keyboard_inside: false,
             focus_lost_subscription: None,
             add_enabled: false,
+            move_enabled: false,
+            dragging: None,
+        }
+    }
+
+    /// Turns dragging an item to another day on or off.
+    pub fn set_move_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.move_enabled != enabled {
+            self.move_enabled = enabled;
+            cx.notify();
         }
     }
 
@@ -642,6 +692,13 @@ impl EventEmitter<CalendarEvent> for CalendarView {}
 
 impl Render for CalendarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dragging.is_some() && !cx.has_active_drag() {
+            self.dragging = None;
+        }
+        if self.dragging.is_some() && cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand)
+        {
+            cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, _window);
+        }
         self.keyboard_inside = self.focus_handle.is_focused(_window)
             || self
                 .row_handles
@@ -875,22 +932,66 @@ impl Render for CalendarView {
                             .min_h_0();
                         for (slot, entry) in day_entries.iter().take(shown).enumerate() {
                             let sheet = item_sheet(&entry.item);
+                            let movable = self.move_enabled && entry.item.row.is_some();
+                            let faint = self.dragging.is_some() && self.dragging == entry.item.row;
                             let mut block =
                                 item_block(&entry.item.name, &entry.item.detail, colors)
                                     .id((
                                         gpui::ElementId::from(("calendar-item", index)),
                                         slot.to_string(),
                                     ))
-                                    .hover(move |style| style.border_color(colors.edge));
+                                    .hover(move |style| style.border_color(colors.edge))
+                                    .when(faint, |this| this.opacity(0.4));
                             if let Some(sheet) = sheet {
-                                block = block.cursor_pointer().on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        cx.stop_propagation();
-                                        cx.emit(CalendarEvent::Opened(sheet.clone()));
-                                    },
-                                ));
+                                if !movable {
+                                    block = block.cursor_pointer();
+                                }
+                                block = block.on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(CalendarEvent::Opened(sheet.clone()));
+                                }));
                             }
-                            list = list.child(block);
+                            let element: AnyElement = if movable {
+                                let row = entry.item.row.clone().expect("an item with a row");
+                                let width = Rc::new(Cell::new(0.0));
+                                let measure = width.clone();
+                                let entity = cx.entity().downgrade();
+                                let drag = CalendarDrag {
+                                    row,
+                                    name: entry.item.name.clone(),
+                                    detail: entry.item.detail.clone(),
+                                    width: width.clone(),
+                                };
+                                div()
+                                    .flex_none()
+                                    .min_w_0()
+                                    .on_children_prepainted(move |children, _, _| {
+                                        if let Some(bounds) = children.first() {
+                                            measure.set(f32::from(bounds.size.width));
+                                        }
+                                    })
+                                    .child(block.cursor_grab().on_drag(
+                                        drag,
+                                        move |drag: &CalendarDrag, _, _, cx| {
+                                            let _ = entity.update(cx, |this, cx| {
+                                                this.dragging = Some(drag.row.clone());
+                                                cx.notify();
+                                            });
+                                            let name = drag.name.clone();
+                                            let detail = drag.detail.clone();
+                                            let width = drag.width.clone();
+                                            cx.new(|_| DragCopy {
+                                                name,
+                                                detail,
+                                                width,
+                                            })
+                                        },
+                                    ))
+                                    .into_any_element()
+                            } else {
+                                block.into_any_element()
+                            };
+                            list = list.child(element);
                         }
                         if total > shown {
                             list = list.child(
