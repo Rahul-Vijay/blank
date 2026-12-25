@@ -95,6 +95,8 @@ pub struct ThemeColors {
     pub edge_over: Hsla,
     /// The shadow under floating things.
     pub shade: Hsla,
+    /// The dimming over the window while the tour shows.
+    pub scrim: Hsla,
     /// Quiet text: labels, column names, second lines.
     pub soft: Hsla,
     /// Quiet text on a `fill` block.
@@ -203,6 +205,7 @@ impl ThemeColors {
             mark: rgb(0x70757c).into(),
             edge_over: rgb(0x70757c).into(),
             shade: rgba(0x0000006b).into(),
+            scrim: rgba(0x00000073).into(),
             soft: rgb(0xa0a6ae).into(),
             soft_on: rgb(0xaab0b8).into(),
             hint: rgb(0x949aa3).into(),
@@ -269,6 +272,7 @@ impl ThemeColors {
             mark: rgb(0xacb4be).into(),
             edge_over: rgb(0x929ba6).into(),
             shade: rgba(0x1e2a3a1f).into(),
+            scrim: rgba(0x1e2a3a4d).into(),
             soft: rgb(0x5c6674).into(),
             soft_on: rgb(0x55606d).into(),
             hint: rgb(0x646e7b).into(),
