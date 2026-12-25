@@ -205,6 +205,10 @@ pub struct ListView {
     new_row_focus: Option<FocusHandle>,
     /// Where the rows and the open form are scrolled to.
     form_scroll: ScrollHandle,
+    /// Where a sideways scrollbar stands: the table's room without the `Columns` end.
+    room_scroll: ScrollHandle,
+    /// The sideways place the room scroll was last left at, to follow the table's handle.
+    room_scroll_at: StateCell<Pixels>,
     /// Where the rows stand on screen, for finding the row under the pointer.
     rows_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// How wide the list's own room is, measured when it is first drawn.
@@ -267,6 +271,8 @@ impl Default for ListView {
             form_events: None,
             new_row_focus: None,
             form_scroll: ScrollHandle::new(),
+            room_scroll: ScrollHandle::new(),
+            room_scroll_at: StateCell::new(px(0.0)),
             rows_bounds: Rc::new(RefCell::new(None)),
             room_width: Rc::new(StateCell::new(0.0)),
             hovered_row: None,
@@ -1909,6 +1915,66 @@ impl ListView {
             self.scroll.0.borrow().base_handle.clone()
         }
     }
+
+    /// Follows the table's sideways place in the room handle the scrollbar reads.
+    fn sync_room_scroll(&self, scroll: &ScrollHandle, table_width: f32, viewport_width: f32) {
+        let max = (table_width - viewport_width).max(0.0);
+        let last = self.room_scroll_at.get();
+        let table_offset = scroll.offset();
+        let room_offset = self.room_scroll.offset();
+        let table_x = table_offset.x;
+        let room_x = room_offset.x;
+        let x = if table_x != last {
+            table_x
+        } else if room_x != last {
+            room_x
+        } else {
+            table_x
+        };
+        let x = x.clamp(px(-max), px(0.0));
+        if table_x != x {
+            scroll.set_offset(point(x, table_offset.y));
+        }
+        if room_x != x {
+            self.room_scroll.set_offset(point(x, room_offset.y));
+        }
+        self.room_scroll_at.set(x);
+    }
+
+    /// A zero-height scroll area as wide as the table's room, so the room handle knows
+    /// the scrollbar's length and the thumb's share of it.
+    fn room_scroll_probe(&self, geometry: &TableGeometry, room_width: f32) -> AnyElement {
+        div()
+            .id("list-room-scroll")
+            .flex()
+            .flex_none()
+            .w(px(room_width))
+            .h(px(0.0))
+            .overflow_x_scroll()
+            .track_scroll(&self.room_scroll)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(geometry.table_width - COLUMNS_EDGE))
+                    .h(px(0.0)),
+            )
+            .into_any_element()
+    }
+
+    /// The scrollbar under the rows, as wide as the table's room when it stands sideways.
+    fn rows_scrollbar(&self, scroll: &ScrollHandle, room_width: Option<f32>) -> AnyElement {
+        let bar = Scrollbar::horizontal("list-rows-scrollbar", scroll);
+        if let Some(width) = room_width {
+            div()
+                .flex()
+                .flex_none()
+                .w(px(width))
+                .child(bar)
+                .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
+    }
 }
 
 fn cell(room: ColumnRoom, is_name: bool, side: Side, width: Option<f32>) -> Div {
@@ -2115,14 +2181,27 @@ impl Render for ListView {
 
         let choices = self.current_choices();
         let finding = choices.is_finding();
-        let geometry = self.table_geometry(page, self.list_room_width(window));
+        let list_width = self.list_room_width(window);
+        let geometry = self.table_geometry(page, list_width);
+        let room_width = list_width - COLUMNS_EDGE;
         let rows_empty = page.rows.is_empty();
         let base_scroll = self.scroll.0.borrow().base_handle.clone();
-        let header_scroll = if rows_empty {
+        let table_scroll = if rows_empty {
             base_scroll.clone()
         } else {
             self.sideways_handle()
         };
+        let header_scroll = table_scroll.clone();
+        if geometry.sideways {
+            self.sync_room_scroll(&table_scroll, geometry.table_width, list_width);
+            root = root.child(self.room_scroll_probe(&geometry, room_width));
+        }
+        let bar_scroll = if geometry.sideways {
+            self.room_scroll.clone()
+        } else {
+            table_scroll.clone()
+        };
+        let bar_room = geometry.sideways.then_some(room_width);
         let offset_x = if geometry.sideways && !rows_empty {
             header_scroll.offset().x
         } else {
@@ -2207,7 +2286,7 @@ impl Render for ListView {
                             cx.listener(|this, _, _, cx| this.clear_search_and_filters(cx)),
                         )),
                 );
-                let bar = Scrollbar::horizontal("list-rows-scrollbar", &base_scroll);
+                let bar = self.rows_scrollbar(&bar_scroll, bar_room);
                 if let Some(form) = self.form.clone() {
                     return root
                         .child(header)
@@ -2225,7 +2304,7 @@ impl Render for ListView {
                 }
                 return root.child(header).child(bar).child(body);
             }
-            let bar = Scrollbar::horizontal("list-rows-scrollbar", &base_scroll);
+            let bar = self.rows_scrollbar(&bar_scroll, bar_room);
             if let Some(form) = self.form.clone() {
                 return root.child(header).child(bar).child(
                     div()
@@ -2304,7 +2383,7 @@ impl Render for ListView {
                         .child(tracker)
                         .child(sideways_scroll_area(scroll.clone(), false, None)),
                 )
-                .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll));
+                .child(self.rows_scrollbar(&bar_scroll, bar_room));
         }
         let row_count = page.rows.len() + usize::from(can_add);
         let rows = uniform_list(
@@ -2398,6 +2477,6 @@ impl Render for ListView {
                     .child(tracker)
                     .child(sideways_scroll_area(scroll.clone(), false, None)),
             )
-            .child(Scrollbar::horizontal("list-rows-scrollbar", &scroll))
+            .child(self.rows_scrollbar(&bar_scroll, bar_room))
     }
 }
