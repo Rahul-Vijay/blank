@@ -603,9 +603,14 @@ impl CalendarView {
         }
     }
 
-    /// Closes the opened day with Esc, or lets the window have Esc when no day is open.
+    /// Closes the opened day with Esc, or lets the window have Esc when no day is open. Esc
+    /// while dragging cancels the drag and does nothing else.
     fn on_dismiss(&mut self, _: &CalendarDismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opened.is_some() {
+        if self.dragging.is_some() {
+            cx.stop_active_drag(window);
+            self.dragging = None;
+            cx.notify();
+        } else if self.opened.is_some() {
             self.close_opened(window, cx);
         } else {
             cx.propagate();
@@ -1016,9 +1021,10 @@ impl Render for CalendarView {
                                     })
                                     .child(block.cursor_grab().on_drag(
                                         drag,
-                                        move |drag: &CalendarDrag, _, _, cx| {
+                                        move |drag: &CalendarDrag, _, window, cx| {
                                             let _ = entity.update(cx, |this, cx| {
                                                 this.dragging = Some(drag.row.clone());
+                                                window.focus(&this.focus_handle, cx);
                                                 cx.notify();
                                             });
                                             let name = drag.name.clone();
@@ -1234,9 +1240,10 @@ impl Render for CalendarView {
                             })
                             .child(row.cursor_grab().on_drag(
                                 drag,
-                                move |drag: &CalendarDrag, _, _, cx| {
+                                move |drag: &CalendarDrag, _, window, cx| {
                                     let _ = entity.update(cx, |this, cx| {
                                         this.dragging = Some(drag.row.clone());
+                                        window.focus(&this.focus_handle, cx);
                                         cx.notify();
                                     });
                                     let name = drag.name.clone();
