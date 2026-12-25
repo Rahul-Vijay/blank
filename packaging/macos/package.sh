@@ -5,6 +5,8 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
+notice="$repo_root/NOTICE.md"
+icon_license="$repo_root/crates/blank_ui/assets/icons/LICENSE-lucide.txt"
 template="$script_dir/Info.plist.template"
 icon_source="$repo_root/crates/blank/assets/brand/icon_512x512.png"
 
@@ -67,6 +69,8 @@ esac
 
 [ -f "$template" ] || fail "The Info.plist template is missing: $template"
 [ -f "$icon_source" ] || fail "The app icon is missing: $icon_source"
+[ -f "$notice" ] || fail "The notice file is missing: $notice"
+[ -f "$icon_license" ] || fail "The Lucide licence is missing: $icon_license"
 
 notary_values=0
 [ -n "$notary_key" ] && notary_values=$((notary_values + 1))
@@ -133,6 +137,8 @@ make_icon 256 icon_256x256.png
 make_icon 512 icon_256x256@2x.png
 make_icon 512 icon_512x512.png
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns" || fail "Could not make the app icon."
+cp -p "$notice" "$app/Contents/Resources/NOTICE.md" || fail "Could not copy the notice file."
+cp -p "$icon_license" "$app/Contents/Resources/LICENSE-lucide.txt" || fail "Could not copy the Lucide licence."
 
 if [ -n "$identity" ]; then
 	codesign --force --sign "$identity" --options runtime --timestamp "$app" || fail "Could not sign the app."
