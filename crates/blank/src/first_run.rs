@@ -831,17 +831,20 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
         .border_b_1()
         .border_color(colors.line);
     if working {
-        strip = strip.child(WorkingRing::new(WorkingRingSize::Tiny));
-    }
-    for _ in 0..3 {
         strip = strip.child(
             div()
+                .flex()
                 .flex_none()
-                .w(px(48.0))
-                .h(px(8.0))
-                .rounded(px(CORNER_MARK))
-                .bg(colors.bone),
+                .items_center()
+                .gap(px(6.0))
+                .child(WorkingRing::new(WorkingRingSize::Small))
+                .child(strip_bar(colors)),
         );
+        strip = strip.child(strip_bar(colors)).child(strip_bar(colors));
+    } else {
+        for _ in 0..3 {
+            strip = strip.child(strip_bar(colors));
+        }
     }
     div()
         .flex()
@@ -878,6 +881,16 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
                         .child(view),
                 ),
         )
+}
+
+/// One quiet bar in the pane's strip: 48 by 8 px, the mark corner, in `bone`.
+fn strip_bar(colors: ThemeColors) -> Div {
+    div()
+        .flex_none()
+        .w(px(48.0))
+        .h(px(8.0))
+        .rounded(px(CORNER_MARK))
+        .bg(colors.bone)
 }
 
 /// The "nothing built yet" view inside the pane: a head bar, a header row and seven rows

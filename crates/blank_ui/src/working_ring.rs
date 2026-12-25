@@ -18,8 +18,6 @@ pub enum WorkingRingSize {
     Large,
     /// The smaller ring, beside a line of text.
     Small,
-    /// The smallest ring, 6 px across, for the strip of a placeholder pane.
-    Tiny,
 }
 
 impl WorkingRingSize {
@@ -27,7 +25,6 @@ impl WorkingRingSize {
     fn px(self) -> f32 {
         match self {
             WorkingRingSize::Large | WorkingRingSize::Small => 12.0,
-            WorkingRingSize::Tiny => 6.0,
         }
     }
 }
