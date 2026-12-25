@@ -8,9 +8,10 @@ use blank_ui::{
     EmptyState, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, UI_FONT, icons, ui_font_features,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle, Div, Entity, EntityId,
-    EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, Pixels, Render,
-    ScrollHandle, Subscription, Window, actions, canvas, div, prelude::*, px, relative, svg,
+    AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
+    EntityId, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, MouseButton,
+    MouseUpEvent, Pixels, Render, ScrollHandle, Subscription, Window, actions, canvas, div,
+    prelude::*, px, relative, svg,
 };
 
 actions!(
@@ -659,6 +660,34 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Ends a drag in progress without moving the card.
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Watches mouse releases in the window so a drag ends even outside the board.
+    fn drag_tracker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                        return;
+                    }
+                    entity.update(cx, |this, cx| this.finish_drag(cx)).ok();
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
+    }
+
     /// The card at `spot`, when there is one.
     fn card_at(&self, spot: Spot) -> Option<&BoardCard> {
         self.columns.get(spot.column)?.cards.get(spot.card)
@@ -1043,6 +1072,7 @@ impl Render for BoardView {
             self._focus_subscriptions = vec![on_focus, on_blur, on_focus_lost];
         }
         self.watch_menus(_window, cx);
+        let tracker = self.drag_tracker(cx);
         let mut root = div()
             .id(("board-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
@@ -1083,7 +1113,7 @@ impl Render for BoardView {
         for (column_index, column) in self.columns.iter().enumerate() {
             columns = columns.child(self.render_column(column_index, column, cx));
         }
-        root = root.child(columns);
+        root = root.child(columns).child(tracker);
         root
     }
 }
