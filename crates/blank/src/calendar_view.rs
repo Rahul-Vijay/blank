@@ -359,6 +359,41 @@ fn item_block(name: &str, detail: &str, colors: ThemeColors) -> gpui::Div {
     block
 }
 
+/// One row of an opened day as drawn under the month, and in its dragged copy.
+fn opened_row_block(name: &str, detail: &str, colors: ThemeColors) -> gpui::Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(16.0))
+        .h(px(OPENED_ROW_HEIGHT))
+        .border_t_1()
+        .border_color(colors.line)
+        .text_body()
+        .text_color(colors.soft)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .flex_grow(1.2)
+                .flex_shrink(1.0)
+                .flex_basis(gpui::relative(0.0))
+                .min_w(px(120.0))
+                .text_strong()
+                .text_color(colors.ink)
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .flex_grow(2.4)
+                .flex_shrink(1.0)
+                .flex_basis(gpui::relative(0.0))
+                .child(detail.to_string()),
+        )
+}
+
 /// The day written `YYYY-MM-DD`.
 fn day_text(day: Day) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
@@ -1146,39 +1181,9 @@ impl Render for CalendarView {
             } else {
                 for (row_index, entry) in rows.iter().enumerate() {
                     let sheet = item_sheet(&entry.item);
-                    let mut row = div()
+                    let mut row = opened_row_block(&entry.item.name, &entry.item.detail, colors)
                         .id(("calendar-opened-row", row_index))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(16.0))
-                        .h(px(OPENED_ROW_HEIGHT))
-                        .when(row_index == 0, |this| this.mt(px(8.0)))
-                        .border_t_1()
-                        .border_color(colors.line)
-                        .text_body()
-                        .text_color(colors.soft)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .flex_grow(1.2)
-                                .flex_shrink(1.0)
-                                .flex_basis(gpui::relative(0.0))
-                                .min_w(px(120.0))
-                                .text_strong()
-                                .text_color(colors.ink)
-                                .child(entry.item.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .flex_grow(2.4)
-                                .flex_shrink(1.0)
-                                .flex_basis(gpui::relative(0.0))
-                                .child(entry.item.detail.clone()),
-                        );
+                        .when(row_index == 0, |this| this.mt(px(8.0)));
                     let handle = self.row_handles[row_index].clone();
                     row = row
                         .track_focus(&handle)
