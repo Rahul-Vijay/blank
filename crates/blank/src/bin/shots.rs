@@ -4618,23 +4618,30 @@ mod macos {
         cx.new(|_| ProgressBarsScene).into()
     }
 
-    /// A wide row of columns above a scrollbar to show its states.
+    /// A scrolling area above a scrollbar to show its states.
     struct ScrollbarDemo {
         scroll: ScrollHandle,
+        vertical: bool,
         count: usize,
     }
 
     impl ScrollbarDemo {
-        fn new(count: usize) -> Self {
+        fn new(vertical: bool, count: usize) -> Self {
             Self {
                 scroll: ScrollHandle::new(),
+                vertical,
                 count,
             }
         }
 
         fn scroll_to(&mut self, fraction: f32, cx: &mut Context<Self>) {
             let max = self.scroll.max_offset();
-            self.scroll.set_offset(point(-(max.x * fraction), px(0.0)));
+            let offset = if self.vertical {
+                point(px(0.0), -(max.y * fraction))
+            } else {
+                point(-(max.x * fraction), px(0.0))
+            };
+            self.scroll.set_offset(offset);
             cx.notify();
         }
     }
@@ -4642,6 +4649,46 @@ mod macos {
     impl Render for ScrollbarDemo {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let colors = cx.theme().colors;
+            if self.vertical {
+                let rows = (0..self.count).map(|index| {
+                    div()
+                        .flex_none()
+                        .h(px(72.0))
+                        .w_full()
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(colors.line)
+                        .bg(colors.tile)
+                        .flex()
+                        .items_center()
+                        .px(px(12.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(format!("Row {}", index + 1))
+                });
+                return div().size_full().bg(colors.bg).p(px(24.0)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .w_full()
+                        .h_full()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("scrollbar-demo-vertical")
+                                .flex()
+                                .flex_col()
+                                .gap(px(12.0))
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .children(rows),
+                        )
+                        .child(Scrollbar::vertical("scrollbar-demo-bar", &self.scroll)),
+                );
+            }
             let headings = [
                 "Quoted",
                 "Waiting",
@@ -4704,12 +4751,13 @@ mod macos {
 
     fn open_scrollbar_demo(
         cx: &mut VisualTestAppContext,
+        vertical: bool,
         count: usize,
         width: f32,
         height: f32,
     ) -> Result<WindowHandle<ScrollbarDemo>> {
         let window = cx.open_offscreen_window(size(px(width), px(height)), |_, cx| {
-            cx.new(|_| ScrollbarDemo::new(count))
+            cx.new(|_| ScrollbarDemo::new(vertical, count))
         })?;
         cx.run_until_parked();
         Ok(window)
@@ -4747,14 +4795,14 @@ mod macos {
             ("scrollbar-middle", 0.5),
             ("scrollbar-end", 1.0),
         ] {
-            let window = open_scrollbar_demo(cx, 7, 720.0, 360.0)?;
+            let window = open_scrollbar_demo(cx, false, 7, 720.0, 360.0)?;
             window.update(cx, |demo, _window, cx| demo.scroll_to(fraction, cx))?;
             cx.run_until_parked();
             save_scrollbar_picture(cx, window, output_dir, name, palette_name)?;
             close_scrollbar_demo(cx, window)?;
         }
 
-        let window = open_scrollbar_demo(cx, 7, 720.0, 360.0)?;
+        let window = open_scrollbar_demo(cx, false, 7, 720.0, 360.0)?;
         cx.simulate_mouse_move(
             window.into(),
             point(px(100.0), px(331.0)),
@@ -4765,7 +4813,7 @@ mod macos {
         save_scrollbar_picture(cx, window, output_dir, "scrollbar-hover", palette_name)?;
         close_scrollbar_demo(cx, window)?;
 
-        let window = open_scrollbar_demo(cx, 7, 720.0, 360.0)?;
+        let window = open_scrollbar_demo(cx, false, 7, 720.0, 360.0)?;
         cx.simulate_mouse_down(
             window.into(),
             point(px(100.0), px(331.0)),
@@ -4788,8 +4836,12 @@ mod macos {
         );
         close_scrollbar_demo(cx, window)?;
 
-        let window = open_scrollbar_demo(cx, 3, 720.0, 360.0)?;
+        let window = open_scrollbar_demo(cx, false, 3, 720.0, 360.0)?;
         save_scrollbar_picture(cx, window, output_dir, "scrollbar-fits", palette_name)?;
+        close_scrollbar_demo(cx, window)?;
+
+        let window = open_scrollbar_demo(cx, true, 7, 360.0, 360.0)?;
+        save_scrollbar_picture(cx, window, output_dir, "scrollbar-vertical", palette_name)?;
         close_scrollbar_demo(cx, window)?;
         Ok(())
     }
