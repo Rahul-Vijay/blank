@@ -411,22 +411,23 @@ impl ListView {
         let Some(block) = self.views.board_block.clone() else {
             return true;
         };
-        // A fresh board view starts with its keys on no card, so the first press lands on
-        // the first card.
-        let view = cx.new(|cx| BoardView::new(block, cx));
-        let events = cx.subscribe(&view, |this: &mut ListView, _, event: &BoardEvent, cx| {
-            this.board_event(event, cx);
+        let Some(view) = self
+            .views
+            .board_view
+            .as_ref()
+            .map(|entry| entry.view.clone())
+        else {
+            return true;
+        };
+        // Showing an empty board forgets the keys' card, and showing the real board again
+        // leaves the keys on none, so the first press lands on the first card.
+        view.update(cx, |board, cx| {
+            board.show(empty_board_block(), cx);
+            board.show(block, cx);
         });
         let handle = view.read(cx).focus_handle(cx);
-        self.views.board_view = Some(BoardEntry {
-            view,
-            _events: events,
-        });
         handle.focus(window, cx);
-        window.on_next_frame(move |window, cx| {
-            window.focus(&handle, cx);
-            handle.dispatch_action(&crate::board_view::MoveDown, window, cx);
-        });
+        handle.dispatch_action(&crate::board_view::MoveDown, window, cx);
         cx.notify();
         true
     }
