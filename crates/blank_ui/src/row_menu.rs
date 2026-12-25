@@ -16,8 +16,8 @@ actions!(row_menu, [Activate, MoveDown, MoveUp, Dismiss]);
 
 /// The size of the mark's box.
 const MARK_SIZE: f32 = 28.0;
-/// The size of the three dots inside the mark.
-const DOTS_SIZE: f32 = 16.0;
+/// The size of the icon inside the mark.
+const DOTS_SIZE: f32 = 17.0;
 /// The height of one item in the list.
 const ITEM_HEIGHT: f32 = 26.0;
 /// The smallest width of the list.

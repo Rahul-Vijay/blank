@@ -155,7 +155,7 @@ impl Render for TickBox {
                 svg()
                     .data(icons::CHECK)
                     .flex_none()
-                    .size(px(13.0))
+                    .size(px(15.0))
                     .text_color(check_color),
             );
         }

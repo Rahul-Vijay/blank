@@ -45,13 +45,15 @@ impl RenderOnce for WorkingRing {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let size = self.size.px();
         let color = window.text_style().color;
+        // Lucide's 24 grid leaves a pixel of padding around the ring, so draw it 2 px larger
+        // inside the same 12 px box to keep the old ring's size.
         div().relative().flex_none().size(px(size)).child(
             svg()
                 .data(icons::LOADER_CIRCLE)
                 .absolute()
-                .top_0()
-                .left_0()
-                .size(px(size))
+                .top(px(-1.0))
+                .left(px(-1.0))
+                .size(px(size + 2.0))
                 .text_color(color)
                 .with_timed_transformation(TimedTransformation::rotation(
                     TURN,
