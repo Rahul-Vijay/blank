@@ -11551,6 +11551,23 @@ mod macos {
         action: String,
     }
 
+    /// What the steps on a list with a calendar did.
+    #[derive(Default)]
+    struct CalendarOutcome {
+        /// Clicking Calendar and the items shown.
+        opened: Option<String>,
+        /// Adding a row from a day's plus and finding it there.
+        added: Option<String>,
+        /// Deleting the added row from its menu.
+        deleted: Option<String>,
+        /// Dragging an item to another day and taking it back with Cmd+Z.
+        dragged: Option<String>,
+        /// Going to the next month and back.
+        turned: Option<String>,
+        /// Clicking List and finding the list as it was.
+        listed: Option<String>,
+    }
+
     /// What the steps on a list with a board did.
     #[derive(Default)]
     struct BoardOutcome {
@@ -11583,6 +11600,7 @@ mod macos {
         String,
         HandOutcome,
         BoardOutcome,
+        CalendarOutcome,
     );
 
     fn live_session(
@@ -13044,6 +13062,7 @@ mod macos {
                 action: hand_action,
             },
             board,
+            CalendarOutcome::default(),
         ))
     }
 
@@ -13597,6 +13616,7 @@ mod macos {
             settings_closed,
             hand,
             board,
+            calendar,
         ) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
@@ -13723,6 +13743,24 @@ mod macos {
         }
         if let Some(line) = board.reopened {
             println!("list board: {line}");
+        }
+        if let Some(line) = calendar.opened {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.added {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.deleted {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.dragged {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.turned {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.listed {
+            println!("list calendar: {line}");
         }
 
         Ok(())
