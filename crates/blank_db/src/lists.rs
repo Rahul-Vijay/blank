@@ -2,7 +2,8 @@ use crate::Database;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
 use blank_core::{
-    ColumnKind, Json, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary, parse_json,
+    ColumnKind, Json, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary, ListViews,
+    parse_json,
 };
 use sqlx::PgConnection;
 
@@ -177,6 +178,8 @@ pub(crate) struct ListColumns {
     pub look: ListLook,
     /// For each column shown, its place among the view's own shown columns.
     pub places: Vec<usize>,
+    /// The views the list's comment declares besides its columns.
+    pub views: ListViews,
 }
 
 /// A list's shown columns and what its window is told about changing rows by hand.
@@ -224,12 +227,14 @@ pub(crate) async fn list_columns_and_edit(
     {
         first.form = Some(form);
     }
+    let views = ListViews::read(settings.as_ref().and_then(|settings| settings.get("views")));
     let edit = crate::edits::list_edit(&mut *conn, id, &columns).await?;
     Ok(ListColumns {
         columns,
         edit,
         look,
         places,
+        views,
     })
 }
 
@@ -388,6 +393,7 @@ pub(crate) async fn read_list_page(
         row_keys,
         matching: None,
         look: read_columns.look,
+        views: Box::new(read_columns.views),
     })
 }
 

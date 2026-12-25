@@ -338,6 +338,10 @@ pub struct ListPage {
     /// the view has now. Empty when they never arranged it.
     #[serde(default)]
     pub look: ListLook,
+    /// The views the list's comment declares besides its columns. Empty when it declares
+    /// none.
+    #[serde(default)]
+    pub views: Box<ListViews>,
 }
 
 /// How much room a column asks for across the window.
@@ -407,7 +411,7 @@ impl ListPage {
     /// Adds the rows that follow these. Returns false, and adds nothing, when `more` does
     /// not have the same columns.
     pub fn append(&mut self, more: ListPage) -> bool {
-        if more.columns != self.columns || more.look != self.look {
+        if more.columns != self.columns || more.look != self.look || more.views != self.views {
             return false;
         }
         // `keys` may be shorter than `rows`. Line them up, so the new keys stay with the new rows.
@@ -636,6 +640,7 @@ mod tests {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         };
 
         assert_eq!(page.name_column(), Some(1));
@@ -693,6 +698,7 @@ mod tests {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         };
 
         assert!(page.append(ListPage {
@@ -703,6 +709,7 @@ mod tests {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }));
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.opens(0, 0), None);
@@ -729,6 +736,7 @@ mod tests {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }));
         assert_eq!(page.rows.len(), 2);
     }
@@ -751,6 +759,7 @@ mod tests {
             row_keys: vec![serde_json::json!({"id": 1})],
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         };
         assert!(page.append(ListPage {
             columns: columns.clone(),
@@ -760,6 +769,7 @@ mod tests {
             row_keys: vec![serde_json::json!({"id": 2})],
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }));
         assert_eq!(page.row_keys.len(), 2);
         assert_eq!(page.row_keys[1], serde_json::json!({"id": 2}));
@@ -771,6 +781,7 @@ mod tests {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         };
         assert!(plain.append(ListPage {
             columns: vec![ListColumn {
@@ -786,6 +797,7 @@ mod tests {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }));
         assert!(plain.row_keys.is_empty());
     }

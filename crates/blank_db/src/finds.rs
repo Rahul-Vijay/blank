@@ -140,6 +140,7 @@ impl Database {
                     row_keys,
                     matching: if wants_matching { matching } else { None },
                     look: read_columns.look,
+                    views: Box::new(read_columns.views),
                 })
             })
             .await

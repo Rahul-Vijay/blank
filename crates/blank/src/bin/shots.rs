@@ -588,6 +588,7 @@ mod macos {
                 ],
             ],
             look: Default::default(),
+            views: Default::default(),
         }
     }
 
@@ -910,6 +911,7 @@ mod macos {
                 ],
             ],
             look: Default::default(),
+            views: Default::default(),
         }
     }
 
@@ -1523,6 +1525,7 @@ mod macos {
                         row_keys: Vec::new(),
                         matching: None,
                         look: Default::default(),
+                        views: Default::default(),
                     },
                     cx,
                 )
@@ -1563,6 +1566,7 @@ mod macos {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }
     }
 
@@ -6830,6 +6834,7 @@ mod macos {
             ],
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }
     }
 
@@ -6843,6 +6848,7 @@ mod macos {
             row_keys: Vec::new(),
             matching: None,
             look: Default::default(),
+            views: Default::default(),
         }
     }
 
@@ -7249,6 +7255,7 @@ mod macos {
             row_keys: Vec::new(),
             matching,
             look: Default::default(),
+            views: Default::default(),
         }
     }
 
