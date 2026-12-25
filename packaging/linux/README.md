@@ -3,7 +3,8 @@
 `package.sh --binary <path to blank> --version <version> --arch <x86_64|aarch64> --out <folder>`
 packs a built program as `Blank-<version>-linux-<arch>.AppImage`.
 
-The AppImage carries `usr/bin/blank`, Blank's 512 px icon and a desktop entry. Its runtime is
+The AppImage carries `usr/bin/blank`, Blank's 512 px icon, a desktop entry and the notices under
+`usr/share/doc/blank/`. Its runtime is
 AppImage's type-2 runtime release 20251108, which links FUSE 3 into itself, so it does not need
 the old `libfuse2`. It starts without `--appimage-extract-and-run`. Blank writes its own menu
 entry and icon on every start from an AppImage into `$XDG_DATA_HOME` (`~/.local/share`):

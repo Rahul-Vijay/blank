@@ -76,10 +76,14 @@ chmod +x "$work/appimagetool"
 
 appdir="$work/Blank.AppDir"
 icon="$repo/crates/blank/assets/brand/icon_512x512.png"
-mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/icons/hicolor/512x512/apps"
+mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/icons/hicolor/512x512/apps" \
+  "$appdir/usr/share/doc/blank"
 install -m 755 "$binary" "$appdir/usr/bin/blank"
 install -m 644 "$icon" "$appdir/usr/share/icons/hicolor/512x512/apps/dev.blank.app.png"
 install -m 644 "$icon" "$appdir/dev.blank.app.png"
+install -m 644 "$repo/NOTICE.md" "$appdir/usr/share/doc/blank/NOTICE.md"
+install -m 644 "$repo/crates/blank_ui/assets/icons/LICENSE-lucide.txt" \
+  "$appdir/usr/share/doc/blank/LICENSE-lucide.txt"
 ln -s dev.blank.app.png "$appdir/.DirIcon"
 
 cat > "$appdir/dev.blank.app.desktop" <<'EOF'
