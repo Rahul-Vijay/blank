@@ -305,11 +305,16 @@ fn tour_steps(value: Option<&serde_json::Value>) -> Vec<TourStep> {
                 if title.trim().is_empty() || words.trim().is_empty() {
                     return None;
                 }
-                let at = match (item.get("list"), item.get("page")) {
-                    (Some(serde_json::Value::String(list)), None) if !list.trim().is_empty() => {
+                let at = match (item.get("today"), item.get("list"), item.get("page")) {
+                    (Some(serde_json::Value::Bool(true)), None, None) => Place::Today,
+                    (None, Some(serde_json::Value::String(list)), None)
+                        if !list.trim().is_empty() =>
+                    {
                         Place::List(list.clone())
                     }
-                    (None, Some(serde_json::Value::String(page))) if !page.trim().is_empty() => {
+                    (None, None, Some(serde_json::Value::String(page)))
+                        if !page.trim().is_empty() =>
+                    {
                         Place::Page(page.clone())
                     }
                     _ => return None,
@@ -652,8 +657,11 @@ mod tests {
             "name": "Crestline Roof",
             "plan": "Set up the workspace.",
             "tour": [
+                {"today": true, "title": "Today", "words": "Approve what waits."},
                 {"list": "job_list", "title": "Jobs", "words": "Add each job here."},
                 {"page": "overview", "title": "Overview", "words": "See what is open."},
+                {"today": false, "title": "Not today", "words": "Broken."},
+                {"today": true, "list": "job_list", "title": "Both", "words": "Broken."},
                 {"list": "job_list", "page": "overview", "title": "Both", "words": "Broken."}
             ]
         }"#;
@@ -661,6 +669,11 @@ mod tests {
         assert_eq!(
             row.tour,
             vec![
+                TourStep {
+                    at: Place::Today,
+                    title: "Today".to_string(),
+                    words: "Approve what waits.".to_string(),
+                },
                 TourStep {
                     at: Place::List("job_list".to_string()),
                     title: "Jobs".to_string(),
