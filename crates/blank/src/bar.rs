@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
 use blank_ui::{Button, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize};
@@ -66,6 +68,8 @@ pub struct Bar {
     frameless: bool,
     /// Where the reply is scrolled to while it is shown.
     reply_scroll: ScrollHandle,
+    /// Where the plus button was last drawn, in window coordinates.
+    plus_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     _subscription: Subscription,
 }
 
@@ -83,8 +87,15 @@ impl Bar {
             state: BarState::Ready,
             frameless: false,
             reply_scroll: ScrollHandle::new(),
+            plus_bounds: Rc::new(RefCell::new(None)),
             _subscription: subscription,
         }
+    }
+
+    /// Where the plus button was last drawn, in window coordinates, or `None` when it is
+    /// not on screen.
+    pub fn plus_bounds(&self) -> Option<Bounds<Pixels>> {
+        *self.plus_bounds.borrow()
     }
 
     /// Draws the bar without its bottom strip: no background, top line or padding, so the field
