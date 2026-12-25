@@ -291,6 +291,8 @@ pub struct NewRowForm {
     saving: bool,
     /// Whether the controls were last made switched off.
     controls_disabled: bool,
+    /// Whether a person changed any value since the form opened.
+    touched: bool,
     /// How many value changes made by the picture tool are still to be left out.
     ignore_changes: usize,
     /// Field event subscriptions.
@@ -379,6 +381,7 @@ impl NewRowForm {
             refusal: None,
             saving: false,
             controls_disabled: false,
+            touched: false,
             ignore_changes: 0,
             _subscriptions: Vec::new(),
             _focus_links: Vec::new(),
@@ -431,13 +434,15 @@ impl NewRowForm {
                 apply_snapshot(&mut field.control, snapshot, cx);
             }
         }
+        self.touched = false;
         self.focus_target = Some(self.start_target(cx));
         cx.notify();
     }
 
-    /// Whether none of the fields holds a value.
-    pub fn is_empty(&self, cx: &App) -> bool {
-        !self.fields.iter().any(|field| field_has_value(field, cx))
+    /// Whether a person has changed nothing since the form opened, leaving it as it was
+    /// given, with no value typed or picked.
+    pub fn is_untouched(&self) -> bool {
+        !self.touched
     }
 
     /// Gives the keyboard to the first field with no value yet, or the first field.
@@ -548,6 +553,7 @@ impl NewRowForm {
             self.ignore_changes -= 1;
             return;
         }
+        self.touched = true;
         let missing_cleared = if let Some(field) = self.fields.get_mut(index) {
             let had = field.missing;
             field.missing = false;

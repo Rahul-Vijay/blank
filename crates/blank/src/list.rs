@@ -929,7 +929,7 @@ impl ListView {
         cx: &mut Context<Self>,
     ) {
         if let Some(form) = self.form.clone() {
-            if form.read(cx).is_empty(cx) {
+            if form.read(cx).is_untouched() {
                 self.close_form();
             } else {
                 form.update(cx, |form, cx| form.focus_start(window, cx));
