@@ -1,6 +1,8 @@
 //! A list's switch between its rows and its board, and the board itself.
 
-use blank_core::{Block, BoardCard, BoardColumn, BoardPage, Json, JsonMap, ListViewKind};
+use blank_core::{
+    Block, BoardCard, BoardColumn, BoardPage, Json, JsonMap, ListViewKind, ListViews,
+};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes,
@@ -83,12 +85,19 @@ const VIEW_CHOICES: &[ViewChoice] = &[
         label: "Board",
         icon: icons::KANBAN,
     },
+    ViewChoice {
+        view: ListViewKind::Calendar,
+        key: "calendar",
+        label: "Calendar",
+        icon: icons::CALENDAR,
+    },
 ];
 
-/// The choices the switch offers.
-fn view_choices() -> Vec<PickChoice> {
+/// The choices the switch offers for a list with these views.
+fn view_choices(views: &ListViews) -> Vec<PickChoice> {
     VIEW_CHOICES
         .iter()
+        .filter(|choice| views.has(choice.view))
         .map(|choice| PickChoice::new(choice.key, choice.label))
         .collect()
 }
@@ -110,11 +119,11 @@ fn key_of_view(view: ListViewKind) -> Option<&'static str> {
 }
 
 impl ListView {
-    /// Whether the list declares a board.
-    fn has_board(&self) -> bool {
+    /// Whether the list declares a board or a calendar.
+    fn has_views(&self) -> bool {
         self.page
             .as_ref()
-            .is_some_and(|page| page.views.board.is_some())
+            .is_some_and(|page| page.views.board.is_some() || page.views.calendar.is_some())
     }
 
     /// The view shown: the one clicked or saved, with any view not drawn treated as list.
@@ -125,6 +134,7 @@ impl ListView {
         match self.views.view_override.unwrap_or(page.look.view) {
             ListViewKind::List => ListViewKind::List,
             ListViewKind::Board if page.views.board.is_some() => ListViewKind::Board,
+            ListViewKind::Calendar if page.views.calendar.is_some() => ListViewKind::Calendar,
             _ => ListViewKind::List,
         }
     }
@@ -132,6 +142,11 @@ impl ListView {
     /// Whether the list is showing its board in place of its rows.
     pub fn shows_board(&self) -> bool {
         self.shown_view() == ListViewKind::Board
+    }
+
+    /// Whether the list is showing its calendar in place of its rows.
+    pub fn shows_calendar(&self) -> bool {
+        self.shown_view() == ListViewKind::Calendar
     }
 
     /// The view the page read last has saved for this list.
@@ -187,7 +202,7 @@ impl ListView {
         let drawable = match target {
             ListViewKind::List => true,
             ListViewKind::Board => page.views.board.is_some(),
-            ListViewKind::Calendar => false,
+            ListViewKind::Calendar => page.views.calendar.is_some(),
         };
         if page.look.view == target || !drawable {
             self.views.view_override = None;
@@ -428,20 +443,26 @@ impl ListView {
         true
     }
 
-    /// The switch between the list and its board, when the list declares a board.
+    /// The switch between the list and its board or calendar, when the list declares one.
     pub(crate) fn views_switch(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.has_board() {
+        if !self.has_views() {
             return None;
         }
+        let choices = self
+            .page
+            .as_ref()
+            .map(|page| view_choices(&page.views))
+            .unwrap_or_default();
         let switch = if let Some(switch) = self.views.switch.clone() {
             switch
         } else {
+            let initial = choices.clone();
             let switch = cx.new(|cx| {
-                let mut switch = Segmented::new(cx).with_choices(view_choices());
+                let mut switch = Segmented::new(cx).with_choices(initial);
                 for choice in VIEW_CHOICES {
                     switch = switch.with_icon(choice.key, choice.icon);
                 }
@@ -461,6 +482,7 @@ impl ListView {
         let narrow = f32::from(window.viewport_size().width) < NARROW_VIEW_WIDTH;
         let chosen = key_of_view(self.shown_view());
         switch.update(cx, |switch, cx| {
+            switch.set_choices(choices, cx);
             switch.set_icon_only(narrow, cx);
             switch.set_chosen(chosen.map(SharedString::from), cx);
         });
@@ -469,15 +491,16 @@ impl ListView {
 
     /// Shows `view` at once and saves it as the list's chosen view.
     fn choose_view(&mut self, view: ListViewKind, cx: &mut Context<Self>) {
-        if !self.has_board() || key_of_view(view).is_none() || self.shown_view() == view {
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        if !page.views.has(view) || key_of_view(view).is_none() || self.shown_view() == view {
             return;
         }
         let Some(list) = self.list_id.clone() else {
             return;
         };
-        let Some(mut look) = self.page.as_ref().map(|page| page.look.clone()) else {
-            return;
-        };
+        let mut look = page.look.clone();
         look.view = view;
         self.views.view_override = Some(view);
         self.views.view_saves = self.views.view_saves.wrapping_add(1);
