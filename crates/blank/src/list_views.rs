@@ -1,13 +1,27 @@
 //! A list's switch between its rows and its board, and the board itself.
 
-use blank_core::{BoardPage, ListViewKind};
+use blank_core::{Block, BoardCard, BoardColumn, BoardPage, ListViewKind};
 use blank_ui::{PickChoice, Segmented, SegmentedEvent, ToastTone, icons};
-use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, prelude::*};
+use gpui::{
+    AnyElement, Context, Entity, IntoElement, SharedString, Subscription, Window, prelude::*,
+};
 
-use super::{ListNotice, ListView};
+use crate::board_view::{BoardEvent, BoardView};
+
+use super::{ListEvent, ListNotice, ListView};
 
 /// How narrow a window is before the switch shows only its icons.
 const NARROW_VIEW_WIDTH: f32 = 1000.0;
+/// The column's value that marks a card with no value; see `board_block`.
+const NOT_SET_VALUE: &str = "\u{0}";
+/// What the column for cards with no value is called.
+const NOT_SET_NAME: &str = "Not set";
+
+/// The board view showing a list's board, and the subscription to what it tells the list.
+struct BoardEntry {
+    view: Entity<BoardView>,
+    _events: Subscription,
+}
 
 /// What a list keeps for its switch and its board.
 #[derive(Default)]
@@ -22,6 +36,10 @@ pub(super) struct ListViewState {
     view_saves: u64,
     /// The rows of the list's board, when it declares one.
     board: Option<BoardPage>,
+    /// The board view, once it has been drawn.
+    board_view: Option<BoardEntry>,
+    /// The board's columns of cards, as the board view was last given them.
+    board_block: Option<Block>,
 }
 
 impl ListViewState {
@@ -30,6 +48,8 @@ impl ListViewState {
         self.view_override = None;
         self.view_saves = self.view_saves.wrapping_add(1);
         self.board = None;
+        self.board_view = None;
+        self.board_block = None;
     }
 }
 
@@ -104,8 +124,40 @@ impl ListView {
 
     /// Shows the board rows read for this list.
     pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
+        let block = board_block(&board);
         self.views.board = Some(board);
+        self.views.board_block = Some(block.clone());
+        let view = self.ensure_board_view(cx);
+        view.update(cx, |view, cx| view.show(block, cx));
         cx.notify();
+    }
+
+    /// The board view, made the first time the board is shown.
+    fn ensure_board_view(&mut self, cx: &mut Context<Self>) -> Entity<BoardView> {
+        if let Some(entry) = self.views.board_view.as_ref() {
+            return entry.view.clone();
+        }
+        let block = self
+            .views
+            .board_block
+            .clone()
+            .unwrap_or_else(empty_board_block);
+        let view = cx.new(|cx| BoardView::new(block, cx));
+        let events = cx.subscribe(&view, |this: &mut ListView, _, event: &BoardEvent, cx| {
+            this.board_event(event, cx);
+        });
+        self.views.board_view = Some(BoardEntry {
+            view: view.clone(),
+            _events: events,
+        });
+        view
+    }
+
+    /// Takes what the board tells the list.
+    fn board_event(&mut self, event: &BoardEvent, cx: &mut Context<Self>) {
+        if let BoardEvent::Opened(at) = event {
+            cx.emit(ListEvent::Opened(at.clone()));
+        }
     }
 
     /// The switch between the list and its board, when the list declares a board.
@@ -222,5 +274,65 @@ impl ListView {
         cx.emit(ListNotice::ViewChanged);
         self.tell(words, ToastTone::Bad, None, cx);
         cx.notify();
+    }
+}
+
+/// An empty board block, before the board's rows are read.
+fn empty_board_block() -> Block {
+    Block::Board {
+        title: String::new(),
+        columns: Vec::new(),
+        move_to: None,
+    }
+}
+
+/// A board's columns of cards as the board view draws them. A card with no value goes in
+/// a `Not set` column first, when there is one.
+fn board_block(page: &BoardPage) -> Block {
+    let card = |row: &blank_core::BoardCardRow| BoardCard {
+        name: row.name.clone(),
+        detail: row.detail.clone(),
+        amount: row.amount.clone(),
+        sheet: row.opens.as_ref().map(|at| at.kind.clone()),
+        key: row.opens.as_ref().map(|at| at.key.clone()),
+        row: row.row_key.clone(),
+    };
+    let mut unset = Vec::new();
+    let mut keyed: Vec<(String, Vec<BoardCard>)> = page
+        .columns
+        .iter()
+        .map(|value| (value.clone(), Vec::new()))
+        .collect();
+    for row in &page.cards {
+        match &row.column {
+            None => unset.push(card(row)),
+            Some(value) => {
+                if let Some((_, cards)) = keyed.iter_mut().find(|(name, _)| name == value) {
+                    cards.push(card(row));
+                } else {
+                    keyed.push((value.clone(), vec![card(row)]));
+                }
+            }
+        }
+    }
+    let mut columns = Vec::new();
+    if !unset.is_empty() {
+        columns.push(BoardColumn {
+            name: NOT_SET_NAME.to_string(),
+            value: NOT_SET_VALUE.to_string(),
+            cards: unset,
+        });
+    }
+    for (value, cards) in keyed {
+        columns.push(BoardColumn {
+            name: value.clone(),
+            value,
+            cards,
+        });
+    }
+    Block::Board {
+        title: String::new(),
+        columns,
+        move_to: page.move_to.clone(),
     }
 }
