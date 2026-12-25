@@ -8,7 +8,7 @@ use std::{
 use blank_core::{TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize,
+    Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize, icons,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
 };
 use gpui::{
@@ -23,9 +23,6 @@ use crate::{
 
 /// The hint in the field while the first run asks the person to describe the business.
 pub const DESCRIBE_HINT: &str = "What you do, and the apps you pay for today.";
-
-/// The ring mark for a row waiting its turn: the shape of `MarkKind::Ring`.
-const LATER_RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.25" fill="none" stroke="#000" stroke-width="1.5"/></svg>"##;
 
 /// The shortest window in which the build and ready screens show the logo. Below this the
 /// list fills the room and the logo would be cut off.
@@ -710,7 +707,7 @@ fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
         ),
         FirstRunRowState::Later => (
             svg()
-                .data(LATER_RING)
+                .data(icons::CIRCLE_DASHED)
                 .flex_none()
                 .size(px(12.0))
                 .text_color(colors.edge)

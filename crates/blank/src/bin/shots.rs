@@ -35,7 +35,7 @@ mod macos {
     use blank_ui::{
         BackLink, Button, HeaderScope, Logo, StepState, TextInput, TopBar, TopBarMark,
         TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
-        ui_font_features,
+        icons, ui_font_features,
     };
     use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
@@ -3372,8 +3372,6 @@ mod macos {
         cx.new(|_| SettingsStates { rows }).into()
     }
 
-    const PLUS_ICON: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
-
     struct ButtonsGallery;
 
     impl Render for ButtonsGallery {
@@ -3414,8 +3412,8 @@ mod macos {
                         .child(Button::new("btn-main", "Approve"))
                         .child(Button::new("btn-main-off", "Approve").disabled(true))
                         .child(Button::new("btn-main-working", "Approving").working(true))
-                        .child(Button::new("btn-main-icon", "New lead").icon(PLUS_ICON))
-                        .child(Button::new("btn-main-icon-only", "").icon_only(PLUS_ICON))
+                        .child(Button::new("btn-main-icon", "New lead").icon(icons::PLUS))
+                        .child(Button::new("btn-main-icon-only", "").icon_only(icons::PLUS))
                         .child(heading("Plain"))
                         .child(Button::new("btn-plain", "Send invoice").plain())
                         .child(
@@ -3431,12 +3429,12 @@ mod macos {
                         .child(
                             Button::new("btn-plain-icon", "New lead")
                                 .plain()
-                                .icon(PLUS_ICON),
+                                .icon(icons::PLUS),
                         )
                         .child(
                             Button::new("btn-plain-icon-only", "")
                                 .plain()
-                                .icon_only(PLUS_ICON),
+                                .icon_only(icons::PLUS),
                         )
                         .child(heading("Quiet"))
                         .child(Button::new("btn-quiet", "Not now").quiet())
@@ -3453,12 +3451,12 @@ mod macos {
                         .child(
                             Button::new("btn-quiet-icon", "Filter")
                                 .quiet()
-                                .icon(PLUS_ICON),
+                                .icon(icons::PLUS),
                         )
                         .child(
                             Button::new("btn-quiet-icon-only", "")
                                 .quiet()
-                                .icon_only(PLUS_ICON),
+                                .icon_only(icons::PLUS),
                         )
                         .child(heading("Danger"))
                         .child(Button::new("btn-danger", "Delete").danger())
@@ -3475,12 +3473,12 @@ mod macos {
                         .child(
                             Button::new("btn-danger-icon", "Delete")
                                 .danger()
-                                .icon(PLUS_ICON),
+                                .icon(icons::PLUS),
                         )
                         .child(
                             Button::new("btn-danger-icon-only", "")
                                 .danger()
-                                .icon_only(PLUS_ICON),
+                                .icon_only(icons::PLUS),
                         ),
                 )
         }

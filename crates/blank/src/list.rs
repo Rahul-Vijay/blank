@@ -16,7 +16,7 @@ use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
-    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, sizes,
+    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, icons, sizes,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -52,16 +52,8 @@ const ROW_PAD: f32 = 10.0;
 /// The room between a list's content and the window's edge.
 const ROW_EDGE: f32 = PAGE_EDGE + ROW_PAD;
 
-/// The small mark in front of the list's search words.
-const MAGNIFIER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="#000" stroke-width="1.5"/><path d="M10.4 10.4L14 14" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
-
 /// How long after the last change to a list's search text its rows are read again.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
-
-/// The small mark after a sorted column's name that says the rows go up from the lowest.
-const ARROW_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 10V2.2M2.4 5.8L6 2.2l3.6 3.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-/// The small mark after a sorted column's name that says the rows go down from the highest.
-const ARROW_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 2v7.8M2.4 6.2L6 9.8l3.6-3.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 /// How close to the last row that has been read the rows on screen may come before the
 /// rows after it are asked for.
@@ -411,7 +403,7 @@ impl ListView {
                     .text_color(colors.ink)
                     .child(
                         gpui::svg()
-                            .data(MAGNIFIER)
+                            .data(icons::SEARCH)
                             .flex_none()
                             .size(px(14.0))
                             .text_color(colors.soft),
@@ -1721,7 +1713,11 @@ impl ListView {
         let name_text = div().min_w_0().truncate().child(column.label.clone());
         let arrow = sorted.then(|| {
             svg()
-                .data(if descending { ARROW_DOWN } else { ARROW_UP })
+                .data(if descending {
+                    icons::ARROW_DOWN
+                } else {
+                    icons::ARROW_UP
+                })
                 .flex_none()
                 .size(px(8.0))
                 .text_color(colors.soft)

@@ -9,7 +9,7 @@ use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
 use blank_ui::{
     Button, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, NumberField,
     NumberFieldEvent, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem,
-    TextInput, TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
+    TextInput, TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, icons,
 };
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -22,9 +22,6 @@ use crate::sheet_edit::{normalize_time, today_utc};
 
 /// How many actions a sheet shows as buttons before the rest go under a menu.
 const MOST_BUTTONS: usize = 3;
-
-/// The three dots inside the row menu's mark, used when the mark is switched off.
-const DOTS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.5" fill="#000"/><circle cx="8" cy="8" r="1.5" fill="#000"/><circle cx="12.5" cy="8" r="1.5" fill="#000"/></svg>"##;
 
 /// One action form open on a sheet.
 pub(crate) struct OpenActionForm {
@@ -197,7 +194,7 @@ impl SheetActions {
                         .rounded(px(6.0))
                         .child(
                             svg()
-                                .data(DOTS)
+                                .data(icons::ELLIPSIS)
                                 .flex_none()
                                 .size(px(16.0))
                                 .text_color(colors.off),
