@@ -28,8 +28,9 @@ pub use edit::{
 pub use find::{Filter, ListQuery, SavedView, SortBy, ValueCount};
 pub use history::{History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
 pub use list::{
-    BoardCardRow, BoardPage, BoardView, CalendarView, ColumnKind, ColumnRoom, ListColumn, ListPage,
-    ListViewKind, ListViews, columns_that_fit,
+    BoardCardRow, BoardPage, BoardView, CalendarAdd, CalendarItemRow, CalendarPage, CalendarView,
+    ColumnKind, ColumnRoom, DayMove, ListColumn, ListPage, ListViewKind, ListViews,
+    columns_that_fit,
 };
 pub use list::{ListLook, LookRefusal};
 pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
