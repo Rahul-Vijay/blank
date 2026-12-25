@@ -26,6 +26,8 @@ const MIN_LIST_WIDTH: f32 = 160.0;
 const MAX_LIST_WIDTH: f32 = 280.0;
 /// How far below the mark the list starts.
 const LIST_GAP: f32 = 4.0;
+/// How far above the mark the list ends when it opens upward.
+const UPWARD_GAP: f32 = 6.0;
 /// How much room the list keeps from the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
 /// The drawing priority that puts the list above everything else in the window.
@@ -40,6 +42,7 @@ pub struct RowMenuItem {
     label: SharedString,
     dangerous: bool,
     disabled: bool,
+    separated: bool,
 }
 
 impl RowMenuItem {
@@ -49,6 +52,7 @@ impl RowMenuItem {
             label: label.into(),
             dangerous: false,
             disabled: false,
+            separated: false,
         }
     }
 
@@ -61,6 +65,12 @@ impl RowMenuItem {
     /// Switches the item off: its words are quiet and it cannot be taken.
     pub fn disabled(mut self) -> Self {
         self.disabled = true;
+        self
+    }
+
+    /// Draws a thin line above the item, after the item before it.
+    pub fn separated(mut self) -> Self {
+        self.separated = true;
         self
     }
 }
@@ -77,6 +87,8 @@ pub enum RowMenuEvent {
 pub struct RowMenu {
     focus_handle: FocusHandle,
     items: Vec<RowMenuItem>,
+    icon: &'static [u8],
+    upward: bool,
     open: bool,
     active: Option<usize>,
     mark_hovered: bool,
@@ -90,6 +102,8 @@ impl RowMenu {
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
             items,
+            icon: DOTS,
+            upward: false,
             open: false,
             active: None,
             mark_hovered: false,
@@ -106,6 +120,18 @@ impl RowMenu {
     /// Keeps the mark out of the tab order; the owner moves the keyboard to it.
     pub fn no_tab_stop(mut self) -> Self {
         self.focus_handle = self.focus_handle.clone().tab_stop(false);
+        self
+    }
+
+    /// Draws `icon` inside the mark instead of the three dots.
+    pub fn icon(mut self, icon: &'static [u8]) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// Opens the list upward from the mark's left edge instead of downward from its right edge.
+    pub fn upward(mut self) -> Self {
+        self.upward = true;
         self
     }
 
@@ -286,7 +312,7 @@ impl RowMenu {
         let mut items = Vec::new();
         let mut previous_dangerous = false;
         for (index, item) in self.items.iter().enumerate() {
-            if item.dangerous && index > 0 && !previous_dangerous {
+            if index > 0 && (item.separated || (item.dangerous && !previous_dangerous)) {
                 items.push(
                     div()
                         .flex_none()
@@ -359,12 +385,25 @@ impl RowMenu {
             ])
             .children(items);
 
+        let (anchor, position, offset) = if self.upward {
+            (
+                Anchor::BottomLeft,
+                point(px(0.0), px(0.0)),
+                point(px(0.0), px(-UPWARD_GAP)),
+            )
+        } else {
+            (
+                Anchor::TopRight,
+                point(px(MARK_SIZE), px(0.0)),
+                point(px(0.0), px(LIST_GAP)),
+            )
+        };
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
-                .anchor(Anchor::TopRight)
-                .position(point(px(MARK_SIZE), px(0.0)))
-                .offset(point(px(0.0), px(LIST_GAP)))
+                .anchor(anchor)
+                .position(position)
+                .offset(offset)
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(list),
         )
@@ -417,7 +456,7 @@ impl Render for RowMenu {
             .when(highlighted, |this| this.bg(colors.fill))
             .child(
                 svg()
-                    .data(DOTS)
+                    .data(self.icon)
                     .flex_none()
                     .size(px(DOTS_SIZE))
                     .text_color(dots_color),
