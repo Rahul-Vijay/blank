@@ -2317,6 +2317,14 @@ impl Render for ListView {
                     return Vec::new();
                 };
                 let rows_read = page.rows.len();
+                let list_width = this.list_room_width(window);
+                let geometry = this.table_geometry(page, list_width);
+                let room_width = list_width - COLUMNS_EDGE;
+                let offset_x = if geometry.sideways {
+                    this.sideways_handle().offset().x
+                } else {
+                    px(0.0)
+                };
                 range
                     .map(|row_index| {
                         if row_index >= rows_read {
@@ -2325,13 +2333,9 @@ impl Render for ListView {
                                 this.new_row_focus = Some(handle.clone());
                                 handle
                             });
-                            return div()
+                            let mut new_row = div()
                                 .id("list-new-row")
-                                .w_full()
-                                .flex()
-                                .items_center()
                                 .h(px(sizes::ROW_HEIGHT))
-                                .px(px(ROW_EDGE))
                                 .text_body()
                                 .text_color(colors.soft)
                                 .cursor_pointer()
@@ -2344,9 +2348,29 @@ impl Render for ListView {
                                 )
                                 .on_action(cx.listener(|this, _: &OpenRow, window, cx| {
                                     this.open_new_row(window, cx)
-                                }))
-                                .child("New row")
-                                .into_any_element();
+                                }));
+                            if geometry.sideways {
+                                new_row = new_row.relative().w(px(geometry.table_width)).child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left(-offset_x)
+                                        .w(px(room_width))
+                                        .h(px(sizes::ROW_HEIGHT))
+                                        .flex()
+                                        .items_center()
+                                        .px(px(ROW_EDGE))
+                                        .child("New row"),
+                                );
+                            } else {
+                                new_row = new_row
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .px(px(ROW_EDGE))
+                                    .child("New row");
+                            }
+                            return new_row.into_any_element();
                         }
                         this.render_row(row_index, window, cx)
                     })
