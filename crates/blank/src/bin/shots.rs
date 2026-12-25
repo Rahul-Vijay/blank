@@ -75,6 +75,12 @@ mod macos {
     /// Where the button `Approve` sits in the 1440 × 900 first-run window with two proof rows.
     const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (61.0, 282.0);
 
+    /// Where the `Board` choice of a list's view switch sits in a 1440 × 900 window.
+    const BOARD_VIEW_CLICK: (f32, f32) = (1143.0, 72.0);
+
+    /// Where the `List` choice of a list's view switch sits in a 1440 × 900 window.
+    const LIST_VIEW_CLICK: (f32, f32) = (1070.0, 72.0);
+
     /// The list the first-run stand-in prepares.
     const FIRST_RUN_LIST_NAME: &str = "Orders";
 
@@ -11286,6 +11292,15 @@ mod macos {
         action: String,
     }
 
+    /// What the steps on a list with a board did.
+    #[derive(Default)]
+    struct BoardOutcome {
+        /// Clicking Board and the cards shown.
+        opened: Option<String>,
+        /// Clicking List and finding the list as it was.
+        listed: Option<String>,
+    }
+
     type LiveOutcome = (
         Saved,
         Option<String>,
@@ -11300,6 +11315,7 @@ mod macos {
         String,
         String,
         HandOutcome,
+        BoardOutcome,
     );
 
     fn live_session(
@@ -12435,6 +12451,65 @@ mod macos {
         )?;
         let hand_action = format!("ran the page action: \"{said}\", took it back with Cmd+Z");
 
+        let mut board = BoardOutcome::default();
+        let mut with_board = None;
+        for list in &lists {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading a list to find one with a board", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            if cx.read(|cx| list_view.read(cx).board_page().is_some()) {
+                with_board = Some((id, list.name.clone(), list_view));
+                break;
+            }
+        }
+        if let Some((_id, name, list_view)) = with_board {
+            let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
+            cx.simulate_click(
+                window.into(),
+                point(px(BOARD_VIEW_CLICK.0), px(BOARD_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list's board to be chosen", |cx| {
+                let list = list_view.read(cx);
+                list.shows_board()
+                    && list.saved_view() == Some(ListViewKind::Board)
+                    && list
+                        .board_page()
+                        .is_some_and(|board| !board.cards.is_empty())
+            })?;
+            settle(cx);
+            let cards = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .board_page()
+                        .map(|board| board.cards.len())
+                })
+                .unwrap_or(0);
+            board.opened = Some(format!("clicked Board on \"{name}\", {cards} cards"));
+            cx.simulate_click(
+                window.into(),
+                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list to be shown again", |cx| {
+                let list = list_view.read(cx);
+                !list.shows_board()
+                    && list.saved_view() == Some(ListViewKind::List)
+                    && list.row_count() == Some(rows_before)
+            })?;
+            settle(cx);
+            board.listed = Some(format!(
+                "clicked List on \"{name}\", the list shows its {rows_before} rows again"
+            ));
+        }
+
         Ok((
             saved,
             decided,
@@ -12461,6 +12536,7 @@ mod macos {
                 dragged: hand_dragged,
                 action: hand_action,
             },
+            board,
         ))
     }
 
@@ -13013,6 +13089,7 @@ mod macos {
             settings,
             settings_closed,
             hand,
+            board,
         ) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
@@ -13122,6 +13199,12 @@ mod macos {
         println!("page: {}", hand.moved);
         println!("page: {}", hand.dragged);
         println!("page: {}", hand.action);
+        if let Some(line) = board.opened {
+            println!("list board: {line}");
+        }
+        if let Some(line) = board.listed {
+            println!("list board: {line}");
+        }
 
         Ok(())
     }
