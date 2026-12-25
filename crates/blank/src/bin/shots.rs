@@ -922,18 +922,18 @@ mod macos {
         let mut cards = vec![
             TourCard::new(
                 Spot::Tab(1),
-                "Your customers",
-                "Every person who asked about a job lives here. Open a name to see the calls, emails and quotes behind it.",
+                "Add each new lead",
+                "Put every enquiry in as a lead. When its quote is signed, the job and its invoice wait on Today for your approval.",
             ),
             TourCard::new(
                 Spot::Tab(2),
-                "Work in progress",
-                "Each job moves from quoted to booked to done. The dates and people on every row come from what you typed or told Blank.",
+                "Follow each job",
+                "A job shows its start date and who is on it. Mark it done and its invoice is ready to send.",
             ),
             TourCard::new(
                 Spot::Tab(3),
-                "Money owed",
-                "Invoices you sent and what has come back. The status column changes as payments arrive.",
+                "See what is owed",
+                "Each invoice shows what is still open. A payment that arrives waits on Today for your approval.",
             ),
         ];
         cards.extend(own_cards(true));
