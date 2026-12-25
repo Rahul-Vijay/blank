@@ -1,6 +1,6 @@
 //! A list's switch between its rows and its board, and the board itself.
 
-use blank_core::{Block, BoardCard, BoardColumn, BoardPage, ListViewKind};
+use blank_core::{Block, BoardCard, BoardColumn, BoardPage, Json, JsonMap, ListViewKind};
 use blank_theme::ActiveTheme;
 use blank_ui::{PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes};
 use gpui::{
@@ -11,7 +11,7 @@ use gpui::{
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
 
-use super::{ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
+use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
 /// How narrow a window is before the switch shows only its icons.
 const NARROW_VIEW_WIDTH: f32 = 1000.0;
@@ -163,8 +163,31 @@ impl ListView {
 
     /// Takes what the board tells the list.
     fn board_event(&mut self, event: &BoardEvent, cx: &mut Context<Self>) {
-        if let BoardEvent::Opened(at) = event {
-            cx.emit(ListEvent::Opened(at.clone()));
+        match event {
+            BoardEvent::Opened(at) => cx.emit(ListEvent::Opened(at.clone())),
+            BoardEvent::Moved {
+                card,
+                table,
+                column,
+                value,
+            } => {
+                let Some(Json::Object(key)) = card.row.clone() else {
+                    return;
+                };
+                let value = if value == NOT_SET_VALUE {
+                    Json::Null
+                } else {
+                    Json::String(value.clone())
+                };
+                let mut set = JsonMap::new();
+                set.insert(column.clone(), value);
+                let mut change = JsonMap::new();
+                change.insert("op".to_string(), Json::String("update".to_string()));
+                change.insert("table".to_string(), Json::String(table.clone()));
+                change.insert("key".to_string(), Json::Object(key));
+                change.insert("set".to_string(), Json::Object(set));
+                self.send_changes(vec![Json::Object(change)], ChangeOutcome::MoveCard, cx);
+            }
         }
     }
 
