@@ -13228,6 +13228,118 @@ mod macos {
             calendar.deleted = Some(format!(
                 "deleted it from its menu: \"Deleted.\" with Undo, {rows_before} rows again"
             ));
+
+            cx.simulate_click(
+                window.into(),
+                point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list's calendar again for dragging", |cx| {
+                let list = list_view.read(cx);
+                list.shows_calendar()
+                    && list.saved_view() == Some(ListViewKind::Calendar)
+                    && list.calendar_page().is_some()
+            })?;
+            settle(cx);
+            let page = cx
+                .read(|cx| list_view.read(cx).calendar_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the list's calendar rows were not there"))?;
+            let span = cx
+                .read(|cx| list_view.read(cx).calendar_span(cx))
+                .ok_or_else(|| anyhow::anyhow!("the list's calendar did not say its month"))?;
+            let mut seen_days: Vec<String> = Vec::new();
+            let source = page
+                .items
+                .iter()
+                .find(|item| {
+                    let first = !seen_days.contains(&item.day);
+                    if first {
+                        seen_days.push(item.day.clone());
+                    }
+                    first && item.row_key.is_some() && item.day.starts_with(&today[..7])
+                })
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("the calendar has no item to drag"))?;
+            let source_key = source
+                .row_key
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("the calendar item to drag has no row key"))?;
+            let month_start = format!("{}01", &today[..8]);
+            let target_day = if source.day == month_start {
+                format!("{}02", &today[..8])
+            } else {
+                month_start
+            };
+            let source_box = calendar_cell_box(&source.day, &span)
+                .ok_or_else(|| anyhow::anyhow!("the item's day is not on the calendar's grid"))?;
+            let target_box = calendar_cell_box(&target_day, &span)
+                .ok_or_else(|| anyhow::anyhow!("the target day is not on the calendar's grid"))?;
+            let press = point(
+                px(source_box.0 + source_box.2 / 2.0),
+                px(source_box.1 + 45.0),
+            );
+            let drop = point(
+                px(target_box.0 + target_box.2 / 2.0),
+                px(target_box.1 + target_box.3 / 2.0),
+            );
+            cx.simulate_mouse_down(
+                window.into(),
+                press,
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                window.into(),
+                point(press.x + px(20.0), press.y),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                window.into(),
+                drop,
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_up(window.into(), drop, MouseButton::Left, Modifiers::default());
+            wait_until(cx, "the dragged calendar item to move", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Saved."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                let moved = list_view.read(cx).calendar_page().is_some_and(|page| {
+                    page.items
+                        .iter()
+                        .find(|item| item.row_key.as_ref() == Some(&source_key))
+                        .is_some_and(|item| item.day == target_day)
+                });
+                told && moved
+            })?;
+            settle(cx);
+            cx.simulate_keystrokes(window.into(), "cmd-z");
+            wait_until(
+                cx,
+                "taking the dragged calendar item back with Cmd+Z",
+                |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Taken back."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.is_none()
+                    });
+                    let back = list_view.read(cx).calendar_page().is_some_and(|page| {
+                        page.items
+                            .iter()
+                            .find(|item| item.row_key.as_ref() == Some(&source_key))
+                            .is_some_and(|item| item.day == source.day)
+                    });
+                    told && back
+                },
+            )?;
+            settle(cx);
+            calendar.dragged = Some(format!(
+                "dragged \"{}\" to {target_day} and took it back with Cmd+Z",
+                source.name
+            ));
         }
 
         Ok((
