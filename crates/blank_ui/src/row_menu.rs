@@ -388,7 +388,7 @@ impl RowMenu {
         let (anchor, position, offset) = if self.upward {
             (
                 Anchor::BottomLeft,
-                point(px(0.0), px(0.0)),
+                point(px(0.0), px(-MARK_SIZE)),
                 point(px(0.0), px(-UPWARD_GAP)),
             )
         } else {
