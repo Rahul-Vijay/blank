@@ -146,33 +146,62 @@ impl SignInView {
                 .text_color(colors.hint)
                 .child("Opens in your browser."),
         };
-        let words = div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .whitespace_nowrap()
-                    .text_size(px(72.0))
-                    .line_height(px(75.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(colors.ink)
-                    .child("Your whole business.")
-                    .child("One app."),
-            )
+        let words = words()
+            .child(headline(colors))
+            .child(line(
+                "Describe your business. Blank builds the rest.",
+                colors,
+            ))
+            .child(div().mt(px(44.0)).child(button))
+            .child(after_button);
+        self.frame(words)
+    }
+
+    /// The screen waiting for the person to finish in their browser.
+    fn waiting(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let open_again = Button::new("sign-in-open-browser", "Open the browser again")
+            .large()
+            .plain()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::OpenBrowserAgain)));
+        let cancel = Button::new("sign-in-cancel", "Cancel")
+            .large()
+            .quiet()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Cancel)));
+        let words = words()
+            .child(headline(colors))
             .child(
                 div()
                     .mt(px(26.0))
+                    .flex()
+                    .items_start()
+                    .gap(px(12.0))
                     .text_size(px(22.0))
                     .line_height(px(30.0))
                     .text_color(colors.soft)
-                    .child("Describe your business. Blank builds the rest."),
+                    .child(
+                        div()
+                            .h(px(30.0))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .child(WorkingRing::new(WorkingRingSize::Small)),
+                    )
+                    .child("Waiting for your browser. This window continues by itself."),
             )
-            .child(div().mt(px(44.0)).child(button))
-            .child(after_button);
+            .child(
+                div()
+                    .mt(px(44.0))
+                    .flex()
+                    .gap(px(12.0))
+                    .child(open_again)
+                    .child(cancel),
+            );
+        self.frame(words)
+    }
 
+    /// The logo and `words` block on the window.
+    fn frame(&self, words: Div) -> Div {
         div()
             .relative()
             .size_full()
@@ -194,36 +223,35 @@ impl SignInView {
                     .child(div().mb(px(48.0)).child(words)),
             )
     }
+}
 
-    /// The screen waiting for the person to finish in their browser.
-    fn waiting(&self, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        let open_again = Button::new("sign-in-open-browser", "Open the browser again")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::OpenBrowserAgain)));
-        let cancel = Button::new("sign-in-cancel", "Cancel")
-            .quiet()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Cancel)));
-        column()
-            .child(logo())
-            .child(title("Waiting for your browser", colors))
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .child(WorkingRing::new(WorkingRingSize::Small))
-                    .child(
-                        div()
-                            .text_body()
-                            .text_color(colors.soft)
-                            .child("Finish signing in there. This window continues by itself."),
-                    ),
-            )
-            .child(div().mt(px(22.0)).child(open_again))
-            .child(div().mt(px(16.0)).child(cancel))
-    }
+/// The words block at the left edge.
+fn words() -> Div {
+    div().flex().flex_col().items_start()
+}
+
+/// The two-line headline.
+fn headline(colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .whitespace_nowrap()
+        .text_size(px(72.0))
+        .line_height(px(75.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(colors.ink)
+        .child("Your whole business.")
+        .child("One app.")
+}
+
+/// The line under the headline.
+fn line(text: &str, colors: ThemeColors) -> Div {
+    div()
+        .mt(px(26.0))
+        .text_size(px(22.0))
+        .line_height(px(30.0))
+        .text_color(colors.soft)
+        .child(text.to_string())
 }
 
 impl Render for SignInView {
@@ -237,46 +265,9 @@ impl Render for SignInView {
         let page = div().relative().size_full().bg(ground);
         match &self.screen {
             SignInScreen::SignIn { problem } => page.child(self.sign_in(problem, cx)),
-            SignInScreen::Waiting => page.child(room(self.waiting(cx))),
+            SignInScreen::Waiting => page.child(self.waiting(cx)),
         }
     }
-}
-
-/// The room the view is given: one column centred left to right and top to bottom, cut to fit.
-fn room(content: Div) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .overflow_hidden()
-        .px(px(24.0))
-        .child(content)
-}
-
-/// The centred column everything sits in.
-fn column() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .w_full()
-        .max_w(px(416.0))
-}
-
-/// Blank's lockup centred above the heading, 32 px above it.
-fn logo() -> Div {
-    div().mb(px(32.0)).child(Logo::new())
-}
-
-/// The title line in the large first-run size.
-fn title(text: &str, colors: ThemeColors) -> Div {
-    div()
-        .text_hello()
-        .text_color(colors.ink)
-        .text_center()
-        .child(text.to_string())
 }
 
 #[cfg(test)]
