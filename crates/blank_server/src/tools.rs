@@ -49,6 +49,15 @@ const MOST_STEP_NAME: usize = 60;
 /// How many checks one trial runs at most.
 const MOST_CHECKS: usize = 50;
 
+/// How many steps a tour holds at most.
+const MOST_TOUR_STEPS: usize = 5;
+
+/// How long a tour step's title is at most, in characters.
+const MOST_TOUR_TITLE: usize = 40;
+
+/// How long a tour step's words are at most, in characters.
+const MOST_TOUR_WORDS: usize = 220;
+
 /// The keys a row change may have. The engine knows one more, which sets what a table
 /// fills by itself. That one is for undoing only, and an AI may not use it.
 const CHANGE_KEYS: [&str; 7] = ["op", "table", "row", "key", "set", "as", "expect"];
@@ -1572,9 +1581,64 @@ fn card_text(card: &Value) -> Result<String, Said> {
             )));
         }
     }
+    if let Some(tour) = fields.get("tour")
+        && let Err(said) = check_tour(tour)
+    {
+        return Err(said);
+    }
     let text = card.to_string();
     written("The card", &text, Some(MOST_CARD))?;
     Ok(text)
+}
+
+/// Checks a card's tour, when it has one, and says what is wrong with it.
+fn check_tour(tour: &Value) -> Result<(), Said> {
+    let Some(steps) = tour.as_array() else {
+        return Err(Said::no("The card's \"tour\" must be a list of steps."));
+    };
+    if steps.len() > MOST_TOUR_STEPS {
+        return Err(Said::no(format!(
+            "A tour has at most {MOST_TOUR_STEPS} steps. Pick the parts the person will use most."
+        )));
+    }
+    for step in steps {
+        let Some(fields) = step.as_object() else {
+            return Err(Said::no(
+                "Each tour step needs \"title\", \"words\" and one of \"list\" or \"page\", all \
+                 as text.",
+            ));
+        };
+        let text = |key: &str| {
+            fields
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+        };
+        let title = text("title");
+        let words = text("words");
+        let place = match (fields.get("list"), fields.get("page")) {
+            (Some(_), None) => text("list"),
+            (None, Some(_)) => text("page"),
+            _ => None,
+        };
+        let (Some(title), Some(words), Some(_)) = (title, words, place) else {
+            return Err(Said::no(
+                "Each tour step needs \"title\", \"words\" and one of \"list\" or \"page\", all \
+                 as text.",
+            ));
+        };
+        if title.chars().count() > MOST_TOUR_TITLE {
+            return Err(Said::no(format!(
+                "A tour step's \"title\" is at most {MOST_TOUR_TITLE} characters."
+            )));
+        }
+        if words.chars().count() > MOST_TOUR_WORDS {
+            return Err(Said::no(format!(
+                "A tour step's \"words\" are at most {MOST_TOUR_WORDS} characters."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// What the `propose_rows` tool takes.
@@ -2254,4 +2318,73 @@ fn editor_stopped(kind: FileKind) -> String {
         "The editor for {} files stopped. Nothing after the last save is in the file.",
         kind.label()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_tour_is_refused_with_plain_words() {
+        let refused = |card: Value| {
+            let said = card_text(&card).unwrap_err();
+            assert!(said.refused);
+            said.text
+        };
+        let card = |tour: Value| json!({"name": "A", "plan": "B", "tour": tour});
+        let step =
+            |title: &str, words: &str| json!({"list": "jobs", "title": title, "words": words});
+
+        assert_eq!(
+            refused(card(json!("jobs"))),
+            "The card's \"tour\" must be a list of steps."
+        );
+        assert_eq!(
+            refused(card(Value::Array(vec![step("T", "W"); 6]))),
+            "A tour has at most 5 steps. Pick the parts the person will use most."
+        );
+        assert_eq!(
+            refused(card(json!([{"list": "jobs", "title": "Jobs"}]))),
+            "Each tour step needs \"title\", \"words\" and one of \"list\" or \"page\", all as text."
+        );
+        assert_eq!(
+            refused(card(json!([{"title": "Jobs", "words": "W"}]))),
+            "Each tour step needs \"title\", \"words\" and one of \"list\" or \"page\", all as text."
+        );
+        assert_eq!(
+            refused(card(json!([
+                {"list": "jobs", "page": "overview", "title": "Jobs", "words": "W"}
+            ]))),
+            "Each tour step needs \"title\", \"words\" and one of \"list\" or \"page\", all as text."
+        );
+        assert_eq!(
+            refused(card(json!([{"list": "jobs", "title": "Jobs", "words": 3}]))),
+            "Each tour step needs \"title\", \"words\" and one of \"list\" or \"page\", all as text."
+        );
+        assert_eq!(
+            refused(card(json!([{
+                "list": "jobs",
+                "title": "é".repeat(41),
+                "words": "W"
+            }]))),
+            "A tour step's \"title\" is at most 40 characters."
+        );
+        assert_eq!(
+            refused(card(json!([{
+                "list": "jobs",
+                "title": "Jobs",
+                "words": "é".repeat(221)
+            }]))),
+            "A tour step's \"words\" are at most 220 characters."
+        );
+
+        assert!(card_text(&card(json!([]))).is_ok());
+        assert!(
+            card_text(&card(
+                json!([{"list": "jobs", "title": "é".repeat(40), "words": "é".repeat(220)}])
+            ))
+            .is_ok()
+        );
+        assert!(card_text(&json!({"name": "A", "plan": "B"})).is_ok());
+    }
 }
