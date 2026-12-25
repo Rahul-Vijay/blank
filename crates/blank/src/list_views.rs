@@ -1,7 +1,7 @@
 //! A list's switch between its rows and its board, and the board itself.
 
 use blank_core::ListViewKind;
-use blank_ui::{PickChoice, Segmented, SegmentedEvent, icons};
+use blank_ui::{PickChoice, Segmented, SegmentedEvent, ToastTone, icons};
 use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, prelude::*};
 
 use super::{ListNotice, ListView};
@@ -18,12 +18,15 @@ pub(super) struct ListViewState {
     switch_events: Option<Subscription>,
     /// The view the person just clicked, shown until the saved page arrives.
     view_override: Option<ListViewKind>,
+    /// Counts view clicks so late answers for older clicks are ignored.
+    view_saves: u64,
 }
 
 impl ListViewState {
     /// Forgets the view shown while another list is opened.
     pub(super) fn clear(&mut self) {
         self.view_override = None;
+        self.view_saves = self.view_saves.wrapping_add(1);
     }
 }
 
@@ -72,6 +75,25 @@ impl ListView {
         }
     }
 
+    /// A page has arrived: once it carries the clicked view, the override is done.
+    pub(super) fn sync_views_after_show(&mut self) {
+        let Some(target) = self.views.view_override else {
+            return;
+        };
+        let Some(page) = self.page.as_ref() else {
+            self.views.view_override = None;
+            return;
+        };
+        let drawable = match target {
+            ListViewKind::List => true,
+            ListViewKind::Board => page.views.board.is_some(),
+            ListViewKind::Calendar => false,
+        };
+        if page.look.view == target || !drawable {
+            self.views.view_override = None;
+        }
+    }
+
     /// The switch between the list and its board, when the list declares a board.
     pub(crate) fn views_switch(
         &mut self,
@@ -110,13 +132,81 @@ impl ListView {
         Some(switch.into_any_element())
     }
 
-    /// Shows `view` at once for the person who clicked it.
+    /// Shows `view` at once and saves it as the list's chosen view.
     fn choose_view(&mut self, view: ListViewKind, cx: &mut Context<Self>) {
         if !self.has_board() || key_of_view(view).is_none() || self.shown_view() == view {
             return;
         }
+        let Some(list) = self.list_id.clone() else {
+            return;
+        };
+        let Some(mut look) = self.page.as_ref().map(|page| page.look.clone()) else {
+            return;
+        };
+        look.view = view;
         self.views.view_override = Some(view);
+        self.views.view_saves = self.views.view_saves.wrapping_add(1);
+        let attempt = self.views.view_saves;
         cx.emit(ListNotice::ViewChanged);
+        cx.notify();
+        let asked = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).arrange(&list, look, cx));
+        let Some(asked) = asked else {
+            self.revert_view(
+                "Blank could not save this. Nothing was changed.".to_string(),
+                cx,
+            );
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| {
+                this.view_save_finished(&list, attempt, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes how saving a chosen view went. A refusal or failure goes back to the saved view.
+    fn view_save_finished(
+        &mut self,
+        list: &str,
+        attempt: u64,
+        result: anyhow::Result<blank_protocol::Arranged>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.list_id.as_deref() != Some(list) || self.views.view_saves != attempt {
+            return;
+        }
+        match result {
+            Ok(arranged) if arranged.done => {
+                tracing::info!(list, "a list's view was chosen");
+            }
+            Ok(arranged) => {
+                tracing::info!(list, "a list's view choice was refused");
+                let words = arranged.refusal.unwrap_or_else(|| {
+                    "This could not be saved, and nothing was changed.".to_string()
+                });
+                self.revert_view(words, cx);
+            }
+            Err(_) => {
+                tracing::warn!(list, "a list's view choice did not go through");
+                self.revert_view(
+                    "Blank could not save this. Nothing was changed.".to_string(),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Puts the saved view back on screen and shows why the choice was not saved.
+    fn revert_view(&mut self, words: String, cx: &mut Context<Self>) {
+        self.views.view_override = None;
+        cx.emit(ListNotice::ViewChanged);
+        self.tell(words, ToastTone::Bad, None, cx);
         cx.notify();
     }
 }

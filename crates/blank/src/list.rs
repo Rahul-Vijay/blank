@@ -838,6 +838,7 @@ impl ListView {
         self.problem = None;
         self.more = false;
         self.asked = false;
+        self.sync_views_after_show();
         self.refresh_filter_count(cx);
         cx.notify();
     }
