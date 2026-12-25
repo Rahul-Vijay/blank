@@ -1,7 +1,10 @@
 //! Runs a request on Codex: starts `codex app-server`, keeps one conversation, and tells
 //! the session how each turn goes.
 
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 use blank_core::TurnFailure;
 use serde_json::{Value, json};
@@ -17,6 +20,8 @@ use crate::{
 const WAIT: Duration = Duration::from_secs(60);
 const INTERRUPT_WAIT: Duration = Duration::from_secs(5);
 const TURN_WAIT: Duration = Duration::from_secs(600);
+/// How far apart the program's signs of life are told to the session.
+const LIFE_WAIT: Duration = Duration::from_secs(1);
 const NOT_INSTALLED: &str = "Codex is not installed on this computer.";
 const NOT_STARTED: &str = "Codex could not be started.";
 const DID_NOT_START: &str = "Codex did not start.";
@@ -66,6 +71,8 @@ struct Program {
     wire: CodexWire,
     seen: mpsc::UnboundedReceiver<(String, Value)>,
     thread: String,
+    /// When the program's last sign of life was told to the session.
+    alive: Option<Instant>,
 }
 
 pub(super) fn open(start: Start) -> Session {
@@ -252,7 +259,12 @@ fn ready(
     if start.session.as_deref() != Some(thread.as_str()) {
         let _ = events.send(Event::Named(thread.clone()));
     }
-    Program { wire, seen, thread }
+    Program {
+        wire,
+        seen,
+        thread,
+        alive: None,
+    }
 }
 
 /// The conversation id in a thread answer, or `fallback` when it names none.
@@ -352,12 +364,14 @@ async fn ask(
                     if method == "turn/completed"
                         && params.pointer("/turn/id").and_then(Value::as_str) == Some(turn) =>
                 {
+                    tell_alive(events, &mut program.alive);
                     let words = last_message
                         .take()
                         .or_else(|| (!written.is_empty()).then(|| written.clone()));
                     return Some(turn_ending(&params, words, last_error.take(), stop_asked));
                 }
                 Some((method, params)) => {
+                    tell_alive(events, &mut program.alive);
                     if method == "error" {
                         if params.get("willRetry").and_then(Value::as_bool) == Some(false) {
                             last_error = params.get("error").cloned();
@@ -439,6 +453,15 @@ fn activity_for_item(item: &Value) -> Option<&'static str> {
             }
         }
         _ => Some("think"),
+    }
+}
+
+/// Tells the session the program is alive, at most once a second.
+fn tell_alive(events: &mpsc::UnboundedSender<Event>, last: &mut Option<Instant>) {
+    let now = Instant::now();
+    if last.is_none_or(|at| now.saturating_duration_since(at) >= LIFE_WAIT) {
+        *last = Some(now);
+        let _ = events.send(Event::Alive);
     }
 }
 
