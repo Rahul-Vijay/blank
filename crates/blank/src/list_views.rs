@@ -292,6 +292,21 @@ impl ListView {
                     .child(view),
             );
         }
+        if let Some(total) = self.views.board.as_ref().and_then(|board| board.total) {
+            let colors = cx.theme().colors;
+            body = body.child(
+                div()
+                    .flex_none()
+                    .px(px(ROW_EDGE))
+                    .pb(px(8.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(format!(
+                        "Showing the first 500 of {}. Search or filter to find the rest.",
+                        grouped(total)
+                    )),
+            );
+        }
         if can_add && self.form.is_none() {
             body = body.child(self.board_new_row(cx));
         }
@@ -441,6 +456,19 @@ impl ListView {
         self.tell(words, ToastTone::Bad, None, cx);
         cx.notify();
     }
+}
+
+/// A count written the way people write it: 1,284.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 /// An empty board block, before the board's rows are read.
