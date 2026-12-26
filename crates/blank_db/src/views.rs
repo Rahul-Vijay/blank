@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 use blank_core::{
-    BoardCardRow, BoardMove, BoardPage, CalendarAdd, CalendarItemRow, CalendarPage, DayMove,
-    EditDecl, FieldKind, Filter, Json, SheetRef,
+    BoardCardRow, BoardMove, BoardPage, CalendarAdd, CalendarAddEnd, CalendarItemRow, CalendarPage,
+    DayMove, EditDecl, FieldKind, Filter, Json, SheetRef, SpanColumn,
 };
 use sqlx::PgConnection;
 
@@ -148,6 +148,10 @@ pub(crate) async fn read_board(
 type CalendarRow = (
     String,
     Option<String>,
+    Option<i32>,
+    Option<String>,
+    Option<String>,
+    Option<i32>,
     String,
     String,
     Option<String>,
@@ -169,6 +173,7 @@ pub(crate) async fn read_calendar(
         return Ok(CalendarPage::default());
     };
     let day = view.day;
+    let end_name = view.end;
     let type_name: Option<String> = sqlx::query_scalar(
         "SELECT t.typname::text FROM blank.list_shape($1) s \
            JOIN pg_type t ON t.oid = s.type_id WHERE s.name = $2",
@@ -187,7 +192,8 @@ pub(crate) async fn read_calendar(
     let words = crate::finds::search_words(asked.search.as_deref());
     let filters = crate::finds::filters_to_json(&asked.filters).to_string();
     let rows: Vec<CalendarRow> = sqlx::query_as(
-        "SELECT day, time_text, name, detail, row_key::text, open_kind, open_key, matching \
+        "SELECT day, time_text, minute, end_day, end_time, end_minute, name, detail, \
+                row_key::text, open_kind, open_key, matching \
            FROM blank.list_calendar_rows($1, $2::date, $3::date, $4, $5::text[], $6::jsonb, $7)",
     )
     .bind(&asked.list)
@@ -202,9 +208,23 @@ pub(crate) async fn read_calendar(
     .map_err(crate::finds::map_find_error)
     .context("read the list's calendar rows")?;
     let kinds = crate::sheets::sheet_kinds(&mut *conn).await?;
-    let matched = rows.first().map(|row| row.7).unwrap_or(0);
+    let matched = rows.first().map(|row| row.11).unwrap_or(0);
     let mut items = Vec::with_capacity(rows.len());
-    for (day, time, name, detail, row_key, open_kind, open_key, _) in rows {
+    for (
+        day,
+        time,
+        minute,
+        end_day,
+        end_time,
+        end_minute,
+        name,
+        detail,
+        row_key,
+        open_kind,
+        open_key,
+        _,
+    ) in rows
+    {
         let opens = match (open_kind, open_key) {
             (Some(kind), Some(key)) if kinds.iter().any(|known| known == &kind) => {
                 Some(SheetRef { kind, key })
@@ -214,10 +234,10 @@ pub(crate) async fn read_calendar(
         items.push(CalendarItemRow {
             day,
             time,
-            minute: None,
-            end_day: None,
-            end_time: None,
-            end_minute: None,
+            minute: minute.and_then(|minute| u16::try_from(minute).ok()),
+            end_day,
+            end_time,
+            end_minute: end_minute.and_then(|minute| u16::try_from(minute).ok()),
             name,
             detail,
             row_key: crate::edits::parse_row_key(row_key.as_deref())?,
@@ -233,18 +253,39 @@ pub(crate) async fn read_calendar(
             .iter()
             .find(|column| column.view_column.as_deref() == Some(day.as_str()))
     {
+        let end_column = end_name.as_deref().and_then(|end| {
+            decl.columns
+                .iter()
+                .find(|column| column.view_column.as_deref() == Some(end))
+        });
         move_day = Some(DayMove {
             table: decl.table.clone(),
             column: column.table_column.clone(),
             time: matches!(type_name.as_str(), "timestamp" | "timestamptz"),
-            end: None,
+            end: end_column.map(|column| SpanColumn {
+                column: column.table_column.clone(),
+                time: column.spec.kind == FieldKind::Moment,
+            }),
         });
         if decl.can_add && matches!(column.spec.kind, FieldKind::Date | FieldKind::Moment) {
+            let end = end_name.as_deref().and_then(|name| {
+                decl.columns
+                    .iter()
+                    .find(|column| {
+                        column.view_column.as_deref() == Some(name)
+                            && matches!(column.spec.kind, FieldKind::Date | FieldKind::Moment)
+                    })
+                    .map(|column| CalendarAddEnd {
+                        field: name.to_string(),
+                        column: column.table_column.clone(),
+                        time: column.spec.kind == FieldKind::Moment,
+                    })
+            });
             add = Some(CalendarAdd {
                 field: column.view_column.clone().unwrap_or_else(|| day.clone()),
                 column: column.table_column.clone(),
-                time: matches!(type_name.as_str(), "timestamp" | "timestamptz"),
-                end: None,
+                time: column.spec.kind == FieldKind::Moment,
+                end,
             });
         }
     }
