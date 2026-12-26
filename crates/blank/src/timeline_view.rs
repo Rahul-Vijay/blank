@@ -5,14 +5,15 @@ use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, Tooltip, icons,
+    Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, Tooltip, UI_FONT, icons,
+    ui_font_features,
 };
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
-    Render, ScrollEvent, ScrollHandle, Subscription, Task, Window, actions, canvas, div, fill,
-    point, prelude::*, px, size,
+    EventEmitter, FocusHandle, Focusable, Font, FontWeight, Hsla, KeyBinding, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    Point, Render, ScrollEvent, ScrollHandle, Subscription, Task, TextRun, Window, actions, canvas,
+    div, fill, point, prelude::*, px, size,
 };
 
 actions!(
@@ -197,6 +198,28 @@ fn sideways_delta(delta: Point<Pixels>, shift: bool) -> Option<Pixels> {
     } else {
         None
     }
+}
+
+/// The width of `text` in the small soft type over the days.
+fn meta_text_width(window: &Window, text: &str) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            family: UI_FONT.into(),
+            features: ui_font_features(),
+            ..Default::default()
+        },
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        window
+            .text_system()
+            .layout_line(text, px(12.0), &[run], None)
+            .width,
+    )
 }
 
 /// A day as the drag box writes it: the short month name and the day's number.
@@ -765,9 +788,10 @@ impl TimelineView {
         }
     }
 
-    /// The month and year (or year, on `Months`) where each period starts, with the one
-    /// running at the left edge pinned there: text, left x and width in the days.
-    fn period_labels(&self, metrics: &Metrics, left: f64) -> Vec<(String, f32, f32)> {
+    /// The month and year (or year, on `Months`) where each period starts: text and left
+    /// x in the days. The one running at the left edge stays whole there until the next
+    /// one leaves it no room, and none is drawn unless it fits whole.
+    fn period_labels(&self, window: &Window, metrics: &Metrics, left: f64) -> Vec<(String, f32)> {
         let dw = self.scale.day_width();
         let first = day_from_days(left.floor() as i64);
         let yearly = self.scale == Scale::Months;
@@ -788,7 +812,8 @@ impl TimelineView {
             } else {
                 format!("{} {}", MONTH_NAMES[usize::from(day.month - 1)], day.year)
             };
-            raw.push((text, x.max(0.0)));
+            let width = meta_text_width(window, &text);
+            raw.push((text, x, width));
             anchor = if yearly || day.month == 12 {
                 days_from_civil(Day {
                     year: day.year + 1,
@@ -804,12 +829,17 @@ impl TimelineView {
             };
         }
         let mut labels = Vec::new();
-        for (index, (text, x)) in raw.iter().enumerate() {
+        for (index, (text, x, width)) in raw.iter().enumerate() {
             let next = raw
                 .get(index + 1)
-                .map_or(metrics.days_width, |(_, next_x)| *next_x);
-            if next > *x {
-                labels.push((text.clone(), *x, next - *x));
+                .map_or(metrics.days_width, |(_, next_x, _)| *next_x);
+            let (start, limit) = if *x < 0.0 {
+                (0.0, next)
+            } else {
+                (*x, next.min(metrics.days_width))
+            };
+            if *width <= limit - start && limit > start {
+                labels.push((text.clone(), start));
             }
         }
         labels
@@ -1538,7 +1568,15 @@ impl Render for TimelineView {
                     } else {
                         (x + dw / 2.0 - 12.0, 24.0)
                     };
-                    line_two.push(self.day_label(number, day.day.to_string(), x, width, colors));
+                    if x >= 0.0 && x + width <= metrics.days_width {
+                        line_two.push(self.day_label(
+                            number,
+                            day.day.to_string(),
+                            x,
+                            width,
+                            colors,
+                        ));
+                    }
                 }
             }
             Scale::Months => {
@@ -1551,7 +1589,8 @@ impl Render for TimelineView {
                 while anchor <= last {
                     let day = day_from_days(anchor);
                     let x = ((anchor as f64 - left) * f64::from(dw)) as f32 + 4.0;
-                    if x < metrics.days_width {
+                    let name = short_month(day.month);
+                    if x >= 0.0 && x + meta_text_width(window, name) <= metrics.days_width {
                         line_two.push(
                             div()
                                 .absolute()
@@ -1565,7 +1604,7 @@ impl Render for TimelineView {
                                         .whitespace_nowrap()
                                         .text_meta()
                                         .text_color(colors.soft)
-                                        .child(short_month(day.month)),
+                                        .child(name),
                                 )
                                 .into_any_element(),
                         );
@@ -1593,23 +1632,21 @@ impl Render for TimelineView {
             .w_full()
             .overflow_hidden()
             .children(line_two);
-        let labels = self.period_labels(&metrics, left);
+        let labels = self.period_labels(window, &metrics, left);
         let line_one = div()
             .relative()
             .flex_none()
             .h(px(LINE_ONE))
             .w_full()
             .overflow_hidden()
-            .children(labels.into_iter().map(|(text, x, width)| {
+            .children(labels.into_iter().map(|(text, x)| {
                 div()
                     .absolute()
                     .left(px(x))
                     .top_0()
                     .h_full()
-                    .w(px(width))
                     .flex()
                     .items_center()
-                    .overflow_hidden()
                     .child(
                         div()
                             .whitespace_nowrap()
