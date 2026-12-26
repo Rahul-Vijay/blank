@@ -161,8 +161,11 @@ fn draw_line_chart(
     if let Some(target) = target
         && target.value.is_finite()
     {
+        if target.value >= maximum {
+            let span = (target.value - minimum).abs().max(1.0);
+            maximum = target.value + span * 1e-6;
+        }
         minimum = minimum.min(target.value);
-        maximum = maximum.max(target.value);
     }
 
     let header_bottom = draw_header(window, cx, ctx.bounds, title, series, ctx.colors);
