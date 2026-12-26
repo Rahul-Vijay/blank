@@ -1,6 +1,6 @@
 //! A list's timeline: its rows as bars under the heading of days.
 
-use blank_core::TimelinePage;
+use blank_core::{Json, JsonMap, TimelinePage};
 use gpui::{AnyElement, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 
 use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
@@ -69,6 +69,18 @@ fn stretch_around(first_day: &str, last_day: &str) -> Option<(String, String)> {
     ))
 }
 
+/// The value written to a column for a new day, keeping its time of day when it has one.
+fn day_value(day: &str, column: &blank_core::SpanColumn, time: Option<&str>) -> String {
+    if column.time {
+        match time.filter(|time| !time.is_empty()) {
+            Some(time) => format!("{day} {time}"),
+            None => day.to_string(),
+        }
+    } else {
+        day.to_string()
+    }
+}
+
 /// A timeline's rows as the timeline view draws them.
 fn timeline_bars(page: &TimelinePage) -> Vec<TimelineBar> {
     page.rows
@@ -110,6 +122,9 @@ impl ListView {
             let view = entry.view.clone();
             view.update(cx, |view, cx| {
                 view.set_bars(&[], cx);
+                view.set_move_enabled(false, cx);
+                view.set_start_stretch_enabled(false, cx);
+                view.set_end_stretch_enabled(false, cx);
                 view.set_more(None, cx);
             });
         }
@@ -140,7 +155,25 @@ impl ListView {
         view
     }
 
-    /// Gives the timeline view the rows of the page read last.
+    /// Whether dragging and stretching bars is on, from the answer and the list's
+    /// timeline.
+    fn timeline_move_settings(&self, page: &TimelinePage) -> (bool, bool, bool) {
+        let end_declared = self
+            .page
+            .as_ref()
+            .and_then(|page| page.views.timeline.as_ref())
+            .is_some_and(|timeline| timeline.end.is_some());
+        match page.move_span.as_ref() {
+            None => (false, false, false),
+            Some(span) => (
+                span.start.is_some() && (!end_declared || span.end.is_some()),
+                span.start.is_some() && end_declared,
+                span.end.is_some(),
+            ),
+        }
+    }
+
+    /// Gives the timeline view the rows and settings of the page read last.
     fn apply_timeline_to_view(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self
             .views
@@ -155,6 +188,7 @@ impl ListView {
             return;
         };
         let bars = timeline_bars(&page);
+        let (moving, start_stretch, end_stretch) = self.timeline_move_settings(&page);
         let placed = self.views.timeline.placed;
         view.update(cx, |view, cx| {
             if placed {
@@ -162,6 +196,9 @@ impl ListView {
             } else {
                 view.show(&bars, cx);
             }
+            view.set_move_enabled(moving, cx);
+            view.set_start_stretch_enabled(start_stretch, cx);
+            view.set_end_stretch_enabled(end_stretch, cx);
         });
         self.views.timeline.placed = true;
     }
@@ -324,6 +361,9 @@ impl ListView {
     fn timeline_event(&mut self, event: &TimelineEvent, cx: &mut Context<Self>) {
         match event {
             TimelineEvent::Opened(at) => cx.emit(ListEvent::Opened(at.clone())),
+            TimelineEvent::Moved { row, start, end } => {
+                self.timeline_moved(row, start, end, cx);
+            }
             TimelineEvent::Shown {
                 first_day,
                 last_day,
@@ -333,6 +373,75 @@ impl ListView {
             }
             _ => {}
         }
+    }
+
+    /// Sends the change for a bar let go at new days.
+    fn timeline_moved(&mut self, row: &Json, start: &str, end: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.views.timeline.page.clone() else {
+            return;
+        };
+        let Some(span) = page.move_span.clone() else {
+            return;
+        };
+        let Some(row_data) = page
+            .rows
+            .iter()
+            .find(|row_data| row_data.row_key.as_ref() == Some(row))
+        else {
+            return;
+        };
+        let Some(original_start) = row_data
+            .start
+            .as_deref()
+            .and_then(parse_day)
+            .map(days_from_civil)
+        else {
+            return;
+        };
+        let original_end = row_data
+            .end
+            .as_deref()
+            .and_then(parse_day)
+            .map(days_from_civil)
+            .filter(|end| *end >= original_start)
+            .unwrap_or(original_start);
+        let Some(new_start) = parse_day(start).map(days_from_civil) else {
+            return;
+        };
+        let Some(new_end) = parse_day(end).map(days_from_civil) else {
+            return;
+        };
+        let start_changed = new_start != original_start;
+        let end_changed = new_end != original_end;
+        let mut set = JsonMap::new();
+        if start_changed && let Some(column) = span.start.as_ref() {
+            set.insert(
+                column.column.clone(),
+                Json::String(day_value(start, column, row_data.start_time.as_deref())),
+            );
+        }
+        if end_changed && let Some(column) = span.end.as_ref() {
+            let keep_empty = row_data.end.is_none() && start_changed;
+            if !keep_empty {
+                set.insert(
+                    column.column.clone(),
+                    Json::String(day_value(end, column, row_data.end_time.as_deref())),
+                );
+            }
+        }
+        if set.is_empty() {
+            return;
+        }
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("update".to_string()));
+        change.insert("table".to_string(), Json::String(span.table.clone()));
+        change.insert("key".to_string(), row.clone());
+        change.insert("set".to_string(), Json::Object(set));
+        self.send_changes(
+            vec![Json::Object(change)],
+            super::ChangeOutcome::MoveItem,
+            cx,
+        );
     }
 
     /// The timeline in place of the rows and the column names.
