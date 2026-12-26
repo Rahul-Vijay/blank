@@ -1079,6 +1079,37 @@ fn spread_label_indices(
 
 /* cb additions: stacked, sideways, targets and many points */
 
+/// A line across a bar or line chart at one value.
+#[derive(Clone, Debug)]
+pub struct ChartTarget {
+    pub value: f64,
+    pub label: Option<SharedString>,
+    pub shown: Option<SharedString>,
+}
+
+impl ChartTarget {
+    /// Creates a target line at `value`.
+    pub fn new(value: f64) -> Self {
+        Self {
+            value,
+            label: None,
+            shown: None,
+        }
+    }
+
+    /// Sets the words that name the target.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Sets the figure written ready to read.
+    pub fn shown(mut self, shown: impl Into<SharedString>) -> Self {
+        self.shown = Some(shown.into());
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

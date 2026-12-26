@@ -70,7 +70,7 @@ pub use segmented::{Segmented, SegmentedEvent};
 pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTone};
 
 pub use bar_chart::BarChart;
-pub use charts::{ChartColor, ChartSeries, FigureFormat};
+pub use charts::{ChartColor, ChartSeries, ChartTarget, FigureFormat};
 pub use line_chart::LineChart;
 pub use number_tile::{NumberTile, TileTone};
 pub use progress_bar::{ProgressBar, ProgressLine};
@@ -84,8 +84,8 @@ pub mod prelude {
         ToastEvent, ToastHolder, ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
     };
     pub use crate::{
-        BarChart, ChartColor, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar,
-        ShareChart, TileTone,
+        BarChart, ChartColor, ChartSeries, ChartTarget, FigureFormat, LineChart, NumberTile,
+        ProgressBar, ShareChart, TileTone,
     };
     pub use crate::{
         Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint, Logo,
