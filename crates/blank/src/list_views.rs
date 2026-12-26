@@ -1206,11 +1206,12 @@ impl ListView {
                         .child(view),
                 ),
         );
-        if let Some(total) = self
-            .views
-            .calendar
-            .as_ref()
-            .and_then(|calendar| calendar.total)
+        if self.views.calendar_mode == CalendarMode::Month
+            && let Some(total) = self
+                .views
+                .calendar
+                .as_ref()
+                .and_then(|calendar| calendar.total)
         {
             let colors = cx.theme().colors;
             body = body.child(
