@@ -90,6 +90,7 @@ pub fn run(opening: Option<PathBuf>) {
         blank_ui::bind_row_menu_keys(cx);
         calendar_view::bind_calendar_keys(cx);
         timeline_view::bind_timeline_keys(cx);
+        week_view::bind_week_keys(cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &NewWindow, cx| open_blank_window(cx));

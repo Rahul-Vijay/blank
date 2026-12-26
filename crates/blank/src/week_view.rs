@@ -12,13 +12,18 @@ use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, canvas, div,
-    point, prelude::*, px, relative,
+    KeyBinding, Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, actions, canvas,
+    div, point, prelude::*, px, relative,
 };
 
 use crate::days::{
     Day, MONTH_NAMES, WEEKDAY_SHORT, add_days, day_text, days_from_civil, parse_day, weekday,
 };
+
+actions!(
+    week,
+    [WeekLeft, WeekRight, WeekUp, WeekDown, WeekHome, WeekDismiss]
+);
 
 /// The width of the hours gutter at the left of the week.
 const GUTTER_WIDTH: f32 = 56.0;
@@ -1111,18 +1116,47 @@ impl WeekView {
     }
 
     /// Escape puts a dragged item back where it was.
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.move_state.is_some() || self.stretch_state.is_some())
-            && event.keystroke.key == "escape"
-        {
+    fn on_dismiss(&mut self, _: &WeekDismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.move_state.is_some() || self.stretch_state.is_some() {
             cx.stop_active_drag(window);
             self.move_state = None;
             self.stretch_state = None;
             self.edge_scroll = None;
             cx.notify();
-            cx.stop_propagation();
-            window.prevent_default();
+        } else {
+            cx.propagate();
         }
+    }
+
+    fn on_left(&mut self, _: &WeekLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_week(-1, window, cx);
+    }
+
+    fn on_right(&mut self, _: &WeekRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_week(1, window, cx);
+    }
+
+    /// Scrolls the hours by `delta` pixels, keeping the scroll within its bounds.
+    fn scroll_hours(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let offset = self.scroll.offset();
+        let max = self.scroll.max_offset().y;
+        let next_y = (offset.y + px(delta)).clamp(-max, px(0.0));
+        if next_y != offset.y {
+            self.scroll.set_offset(point(offset.x, next_y));
+            cx.notify();
+        }
+    }
+
+    fn on_up(&mut self, _: &WeekUp, _window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_hours(HOUR_HEIGHT, cx);
+    }
+
+    fn on_down(&mut self, _: &WeekDown, _window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_hours(-HOUR_HEIGHT, cx);
+    }
+
+    fn on_home(&mut self, _: &WeekHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_today(window, cx);
     }
 
     /// Notes where the pointer is while an item is dragged.
@@ -1583,6 +1617,18 @@ impl Focusable for WeekView {
 
 impl EventEmitter<WeekEvent> for WeekView {}
 
+/// Registers the week's key bindings under the key context `Week`. Call once at start-up.
+pub fn bind_week_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("left", WeekLeft, Some("Week")),
+        KeyBinding::new("right", WeekRight, Some("Week")),
+        KeyBinding::new("up", WeekUp, Some("Week")),
+        KeyBinding::new("down", WeekDown, Some("Week")),
+        KeyBinding::new("home", WeekHome, Some("Week")),
+        KeyBinding::new("escape", WeekDismiss, Some("Week")),
+    ]);
+}
+
 impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
@@ -1599,8 +1645,14 @@ impl Render for WeekView {
         let drag_moves = cx.entity().downgrade();
         div()
             .id("week-view")
+            .key_context("Week")
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(Self::on_left))
+            .on_action(cx.listener(Self::on_right))
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_home))
+            .on_action(cx.listener(Self::on_dismiss))
             .on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| this.drop_move(drag, cx)))
             .on_drop(cx.listener(|this, drag: &StretchDrag, _, cx| this.drop_stretch(drag, cx)))
             .on_drag_move::<MoveDrag>(move |event: &gpui::DragMoveEvent<MoveDrag>, _, cx| {
