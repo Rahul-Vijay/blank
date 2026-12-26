@@ -152,6 +152,9 @@ pub struct BoardMove {
 pub struct CalendarItem {
     /// The day as `YYYY-MM-DD`.
     pub day: String,
+    /// The last day as `YYYY-MM-DD` when it lasts several days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
     /// The thing's name.
     pub name: String,
     /// One quiet line under the name.
@@ -1022,10 +1025,17 @@ fn calendar_block(object: &Map<String, Value>) -> Option<Block> {
         let Some(name) = text(entry.get("name")) else {
             continue;
         };
+        let end = match entry.get("end") {
+            Some(Value::String(end)) if real_day(end) && end.as_str() >= day.as_str() => {
+                Some(end.clone())
+            }
+            _ => None,
+        };
         let detail = text(entry.get("detail")).unwrap_or_default();
         let (sheet, key) = sheet_link(entry);
         items.push(CalendarItem {
             day: day.clone(),
+            end,
             name,
             detail,
             sheet,
@@ -1503,12 +1513,13 @@ mod tests {
         );
         assert_eq!(
             Block::from_json(
-                r#"{"kind":"calendar","title":"Starts","items":[{"day":"2026-12-23","name":"Roof","detail":"Crestline","sheet":"job","key":"31"},{"day":"2026-02-30","name":"Never"}]}"#
+                r#"{"kind":"calendar","title":"Starts","items":[{"day":"2026-12-23","end":"2026-12-24","name":"Roof","detail":"Crestline","sheet":"job","key":"31"},{"day":"2026-02-30","name":"Never"}]}"#
             ),
             Some(Block::Calendar {
                 title: "Starts".to_string(),
                 items: vec![CalendarItem {
                     day: "2026-12-23".to_string(),
+                    end: Some("2026-12-24".to_string()),
                     name: "Roof".to_string(),
                     detail: "Crestline".to_string(),
                     sheet: Some("job".to_string()),

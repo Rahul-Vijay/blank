@@ -6854,6 +6854,7 @@ mod macos {
     fn calendar_item(day: &str, name: &str, detail: &str, key: &str) -> blank_core::CalendarItem {
         blank_core::CalendarItem {
             day: day.to_string(),
+            end: None,
             name: name.to_string(),
             detail: detail.to_string(),
             sheet: Some("job".to_string()),
