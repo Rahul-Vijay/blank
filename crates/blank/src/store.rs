@@ -20,9 +20,10 @@ use blank_core::{
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, AiPick, Ask, Asked, BoardOf, CalendarOf, ContextItem, Decided, Decision,
-    Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf,
-    SignInCode, SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call, code,
+    AccountStanding, AiPick, Ask, Asked, BoardColumnMore, BoardOf, CalendarOf, ContextItem,
+    Decided, Decision, Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer,
+    PictureAsked, RowsOf, SignInCode, SignInRedirect, Status, TimelineOf, TodayRows,
+    WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -1283,6 +1284,40 @@ impl Store {
             scope: scope.map(str::to_string),
             search: search.map(str::to_string),
             filters,
+            showing: Vec::new(),
+            include: Vec::new(),
+            more: None,
+        };
+        let page = self.open_link()?.call::<call::Board>(asked);
+        Some(cx.background_spawn(page))
+    }
+
+    /// Reads one column's next cards on a list's board, after the cards already shown.
+    /// `None` while the workspace is not open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn board_more(
+        &self,
+        id: &str,
+        scope: Option<&str>,
+        search: Option<&str>,
+        filters: Vec<blank_core::Filter>,
+        column: Option<String>,
+        offset: u32,
+        limit: u32,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<BoardPage>>> {
+        let asked = BoardOf {
+            list: id.to_string(),
+            scope: scope.map(str::to_string),
+            search: search.map(str::to_string),
+            filters,
+            showing: Vec::new(),
+            include: Vec::new(),
+            more: Some(BoardColumnMore {
+                column,
+                offset,
+                limit,
+            }),
         };
         let page = self.open_link()?.call::<call::Board>(asked);
         Some(cx.background_spawn(page))

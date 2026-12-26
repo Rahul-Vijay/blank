@@ -1,6 +1,6 @@
 //! What the calls for an action and for a column's values are asked with and answer.
 
-use blank_core::{Filter, Origin, ValueCount};
+use blank_core::{Filter, Json, Origin, ValueCount};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,6 +31,35 @@ pub struct BoardOf {
     /// The conditions every matching row must hold.
     #[serde(default)]
     pub filters: Vec<Filter>,
+    /// How many cards to read from the start of each column; a column not named reads 50.
+    #[serde(default)]
+    pub showing: Vec<BoardColumnShowing>,
+    /// Rows to keep among their column's cards even when they are not among its first.
+    #[serde(default)]
+    pub include: Vec<Json>,
+    /// When set, read only this column's cards after the ones already shown.
+    #[serde(default)]
+    pub more: Option<BoardColumnMore>,
+}
+
+/// How many cards to read from the start of one board column.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardColumnShowing {
+    /// The column's value; `None` for rows with no value.
+    pub column: Option<String>,
+    /// How many cards to read from the start of the column.
+    pub count: u32,
+}
+
+/// One board column's cards to read after the ones already shown.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardColumnMore {
+    /// The column's value; `None` for rows with no value.
+    pub column: Option<String>,
+    /// How many cards of the column are already shown.
+    pub offset: u32,
+    /// How many cards to read after them.
+    pub limit: u32,
 }
 
 /// Which rows of a list's timeline to read.
