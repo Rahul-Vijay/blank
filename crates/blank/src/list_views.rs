@@ -11,7 +11,7 @@ use blank_ui::{
     Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, ToastTone, icons, sizes,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point,
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 
@@ -466,6 +466,137 @@ impl ListView {
         }
         let today = self.calendar_today(cx)?;
         calendar_view::month_span(&today)
+    }
+
+    /// Where a day's cell was drawn in the list's month, for the walk-through.
+    pub fn calendar_month_day_bounds_for_scene(
+        &self,
+        day: &str,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        self.views
+            .calendar_view
+            .as_ref()?
+            .view
+            .read(cx)
+            .day_bounds_for_scene(day)
+    }
+
+    /// Where item `row` was drawn on `day` in the list's month, for the walk-through.
+    pub fn calendar_month_item_bounds_for_scene(
+        &self,
+        row: &Json,
+        day: &str,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        self.views
+            .calendar_view
+            .as_ref()?
+            .view
+            .read(cx)
+            .item_bounds_for_scene(row, day)
+    }
+
+    /// Where the list month's previous button was drawn, for the walk-through.
+    pub fn calendar_month_previous_bounds_for_scene(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        self.views
+            .calendar_view
+            .as_ref()?
+            .view
+            .read(cx)
+            .previous_button_bounds_for_scene()
+    }
+
+    /// Where the list month's next button was drawn, for the walk-through.
+    pub fn calendar_month_next_bounds_for_scene(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        self.views
+            .calendar_view
+            .as_ref()?
+            .view
+            .read(cx)
+            .next_button_bounds_for_scene()
+    }
+
+    /// Where item `row` was drawn in the list's week, for the walk-through.
+    pub fn calendar_week_item_bounds_for_scene(
+        &self,
+        row: &Json,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        self.views
+            .week_view
+            .as_ref()?
+            .read(cx)
+            .item_bounds_for_scene(row)
+    }
+
+    /// Where the half hour starting at `minute` of `day` was drawn in the list's week, for
+    /// the walk-through.
+    pub fn calendar_week_time_bounds_for_scene(
+        &self,
+        day: &str,
+        minute: u16,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        self.views
+            .week_view
+            .as_ref()?
+            .read(cx)
+            .time_bounds_for_scene(day, minute)
+    }
+
+    /// The middle of `day`'s cell in the list week's all-day line, for the walk-through.
+    pub fn calendar_week_all_day_point_for_scene(
+        &self,
+        day: &str,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        self.views
+            .week_view
+            .as_ref()?
+            .read(cx)
+            .all_day_point_for_scene(day)
+    }
+
+    /// Where the list week's previous button was drawn, for the walk-through.
+    pub fn calendar_week_previous_bounds_for_scene(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        self.views
+            .week_view
+            .as_ref()?
+            .read(cx)
+            .previous_button_bounds_for_scene()
+    }
+
+    /// Where the list week's next button was drawn, for the walk-through.
+    pub fn calendar_week_next_bounds_for_scene(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        self.views
+            .week_view
+            .as_ref()?
+            .read(cx)
+            .next_button_bounds_for_scene()
+    }
+
+    /// Where a choice of the shown calendar's Month or Week switch was drawn, for the
+    /// walk-through.
+    pub fn calendar_switch_choice_point_for_scene(
+        &self,
+        key: &str,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        if self.views.calendar_mode == CalendarMode::Week {
+            self.views
+                .week_view
+                .as_ref()?
+                .read(cx)
+                .switch_choice_point_for_scene(key)
+        } else {
+            self.views
+                .calendar_view
+                .as_ref()?
+                .view
+                .read(cx)
+                .switch_choice_point_for_scene(key)
+        }
     }
 
     /// Shows the calendar rows read for this list.
