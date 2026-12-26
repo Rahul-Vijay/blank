@@ -79,19 +79,62 @@ fn move_day(selected: Day, step: KeysMove) -> (Day, bool) {
     (moved, turned)
 }
 
-/// How many rows of items and a `more` line a week's cell holds whole when the grid is
-/// `grid_height` high.
-fn rows_that_fit(grid_height: f32, weeks: usize) -> usize {
+/// The height a week's cells have for items beside its day numbers.
+fn list_height(grid_height: f32, weeks: usize) -> f32 {
     if weeks == 0 {
-        return 0;
+        return 0.0;
     }
     let row_height = (grid_height - 2.0) / weeks as f32;
     let cell_height = row_height - 1.0;
-    let list_height = cell_height - 12.0 - 20.0 - 4.0;
-    if list_height < ITEM_HEIGHT {
+    cell_height - 12.0 - 20.0 - LIST_GAP
+}
+
+/// How many rows of items fit in `height`.
+fn rows_in_height(height: f32) -> usize {
+    if height < ITEM_HEIGHT {
         return 0;
     }
-    ((list_height + ITEM_GAP) / (ITEM_HEIGHT + ITEM_GAP)).floor() as usize
+    ((height + ITEM_GAP) / (ITEM_HEIGHT + ITEM_GAP)).floor() as usize
+}
+
+/// How many rows of items and a `more` line a week's cell holds whole when the grid is
+/// `grid_height` high.
+fn rows_that_fit(grid_height: f32, weeks: usize) -> usize {
+    rows_in_height(list_height(grid_height, weeks))
+}
+
+/// The height that bars in `lanes` lanes take in a week.
+fn bar_room(lanes: usize) -> f32 {
+    if lanes == 0 {
+        0.0
+    } else {
+        lanes as f32 * BAR_HEIGHT + (lanes - 1) as f32 * ITEM_GAP
+    }
+}
+
+/// Gives each bar of one week a lane, with bars that share a day under each other. The
+/// spans are each bar's first and last columns in that week, in the order the bars are
+/// taken. Returns each bar's lane and how many lanes the week needs.
+fn place_bars(spans: &[(usize, usize)]) -> (Vec<usize>, usize) {
+    let mut lanes: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut placed = Vec::with_capacity(spans.len());
+    for &(first, last) in spans {
+        let free = lanes.iter().position(|in_lane: &Vec<(usize, usize)>| {
+            in_lane
+                .iter()
+                .all(|&(other_first, other_last)| other_last < first || other_first > last)
+        });
+        let lane = match free {
+            Some(lane) => lane,
+            None => {
+                lanes.push(Vec::new());
+                lanes.len() - 1
+            }
+        };
+        lanes[lane].push((first, last));
+        placed.push(lane);
+    }
+    (placed, lanes.len())
 }
 
 /// The part of a bar that lies in one week of the month's grid.
@@ -920,12 +963,24 @@ impl Render for CalendarView {
             .flex_1()
             .min_h(px(min_grid_height));
 
-        for (week, week_pieces) in pieces_by_week.into_iter().enumerate() {
+        for (week, mut week_pieces) in pieces_by_week.into_iter().enumerate() {
+            week_pieces.sort_by_key(|&(entry_index, piece)| (piece.first, entry_index));
+            let spans: Vec<(usize, usize)> = week_pieces
+                .iter()
+                .map(|(_, piece)| (piece.first, piece.last))
+                .collect();
+            let (lanes, lane_count) = place_bars(&spans);
+            let week_capacity = if lane_count == 0 {
+                row_capacity
+            } else {
+                let remaining = list_height(grid_height, weeks) - bar_room(lane_count) - LIST_GAP;
+                rows_in_height(remaining)
+            };
             let mut row = div()
                 .flex()
                 .flex_1()
                 .min_h(px(MIN_WEEK_HEIGHT))
-                .when(!week_pieces.is_empty(), |this| this.relative())
+                .when(lane_count > 0, |this| this.relative())
                 .when(week + 1 < weeks, |this| {
                     this.border_b_1().border_color(colors.line)
                 });
@@ -1015,17 +1070,25 @@ impl Render for CalendarView {
                             .group_hover(group, |style| style.opacity(1.0)),
                         );
                     }
+                    if lane_count > 0 {
+                        inner = inner.child(
+                            div()
+                                .flex_none()
+                                .mt(px(LIST_GAP))
+                                .h(px(bar_room(lane_count))),
+                        );
+                    }
                     let day_entries: Vec<&Entry> = self
                         .entries
                         .iter()
                         .filter(|entry| entry.day == day)
                         .collect();
-                    if row_capacity > 0 && !day_entries.is_empty() {
+                    if week_capacity > 0 && !day_entries.is_empty() {
                         let total = day_entries.len();
-                        let shown = if total <= row_capacity {
+                        let shown = if total <= week_capacity {
                             total
                         } else {
-                            row_capacity.saturating_sub(1)
+                            week_capacity.saturating_sub(1)
                         };
                         let mut list = div()
                             .mt(px(LIST_GAP))
@@ -1151,21 +1214,21 @@ impl Render for CalendarView {
                 }
                 row = row.child(cell);
             }
-            if !week_pieces.is_empty() {
+            if lane_count > 0 {
                 let mut overlay = div()
                     .absolute()
                     .top(px(27.0))
                     .left_0()
                     .right_0()
-                    .h(px(BAR_HEIGHT));
-                for (entry_index, piece) in &week_pieces {
+                    .h(px(bar_room(lane_count)));
+                for ((entry_index, piece), lane) in week_pieces.iter().zip(lanes) {
                     let entry = &self.entries[*entry_index];
                     let left = piece.first as f32 / 7.0;
                     let width = (piece.last - piece.first + 1) as f32 / 7.0;
                     overlay = overlay.child(
                         div()
                             .absolute()
-                            .top_0()
+                            .top(px(lane as f32 * (BAR_HEIGHT + ITEM_GAP)))
                             .left(gpui::relative(left))
                             .w(gpui::relative(width))
                             .h(px(BAR_HEIGHT))
