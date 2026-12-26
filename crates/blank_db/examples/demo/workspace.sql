@@ -92,7 +92,7 @@ SELECT j.title AS "Job", c.name AS "Customer", j.owner AS "Owner", j.starts_on A
        j.after_job_id AS after_job_id,
        j.id AS job_id, j.customer_id AS customer_id
   FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
- ORDER BY coalesce(j.finished_on, j.starts_on::date) DESC NULLS LAST, j.id DESC;
+ ORDER BY coalesce(j.finished_on, (j.starts_on AT TIME ZONE 'UTC')::date) DESC NULLS LAST, j.id DESC;
 COMMENT ON VIEW org.job_list IS
     '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"},
                "show_as": {"board": {"by": "Owner", "name": "Job", "detail": "Customer",
