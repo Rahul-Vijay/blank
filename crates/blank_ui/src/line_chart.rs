@@ -148,7 +148,7 @@ fn draw_line_chart(
             .collect()
     };
     for (series_index, item) in series.iter().enumerate() {
-        let color = series_color(ctx.colors, series_index);
+        let color = series_color(ctx.colors, item, series_index);
         let mut builder =
             PathBuilder::stroke(px(2.0)).with_style(PathStyle::Stroke(StrokeOptions {
                 line_width: 2.0,

@@ -198,7 +198,7 @@ fn draw_bar_chart(
                 size(px(bar_width), height),
             );
             window.paint_quad(
-                fill(bar, series_color(ctx.colors, series_index)).corner_radii(corners),
+                fill(bar, series_color(ctx.colors, item, series_index)).corner_radii(corners),
             );
         }
     }

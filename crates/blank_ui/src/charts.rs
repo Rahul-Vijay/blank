@@ -123,12 +123,47 @@ impl FigureFormat {
     }
 }
 
+/// One of the colours a chart may draw a series or a part in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartColor {
+    /// Blue.
+    Blue,
+    /// Amber.
+    Amber,
+    /// Teal.
+    Teal,
+    /// Red.
+    Red,
+    /// Violet.
+    Violet,
+    /// Green.
+    Green,
+    /// Grey.
+    Grey,
+}
+
+impl ChartColor {
+    /// The theme colour for this chart colour.
+    pub(crate) fn hsla(self, colors: &ThemeColors) -> Hsla {
+        match self {
+            ChartColor::Blue => colors.chart[0],
+            ChartColor::Amber => colors.chart[1],
+            ChartColor::Teal => colors.chart[2],
+            ChartColor::Red => colors.chart[3],
+            ChartColor::Violet => colors.chart[4],
+            ChartColor::Green => colors.chart[5],
+            ChartColor::Grey => colors.mid,
+        }
+    }
+}
+
 /// One series of a chart: its name, its values and optional ready-made figure texts.
 #[derive(Clone, Default)]
 pub struct ChartSeries {
     pub(crate) name: SharedString,
     pub(crate) values: Vec<f64>,
     pub(crate) shown: Option<Vec<Option<SharedString>>>,
+    pub(crate) color: Option<ChartColor>,
 }
 
 impl ChartSeries {
@@ -138,7 +173,14 @@ impl ChartSeries {
             name: name.into(),
             values,
             shown: None,
+            color: None,
         }
+    }
+
+    /// Draws the series in the named chart colour.
+    pub fn color(mut self, color: ChartColor) -> Self {
+        self.color = Some(color);
+        self
     }
 
     /// Gives a ready-to-read text for each value, lined up with the values.
@@ -318,15 +360,11 @@ pub(crate) fn build_scale(min_value: f64, max_value: f64, include_zero: bool) ->
     }
 }
 
-/// The series colour for `index`, cycling through the six graph colours.
-pub(crate) fn series_color(colors: &ThemeColors, index: usize) -> Hsla {
-    match index % 6 {
-        0 => colors.now,
-        1 => colors.then,
-        2 => colors.mid,
-        3 => colors.past,
-        4 => colors.wait_mark,
-        _ => colors.wait_line,
+/// The colour of a series: the one it names, or the next of the six chart colours.
+pub(crate) fn series_color(colors: &ThemeColors, series: &ChartSeries, index: usize) -> Hsla {
+    match series.color {
+        Some(color) => color.hsla(colors),
+        None => colors.chart.get(index).copied().unwrap_or(colors.mid),
     }
 }
 
@@ -474,7 +512,7 @@ fn paint_legend_entry(
     cx: &mut App,
     left: Pixels,
     y: Pixels,
-    index: usize,
+    color: Hsla,
     name: &str,
     colors: &ThemeColors,
 ) {
@@ -485,7 +523,7 @@ fn paint_legend_entry(
                 point(left, square_top),
                 size(px(LEGEND_SQUARE), px(LEGEND_SQUARE)),
             ),
-            series_color(colors, index),
+            color,
         )
         .corner_radii(px(2.0)),
     );
@@ -535,7 +573,8 @@ pub(crate) fn draw_header(
         let mut left = bounds.right() - entries_width;
         let y = title_top + px(((STRONG.line_height - META.line_height) * 0.5).max(0.0));
         for (index, (name, width)) in names.iter().zip(widths.iter()).enumerate() {
-            paint_legend_entry(window, cx, left, y, index, name, colors);
+            let color = series_color(colors, &series[index], index);
+            paint_legend_entry(window, cx, left, y, color, name, colors);
             left = left + *width + px(LEGEND_ENTRY_GAP);
         }
         return title_bottom;
@@ -580,7 +619,8 @@ pub(crate) fn draw_header(
     let mut last_line = 0usize;
     for (index, name, left, line) in &placed {
         let y = legend_top + px(*line as f32 * META.line_height);
-        paint_legend_entry(window, cx, *left, y, *index, name, colors);
+        let color = series_color(colors, &series[*index], *index);
+        paint_legend_entry(window, cx, *left, y, color, name, colors);
         last_line = last_line.max(*line);
     }
     if let Some((text, left, line)) = &overflow {
