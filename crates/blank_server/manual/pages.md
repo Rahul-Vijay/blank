@@ -122,7 +122,7 @@ Progress: how far along something is.
 
 `"done"` and `"of"` are numbers.
 
-A chart: bars, a line, or shares of a whole.
+A chart: bars, a line, or the parts of a whole.
 
 ```json
 {"kind": "chart", "shape": "bar", "title": "Leads by week",
@@ -132,10 +132,71 @@ A chart: bars, a line, or shares of a whole.
  "format": "FM999,990"}
 ```
 
-`"shape"` is `"bar"`, `"line"` or `"share"`. Every series has one number for each
-label. A `"share"` chart shows the first series only. `"format"` is a `to_char`
-pattern for the figures. Use a bar for a few things side by side, a line for something
-over time, a share for the parts of one whole. No more than twelve labels.
+`"shape"` is `"bar"`, `"line"`, `"share"` or `"ring"`. Every series has one number for each
+label. `"format"` is a `to_char` pattern for the figures.
+
+- A bar chart compares a few things, or one thing over a few periods. With
+  `"stacked": true` the series of one label stand on top of each other: use it when they
+  add up to a total that matters, such as the jobs of each month by stage. Figures below
+  zero cannot be stacked.
+- With `"sideways": true` the bars run from left to right, with the labels down the left
+  side. Use it for a ranking and for long names, such as the ten largest customers. Give
+  the block a `"height"` of about 28 pixels for each label.
+- A line shows something over time.
+- A share is one bar split into the parts of a whole. A ring shows the same parts as a
+  ring, with the total in its middle. Both show the first series only. Keep them to six
+  parts; with more, a sideways bar chart reads better.
+
+A bar or a line chart takes up to sixty labels, so a year by week fits. A share or a ring
+takes up to twelve.
+
+`"target"` draws a dashed line across a bar or a line chart at a figure to compare against:
+
+```json
+"target": {"value": 40000, "label": "Goal"}
+```
+
+Colour. The series take six quiet colours in turn: blue, amber, teal, red, violet, green.
+Leave it at that unless a colour means something. Then give the series `"color"`: what was
+won `"green"`, what was lost `"red"`, the one that matters least `"grey"`. A share or a
+ring takes `"colors"`, one name for each label. Keep one colour for one thing on every
+chart of a page.
+
+A person who points at a bar, a point or a part reads its exact figures. You do nothing
+for that.
+
+`"opens_each"` makes a chart a way in. It has one entry for each label: what a click on
+that label's bars, point or part opens, written as `"opens"` is (below), or `null` for a
+label that opens nothing. Give it whenever a list holds the rows a figure counts:
+
+```json
+{"kind": "chart", "shape": "bar", "title": "Jobs by stage",
+ "labels": ["Quoted", "Scheduled", "Done"],
+ "series": [{"name": "Jobs", "values": [8, 5, 21]}],
+ "opens_each": [{"list": "job_list", "scope": "Quoted"},
+                {"list": "job_list", "scope": "Scheduled"},
+                {"list": "job_list", "scope": "Done"}]}
+```
+
+`"opens"` on a chart is what a click on its title opens.
+
+`"periods"` lets the person choose the time a chart covers. Give up to five, each with a
+short `"name"` and its own `"labels"` and `"series"`, and its own `"target"` and
+`"opens_each"` when it has them. Leave the chart's own `"labels"` and `"series"` out. The
+first period shows first.
+
+```json
+{"kind": "chart", "shape": "bar", "title": "Money in",
+ "periods": [
+   {"name": "This month", "labels": ["Week 1", "Week 2", "Week 3", "Week 4"],
+    "series": [{"name": "Paid", "values": [4200, 6100, 3900, 7400]}]},
+   {"name": "This year", "labels": ["Jan", "Feb", "Mar"],
+    "series": [{"name": "Paid", "values": [18200, 21500, 19900]}]}],
+ "format": "FM$999,999,990"}
+```
+
+Name a period the way people say it: `This month`, `Last month`, `This year`. The page
+function works every period out each time the page is shown, so keep each query quick.
 
 Rows: a short list, such as what is due this week.
 
