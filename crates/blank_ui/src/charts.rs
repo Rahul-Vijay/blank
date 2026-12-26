@@ -1,8 +1,10 @@
+use std::rc::Rc;
+
 use blank_theme::ThemeColors;
 use gpui::{
     App, BorderStyle, Bounds, BoxShadow, Corners, DispatchPhase, Entity, Font, FontStyle,
-    FontWeight, Hsla, MouseExitEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString,
-    TextAlign, TextRun, Window, fill, outline, point, px, size,
+    FontWeight, Hsla, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ShapedLine, SharedString, TextAlign, TextRun, Window, fill, outline, point, px, size,
 };
 
 use crate::{UI_FONT, ui_font_features};
@@ -14,6 +16,34 @@ pub(crate) struct ChartMemory {
     pub hovered: Option<usize>,
     /// Where the pointer stands, when it is over a label.
     pub pointer: Option<Point<Pixels>>,
+}
+
+/// What a part calls when one of its labels is clicked.
+pub(crate) type ChartTap = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
+
+/// Wraps a label click handler for a part.
+pub(crate) fn tap(handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> ChartTap {
+    Rc::new(handler)
+}
+
+/// Calls `on_click` with a label's index when the left button is released on it.
+pub(crate) fn on_label_click(
+    window: &mut Window,
+    on_click: Option<&ChartTap>,
+    locate: impl Fn(Point<Pixels>) -> Option<usize> + 'static,
+) {
+    let Some(handler) = on_click.cloned() else {
+        return;
+    };
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        if let Some(index) = locate(event.position) {
+            handler(index, window, cx);
+            cx.stop_propagation();
+        }
+    });
 }
 
 /// Records the label under the pointer and where it is, redrawing when either changes.

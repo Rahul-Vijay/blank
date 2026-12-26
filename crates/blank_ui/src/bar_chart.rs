@@ -1,13 +1,14 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, Corners, ElementId, Entity, IntoElement, RenderOnce, SharedString, Window, canvas,
-    div, fill, point, prelude::*, px, size,
+    App, Bounds, Corners, CursorStyle, ElementId, Entity, Hitbox, HitboxBehavior, IntoElement,
+    Pixels, Point, RenderOnce, SharedString, Window, canvas, div, fill, point, prelude::*, px,
+    size,
 };
 
 use crate::charts::{
-    ChartBox, ChartBoxRow, ChartMemory, ChartSeries, DrawContext, FigureFormat, PlotArea,
+    ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, DrawContext, FigureFormat, PlotArea,
     axis_labels, build_scale, draw_chart_box, draw_grid, draw_header, draw_no_data, draw_x_labels,
-    figure_text, fitting_labels, series_color, track_pointer,
+    figure_text, fitting_labels, on_label_click, series_color, tap, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -18,6 +19,7 @@ pub struct BarChart {
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
     format: FigureFormat,
+    on_click: Option<ChartTap>,
 }
 
 impl BarChart {
@@ -29,6 +31,7 @@ impl BarChart {
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
+            on_click: None,
         }
     }
 
@@ -55,6 +58,12 @@ impl BarChart {
         self.format = format;
         self
     }
+
+    /// Calls `handler` with a label's index when its column is clicked.
+    pub fn on_click(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(tap(handler));
+        self
+    }
 }
 
 impl RenderOnce for BarChart {
@@ -66,6 +75,7 @@ impl RenderOnce for BarChart {
             labels,
             series,
             format,
+            on_click,
         } = self;
         let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
         let state = window.use_keyed_state(key, cx, |_, _| ChartMemory::default());
@@ -78,14 +88,16 @@ impl RenderOnce for BarChart {
             .overflow_hidden()
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
                         let ctx = DrawContext {
                             bounds,
                             colors: &colors,
                             format: &format,
                         };
-                        draw_bar_chart(&ctx, &title, &labels, &series, &state, window, cx);
+                        draw_bar_chart(
+                            &ctx, &title, &labels, &series, &hitbox, &state, on_click, window, cx,
+                        );
                     },
                 )
                 .absolute()
@@ -98,12 +110,15 @@ impl RenderOnce for BarChart {
 }
 
 /// Draws a whole bar chart in `ctx.bounds`.
+#[allow(clippy::too_many_arguments)]
 fn draw_bar_chart(
     ctx: &DrawContext<'_>,
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
+    hitbox: &Hitbox,
     state: &Entity<ChartMemory>,
+    on_click: Option<ChartTap>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -168,7 +183,7 @@ fn draw_bar_chart(
     let zero_y = plot.y_for(0.0, &scale);
     let first = visible.start;
     let locate_plot = plot;
-    track_pointer(window, state, move |position| {
+    let locate = move |position: Point<Pixels>| {
         if position.x < locate_plot.left
             || position.x > locate_plot.right
             || position.y < locate_plot.top
@@ -186,11 +201,17 @@ fn draw_bar_chart(
             }
         }
         None
-    });
+    };
+    let clickable = on_click.is_some();
+    track_pointer(window, state, locate);
+    on_label_click(window, on_click.as_ref(), locate);
     let (hovered, pointer) = {
         let memory = state.read(cx);
         (memory.hovered, memory.pointer)
     };
+    if clickable && hovered.is_some() && hitbox.is_hovered(window) {
+        window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+    }
     let hovered_local = hovered
         .and_then(|index| index.checked_sub(visible.start))
         .filter(|index| *index < visible_count);
