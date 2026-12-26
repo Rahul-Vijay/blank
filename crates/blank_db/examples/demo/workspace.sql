@@ -54,6 +54,23 @@ CREATE TABLE org.materials (
     price    numeric(12,2) NOT NULL
 );
 
+-- The indexes the lists, their views and the Overview page read by.
+CREATE INDEX leads_by_list_order ON org.leads (last_contact DESC NULLS LAST, id);
+CREATE INDEX leads_customer_idx ON org.leads (customer_id);
+CREATE INDEX leads_process_idx ON org.leads (process);
+CREATE INDEX jobs_by_list_order ON org.jobs
+    ((coalesce(finished_on, (starts_on AT TIME ZONE 'UTC')::date)) DESC NULLS LAST, id DESC);
+CREATE INDEX jobs_customer_idx ON org.jobs (customer_id);
+CREATE INDEX jobs_after_job_idx ON org.jobs (after_job_id);
+CREATE INDEX jobs_owner_idx ON org.jobs (owner);
+CREATE INDEX jobs_starts_idx ON org.jobs (starts_on);
+CREATE INDEX invoices_customer_idx ON org.invoices (customer_id);
+CREATE INDEX invoices_job_idx ON org.invoices (job_id);
+CREATE INDEX invoices_status_idx ON org.invoices (status);
+CREATE INDEX invoices_due_idx ON org.invoices (due, number);
+CREATE INDEX invoices_status_due_idx ON org.invoices (status, due, number);
+CREATE INDEX invoices_status_number_idx ON org.invoices (status, number);
+
 -- The lists the top bar shows. A column named in "links" as a key is not shown: it tells
 -- which sheet a name in that row opens. Nor is the column named as "scope": it splits the
 -- list by process, and the processes are offered beside the list's title. "aside" names
