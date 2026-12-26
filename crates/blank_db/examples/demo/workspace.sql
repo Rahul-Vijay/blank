@@ -586,7 +586,7 @@ periods AS (
                'filters', jsonb_build_array(jsonb_build_object(
                    'column', 'Starts',
                    'from', month::text,
-                   'to', (month + interval '1 month' - interval '1 day')::date::text)))
+                   'to', (month + interval '1 month' - interval '1 microsecond')::text)))
                ORDER BY month) AS opens_each
       FROM monthly
      GROUP BY period),
