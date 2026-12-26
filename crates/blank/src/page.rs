@@ -415,7 +415,9 @@ impl PageView {
                     key: at.key.clone(),
                 }));
             }
-            CalendarEvent::AddOn { .. } | CalendarEvent::Moved { .. } => {}
+            CalendarEvent::AddOn { .. }
+            | CalendarEvent::Moved { .. }
+            | CalendarEvent::ShowMore { .. } => {}
         }
     }
 

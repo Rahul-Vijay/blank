@@ -1050,6 +1050,7 @@ impl ListView {
                     self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
                 }
             }
+            CalendarEvent::ShowMore { .. } => {}
         }
     }
 

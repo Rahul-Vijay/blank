@@ -193,6 +193,7 @@ fn bar_pieces(start: Day, end: Day, grid_start: Day, weeks: usize) -> Vec<BarPie
 
 /// One item of the block, with its day already read. Items whose day cannot be read are
 /// left out.
+#[derive(Clone)]
 struct Entry {
     day: Day,
     /// The last day the item covers; `day` for a one-day item.
@@ -233,6 +234,18 @@ fn entries_from(items: &[CalendarItem]) -> Vec<Entry> {
         .collect()
 }
 
+/// One day of a list's calendar, as the month view draws it: its true count and its first
+/// items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarDay {
+    /// The day as `YYYY-MM-DD`.
+    pub day: String,
+    /// How many rows cover the day in all.
+    pub count: u64,
+    /// The day's first items in the calendar's order.
+    pub items: Vec<CalendarItem>,
+}
+
 /// The items listed when `day` is opened: the bars covering it first, then its one-day
 /// items, each in the order the block gives them.
 fn rows_on_day(entries: &[Entry], day: Day) -> Vec<&Entry> {
@@ -263,6 +276,11 @@ pub enum CalendarEvent {
         /// The key of the table row behind the item.
         row: Json,
         /// The day it was let go on, as `YYYY-MM-DD`.
+        day: String,
+    },
+    /// More of an opened day's items were asked for.
+    ShowMore {
+        /// The day as `YYYY-MM-DD`.
         day: String,
     },
 }
@@ -560,6 +578,10 @@ pub struct CalendarView {
     heading_switch: Option<AnyView>,
     /// Where the calendar drew its days, items and buttons, for scenes.
     scene: Rc<RefCell<MonthScene>>,
+    /// The list's days with their true counts and items, when this is a list's calendar.
+    list_days: Option<HashMap<String, CalendarDay>>,
+    /// The day whose next items are being read.
+    loading_more: Option<String>,
 }
 
 impl CalendarView {
@@ -599,6 +621,61 @@ impl CalendarView {
             drag_bar: None,
             heading_switch: None,
             scene: Rc::new(RefCell::new(MonthScene::default())),
+            list_days: None,
+            loading_more: None,
+        }
+    }
+
+    /// Gives the view the list days with their true counts and first items.
+    pub fn set_days(&mut self, days: &[CalendarDay], cx: &mut Context<Self>) {
+        self.list_days = Some(
+            days.iter()
+                .map(|day| (day.day.clone(), day.clone()))
+                .collect(),
+        );
+        cx.notify();
+    }
+
+    /// Forgets the list's days, for a calendar given its items by a page.
+    pub fn clear_days(&mut self, cx: &mut Context<Self>) {
+        if self.list_days.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Notes the day whose next items are being read, or that none are.
+    pub fn set_more_loading(&mut self, day: Option<&str>, cx: &mut Context<Self>) {
+        let day = day.map(str::to_string);
+        if self.loading_more != day {
+            self.loading_more = day;
+            cx.notify();
+        }
+    }
+
+    /// The opened day as `YYYY-MM-DD`, when one is open.
+    pub fn opened_day(&self) -> Option<String> {
+        self.opened.map(day_text)
+    }
+
+    /// Opens `day` under the grid, written `YYYY-MM-DD`, for the walk-through and a click
+    /// on more of a day in the week.
+    pub fn open_day_for_scene(&mut self, day: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(day) = parse_day(day) {
+            self.open_day(day, window, cx);
+        }
+    }
+
+    /// The rows listed under the grid when `opened` is open.
+    fn opened_rows(&self, opened: Day) -> Vec<Entry> {
+        if let Some(days) = self.list_days.as_ref() {
+            days.get(&day_text(opened))
+                .map(|day| entries_from(&day.items))
+                .unwrap_or_default()
+        } else {
+            rows_on_day(&self.entries, opened)
+                .into_iter()
+                .cloned()
+                .collect()
         }
     }
 
@@ -903,9 +980,7 @@ impl CalendarView {
     /// Opens the day the keys are on, or closes it when it is the opened one. On a focused
     /// row of the opened day, opens the row's sheet.
     fn on_enter(&mut self, _: &CalendarEnter, window: &mut Window, cx: &mut Context<Self>) {
-        let opened_rows = self
-            .opened
-            .map_or(0, |day| rows_on_day(&self.entries, day).len());
+        let opened_rows = self.opened.map_or(0, |day| self.opened_rows(day).len());
         if let Some(index) = self
             .row_handles
             .iter()
@@ -942,7 +1017,7 @@ impl CalendarView {
     /// The sheet opened by the row at `row_index` of the opened day, when it has one.
     fn opened_sheet(&self, row_index: usize) -> Option<SheetRef> {
         let opened = self.opened?;
-        rows_on_day(&self.entries, opened)
+        self.opened_rows(opened)
             .get(row_index)
             .and_then(|entry| item_sheet(&entry.item))
     }
@@ -980,7 +1055,7 @@ impl Render for CalendarView {
                 let Some(opened) = this.opened else {
                     return;
                 };
-                let rows = rows_on_day(&this.entries, opened).len();
+                let rows = this.opened_rows(opened).len();
                 if rows == 0 {
                     window.focus(&this.focus_handle, cx);
                 } else if let Some(handle) = this.row_handles.get(rows - 1) {
@@ -1010,7 +1085,7 @@ impl Render for CalendarView {
             .unwrap_or_else(|| f32::from(_window.viewport_size().height));
         let opened_height = match self.opened {
             None => 0.0,
-            Some(day) => match rows_on_day(&self.entries, day).len() {
+            Some(day) => match self.opened_rows(day).len() {
                 0 => 16.0 + 18.0 + 8.0 + 18.0,
                 rows => 16.0 + 18.0 + 8.0 + OPENED_ROW_HEIGHT * rows as f32,
             },
@@ -1591,7 +1666,7 @@ impl Render for CalendarView {
             .child(grid);
 
         if let Some(opened) = self.opened {
-            let rows = rows_on_day(&self.entries, opened);
+            let rows = self.opened_rows(opened);
             while self.row_handles.len() < rows.len() {
                 let index = self.row_handles.len();
                 let opens = item_sheet(&rows[index].item).is_some();
