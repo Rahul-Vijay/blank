@@ -5852,6 +5852,124 @@ mod macos {
         .into()
     }
 
+    /// Six month labels used by the bar chart pictures.
+    fn chart_cb_months() -> Vec<&'static str> {
+        vec!["Sep", "Oct", "Nov", "Dec", "Jan", "Feb"]
+    }
+
+    /// Three stage series for the stacked and sideways bar pictures.
+    fn chart_cb_jobs() -> Vec<ChartSeries> {
+        vec![
+            ChartSeries::new("Started", vec![6.0, 9.0, 7.0, 11.0, 8.0, 10.0]),
+            ChartSeries::new("Finished", vec![5.0, 8.0, 8.0, 6.0, 9.0, 7.0]),
+            ChartSeries::new("Billed", vec![4.0, 6.0, 5.0, 7.0, 6.0, 8.0]),
+        ]
+    }
+
+    /// Stacked bars of three series over six months.
+    fn chart_cb_stacked(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Jobs by month")
+                    .labels(chart_cb_months())
+                    .series(chart_cb_jobs())
+                    .stacked(true)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// The stacked chart left side by side because one value is below zero.
+    fn chart_cb_stacked_negative(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Jobs by month")
+                    .labels(chart_cb_months())
+                    .series(vec![
+                        ChartSeries::new("Started", vec![6.0, 9.0, -3.0, 11.0, 8.0, 10.0]),
+                        ChartSeries::new("Finished", vec![5.0, 8.0, 8.0, 6.0, 9.0, 7.0]),
+                        ChartSeries::new("Billed", vec![4.0, 6.0, 5.0, 7.0, 6.0, 8.0]),
+                    ])
+                    .stacked(true)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A bar chart whose target stands above every bar.
+    fn chart_cb_target_above(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Revenue by month")
+                    .labels(chart_cb_months())
+                    .series(vec![ChartSeries::new(
+                        "Revenue",
+                        vec![22000.0, 25000.0, 28000.0, 24000.0, 30000.0, 32000.0],
+                    )])
+                    .format(FigureFormat::new().prefix("£"))
+                    .target(
+                        blank_ui::ChartTarget::new(40000.0)
+                            .label("Goal")
+                            .shown("£40,000"),
+                    )
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A bar chart whose target crosses among the bars.
+    fn chart_cb_target_among(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Revenue by month")
+                    .labels(chart_cb_months())
+                    .series(vec![ChartSeries::new(
+                        "Revenue",
+                        vec![18000.0, 27000.0, 34000.0, 22000.0, 31000.0, 29000.0],
+                    )])
+                    .format(FigureFormat::new().prefix("£"))
+                    .target(
+                        blank_ui::ChartTarget::new(25000.0)
+                            .label("Goal")
+                            .shown("£25,000"),
+                    )
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A line chart with a target and the pointer on a point.
+    fn chart_cb_line_target(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                LineChart::new("Money in and out")
+                    .labels(vec!["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
+                    .series(vec![
+                        ChartSeries::new(
+                            "In",
+                            vec![8200.0, 9100.0, 7600.0, 10400.0, 11800.0, 12400.0],
+                        ),
+                        ChartSeries::new(
+                            "Out",
+                            vec![6900.0, 7200.0, 7900.0, 8100.0, 8600.0, 9300.0],
+                        ),
+                    ])
+                    .format(FigureFormat::new().prefix("£"))
+                    .target(
+                        blank_ui::ChartTarget::new(11000.0)
+                            .label("Goal")
+                            .shown("£11,000"),
+                    )
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
     /// The model and effort lists Claude Code offers in the Settings pictures, with the
     /// chosen model and effort, when there are any.
     fn settings_ai_choices(
@@ -10628,6 +10746,36 @@ mod macos {
                 size: (720.0, 280.0),
                 build: chart_ca_share_eight,
                 hover: Some((350.0, 70.0)),
+            },
+            Scene {
+                name: "chart-cb-stacked",
+                size: (700.0, 300.0),
+                build: chart_cb_stacked,
+                hover: Some((350.0, 180.0)),
+            },
+            Scene {
+                name: "chart-cb-stacked-negative",
+                size: (700.0, 300.0),
+                build: chart_cb_stacked_negative,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-target-above",
+                size: (700.0, 300.0),
+                build: chart_cb_target_above,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-target-among",
+                size: (700.0, 300.0),
+                build: chart_cb_target_among,
+                hover: Some((350.0, 180.0)),
+            },
+            Scene {
+                name: "chart-cb-line-target",
+                size: (700.0, 300.0),
+                build: chart_cb_line_target,
+                hover: Some((435.0, 180.0)),
             },
             Scene {
                 name: "controls-date",
