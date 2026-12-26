@@ -1724,6 +1724,33 @@ mod tests {
     }
 
     #[test]
+    fn bars_stack_when_they_share_a_day_and_split_at_each_week() {
+        let spans = [(0, 2), (1, 3), (4, 4), (2, 2), (5, 6)];
+        assert_eq!(place_bars(&spans), (vec![0, 1, 0, 2, 0], 3));
+
+        let pieces = bar_pieces(day("2026-12-03"), day("2026-12-08"), day("2026-11-30"), 5);
+        assert_eq!(
+            pieces,
+            vec![
+                BarPiece {
+                    week: 0,
+                    first: 3,
+                    last: 6,
+                    rounds_start: true,
+                    rounds_end: false,
+                },
+                BarPiece {
+                    week: 1,
+                    first: 0,
+                    last: 1,
+                    rounds_start: false,
+                    rounds_end: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn the_keys_move_by_a_day_and_a_week_and_turn_at_the_edges() {
         let (moved, turned) = move_day(day("2026-12-31"), KeysMove::Right);
         assert_eq!(moved, day("2027-01-01"));
