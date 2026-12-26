@@ -11657,6 +11657,7 @@ mod macos {
         HandOutcome,
         BoardOutcome,
         CalendarOutcome,
+        Option<String>,
     );
 
     fn live_session(
@@ -13403,6 +13404,8 @@ mod macos {
         }
         cx.update_window(window, |_, window, _| window.remove_window())?;
 
+        let open_filters = live_open_with_filters(cx, store)?;
+
         Ok((
             saved,
             decided,
@@ -13431,6 +13434,7 @@ mod macos {
             },
             board,
             calendar,
+            open_filters,
         ))
     }
 
@@ -13525,6 +13529,145 @@ mod macos {
         image.save(&path)?;
         saved.push((path, image.width(), image.height()));
         Ok(())
+    }
+
+    /// The open of a block that points to a list with filters, when it has one.
+    fn block_filtered_open(block: &blank_core::Block) -> Option<blank_core::Open> {
+        let open = match block {
+            blank_core::Block::Number {
+                opens: Some(open), ..
+            }
+            | blank_core::Block::Rows {
+                opens: Some(open), ..
+            } => open,
+            _ => return None,
+        };
+        match open {
+            blank_core::Open::List { filters, .. } if !filters.is_empty() => Some(open.clone()),
+            _ => None,
+        }
+    }
+
+    /// What one of a block's filters says on its chip.
+    fn open_filter_words(filter: &blank_core::Filter) -> String {
+        if !filter.keep.is_empty() {
+            let values: Vec<&str> = filter
+                .keep
+                .iter()
+                .map(|value| if value.is_empty() { "Empty" } else { value })
+                .collect();
+            return format!("{}: {}", filter.column, values.join(", "));
+        }
+        match (&filter.from, &filter.to) {
+            (Some(from), Some(to)) => format!("{}: {from} to {to}", filter.column),
+            (Some(from), None) => format!("{}: from {from}", filter.column),
+            (None, Some(to)) => format!("{}: to {to}", filter.column),
+            (None, None) => filter.column.clone(),
+        }
+    }
+
+    /// Follows a block that opens a list with filters, prints the rows before and after
+    /// and the chips shown, then removes the chips and finds the list whole again. `None`
+    /// when the workspace has no such block.
+    fn live_open_with_filters(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+    ) -> Result<Option<String>> {
+        let (window, view) = open_live_window(cx, store)?;
+        let list_ids: Vec<String> = cx.read(|cx| {
+            store
+                .read(cx)
+                .lists()
+                .iter()
+                .map(|list| list.id.clone())
+                .collect()
+        });
+        let mut found = None;
+        for summary in cx.read(|cx| store.read(cx).page_summaries().to_vec()) {
+            let place = Place::Page(summary.id);
+            cx.update(|cx| view.update(cx, |view, cx| view.go_to(place.clone(), cx)));
+            wait_until(cx, "reading a page for an open with filters", |cx| {
+                view.read(cx).page().read(cx).shown_page().is_some()
+            })?;
+            let open = cx.read(|cx| {
+                view.read(cx)
+                    .page()
+                    .read(cx)
+                    .shown_page()
+                    .and_then(|page| page.rows.iter().flatten().find_map(block_filtered_open))
+            });
+            if let Some(open) = open
+                && let blank_core::Open::List { list, .. } = &open
+                && list_ids.contains(list)
+            {
+                found = Some((place, summary.name, open));
+                break;
+            }
+        }
+        let Some((source, source_name, open)) = found else {
+            cx.update_window(window, |_, window, _| window.remove_window())?;
+            return Ok(None);
+        };
+        let blank_core::Open::List {
+            list: target,
+            filters,
+            ..
+        } = &open
+        else {
+            cx.update_window(window, |_, window, _| window.remove_window())?;
+            return Ok(None);
+        };
+        let target_name = cx
+            .read(|cx| {
+                store
+                    .read(cx)
+                    .lists()
+                    .iter()
+                    .find(|list| &list.id == target)
+                    .map(|list| list.name.clone())
+            })
+            .unwrap_or_else(|| target.clone());
+        cx.update(|cx| view.update(cx, |view, cx| view.go_to(Place::List(target.clone()), cx)));
+        wait_until(
+            cx,
+            "reading the list before following an open with filters",
+            |cx| !view.read(cx).is_reading_list(),
+        )?;
+        settle(cx);
+        let list_view = cx.read(|cx| view.read(cx).list().clone());
+        let before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
+        cx.update(|cx| view.update(cx, |view, cx| view.go_to(source.clone(), cx)));
+        wait_until(
+            cx,
+            "reading the page an open with filters stands on",
+            |cx| view.read(cx).page().read(cx).shown_page().is_some(),
+        )?;
+        cx.update(|cx| view.update(cx, |view, cx| view.open_page_target(open.clone(), cx)));
+        wait_until(cx, "the list opened with its filters", |cx| {
+            !view.read(cx).is_reading_list() && view.read(cx).list().read(cx).row_count().is_some()
+        })?;
+        settle(cx);
+        let shown = cx.read(|cx| view.read(cx).list().clone());
+        let after = cx.read(|cx| shown.read(cx).row_count()).unwrap_or(0);
+        let chips: Vec<String> = filters.iter().map(open_filter_words).collect();
+        cx.update(|cx| shown.update(cx, |list, cx| list.clear_search_and_filters(cx)));
+        wait_until(
+            cx,
+            "the list whole again after removing its filter chips",
+            |cx| !view.read(cx).is_reading_list() && shown.read(cx).row_count() == Some(before),
+        )?;
+        let whole = cx.read(|cx| shown.read(cx).row_count()).unwrap_or(0);
+        cx.update_window(window, |_, window, _| window.remove_window())?;
+        Ok(Some(format!(
+            "followed \"{source_name}\" to \"{target_name}\": {before} rows before, \
+             {after} after with {}; removed {}, {whole} rows again",
+            chips.join("; "),
+            if chips.len() == 1 {
+                "the chip"
+            } else {
+                "the chips"
+            }
+        )))
     }
 
     /// What one of the set-up sessions saved and how the AI stood at its end.
@@ -13985,6 +14128,7 @@ mod macos {
             hand,
             board,
             calendar,
+            open_filters,
         ) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
@@ -14129,6 +14273,9 @@ mod macos {
         }
         if let Some(line) = calendar.listed {
             println!("list calendar: {line}");
+        }
+        if let Some(line) = open_filters {
+            println!("open filters: {line}");
         }
 
         Ok(())

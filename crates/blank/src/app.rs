@@ -2602,7 +2602,7 @@ impl BlankWindow {
 
     /// Opens what a block on a page points to: a list, perhaps one of its processes, or a
     /// thing's sheet over the page.
-    fn open_page_target(&mut self, open: Open, cx: &mut Context<Self>) {
+    pub fn open_page_target(&mut self, open: Open, cx: &mut Context<Self>) {
         match open {
             Open::List {
                 list,
