@@ -450,6 +450,74 @@ fn paint_arrowhead(window: &mut Window, tip: Point<Pixels>, color: Hsla) {
     }
 }
 
+/// The line an arrow takes from one bar to another, and its tip.
+struct ArrowShape {
+    late: bool,
+    segments: Vec<(Point<Pixels>, Point<Pixels>)>,
+    tip: Point<Pixels>,
+}
+
+/// Works out the lines from each bar to the bars that come after it.
+fn arrow_shapes(
+    bounds: Bounds<Pixels>,
+    metrics: Metrics,
+    left: f64,
+    day_width: f32,
+    scroll_y: f32,
+    bars: &[ArrowBar],
+) -> Vec<ArrowShape> {
+    let days_left = bounds.left() + px(metrics.name_width);
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for (index, bar) in bars.iter().enumerate() {
+        if let Some(id) = bar.id.as_deref() {
+            by_id.entry(id).or_insert(index);
+        }
+    }
+    let center_y =
+        |row: usize| bounds.top() + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5 + scroll_y);
+    let mut shapes = Vec::new();
+    for (later_index, later) in bars.iter().enumerate() {
+        for id in &later.after {
+            let Some(earlier_index) = by_id.get(id.as_str()).copied() else {
+                continue;
+            };
+            if earlier_index == later_index {
+                continue;
+            }
+            let earlier = &bars[earlier_index];
+            let (ax, aw) = bar_rect(earlier.start, earlier.end, left, day_width);
+            let a_right = days_left + px(ax + aw);
+            let (bx, _) = bar_rect(later.start, later.end, left, day_width);
+            let b_left = days_left + px(bx);
+            let ya = center_y(earlier.row);
+            let yb = center_y(later.row);
+            let x1 = a_right + px(8.0);
+            let mut segments = vec![(point(a_right, ya), point(x1, ya))];
+            if b_left > x1 {
+                segments.push((point(x1, ya), point(x1, yb)));
+                segments.push((point(x1, yb), point(b_left, yb)));
+            } else {
+                let channel = if later.row >= earlier.row {
+                    bounds.top() + px((earlier.row + 1) as f32 * ROW_HEIGHT + scroll_y)
+                } else {
+                    bounds.top() + px(earlier.row as f32 * ROW_HEIGHT + scroll_y)
+                };
+                let x2 = b_left - px(8.0);
+                segments.push((point(x1, ya), point(x1, channel)));
+                segments.push((point(x1, channel), point(x2, channel)));
+                segments.push((point(x2, channel), point(x2, yb)));
+                segments.push((point(x2, yb), point(b_left, yb)));
+            }
+            shapes.push(ArrowShape {
+                late: later.start <= earlier.end,
+                segments,
+                tip: point(b_left, yb),
+            });
+        }
+    }
+    shapes
+}
+
 /// Draws the arrows from each bar to the bars that come after it, over the grid.
 #[allow(clippy::too_many_arguments)]
 fn paint_dependencies(
@@ -467,54 +535,18 @@ fn paint_dependencies(
         point(days_left, bounds.top()),
         size(px(metrics.days_width), bounds.size.height),
     );
-    let mut by_id: HashMap<&str, usize> = HashMap::new();
-    for (index, bar) in bars.iter().enumerate() {
-        if let Some(id) = bar.id.as_deref() {
-            by_id.entry(id).or_insert(index);
-        }
-    }
-    let center_y =
-        |row: usize| bounds.top() + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5 + scroll_y);
+    let shapes = arrow_shapes(bounds, metrics, left, day_width, scroll_y, bars);
     window.with_content_mask(Some(ContentMask { bounds: days }), |window| {
-        for (later_index, later) in bars.iter().enumerate() {
-            for id in &later.after {
-                let Some(earlier_index) = by_id.get(id.as_str()).copied() else {
-                    continue;
-                };
-                if earlier_index == later_index {
-                    continue;
-                }
-                let earlier = &bars[earlier_index];
-                let (ax, aw) = bar_rect(earlier.start, earlier.end, left, day_width);
-                let a_right = days_left + px(ax + aw);
-                let (bx, _) = bar_rect(later.start, later.end, left, day_width);
-                let b_left = days_left + px(bx);
-                let ya = center_y(earlier.row);
-                let yb = center_y(later.row);
-                let color = if later.start <= earlier.end {
-                    colors.bad
-                } else {
-                    colors.off_ink
-                };
-                let x1 = a_right + px(8.0);
-                paint_line(window, point(a_right, ya), point(x1, ya), color);
-                if b_left > x1 {
-                    paint_line(window, point(x1, ya), point(x1, yb), color);
-                    paint_line(window, point(x1, yb), point(b_left, yb), color);
-                } else {
-                    let channel = if later.row >= earlier.row {
-                        bounds.top() + px((earlier.row + 1) as f32 * ROW_HEIGHT + scroll_y)
-                    } else {
-                        bounds.top() + px(earlier.row as f32 * ROW_HEIGHT + scroll_y)
-                    };
-                    let x2 = b_left - px(8.0);
-                    paint_line(window, point(x1, ya), point(x1, channel), color);
-                    paint_line(window, point(x1, channel), point(x2, channel), color);
-                    paint_line(window, point(x2, channel), point(x2, yb), color);
-                    paint_line(window, point(x2, yb), point(b_left, yb), color);
-                }
-                paint_arrowhead(window, point(b_left, yb), color);
+        for shape in &shapes {
+            let color = if shape.late {
+                colors.bad
+            } else {
+                colors.off_ink
+            };
+            for &(from, to) in &shape.segments {
+                paint_line(window, from, to, color);
             }
+            paint_arrowhead(window, shape.tip, color);
         }
     });
 }
