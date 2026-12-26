@@ -1,6 +1,13 @@
 //! A week of a calendar drawn with the hours down the side.
 
 use blank_core::{Json, SheetRef};
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{
+    App, Context, EventEmitter, FocusHandle, Focusable, Render, Window, div, prelude::*, px,
+};
+
+use crate::days::{Day, MONTH_NAMES, add_days, day_text, parse_day, weekday};
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,4 +50,141 @@ pub enum WeekEvent {
         first_day: String,
         last_day: String,
     },
+}
+
+/// The week of `day`, starting on its Monday.
+fn monday_of(day: Day) -> Day {
+    add_days(day, -(weekday(day) as i64))
+}
+
+/// A month in three letters, such as `Dec`.
+fn month_short(month: u8) -> &'static str {
+    &MONTH_NAMES[usize::from(month - 1)][..3]
+}
+
+/// The shown week in words, such as `Dec 21 to 27, 2026`.
+fn week_words(monday: Day) -> String {
+    let sunday = add_days(monday, 6);
+    let (a, b) = (monday, sunday);
+    if a.year == b.year && a.month == b.month {
+        format!(
+            "{} {} to {}, {}",
+            month_short(a.month),
+            a.day,
+            b.day,
+            a.year
+        )
+    } else if a.year == b.year {
+        format!(
+            "{} {} to {} {}, {}",
+            month_short(a.month),
+            a.day,
+            month_short(b.month),
+            b.day,
+            a.year
+        )
+    } else {
+        format!(
+            "{} {}, {} to {} {}, {}",
+            month_short(a.month),
+            a.day,
+            a.year,
+            month_short(b.month),
+            b.day,
+            b.year
+        )
+    }
+}
+
+/// A week drawn with its days across and its hours down.
+pub struct WeekView {
+    /// The keyboard's handle on the week.
+    focus_handle: FocusHandle,
+    /// Today's day, when it can be read.
+    today: Option<Day>,
+    /// The Monday of the shown week.
+    monday: Day,
+    /// The items the week draws.
+    items: Vec<WeekItem>,
+}
+
+impl WeekView {
+    /// Makes a view of the week of `today`, showing `items`. `today` is written
+    /// `YYYY-MM-DD`.
+    pub fn new(today: &str, items: Vec<WeekItem>, cx: &mut Context<Self>) -> Self {
+        let today = parse_day(today);
+        let anchor = today
+            .or_else(|| items.iter().find_map(|item| parse_day(&item.day)))
+            .unwrap_or(Day {
+                year: 1970,
+                month: 1,
+                day: 1,
+            });
+        Self {
+            focus_handle: cx.focus_handle().tab_stop(true),
+            today,
+            monday: monday_of(anchor),
+            items,
+        }
+    }
+
+    /// The first and last days, as `YYYY-MM-DD`, of the shown week.
+    pub fn shown_span(&self) -> (String, String) {
+        (day_text(self.monday), day_text(add_days(self.monday, 6)))
+    }
+
+    /// Shows the week that `day` falls in, written `YYYY-MM-DD`.
+    pub fn show_week(&mut self, day: &str, cx: &mut Context<Self>) {
+        if let Some(day) = parse_day(day) {
+            self.set_monday(monday_of(day), cx);
+        }
+    }
+
+    /// Shows `monday`'s week, telling the owner when it changed.
+    fn set_monday(&mut self, monday: Day, cx: &mut Context<Self>) -> bool {
+        if monday == self.monday {
+            return false;
+        }
+        self.monday = monday;
+        let (first_day, last_day) = self.shown_span();
+        cx.emit(WeekEvent::Shown {
+            first_day,
+            last_day,
+        });
+        cx.notify();
+        true
+    }
+}
+
+impl Focusable for WeekView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl EventEmitter<WeekEvent> for WeekView {}
+
+impl Render for WeekView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let _ = (&self.today, &self.items);
+        div()
+            .id("week-view")
+            .track_focus(&self.focus_handle)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(32.0))
+                    .flex()
+                    .items_center()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(week_words(self.monday)),
+            )
+    }
 }
