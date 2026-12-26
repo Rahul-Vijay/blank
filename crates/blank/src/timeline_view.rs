@@ -95,6 +95,19 @@ enum ArrowSide {
     Right,
 }
 
+/// A bar drag in progress.
+struct DragState {
+    row: usize,
+    press: Point<Pixels>,
+    pointer: Point<Pixels>,
+    press_left_day: f64,
+    original_start: i64,
+    original_end: i64,
+    start: i64,
+    end: i64,
+    moved: bool,
+}
+
 fn entry_from(bar: TimelineBar) -> Entry {
     let start = bar
         .start
@@ -443,6 +456,8 @@ pub struct TimelineView {
     pressed_row: Option<(usize, Point<Pixels>)>,
     /// The edge arrow pressed, until the button is let go.
     pressed_arrow: Option<(usize, ArrowSide, Point<Pixels>)>,
+    /// The bar being dragged, if one is.
+    drag: Option<DragState>,
     /// The cursor the part asks for at the pointer.
     cursor: CursorStyle,
     /// The words that head the name column.
@@ -493,6 +508,7 @@ impl TimelineView {
             body_bounds: Rc::new(Cell::new(None)),
             pressed_row: None,
             pressed_arrow: None,
+            drag: None,
             cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
@@ -754,8 +770,13 @@ impl TimelineView {
         (row < self.entries.len()).then_some(row)
     }
 
-    /// The days a bar is drawn over.
+    /// The days a bar is drawn over, which follow the pointer while it is dragged.
     fn effective_days(&self, row: usize) -> Option<(i64, i64)> {
+        if let Some(drag) = self.drag.as_ref()
+            && drag.row == row
+        {
+            return Some((drag.start, drag.end));
+        }
         let entry = self.entries.get(row)?;
         Some((entry.start?, entry.end?))
     }
@@ -850,7 +871,8 @@ impl TimelineView {
         CursorStyle::Arrow
     }
 
-    /// Notes a press: on a name or a bar that opens something, it may be a click.
+    /// Notes a press: on an edge arrow, on a movable bar to drag it, or on a name or bar
+    /// that opens something, which may be a click.
     fn pointer_down(&mut self, bounds: Bounds<Pixels>, position: Point<Pixels>) {
         self.pressed_row = None;
         self.pressed_arrow = None;
@@ -859,24 +881,92 @@ impl TimelineView {
         };
         let metrics = Metrics::new(f32::from(bounds.size.width));
         let x = f32::from(position.x - bounds.left());
-        if x >= metrics.name_width {
-            let x_days = x - metrics.name_width;
-            let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
-                - row as f32 * ROW_HEIGHT;
-            let left = self.shown_left(&metrics);
-            if let Some(side) = self.arrow_hit(row, &metrics, left, x_days, y_row) {
-                self.pressed_arrow = Some((row, side, position));
-                return;
+        if x < metrics.name_width {
+            self.pressed_row = Some((row, position));
+            return;
+        }
+        let x_days = x - metrics.name_width;
+        let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+            - row as f32 * ROW_HEIGHT;
+        let left = self.shown_left(&metrics);
+        if let Some(side) = self.arrow_hit(row, &metrics, left, x_days, y_row) {
+            self.pressed_arrow = Some((row, side, position));
+            return;
+        }
+        let Some((_, _, start, end)) = self.bar_hit(row, left, x_days, y_row) else {
+            return;
+        };
+        let draggable = self.move_enabled
+            && self
+                .entries
+                .get(row)
+                .is_some_and(|entry| entry.bar.row.is_some());
+        if draggable {
+            if self.opening {
+                self.left_day = left;
+                self.opening = false;
+            }
+            self.drag = Some(DragState {
+                row,
+                press: position,
+                pointer: position,
+                press_left_day: left,
+                original_start: start,
+                original_end: end,
+                start,
+                end,
+                moved: false,
+            });
+        } else {
+            self.pressed_row = Some((row, position));
+        }
+    }
+
+    /// Notes where the pointer moved while a bar is dragged and moves the bar's days.
+    fn drag_moved(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        drag.pointer = position;
+        if !drag.moved {
+            let far = (position.x - drag.press.x).abs() > px(3.0)
+                || (position.y - drag.press.y).abs() > px(3.0);
+            if far {
+                drag.moved = true;
+                cx.notify();
             }
         }
-        let name = x < metrics.name_width;
-        if name || self.bar_under_pointer(bounds, position) == Some(row) {
-            self.pressed_row = Some((row, position));
+        self.update_drag_days(cx);
+    }
+
+    /// Works out the days a dragged bar now covers and draws them.
+    fn update_drag_days(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.as_ref() else {
+            return;
+        };
+        if !drag.moved {
+            return;
+        }
+        let dw = f64::from(self.scale.day_width());
+        let dx = f64::from(drag.pointer.x - drag.press.x);
+        let shift = (dx / dw + (self.left_day - drag.press_left_day)).round() as i64;
+        let start = drag.original_start + shift;
+        let end = drag.original_end + shift;
+        if let Some(drag) = self.drag.as_mut()
+            && (drag.start != start || drag.end != end)
+        {
+            drag.start = start;
+            drag.end = end;
+            cx.notify();
         }
     }
 
     /// Lets the button go: a press and release in place on a name or bar opens its sheet.
     fn pointer_up(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify();
+            return;
+        }
         if let Some((row, _, press)) = self.pressed_arrow.take() {
             let still = (position.x - press.x).abs() <= px(CLICK_SLOP)
                 && (position.y - press.y).abs() <= px(CLICK_SLOP);
@@ -1284,11 +1374,19 @@ impl Render for TimelineView {
                     let bounds = bounds_cell.get();
                     entity
                         .update(cx, |this, cx| {
+                            if this.drag.is_some() {
+                                this.drag_moved(event.position, cx);
+                            }
                             let row = bounds.and_then(|bounds| this.row_at(bounds, event.position));
                             let bar = bounds
                                 .and_then(|bounds| this.bar_under_pointer(bounds, event.position));
-                            let cursor = bounds
-                                .map_or(CursorStyle::Arrow, |b| this.cursor_at(b, event.position));
+                            let cursor = match this.drag.as_ref() {
+                                Some(drag) if drag.moved => CursorStyle::ClosedHand,
+                                Some(_) => CursorStyle::OpenHand,
+                                None => bounds.map_or(CursorStyle::Arrow, |b| {
+                                    this.cursor_at(b, event.position)
+                                }),
+                            };
                             if this.hovered_row != row
                                 || this.hovered_bar != bar
                                 || this.cursor != cursor
