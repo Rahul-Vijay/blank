@@ -132,7 +132,7 @@ struct SharePart {
 }
 
 /// Whole percents of the values that add up to 100 exactly.
-fn whole_percents(values: &[f64]) -> Vec<u32> {
+pub(crate) fn whole_percents(values: &[f64]) -> Vec<u32> {
     let total: f64 = values.iter().sum();
     if !total.is_finite() || total <= 0.0 {
         return vec![0; values.len()];
@@ -189,7 +189,7 @@ const KEY_TEXT_GAP: f32 = 6.0;
 const KEY_ENTRY_GAP: f32 = 14.0;
 /// The colour of the part at `ordinal`, which stands at `label` in the labels' order:
 /// the colour named for that label, or the next of the six, then grey.
-fn share_color(
+pub(crate) fn share_color(
     colors: &blank_theme::ThemeColors,
     chosen: &[Option<ChartColor>],
     ordinal: usize,
