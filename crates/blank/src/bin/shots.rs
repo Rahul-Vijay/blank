@@ -7778,6 +7778,112 @@ mod macos {
         )
     }
 
+    struct WeekScene {
+        week: Entity<blank::week_view::WeekView>,
+    }
+
+    impl Render for WeekScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            div()
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .p(px(24.0))
+                .child(self.week.clone())
+        }
+    }
+
+    /// How a picture builds its week.
+    struct WeekSetup {
+        items: Vec<blank::week_view::WeekItem>,
+        today: &'static str,
+        now: Option<u16>,
+        add: bool,
+        move_items: bool,
+        stretch: bool,
+        show: Option<&'static str>,
+    }
+
+    /// A week view in a window, with its settings and a fixed now time.
+    fn week_scene(setup: WeekSetup, _window: &mut Window, cx: &mut App) -> AnyView {
+        let week = cx.new(move |cx| {
+            let mut week = blank::week_view::WeekView::new(setup.today, setup.items, cx);
+            if let Some(now) = setup.now {
+                week.set_now(now, cx);
+            }
+            if let Some(day) = setup.show {
+                week.show_week(day, cx);
+            }
+            week.set_add_enabled(setup.add, cx);
+            week.set_move_enabled(setup.move_items, cx);
+            week.set_stretch_enabled(setup.stretch, cx);
+            week
+        });
+        cx.new(|_| WeekScene { week }).into()
+    }
+
+    /// One timed item of a week picture, with a row key and a sheet it opens.
+    fn week_item(
+        day: &str,
+        minute: u16,
+        name: &str,
+        detail: &str,
+        key: &str,
+    ) -> blank::week_view::WeekItem {
+        blank::week_view::WeekItem {
+            row: Some(parse_json(&format!(r#"{{"id":{key}}}"#)).expect("a row key")),
+            name: name.to_string(),
+            detail: detail.to_string(),
+            day: day.to_string(),
+            minute: Some(minute),
+            time: None,
+            end_day: None,
+            end_minute: None,
+            opens: Some(SheetRef {
+                kind: "job".to_string(),
+                key: key.to_string(),
+            }),
+        }
+    }
+
+    /// The items of the week pictures, with one overlap.
+    fn week_main_items() -> Vec<blank::week_view::WeekItem> {
+        vec![
+            week_item("2026-12-21", 480, "Crestline Roof", "Site visit", "1"),
+            week_item("2026-12-21", 840, "Harbor Plumbing", "Inspection", "2"),
+            week_item("2026-12-22", 780, "Marlow Bakery", "Skylight visit", "3"),
+            week_item("2026-12-22", 810, "Bayside Freight", "Gutter repair", "4"),
+            week_item("2026-12-22", 840, "Redwood Solar", "Panel mounts", "5"),
+            week_item("2026-12-23", 552, "Kestrel Foods", "Inspection", "6"),
+            week_item("2026-12-23", 945, "Ironwood Storage", "Quote call", "7"),
+            week_item("2026-12-24", 660, "Northstar Co.", "Invoice 1041", "8"),
+            week_item("2026-12-25", 570, "Alder & Finch", "Roof check", "9"),
+        ]
+    }
+
+    fn week_main(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: week_main_items(),
+                today: "2026-12-23",
+                now: Some(630),
+                add: false,
+                move_items: false,
+                stretch: false,
+                show: None,
+            },
+            window,
+            cx,
+        )
+    }
+
     /// The sample workspace with an Overview page after Today and before its lists.
     fn overview_workspace() -> Workspace {
         let mut workspace = sample_workspace();
@@ -11754,6 +11860,12 @@ mod macos {
                 name: "calendar-bars-more",
                 size: (1200.0, 960.0),
                 build: calendar_bars_more,
+                hover: None,
+            },
+            Scene {
+                name: "week-main",
+                size: (1440.0, 900.0),
+                build: week_main,
                 hover: None,
             },
             Scene {
