@@ -115,6 +115,8 @@ pub(crate) fn chart_block(
     core_colors: &[Option<CoreChartColor>],
     format: Option<&str>,
     target: Option<&CoreChartTarget>,
+    stacked: bool,
+    sideways: bool,
     opens: Option<&Open>,
     opens_each: &[Option<Open>],
     periods: &[ChartPeriod],
@@ -178,7 +180,9 @@ pub(crate) fn chart_block(
                 .id(("chart", index))
                 .labels(labels)
                 .series(series)
-                .format(figure_format.clone());
+                .format(figure_format.clone())
+                .stacked(stacked)
+                .sideways(sideways);
             if let Some(target) = target {
                 chart = chart.target(chart_target(target));
             }
