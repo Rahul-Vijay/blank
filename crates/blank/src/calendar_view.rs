@@ -6,9 +6,9 @@ use blank_core::{Block, CalendarItem, CalendarItemRow, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles, UI_FONT, icons, ui_font_features};
 use gpui::{
-    AnyElement, App, BoxShadow, Context, CursorStyle, EventEmitter, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyBinding, KeyDownEvent, Render, ScrollHandle, SharedString,
-    Stateful, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, App, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter, FocusHandle,
+    Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Render, ScrollHandle,
+    SharedString, Stateful, Subscription, Window, actions, div, prelude::*, px,
 };
 
 use crate::days::{
@@ -270,10 +270,13 @@ struct CalendarDrag {
     day: Rc<Cell<Day>>,
     /// The item's first day.
     start: Day,
+    /// The item's last day.
+    end: Day,
     /// The first day of the piece the drag was taken from.
     piece_start: Day,
     /// How many days wide that piece is, or 0 when taken from an opened row.
     piece_days: usize,
+    bar: bool,
     name: String,
     detail: String,
     opened: bool,
@@ -297,6 +300,7 @@ struct DragCopy {
     name: String,
     detail: String,
     opened: bool,
+    bar: bool,
     width: Rc<Cell<f32>>,
 }
 
@@ -305,6 +309,8 @@ impl Render for DragCopy {
         let colors = cx.theme().colors;
         let face = if self.opened {
             opened_row_block(&self.name, &self.detail, colors).bg(colors.bg)
+        } else if self.bar {
+            bar_block(&self.name, &self.detail, true, true, colors)
         } else {
             item_block(&self.name, &self.detail, colors)
         };
@@ -529,6 +535,10 @@ pub struct CalendarView {
     move_enabled: bool,
     /// The row of the item being dragged right now.
     dragging: Option<Json>,
+    /// The day under the pointer while a drag is active.
+    drag_hover: Option<Day>,
+    /// The day a dragged bar was taken at and its first and last days.
+    drag_bar: Option<(Day, Day, Day)>,
 }
 
 impl CalendarView {
@@ -564,6 +574,8 @@ impl CalendarView {
             add_enabled: false,
             move_enabled: false,
             dragging: None,
+            drag_hover: None,
+            drag_bar: None,
         }
     }
 
@@ -729,6 +741,8 @@ impl CalendarView {
         if self.dragging.is_some() {
             cx.stop_active_drag(window);
             self.dragging = None;
+            self.drag_hover = None;
+            self.drag_bar = None;
             cx.notify();
         } else if self.opened.is_some() {
             self.close_opened(window, cx);
@@ -859,6 +873,8 @@ impl Render for CalendarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dragging.is_some() && !cx.has_active_drag() {
             self.dragging = None;
+            self.drag_hover = None;
+            self.drag_bar = None;
         }
         if self.dragging.is_some() && cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand)
         {
@@ -988,6 +1004,18 @@ impl Render for CalendarView {
                     .text_color(colors.soft)
                     .child(name)
             }));
+
+        let bar_covered = match (self.drag_bar, self.drag_hover) {
+            (Some((taken, start, end)), Some(hovered)) => {
+                let delta = days_from_civil(hovered) - days_from_civil(taken);
+                if delta == 0 {
+                    None
+                } else {
+                    Some((add_days(start, delta), add_days(end, delta)))
+                }
+            }
+            _ => None,
+        };
 
         let mut grid = div()
             .id("calendar-grid")
@@ -1173,8 +1201,10 @@ impl Render for CalendarView {
                                     row,
                                     day: Rc::new(Cell::new(day)),
                                     start: entry.day,
+                                    end: entry.end,
                                     piece_start: day,
                                     piece_days: 0,
+                                    bar: false,
                                     name: entry.item.name.clone(),
                                     detail: entry.item.detail.clone(),
                                     opened: false,
@@ -1193,17 +1223,21 @@ impl Render for CalendarView {
                                         move |drag: &CalendarDrag, _, window, cx| {
                                             let _ = entity.update(cx, |this, cx| {
                                                 this.dragging = Some(drag.row.clone());
+                                                this.drag_hover = Some(drag.day.get());
+                                                this.drag_bar = None;
                                                 window.focus(&this.focus_handle, cx);
                                                 cx.notify();
                                             });
                                             let name = drag.name.clone();
                                             let detail = drag.detail.clone();
                                             let opened = drag.opened;
+                                            let bar = drag.bar;
                                             let width = drag.width.clone();
                                             cx.new(|_| DragCopy {
                                                 name,
                                                 detail,
                                                 opened,
+                                                bar,
                                                 width,
                                             })
                                         },
@@ -1238,18 +1272,23 @@ impl Render for CalendarView {
                                     });
                                 }
                                 this.dragging = None;
+                                this.drag_hover = None;
+                                this.drag_bar = None;
                                 cx.notify();
                             }));
                     }
                     cell = cell.child(inner);
                     if self.move_enabled {
                         let focus = colors.focus;
+                        let covered =
+                            bar_covered.is_some_and(|(first, last)| first <= day && day <= last);
                         cell = cell.child(
                             div()
                                 .absolute()
                                 .top_0()
                                 .left_0()
                                 .size_full()
+                                .when(covered, |this| this.border_2().border_color(focus))
                                 .drag_over::<CalendarDrag>(move |style, drag, _, _| {
                                     if drag.day.get() != day {
                                         style.border_2().border_color(focus)
@@ -1259,6 +1298,23 @@ impl Render for CalendarView {
                                 }),
                         );
                     }
+                    cell = cell.on_drag_move::<CalendarDrag>(cx.listener(
+                        move |this, event: &DragMoveEvent<CalendarDrag>, _, cx| {
+                            if !event.bounds.contains(&event.event.position) {
+                                return;
+                            }
+                            let Some(drag) = event.dragged_item().downcast_ref::<CalendarDrag>()
+                            else {
+                                return;
+                            };
+                            let bar = drag.bar.then_some((drag.day.get(), drag.start, drag.end));
+                            if this.drag_hover != Some(day) || this.drag_bar != bar {
+                                this.drag_hover = Some(day);
+                                this.drag_bar = bar;
+                                cx.notify();
+                            }
+                        },
+                    ));
                 }
                 row = row.child(cell);
             }
@@ -1312,8 +1368,10 @@ impl Render for CalendarView {
                             row,
                             day: Rc::new(Cell::new(piece_start)),
                             start: entry.day,
+                            end: entry.end,
                             piece_start,
                             piece_days,
+                            bar: true,
                             name: entry.item.name.clone(),
                             detail: entry.item.detail.clone(),
                             opened: false,
@@ -1345,18 +1403,23 @@ impl Render for CalendarView {
                                         drag.day.set(add_days(drag.piece_start, index));
                                     }
                                     let _ = entity.update(cx, |this, cx| {
+                                        let taken = drag.day.get();
                                         this.dragging = Some(drag.row.clone());
+                                        this.drag_hover = Some(taken);
+                                        this.drag_bar = Some((taken, drag.start, drag.end));
                                         window.focus(&this.focus_handle, cx);
                                         cx.notify();
                                     });
                                     let name = drag.name.clone();
                                     let detail = drag.detail.clone();
                                     let opened = drag.opened;
+                                    let bar = drag.bar;
                                     let width = drag.width.clone();
                                     cx.new(|_| DragCopy {
                                         name,
                                         detail,
                                         opened,
+                                        bar,
                                         width,
                                     })
                                 },
@@ -1498,8 +1561,10 @@ impl Render for CalendarView {
                             row: row_value,
                             day: Rc::new(Cell::new(opened)),
                             start: entry.day,
+                            end: entry.end,
                             piece_start: opened,
                             piece_days: 0,
+                            bar: entry.is_bar(),
                             name: entry.item.name.clone(),
                             detail: entry.item.detail.clone(),
                             opened: true,
@@ -1518,17 +1583,25 @@ impl Render for CalendarView {
                                 move |drag: &CalendarDrag, _, window, cx| {
                                     let _ = entity.update(cx, |this, cx| {
                                         this.dragging = Some(drag.row.clone());
+                                        this.drag_hover = None;
+                                        this.drag_bar = if drag.bar {
+                                            Some((drag.day.get(), drag.start, drag.end))
+                                        } else {
+                                            None
+                                        };
                                         window.focus(&this.focus_handle, cx);
                                         cx.notify();
                                     });
                                     let name = drag.name.clone();
                                     let detail = drag.detail.clone();
                                     let opened = drag.opened;
+                                    let bar = drag.bar;
                                     let width = drag.width.clone();
                                     cx.new(|_| DragCopy {
                                         name,
                                         detail,
                                         opened,
+                                        bar,
                                         width,
                                     })
                                 },
