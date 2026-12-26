@@ -301,8 +301,8 @@ pub struct TimelineView {
     scale: Scale,
     /// The day at the left edge of the days, as a fractional day number.
     left_day: f64,
-    /// Whether the left edge was put in its opening place.
-    initialized: bool,
+    /// Whether the view still sits where it opened, before any turn or move.
+    opening: bool,
     /// The part's width and height, last measured.
     measured: Option<(f32, f32)>,
     /// The size last sent to be kept.
@@ -345,7 +345,7 @@ impl TimelineView {
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
             left_day: 0.0,
-            initialized: false,
+            opening: true,
             measured: None,
             size_state: Rc::new(Cell::new(None)),
             segmented,
@@ -356,6 +356,11 @@ impl TimelineView {
     /// Shows `bars` in the order of their rows.
     pub fn show(&mut self, bars: &[TimelineBar], cx: &mut Context<Self>) {
         self.entries = bars.iter().cloned().map(entry_from).collect();
+        if self.opening
+            && let Some((width, _)) = self.measured
+        {
+            self.left_day = self.opening_left(&Metrics::new(width));
+        }
         cx.notify();
     }
 
@@ -368,6 +373,7 @@ impl TimelineView {
             _ => return,
         };
         if self.scale != scale {
+            self.opening = false;
             self.scale = scale;
             cx.notify();
         }
@@ -390,22 +396,47 @@ impl TimelineView {
             return;
         }
         self.measured = Some((width, height));
-        if !self.initialized {
-            self.left_day = self.shown_left(&Metrics::new(width));
-            self.initialized = true;
+        if self.opening {
+            self.left_day = self.opening_left(&Metrics::new(width));
         }
         cx.notify();
     }
 
-    /// The day at the left edge, today one fifth from the left before it is put in place.
+    /// The day at the left edge.
     fn shown_left(&self, metrics: &Metrics) -> f64 {
-        if self.initialized {
-            return self.left_day;
+        if self.opening {
+            self.opening_left(metrics)
+        } else {
+            self.left_day
         }
-        self.today.map_or(0.0, |today| {
-            let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
-            today as f64 - 0.2 * shown
-        })
+    }
+
+    /// The opening left edge: today one fifth from the left, unless no bar touches the
+    /// days shown then, when the bar whose start is nearest today is one fifth from the
+    /// left instead.
+    fn opening_left(&self, metrics: &Metrics) -> f64 {
+        let Some(today) = self.today else {
+            return 0.0;
+        };
+        let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+        let left = today as f64 - 0.2 * shown;
+        let first = left.floor() as i64;
+        let last = (left + shown - 1e-4).floor() as i64;
+        let touching = self.entries.iter().any(|entry| {
+            matches!(
+                (entry.start, entry.end),
+                (Some(start), Some(end)) if start <= last && end >= first
+            )
+        });
+        if touching {
+            return left;
+        }
+        let nearest = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.start)
+            .min_by_key(|start| (*start - today).abs());
+        nearest.map_or(left, |start| start as f64 - 0.2 * shown)
     }
 
     /// The first and last days shown, as day numbers.
@@ -535,7 +566,7 @@ impl TimelineView {
         let left = self.shown_left(&metrics);
         let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
         self.left_day = left + direction * 0.75 * shown;
-        self.initialized = true;
+        self.opening = false;
         cx.notify();
     }
 
@@ -545,7 +576,7 @@ impl TimelineView {
             let metrics = self.metrics(window);
             let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
             self.left_day = today as f64 - 0.2 * shown;
-            self.initialized = true;
+            self.opening = false;
             cx.notify();
         }
     }
