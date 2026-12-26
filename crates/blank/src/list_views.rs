@@ -687,7 +687,153 @@ impl ListView {
             self.views.calendar_include.clear();
             self.views.calendar_more_loading = None;
             self.reload_calendar(cx);
+        } else {
+            self.calendar_opened_changed(cx);
         }
+    }
+
+    /// Reads an opened day's first 50 items when the month holds only its first ones.
+    fn calendar_opened_changed(&mut self, cx: &mut Context<Self>) {
+        if self.views.calendar_mode != CalendarMode::Month {
+            return;
+        }
+        let Some(day) = self
+            .views
+            .calendar_view
+            .as_ref()
+            .and_then(|entry| entry.view.read(cx).opened_day())
+        else {
+            return;
+        };
+        if self.views.calendar_more_loading.is_some() {
+            return;
+        }
+        let (count, shown) = self
+            .views
+            .calendar
+            .as_ref()
+            .and_then(|calendar| calendar.days.iter().find(|page| page.day == day))
+            .map(|page| (page.count, page.items.len() as u64))
+            .unwrap_or((0, 0));
+        let wanted = self
+            .views
+            .calendar_shown
+            .get(&day)
+            .copied()
+            .unwrap_or(blank_core::CALENDAR_MORE_ITEMS)
+            .max(blank_core::CALENDAR_MORE_ITEMS);
+        self.views.calendar_shown.insert(day.clone(), wanted);
+        if count > shown && u64::from(wanted) > shown {
+            self.calendar_more(&day, wanted, cx);
+        }
+    }
+
+    /// Reads more of a list calendar day's items, up to `want` items in all.
+    fn calendar_more(&mut self, day: &str, want: u32, cx: &mut Context<Self>) {
+        if self.views.calendar_more_loading.is_some() {
+            return;
+        }
+        let Some(page) = self
+            .views
+            .calendar
+            .as_ref()
+            .and_then(|calendar| calendar.days.iter().find(|page| page.day == day))
+        else {
+            return;
+        };
+        let offset = page.items.len() as u32;
+        if u64::from(offset) >= page.count || want <= offset {
+            return;
+        }
+        let limit = u64::from(want - offset)
+            .min(page.count - u64::from(offset))
+            .min(u64::from(blank_core::CALENDAR_MORE_ITEMS)) as u32;
+        if limit == 0 {
+            return;
+        }
+        let (Some(store), Some(list)) = (self.store.clone(), self.list_id.clone()) else {
+            return;
+        };
+        let query = self.current_choices().query();
+        let attempt = self.views.calendar_reads;
+        let asked = store.read(cx).calendar_more(
+            &list,
+            self.scope.as_deref(),
+            query.search.as_deref(),
+            query.filters,
+            day,
+            offset,
+            limit,
+            cx,
+        );
+        let Some(asked) = asked else {
+            return;
+        };
+        self.views.calendar_more_loading = Some(day.to_string());
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            entry
+                .view
+                .update(cx, |view, cx| view.set_more_loading(Some(day), cx));
+        }
+        cx.notify();
+        let day = day.to_string();
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            this.update(cx, |this, cx| {
+                this.calendar_more_finished(&list, attempt, &day, answer, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds a day's next items under the ones shown.
+    fn calendar_more_finished(
+        &mut self,
+        list: &str,
+        attempt: u64,
+        day: &str,
+        answer: anyhow::Result<CalendarPage>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.list_id.as_deref() != Some(list) || self.views.calendar_reads != attempt {
+            return;
+        }
+        self.views.calendar_more_loading = None;
+        let Ok(incoming) = answer else {
+            self.cancel_calendar_more(cx);
+            return;
+        };
+        let Some(next) = incoming.days.into_iter().next() else {
+            self.cancel_calendar_more(cx);
+            return;
+        };
+        let updated = if let Some(calendar) = self.views.calendar.as_mut()
+            && let Some(page) = calendar.days.iter_mut().find(|page| page.day == day)
+        {
+            page.items.extend(next.items);
+            page.count = next.count;
+            let shown = page.items.len() as u32;
+            self.views.calendar_shown.insert(day.to_string(), shown);
+            Some(calendar.clone())
+        } else {
+            None
+        };
+        if let Some(calendar) = updated {
+            self.show_calendar(calendar, cx);
+        } else {
+            self.cancel_calendar_more(cx);
+        }
+    }
+
+    /// Stops dimming an opened day's Show more button after a read that gave nothing.
+    fn cancel_calendar_more(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.views.calendar_view.as_ref() {
+            entry
+                .view
+                .update(cx, |view, cx| view.set_more_loading(None, cx));
+        }
+        cx.notify();
     }
 
     /// Reads the list's calendar rows for the month it shows, when it declares a calendar.
