@@ -502,6 +502,51 @@ END $f$;
 
 -- The Overview page: what needs doing, as figures, a board, a calendar and an action.
 CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
+WITH job_bill AS (
+    SELECT j.id, j.starts_on,
+           CASE
+               WHEN EXISTS (SELECT 1 FROM org.invoices i
+                             WHERE i.job_id = j.id AND i.status = 'Paid') THEN 'Paid'
+               WHEN EXISTS (SELECT 1 FROM org.invoices i WHERE i.job_id = j.id)
+                   THEN 'Invoiced, unpaid'
+               ELSE 'Not invoiced'
+           END AS state
+      FROM org.jobs j
+     WHERE j.starts_on IS NOT NULL),
+months AS (
+    SELECT 1 AS period, d::date AS month
+      FROM generate_series(date_trunc('quarter', current_date),
+                           date_trunc('quarter', current_date) + interval '2 months',
+                           interval '1 month') AS d
+    UNION ALL
+    SELECT 2, d::date
+      FROM generate_series(date_trunc('year', current_date),
+                           date_trunc('year', current_date) + interval '11 months',
+                           interval '1 month') AS d),
+monthly AS (
+    SELECT m.period, m.month,
+           count(jb.id) FILTER (WHERE jb.state = 'Paid') AS paid,
+           count(jb.id) FILTER (WHERE jb.state = 'Invoiced, unpaid') AS unpaid,
+           count(jb.id) FILTER (WHERE jb.state = 'Not invoiced') AS not_invoiced
+      FROM months m
+      LEFT JOIN job_bill jb ON date_trunc('month', jb.starts_on)::date = m.month
+     GROUP BY m.period, m.month),
+periods AS (
+    SELECT period,
+           CASE period WHEN 1 THEN 'This quarter' ELSE 'This year' END AS name,
+           jsonb_agg(to_char(month, 'Mon') ORDER BY month) AS labels,
+           jsonb_agg(paid ORDER BY month) AS paid,
+           jsonb_agg(unpaid ORDER BY month) AS unpaid,
+           jsonb_agg(not_invoiced ORDER BY month) AS not_invoiced,
+           jsonb_agg(jsonb_build_object(
+               'list', 'job_list',
+               'filters', jsonb_build_array(jsonb_build_object(
+                   'column', 'Starts',
+                   'from', month::text,
+                   'to', (month + interval '1 month' - interval '1 day')::date::text)))
+               ORDER BY month) AS opens_each
+      FROM monthly
+     GROUP BY period)
     SELECT jsonb_build_object('rows', jsonb_build_array(
         jsonb_build_array(
             jsonb_build_object('kind', 'action',
@@ -526,6 +571,20 @@ CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
                                        jsonb_build_array(jsonb_build_object(
                                            'column', 'Status', 'keep', jsonb_build_array('Sent'))))),
                                'height', 220)),
+        jsonb_build_array(
+            jsonb_build_object('kind', 'chart', 'shape', 'bar',
+                'title', 'Jobs started by month', 'format', 'FM999,990',
+                'stacked', true, 'height', 240,
+                'periods', (SELECT jsonb_agg(jsonb_build_object(
+                    'name', name, 'labels', labels,
+                    'series', jsonb_build_array(
+                        jsonb_build_object('name', 'Paid', 'values', paid,
+                                           'color', 'green'),
+                        jsonb_build_object('name', 'Invoiced, unpaid', 'values', unpaid,
+                                           'color', 'amber'),
+                        jsonb_build_object('name', 'Not invoiced', 'values', not_invoiced,
+                                           'color', 'grey')),
+                    'opens_each', opens_each) ORDER BY period) FROM periods))),
         jsonb_build_array(
             jsonb_build_object('kind', 'board', 'title', 'Invoices by status',
                 'columns', jsonb_build_array(
