@@ -14435,6 +14435,28 @@ mod macos {
         Some(day_text_from_number(calendar_day_number(text)? + delta))
     }
 
+    /// A day written `YYYY-MM-DD` from the number of days since 1 January 1970.
+    fn calendar_day_text(number: i64) -> String {
+        let z = number + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = mp + if mp < 10 { 3 } else { -9 };
+        let y = y + i64::from(m <= 2);
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    /// The Monday and Sunday of the week that `day` falls in.
+    fn calendar_week_of(day: &str) -> Option<(String, String)> {
+        let number = calendar_day_number(day)?;
+        let monday = number - (number + 3).rem_euclid(7);
+        Some((calendar_day_text(monday), calendar_day_text(monday + 6)))
+    }
+
     /// Where a day's cell sits in a list's calendar at 1440 × 900: left, top, width, height.
     fn calendar_cell_box(day: &str, span: &(String, String)) -> Option<(f32, f32, f32, f32)> {
         let start = calendar_day_number(&span.0)?;
@@ -14590,6 +14612,20 @@ mod macos {
         dragged: Option<String>,
         /// Going to the next month and back.
         turned: Option<String>,
+        /// Clicking Week and seeing the week's items.
+        week: Option<String>,
+        /// Adding a row from a half hour of the week.
+        week_added: Option<String>,
+        /// Deleting the row added from the week.
+        week_deleted: Option<String>,
+        /// Dragging a block of the week and taking it back.
+        week_moved: Option<String>,
+        /// Stretching a block's end in the week and taking it back.
+        week_stretched: Option<String>,
+        /// Turning to the next week and back.
+        week_turned: Option<String>,
+        /// Clicking Month and finding the month as it was.
+        month_back: Option<String>,
         /// Clicking List and finding the list as it was.
         listed: Option<String>,
     }
@@ -16377,6 +16413,28 @@ mod macos {
             settle(cx);
             calendar.turned = Some("turned to the next month and back".to_string());
 
+            let month_page = cx.read(|cx| list_view.read(cx).calendar_page().cloned());
+            let week_span = calendar_week_of(&today)
+                .ok_or_else(|| anyhow::anyhow!("today is not a real day"))?;
+            cx.simulate_click(window, point(px(1240.0), px(122.0)), Modifiers::default());
+            wait_until(cx, "the list's week to show", |cx| {
+                let list = list_view.read(cx);
+                list.calendar_span(cx).as_ref() == Some(&week_span)
+                    && list.calendar_page() != month_page.as_ref()
+            })?;
+            settle(cx);
+            let week_items = cx.read(|cx| {
+                list_view
+                    .read(cx)
+                    .calendar_page()
+                    .map(|page| page.items.len())
+                    .unwrap_or(0)
+            });
+            calendar.week = Some(format!(
+                "clicked Week on \"{name}\", the week of {} to {} shows {week_items} items",
+                week_span.0, week_span.1
+            ));
+
             cx.simulate_click(
                 window,
                 point(px(list_click.0), px(list_click.1)),
@@ -18163,6 +18221,27 @@ mod macos {
             println!("list calendar: {line}");
         }
         if let Some(line) = calendar.turned {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.week {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.week_added {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.week_deleted {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.week_moved {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.week_stretched {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.week_turned {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.month_back {
             println!("list calendar: {line}");
         }
         if let Some(line) = calendar.listed {
