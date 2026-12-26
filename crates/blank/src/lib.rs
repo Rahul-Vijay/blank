@@ -26,6 +26,7 @@ pub mod list_tiles;
 pub mod look;
 pub mod new_file;
 pub mod page;
+pub mod page_chart;
 pub mod picture;
 pub mod quote;
 pub mod settings;
