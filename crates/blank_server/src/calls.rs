@@ -178,11 +178,25 @@ pub(crate) async fn answer(
             reply::<call::Calendar, _, _>(params, |asked: CalendarOf| async move {
                 open(shared)?
                     .calendar(
-                        blank_db::ListNarrow {
+                        blank_db::CalendarNarrow {
                             list: asked.list,
                             scope: asked.scope,
                             search: asked.search,
                             filters: asked.filters,
+                            showing: asked
+                                .showing
+                                .into_iter()
+                                .map(|show| blank_db::CalendarDayAsk {
+                                    day: show.day,
+                                    count: show.count,
+                                })
+                                .collect(),
+                            include: asked.include,
+                            more: asked.more.map(|more| blank_db::CalendarDayMore {
+                                day: more.day,
+                                offset: more.offset,
+                                limit: more.limit,
+                            }),
                         },
                         asked.first_day,
                         asked.last_day,

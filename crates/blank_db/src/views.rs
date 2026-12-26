@@ -62,6 +62,45 @@ pub struct BoardNarrow {
     pub more: Option<BoardColumnMore>,
 }
 
+/// How many items of one day a calendar read gives, beyond its default.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CalendarDayAsk {
+    /// The day as `YYYY-MM-DD`.
+    pub day: String,
+    /// How many items of the day to read.
+    pub count: u32,
+}
+
+/// One day's items to read after the ones already shown.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CalendarDayMore {
+    /// The day as `YYYY-MM-DD`.
+    pub day: String,
+    /// How many items of the day are already shown.
+    pub offset: u32,
+    /// How many items to read after them.
+    pub limit: u32,
+}
+
+/// Which rows of a list's calendar to read, for a span of days, and how many items of
+/// each day.
+pub struct CalendarNarrow {
+    /// The list's id.
+    pub list: String,
+    /// The process whose rows to read, when only one.
+    pub scope: Option<String>,
+    /// Words every matching row must show.
+    pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    pub filters: Vec<Filter>,
+    /// How many items to read for each day; a day not named reads 8.
+    pub showing: Vec<CalendarDayAsk>,
+    /// Row keys to keep among their day's items even beyond its first ones.
+    pub include: Vec<Json>,
+    /// When set, read one day's items after the ones already shown.
+    pub more: Option<CalendarDayMore>,
+}
+
 type BoardCardDb = (
     Option<String>,
     Option<String>,
@@ -326,6 +365,7 @@ pub(crate) async fn read_board(
 
 type CalendarRow = (
     String,
+    String,
     Option<String>,
     Option<i32>,
     Option<String>,
@@ -342,7 +382,7 @@ type CalendarRow = (
 /// Reads a list's calendar items on `conn`.
 pub(crate) async fn read_calendar(
     conn: &mut PgConnection,
-    asked: &ListNarrow,
+    asked: &CalendarNarrow,
     first_day: String,
     last_day: String,
 ) -> anyhow::Result<CalendarPage> {
@@ -370,26 +410,53 @@ pub(crate) async fn read_calendar(
     }
     let words = crate::finds::search_words(asked.search.as_deref());
     let filters = crate::finds::filters_to_json(&asked.filters).to_string();
+    let mut limits = blank_core::JsonMap::new();
+    let (sql_first, sql_last, offset) = match &asked.more {
+        Some(more) => {
+            limits.insert(more.day.clone(), Json::from(more.limit));
+            (
+                more.day.clone(),
+                more.day.clone(),
+                i32::try_from(more.offset).unwrap_or(i32::MAX),
+            )
+        }
+        None => {
+            for show in &asked.showing {
+                limits.insert(show.day.clone(), Json::from(show.count));
+            }
+            (first_day, last_day, 0)
+        }
+    };
+    let limits = Json::Object(limits).to_string();
+    let include = Json::Array(if asked.more.is_some() {
+        Vec::new()
+    } else {
+        asked.include.clone()
+    })
+    .to_string();
     let rows: Vec<CalendarRow> = sqlx::query_as(
-        "SELECT day, time_text, minute, end_day, end_time, end_minute, name, detail, \
-                row_key::text, open_kind, open_key, matching \
-           FROM blank.list_calendar_rows($1, $2::date, $3::date, $4, $5::text[], $6::jsonb, $7)",
+        "SELECT view_day, day, time_text, minute, end_day, end_time, end_minute, name, detail, \
+                row_key::text, open_kind, open_key, day_total \
+           FROM blank.list_calendar_days($1, $2::date, $3::date, $4, $5::text[], $6::jsonb, \
+                                        $7::jsonb, $8::jsonb, $9)",
     )
     .bind(&asked.list)
-    .bind(&first_day)
-    .bind(&last_day)
+    .bind(&sql_first)
+    .bind(&sql_last)
     .bind(asked.scope.as_deref())
     .bind(&words)
     .bind(&filters)
-    .bind(i32::try_from(BOARD_ROWS).unwrap_or(i32::MAX))
+    .bind(&limits)
+    .bind(&include)
+    .bind(offset)
     .fetch_all(&mut *conn)
     .await
     .map_err(crate::finds::map_find_error)
-    .context("read the list's calendar rows")?;
+    .context("read the list's calendar days")?;
     let kinds = crate::sheets::sheet_kinds(&mut *conn).await?;
-    let matched = rows.first().map(|row| row.11).unwrap_or(0);
-    let mut items = Vec::with_capacity(rows.len());
+    let mut days: Vec<blank_core::CalendarDayPage> = Vec::new();
     for (
+        view_day,
         day,
         time,
         minute,
@@ -401,7 +468,7 @@ pub(crate) async fn read_calendar(
         row_key,
         open_kind,
         open_key,
-        _,
+        day_total,
     ) in rows
     {
         let opens = match (open_kind, open_key) {
@@ -410,7 +477,7 @@ pub(crate) async fn read_calendar(
             }
             _ => None,
         };
-        items.push(CalendarItemRow {
+        let item = CalendarItemRow {
             day,
             time,
             minute: minute.and_then(|minute| u16::try_from(minute).ok()),
@@ -421,7 +488,17 @@ pub(crate) async fn read_calendar(
             detail,
             row_key: crate::edits::parse_row_key(row_key.as_deref())?,
             opens,
-        });
+        };
+        if days.last().map(|known| known.day.as_str()) != Some(view_day.as_str()) {
+            days.push(blank_core::CalendarDayPage {
+                day: view_day,
+                count: u64::try_from(day_total).unwrap_or(0),
+                items: Vec::new(),
+            });
+        }
+        if let Some(day_page) = days.last_mut() {
+            day_page.items.push(item);
+        }
     }
     let declaration = crate::edits::list_declaration(&mut *conn, &asked.list).await?;
     let mut move_day = None;
@@ -468,13 +545,12 @@ pub(crate) async fn read_calendar(
             });
         }
     }
-    let total = (matched > items.len() as i64).then_some(matched.max(0) as u64);
     Ok(CalendarPage {
-        items,
-        days: Vec::new(),
+        days,
+        items: Vec::new(),
         move_day,
         add,
-        total,
+        total: None,
     })
 }
 
@@ -646,7 +722,7 @@ impl Database {
     /// both included, narrowed by a process, search words and filters.
     pub fn calendar(
         &self,
-        asked: ListNarrow,
+        asked: CalendarNarrow,
         first_day: String,
         last_day: String,
     ) -> impl Future<Output = anyhow::Result<CalendarPage>> + Send + 'static {

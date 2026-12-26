@@ -1261,11 +1261,14 @@ async fn load_screen(
                             month_span(&month).context("read the calendar month for a look")?
                         }
                     };
-                    let narrow = crate::views::ListNarrow {
+                    let narrow = crate::views::CalendarNarrow {
                         list: list.clone(),
                         scope: None,
                         search: None,
                         filters: Vec::new(),
+                        showing: Vec::new(),
+                        include: Vec::new(),
+                        more: None,
                     };
                     calendar = Some(Box::new(
                         crate::views::read_calendar(&mut *conn, &narrow, first, last).await?,
