@@ -836,6 +836,24 @@ impl ListView {
         cx.notify();
     }
 
+    /// Shows the month with `day` opened, from a click on more of a day in the week.
+    fn open_month_day(&mut self, day: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.views.calendar_mode = CalendarMode::Month;
+        self.views.calendar_shown.clear();
+        self.views.calendar_include.clear();
+        self.views.calendar_more_loading = None;
+        let view = self.ensure_calendar_view(window, cx);
+        let month = day.get(..7).map(str::to_string);
+        view.update(cx, |view, cx| {
+            if let Some(month) = &month {
+                view.show_month(month, cx);
+            }
+            view.open_day_for_scene(day, window, cx);
+        });
+        self.reload_calendar(cx);
+        cx.notify();
+    }
+
     /// Reads the list's calendar rows for the month it shows, when it declares a calendar.
     pub(super) fn reload_calendar(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.page.as_ref() else {
@@ -1034,6 +1052,7 @@ impl ListView {
                 self.add_week_row(day, *minute, window, cx);
             }
             WeekEvent::Moved { row, day, minute } => {
+                self.include_calendar_row(row);
                 let change = self.views.calendar.as_ref().and_then(|calendar| {
                     let move_day = calendar.move_day.as_ref()?;
                     let item = calendar
@@ -1051,6 +1070,7 @@ impl ListView {
                 end_day,
                 end_minute,
             } => {
+                self.include_calendar_row(row);
                 let change = self.views.calendar.as_ref().and_then(|calendar| {
                     let move_day = calendar.move_day.as_ref()?;
                     let item = calendar
@@ -1064,7 +1084,7 @@ impl ListView {
                 }
             }
             WeekEvent::Shown { .. } => {}
-            WeekEvent::MoreOn { .. } => {}
+            WeekEvent::MoreOn { day } => self.open_month_day(day, window, cx),
         }
     }
 
@@ -1078,6 +1098,13 @@ impl ListView {
                 .map(week_items)
                 .unwrap_or_default();
             view.update(cx, |view, cx| view.set_items(items, cx));
+        }
+    }
+
+    /// Keeps a moved item among its day's items even when beyond its first ones.
+    fn include_calendar_row(&mut self, row: &Json) {
+        if !self.views.calendar_include.contains(row) {
+            self.views.calendar_include.push(row.clone());
         }
     }
 
@@ -1177,6 +1204,9 @@ impl ListView {
         if self.views.calendar_mode == mode {
             return;
         }
+        self.views.calendar_shown.clear();
+        self.views.calendar_include.clear();
+        self.views.calendar_more_loading = None;
         let today = self.calendar_today(cx);
         match mode {
             CalendarMode::Week => {
@@ -1253,6 +1283,7 @@ impl ListView {
                 self.open_new_row_with_values(&[(&field, day.as_str())], window, cx);
             }
             CalendarEvent::Moved { row, day } => {
+                self.include_calendar_row(row);
                 let change = {
                     let Some(calendar) = self.views.calendar.as_ref() else {
                         return;
@@ -1273,7 +1304,20 @@ impl ListView {
                     self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
                 }
             }
-            CalendarEvent::ShowMore { .. } => {}
+            CalendarEvent::ShowMore { day } => {
+                let offset = self
+                    .views
+                    .calendar
+                    .as_ref()
+                    .and_then(|calendar| calendar.days.iter().find(|page| page.day == *day))
+                    .map(|page| page.items.len() as u32)
+                    .unwrap_or(0);
+                self.calendar_more(
+                    day,
+                    offset.saturating_add(blank_core::CALENDAR_MORE_ITEMS),
+                    cx,
+                );
+            }
         }
     }
 
