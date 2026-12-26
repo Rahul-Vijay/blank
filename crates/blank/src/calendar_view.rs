@@ -6,9 +6,9 @@ use std::{
     rc::Rc,
 };
 
-use blank_core::{Block, CalendarItem, CalendarItemRow, Json, SheetRef};
+use blank_core::{Block, CALENDAR_MORE_ITEMS, CalendarItem, CalendarItemRow, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, TextStyles, UI_FONT, icons, ui_font_features};
+use blank_ui::{Button, TextStyles, UI_FONT, icons, sizes, ui_font_features};
 use gpui::{
     AnyElement, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter,
     FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Pixels, Point,
@@ -1336,7 +1336,29 @@ impl Render for CalendarView {
                             **lane >= visible_lanes && piece.first <= column && column <= piece.last
                         })
                         .count();
-                    if week_capacity > 0 && (!day_entries.is_empty() || hidden_bars > 0) {
+                    let visible_bars = week_pieces
+                        .iter()
+                        .zip(&lanes)
+                        .filter(|((_, piece), lane)| {
+                            **lane < visible_lanes && piece.first <= column && column <= piece.last
+                        })
+                        .count();
+                    let list_mode = self.list_days.is_some();
+                    let (shown, more) = if list_mode {
+                        let true_count = self
+                            .list_days
+                            .as_ref()
+                            .and_then(|days| days.get(&day_text(day)))
+                            .map_or(0, |page| page.count);
+                        let mut slots = week_capacity;
+                        let mut shown = day_entries.len().min(slots);
+                        if true_count > visible_bars as u64 + shown as u64 && slots > 0 {
+                            slots -= 1;
+                            shown = day_entries.len().min(slots);
+                        }
+                        let more = true_count.saturating_sub(visible_bars as u64 + shown as u64);
+                        (shown, more)
+                    } else {
                         let total = day_entries.len();
                         let shown = if hidden_bars > 0 {
                             total.min(week_capacity - 1)
@@ -1346,6 +1368,9 @@ impl Render for CalendarView {
                             week_capacity - 1
                         };
                         let more = hidden_bars + total - shown;
+                        (shown, more as u64)
+                    };
+                    if week_capacity > 0 && (!day_entries.is_empty() || more > 0) {
                         let mut list = div()
                             .mt(px(LIST_GAP))
                             .flex()
@@ -1441,6 +1466,11 @@ impl Render for CalendarView {
                             list = list.child(element);
                         }
                         if more > 0 {
+                            let words = if list_mode {
+                                grouped_number(more)
+                            } else {
+                                more.to_string()
+                            };
                             list = list.child(
                                 div()
                                     .flex_none()
@@ -1449,7 +1479,7 @@ impl Render for CalendarView {
                                     .items_center()
                                     .text_meta()
                                     .text_color(colors.soft)
-                                    .child(format!("{more} more")),
+                                    .child(format!("{words} more")),
                             );
                         }
                         inner = inner.child(list);
@@ -1667,6 +1697,21 @@ impl Render for CalendarView {
 
         if let Some(opened) = self.opened {
             let rows = self.opened_rows(opened);
+            let list_mode = self.list_days.is_some();
+            let opened_day = day_text(opened);
+            let opened_count = if list_mode {
+                self.list_days
+                    .as_ref()
+                    .and_then(|days| days.get(&opened_day))
+                    .map_or(0, |page| page.count)
+            } else {
+                rows.len() as u64
+            };
+            let count_words = if list_mode {
+                grouped_number(opened_count)
+            } else {
+                rows.len().to_string()
+            };
             while self.row_handles.len() < rows.len() {
                 let index = self.row_handles.len();
                 let opens = item_sheet(&rows[index].item).is_some();
@@ -1699,7 +1744,7 @@ impl Render for CalendarView {
                                 div()
                                     .text_meta()
                                     .text_color(colors.soft)
-                                    .child(rows.len().to_string()),
+                                    .child(count_words.clone()),
                             ),
                     )
                     .child(
@@ -1727,7 +1772,7 @@ impl Render for CalendarView {
                         div()
                             .text_meta()
                             .text_color(colors.soft)
-                            .child(rows.len().to_string()),
+                            .child(count_words.clone()),
                     )
             };
             let mut section = div()
@@ -1830,6 +1875,33 @@ impl Render for CalendarView {
                     section = section.child(element);
                 }
             }
+            if list_mode && opened_count > rows.len() as u64 {
+                let step = (opened_count - rows.len() as u64).min(u64::from(CALENDAR_MORE_ITEMS));
+                let loading = self.loading_more.as_deref() == Some(opened_day.as_str());
+                let day = opened_day.clone();
+                let mut button = div()
+                    .id(("calendar-show-more", opened.day as usize))
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .h(px(sizes::CONTROL_HEIGHT))
+                    .px(px(12.0))
+                    .rounded(px(sizes::CORNER_CONTROL))
+                    .text_button()
+                    .text_color(if loading { colors.off } else { colors.ink })
+                    .child(format!("Show {step} more"));
+                if !loading {
+                    button = button
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(colors.fill))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(CalendarEvent::ShowMore { day: day.clone() });
+                        }));
+                }
+                section = section.child(button);
+            }
             content = content.child(section);
         }
 
@@ -1868,6 +1940,19 @@ impl Render for CalendarView {
             .on_key_down(cx.listener(Self::key_down))
             .child(content)
     }
+}
+
+/// A count written the way people write it: 1,284.
+pub(crate) fn grouped_number(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 /// Registers the calendar's key bindings under the key context `Calendar`. Call once at
