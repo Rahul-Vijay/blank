@@ -14547,6 +14547,15 @@ mod macos {
         rows
     }
 
+    /// One calendar row by its key, among its days' items.
+    fn calendar_row(page: &CalendarPage, key: &Json) -> Option<CalendarItemRow> {
+        page.days
+            .iter()
+            .flat_map(|day| day.items.iter())
+            .find(|row| row.row_key.as_ref() == Some(key))
+            .cloned()
+    }
+
     fn settle(cx: &VisualTestAppContext) {
         for _ in 0..25 {
             cx.run_until_parked();
@@ -16575,11 +16584,14 @@ mod macos {
                         && toast.action.as_deref() == Some(blank::attention::UNDO)
                 });
                 let shown = list_view.read(cx).calendar_page().is_some_and(|page| {
-                    page.items.iter().any(|item| {
-                        item.name == week_title
-                            && item.day == target_day
-                            && item.minute == add_time.then_some(600)
-                    })
+                    page.days
+                        .iter()
+                        .flat_map(|day| day.items.iter())
+                        .any(|item| {
+                            item.name == week_title
+                                && item.day == target_day
+                                && item.minute == add_time.then_some(600)
+                        })
                 });
                 told && shown
             })?;
@@ -16662,9 +16674,13 @@ mod macos {
                 list.shows_calendar()
                     && list.saved_view() == Some(ListViewKind::Calendar)
                     && list.calendar_span(cx).as_ref() == Some(&week_span)
-                    && list
-                        .calendar_page()
-                        .is_some_and(|page| !page.items.iter().any(|item| item.name == week_title))
+                    && list.calendar_page().is_some_and(|page| {
+                        !page
+                            .days
+                            .iter()
+                            .flat_map(|day| day.items.iter())
+                            .any(|item| item.name == week_title)
+                    })
             })?;
             settle(cx);
 
@@ -16674,8 +16690,9 @@ mod macos {
             let first_number = calendar_day_number(&week_span.0)
                 .ok_or_else(|| anyhow::anyhow!("the week does not start on a day"))?;
             let mut source = None;
+            let rows = calendar_rows(&page);
             for want_timed in [true, false] {
-                source = page.items.iter().find_map(|item| {
+                source = rows.iter().find_map(|item| {
                     let row_key = item.row_key.as_ref()?;
                     if !calendar_day_number(&item.day)
                         .is_some_and(|number| (first_number..first_number + 7).contains(&number))
@@ -16776,14 +16793,11 @@ mod macos {
                     })
                 };
                 let moved = list_view.read(cx).calendar_page().is_some_and(|page| {
-                    page.items
-                        .iter()
-                        .find(|item| item.row_key.as_ref() == Some(&source_key))
-                        .is_some_and(|item| {
-                            item.day == target_day
-                                && item.minute == if timed { target_minute } else { source.minute }
-                                && (timed || item.end_day == expected_end_day)
-                        })
+                    calendar_row(page, &source_key).is_some_and(|item| {
+                        item.day == target_day
+                            && item.minute == if timed { target_minute } else { source.minute }
+                            && (timed || item.end_day == expected_end_day)
+                    })
                 });
                 told && moved
             })?;
@@ -16791,19 +16805,16 @@ mod macos {
             let moved_start = cx
                 .read(|cx| {
                     list_view.read(cx).calendar_page().and_then(|page| {
-                        page.items
-                            .iter()
-                            .find(|item| item.row_key.as_ref() == Some(&source_key))
-                            .map(|item| match source.minute {
-                                Some(_) => {
-                                    let time = item
-                                        .time
-                                        .clone()
-                                        .unwrap_or_else(|| clock_words(item.minute.unwrap_or(0)));
-                                    format!("{} {time}", item.day)
-                                }
-                                None => item.day.clone(),
-                            })
+                        calendar_row(page, &source_key).map(|item| match source.minute {
+                            Some(_) => {
+                                let time = item
+                                    .time
+                                    .clone()
+                                    .unwrap_or_else(|| clock_words(item.minute.unwrap_or(0)));
+                                format!("{} {time}", item.day)
+                            }
+                            None => item.day.clone(),
+                        })
                     })
                 })
                 .unwrap_or_else(|| match (timed, source.minute) {
@@ -16819,9 +16830,7 @@ mod macos {
                         && toast.action.is_none()
                 });
                 let back = list_view.read(cx).calendar_page().is_some_and(|page| {
-                    page.items
-                        .iter()
-                        .find(|item| item.row_key.as_ref() == Some(&source_key))
+                    calendar_row(page, &source_key)
                         .is_some_and(|item| item.day == source.day && item.minute == source.minute)
                 });
                 told && back
@@ -16842,20 +16851,17 @@ mod macos {
             let stretch_source = if can_stretch {
                 stretch_page.as_ref().and_then(|page| {
                     let first_number = calendar_day_number(&week_span.0)?;
-                    page.items
-                        .iter()
-                        .find(|item| {
-                            item.row_key.is_some()
-                                && calendar_day_number(&item.day).is_some_and(|number| {
-                                    (first_number..first_number + 7).contains(&number)
-                                })
-                                && item.minute.is_some()
-                                && item.end_day == Some(item.day.clone())
-                                && item
-                                    .end_minute
-                                    .is_some_and(|end| end > item.minute.unwrap_or(0))
-                        })
-                        .cloned()
+                    calendar_rows(page).into_iter().find(|item| {
+                        item.row_key.is_some()
+                            && calendar_day_number(&item.day).is_some_and(|number| {
+                                (first_number..first_number + 7).contains(&number)
+                            })
+                            && item.minute.is_some()
+                            && item.end_day == Some(item.day.clone())
+                            && item
+                                .end_minute
+                                .is_some_and(|end| end > item.minute.unwrap_or(0))
+                    })
                 })
             } else {
                 None
@@ -16905,9 +16911,7 @@ mod macos {
                             && toast.action.as_deref() == Some(blank::attention::UNDO)
                     });
                     let stretched = list_view.read(cx).calendar_page().is_some_and(|page| {
-                        page.items
-                            .iter()
-                            .find(|item| item.row_key.as_ref() == Some(&source_key))
+                        calendar_row(page, &source_key)
                             .is_some_and(|item| item.end_minute == Some(new_end))
                     });
                     told && stretched
@@ -16916,14 +16920,11 @@ mod macos {
                 let end_words = cx
                     .read(|cx| {
                         list_view.read(cx).calendar_page().and_then(|page| {
-                            page.items
-                                .iter()
-                                .find(|item| item.row_key.as_ref() == Some(&source_key))
-                                .map(|item| {
-                                    item.end_time
-                                        .clone()
-                                        .unwrap_or_else(|| clock_words(new_end))
-                                })
+                            calendar_row(page, &source_key).map(|item| {
+                                item.end_time
+                                    .clone()
+                                    .unwrap_or_else(|| clock_words(new_end))
+                            })
                         })
                     })
                     .unwrap_or_else(|| clock_words(new_end));
@@ -16938,9 +16939,7 @@ mod macos {
                                 && toast.action.is_none()
                         });
                         let back = list_view.read(cx).calendar_page().is_some_and(|page| {
-                            page.items
-                                .iter()
-                                .find(|item| item.row_key.as_ref() == Some(&source_key))
+                            calendar_row(page, &source_key)
                                 .is_some_and(|item| item.end_minute == Some(end))
                         });
                         told && back
