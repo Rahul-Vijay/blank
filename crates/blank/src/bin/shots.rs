@@ -13996,8 +13996,8 @@ mod macos {
                 name: "timeline-link-marked",
                 size: (1440.0, 900.0),
                 build: timeline_link_scene,
-                from: (490.4, 168.0),
-                to: (490.4, 168.0),
+                from: (490.4, 128.0),
+                to: (490.4, 128.0),
             },
         ]
     }
