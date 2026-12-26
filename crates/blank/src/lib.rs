@@ -7,6 +7,7 @@ pub mod attention;
 pub mod bar;
 pub mod board_view;
 pub mod calendar_view;
+mod days;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 #[cfg(target_os = "macos")]
