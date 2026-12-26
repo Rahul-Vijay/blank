@@ -10952,6 +10952,94 @@ mod macos {
         view.into()
     }
 
+    /// The twelve bars of the timeline block pictures: three come after another bar, and
+    /// the first of those arrows is bad because its bar starts before the earlier ends.
+    const PAGE_TIMELINE_BARS: &str = r#"
+        {"name": "Crestline Roof", "detail": "North slope replacement", "start": "2026-12-10",
+         "end": "2026-12-23", "id": "crestline", "sheet": "job", "key": "31"},
+        {"name": "Kestrel Foods", "detail": "Flat roof coating", "start": "2026-12-16",
+         "end": "2026-12-28", "id": "kestrel", "after": "crestline", "sheet": "job", "key": "32"},
+        {"name": "Harbor Plumbing", "detail": "Yearly inspection", "start": "2026-12-21",
+         "end": "2026-12-23", "id": "harbor", "sheet": "job", "key": "33"},
+        {"name": "Bayside Freight", "detail": "Gutter repair", "start": "2026-12-29",
+         "end": "2027-01-06", "id": "bayside", "after": "kestrel", "sheet": "job", "key": "34"},
+        {"name": "Marlow Bakery", "detail": "Skylight leak", "start": "2026-12-28",
+         "end": "2027-01-08", "id": "marlow", "sheet": "job", "key": "35"},
+        {"name": "Redwood Solar", "detail": "Panel mounts", "start": "2026-12-19",
+         "end": "2026-12-22", "id": "redwood", "sheet": "job", "key": "36"},
+        {"name": "Alder & Finch Dental", "detail": "Skylight seals", "start": "2026-12-15",
+         "end": "2026-12-24", "id": "alder", "sheet": "job", "key": "37"},
+        {"name": "Northgate School", "detail": "Gutter clean", "start": "2026-12-12",
+         "end": "2026-12-17", "id": "northgate", "sheet": "job", "key": "38"},
+        {"name": "Summit HVAC", "detail": "Plant room visit", "start": "2026-12-24",
+         "end": "2026-12-30", "id": "summit", "sheet": "job", "key": "39"},
+        {"name": "Ironwood Storage", "detail": "Quote follow up", "start": "2027-01-02",
+         "end": "2027-01-12", "id": "ironwood", "after": ["harbor"], "sheet": "job", "key": "40"},
+        {"name": "Vanguard Cold Storage", "detail": "Roof replacement", "start": "2027-01-05",
+         "end": "2027-01-16", "id": "vanguard", "sheet": "job", "key": "41"},
+        {"name": "Northstar Co.", "detail": "Second inspection", "start": "2026-12-22",
+         "end": "2026-12-29", "id": "northstar", "sheet": "job", "key": "42"}
+    "#;
+
+    /// A timeline block's JSON with `extra` layout keys.
+    fn page_timeline_block_json(extra: &str) -> String {
+        format!(
+            r#"{{"kind": "timeline", "title": "Jobs under way"{extra}, "bars": [{PAGE_TIMELINE_BARS}]}}"#
+        )
+    }
+
+    /// The page of the main timeline pictures: two figures over twelve bars.
+    fn sample_page_timeline() -> blank_core::Page {
+        let built = format!(
+            r#"{{"rows": [
+                [{{"kind": "number", "label": "Open jobs", "value": "12"}},
+                 {{"kind": "number", "label": "Unpaid", "value": "$8,450", "note": "3 invoices overdue", "tone": "bad"}}],
+                [{}]
+            ]}}"#,
+            page_timeline_block_json(r#", "height": 600"#)
+        );
+        blank_core::Page::from_json(&built).expect("the sample timeline page reads")
+    }
+
+    /// The page with a timeline block beside a chart in one row.
+    fn sample_page_timeline_chart() -> blank_core::Page {
+        let built = format!(
+            r#"{{"rows": [[
+                {},
+                {{"kind": "chart", "shape": "bar", "title": "Jobs by month", "grow": 1,
+                  "labels": ["Sep", "Oct", "Nov", "Dec"],
+                  "series": [{{"name": "Started", "values": [6, 9, 7, 11]}},
+                             {{"name": "Finished", "values": [5, 8, 8, 6]}}]}}
+            ]]}}"#,
+            page_timeline_block_json(r#", "grow": 2, "height": 560"#)
+        );
+        blank_core::Page::from_json(&built).expect("the sample timeline chart page reads")
+    }
+
+    fn page_timeline_window(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |page, cx| {
+                page.show_on_day(sample_page_timeline(), Some("2026-12-20"), cx)
+            });
+        });
+        view.into()
+    }
+
+    fn page_timeline_weeks_window(window: &mut Window, cx: &mut App) -> AnyView {
+        page_timeline_window(window, cx)
+    }
+
+    fn page_timeline_chart_window(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |page, cx| {
+                page.show_on_day(sample_page_timeline_chart(), Some("2026-12-20"), cx)
+            });
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -13047,6 +13135,30 @@ mod macos {
                 size: (560.0, 720.0),
                 build: blank_window_list_pages_narrow,
                 hover: None,
+            },
+            Scene {
+                name: "page-timeline",
+                size: (1440.0, 900.0),
+                build: page_timeline_window,
+                hover: None,
+            },
+            Scene {
+                name: "page-timeline-weeks",
+                size: (1440.0, 900.0),
+                build: page_timeline_weeks_window,
+                hover: None,
+            },
+            Scene {
+                name: "page-timeline-chart",
+                size: (1440.0, 900.0),
+                build: page_timeline_chart_window,
+                hover: None,
+            },
+            Scene {
+                name: "page-timeline-sheet",
+                size: (1440.0, 900.0),
+                build: page_timeline_window,
+                hover: Some((430.0, 325.0)),
             },
         ]
     }
