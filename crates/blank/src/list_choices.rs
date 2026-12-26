@@ -50,7 +50,7 @@ pub type FindBook = Rc<RefCell<HashMap<String, ListChoices>>>;
 pub type MatchingCell = Rc<Cell<Option<u64>>>;
 
 /// A count written the way people write it: 1,284.
-fn grouped(number: u64) -> String {
+pub(crate) fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

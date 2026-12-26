@@ -1,0 +1,143 @@
+//! A list shown one page of rows at a time: which page holds a row, which page numbers
+//! stand under the table and how many rows the page shows.
+
+use blank_core::ListLook;
+
+use crate::list_choices::grouped;
+
+/// How many pages a list of `total` matching rows has at `per_page` rows a page. Always at
+/// least one.
+pub fn page_count(total: u64, per_page: u32) -> usize {
+    let per_page = u64::from(ListLook::page_rows(per_page));
+    let pages = total.div_ceil(per_page.max(1));
+    usize::try_from(pages.max(1)).unwrap_or(usize::MAX)
+}
+
+/// The 1-based page that holds the row at zero-based `row` when a page holds `per_page`
+/// rows.
+pub fn page_of_row(row: u64, per_page: u32) -> usize {
+    let per_page = u64::from(ListLook::page_rows(per_page)).max(1);
+    let page = row / per_page + 1;
+    usize::try_from(page).unwrap_or(usize::MAX)
+}
+
+/// One mark in the row of page numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageMark {
+    /// A page number a person can turn to.
+    Number(usize),
+    /// Numbers were left out here.
+    Gap,
+}
+
+/// The page numbers to show for `page` of `pages`: all of them up to seven pages, and
+/// after that the first, the last, the page shown and one on each side of it, with a gap
+/// wherever numbers are left out.
+pub fn page_marks(page: usize, pages: usize) -> Vec<PageMark> {
+    let pages = pages.max(1);
+    if pages <= 7 {
+        return (1..=pages).map(PageMark::Number).collect();
+    }
+    let page = page.clamp(1, pages);
+    let mut numbers = vec![1, pages];
+    for near in [page.saturating_sub(1), page, page + 1] {
+        if (1..=pages).contains(&near) {
+            numbers.push(near);
+        }
+    }
+    numbers.sort_unstable();
+    numbers.dedup();
+    let mut marks = Vec::with_capacity(numbers.len() + 2);
+    let mut previous = 0;
+    for number in numbers {
+        if previous != 0 && number > previous + 1 {
+            marks.push(PageMark::Gap);
+        }
+        marks.push(PageMark::Number(number));
+        previous = number;
+    }
+    marks
+}
+
+/// The words that say where the person is in the list: `1 to 50 of 4,120`.
+pub fn page_words(page: usize, per_page: u32, total: u64) -> String {
+    let per_page = u64::from(ListLook::page_rows(per_page));
+    let page = page.max(1) as u64;
+    let first = (page - 1).saturating_mul(per_page) + 1;
+    let last = page.saturating_mul(per_page).min(total);
+    format!(
+        "{} to {} of {}",
+        grouped(first),
+        grouped(last),
+        grouped(total)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PageMark, page_count, page_marks, page_of_row, page_words};
+
+    #[test]
+    fn page_numbers_show_the_first_the_last_and_the_neighbours() {
+        let numbers: Vec<PageMark> = (1..=7).map(PageMark::Number).collect();
+        assert_eq!(page_marks(1, 7), numbers);
+        assert_eq!(
+            page_marks(7, 83),
+            vec![
+                PageMark::Number(1),
+                PageMark::Gap,
+                PageMark::Number(6),
+                PageMark::Number(7),
+                PageMark::Number(8),
+                PageMark::Gap,
+                PageMark::Number(83),
+            ]
+        );
+        assert_eq!(
+            page_marks(1, 8),
+            vec![
+                PageMark::Number(1),
+                PageMark::Number(2),
+                PageMark::Gap,
+                PageMark::Number(8),
+            ]
+        );
+        assert_eq!(
+            page_marks(4, 8),
+            vec![
+                PageMark::Number(1),
+                PageMark::Gap,
+                PageMark::Number(3),
+                PageMark::Number(4),
+                PageMark::Number(5),
+                PageMark::Gap,
+                PageMark::Number(8),
+            ]
+        );
+        assert_eq!(
+            page_marks(83, 83),
+            vec![
+                PageMark::Number(1),
+                PageMark::Gap,
+                PageMark::Number(82),
+                PageMark::Number(83),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_stays_on_the_page_that_holds_it_when_the_size_changes() {
+        let first_row = 100;
+        assert_eq!(page_of_row(first_row, 25), 5);
+        assert_eq!(page_of_row(first_row, 50), 3);
+        assert_eq!(page_of_row(first_row, 100), 2);
+        assert_eq!(page_of_row(first_row, 200), 1);
+        assert_eq!(page_of_row(0, 50), 1);
+        assert_eq!(page_count(4_120, 50), 83);
+        assert_eq!(page_count(4_120, 100), 42);
+        assert_eq!(page_count(0, 50), 1);
+        assert_eq!(page_words(1, 50, 4_120), "1 to 50 of 4,120");
+        assert_eq!(page_words(83, 50, 4_120), "4,101 to 4,120 of 4,120");
+        assert_eq!(page_words(1, 50, 41), "1 to 41 of 41");
+    }
+}

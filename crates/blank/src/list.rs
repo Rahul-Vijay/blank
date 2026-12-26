@@ -7,8 +7,12 @@ use std::{
 
 #[path = "list_columns.rs"]
 mod list_columns;
+#[path = "list_pages.rs"]
+mod list_pages;
 #[path = "list_views.rs"]
 mod list_views;
+
+pub use list_pages::{PageMark, page_count, page_marks, page_of_row, page_words};
 
 use blank_core::{
     Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
