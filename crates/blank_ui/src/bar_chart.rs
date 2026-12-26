@@ -1,15 +1,16 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, Corners, CursorStyle, ElementId, Entity, Hitbox, HitboxBehavior, IntoElement,
-    Pixels, Point, RenderOnce, SharedString, Window, canvas, div, fill, point, prelude::*, px,
-    size,
+    Pixels, Point, RenderOnce, SharedString, TextAlign, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use crate::charts::{
     ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, ChartTarget, DrawContext,
-    FigureFormat, PlotArea, Scale, axis_labels, build_scale, draw_chart_box, draw_grid,
-    draw_header, draw_no_data, draw_target_label, draw_target_line, draw_x_labels, figure_text,
-    format_figure_with, on_label_click, series_color, tap, target_row, track_pointer,
+    FigureFormat, META, PlotArea, Scale, axis_labels, build_scale, draw_chart_box, draw_grid,
+    draw_header, draw_no_data, draw_side_grid, draw_target_label, draw_target_line, draw_x_labels,
+    ellipsize, figure_text, format_figure_with, on_label_click, series_color, shape_line, tap,
+    target_row, text_width, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -21,6 +22,7 @@ pub struct BarChart {
     series: Vec<ChartSeries>,
     format: FigureFormat,
     stacked: bool,
+    sideways: bool,
     totals: Vec<Option<SharedString>>,
     target: Option<ChartTarget>,
     on_click: Option<ChartTap>,
@@ -36,6 +38,7 @@ impl BarChart {
             series: Vec::new(),
             format: FigureFormat::default(),
             stacked: false,
+            sideways: false,
             totals: Vec::new(),
             target: None,
             on_click: None,
@@ -72,6 +75,12 @@ impl BarChart {
         self
     }
 
+    /// Runs the bars sideways with the labels down the left side.
+    pub fn sideways(mut self, sideways: bool) -> Self {
+        self.sideways = sideways;
+        self
+    }
+
     /// Gives a ready-to-read total for each label, shown in the box when stacked.
     pub fn totals(mut self, totals: Vec<Option<SharedString>>) -> Self {
         self.totals = totals;
@@ -101,6 +110,7 @@ impl RenderOnce for BarChart {
             series,
             format,
             stacked,
+            sideways,
             totals,
             target,
             on_click,
@@ -129,6 +139,7 @@ impl RenderOnce for BarChart {
                             &labels,
                             &series,
                             stacked,
+                            sideways,
                             &totals,
                             &hitbox,
                             &state,
@@ -156,6 +167,7 @@ fn draw_bar_chart(
     labels: &[SharedString],
     series: &[ChartSeries],
     stacked: bool,
+    sideways: bool,
     total_texts: &[Option<SharedString>],
     hitbox: &Hitbox,
     state: &Entity<ChartMemory>,
@@ -210,6 +222,21 @@ fn draw_bar_chart(
     let drawing_top = header_bottom + px(12.0);
 
     let scale = build_scale(minimum, maximum, true);
+    if sideways {
+        draw_sideways_bars(
+            ctx,
+            labels,
+            series,
+            &scale,
+            state,
+            on_click,
+            hitbox,
+            drawing_top,
+            window,
+            cx,
+        );
+        return;
+    }
     let axis = axis_labels(&scale, ctx.format, window, ctx.colors);
     let plot = PlotArea {
         left: ctx.bounds.left() + axis.width,
@@ -484,4 +511,53 @@ fn draw_bar_box(
         rows,
     };
     draw_chart_box(window, cx, ctx.bounds, pointer, &content, ctx.colors);
+}
+
+/// Draws the sideways chart's label column and bottom scale.
+#[allow(clippy::too_many_arguments)]
+fn draw_sideways_bars(
+    ctx: &DrawContext<'_>,
+    labels: &[SharedString],
+    _series: &[ChartSeries],
+    scale: &Scale,
+    _state: &Entity<ChartMemory>,
+    _on_click: Option<ChartTap>,
+    _hitbox: &Hitbox,
+    drawing_top: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let max_label_width = (ctx.bounds.size.width * 0.4 - px(8.0)).max(px(0.0));
+    let label_texts: Vec<SharedString> = labels
+        .iter()
+        .map(|label| ellipsize(window, label, max_label_width, META, ctx.colors.soft))
+        .collect();
+    let column_width = label_texts
+        .iter()
+        .map(|text| text_width(window, text, META, ctx.colors.soft))
+        .fold(px(0.0), Pixels::max);
+    let plot = PlotArea {
+        left: ctx.bounds.left() + column_width + px(8.0),
+        right: ctx.bounds.right(),
+        top: drawing_top,
+        bottom: (ctx.bounds.bottom() - px(22.0)).max(drawing_top + px(1.0)),
+    };
+    if plot.right <= plot.left {
+        return;
+    }
+    draw_side_grid(window, cx, ctx, plot, scale);
+    let count = labels.len();
+    let row_height = f32::from(plot.bottom - plot.top) / count.max(1) as f32;
+    for (index, label) in label_texts.iter().enumerate() {
+        let row_center = plot.top + px(row_height * (index as f32 + 0.5));
+        let line = shape_line(window, label, META, ctx.colors.soft);
+        let _ = line.paint(
+            point(ctx.bounds.left(), row_center - px(META.line_height * 0.5)),
+            px(META.line_height),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
 }

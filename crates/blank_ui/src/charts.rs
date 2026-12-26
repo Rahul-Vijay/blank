@@ -1202,6 +1202,53 @@ pub(crate) fn draw_target_label(
     );
 }
 
+impl PlotArea {
+    /// The x position of `value` along a sideways chart's horizontal scale.
+    pub(crate) fn x_for(&self, value: f64, scale: &Scale) -> Pixels {
+        let span = (scale.max - scale.min).max(f64::EPSILON);
+        let fraction = ((value - scale.min) / span).clamp(0.0, 1.0) as f32;
+        self.left + (self.right - self.left) * fraction
+    }
+}
+
+/// Draws a sideways chart's upright grid lines with the scale figures along the bottom.
+pub(crate) fn draw_side_grid(
+    window: &mut Window,
+    cx: &mut App,
+    ctx: &DrawContext<'_>,
+    plot: PlotArea,
+    scale: &Scale,
+) {
+    let decimals = ctx.format.decimal_places().max(scale.step_decimals);
+    let height = (plot.bottom - plot.top).max(px(0.0));
+    for value in &scale.lines {
+        let x = plot.x_for(*value, scale);
+        let color = if *value == 0.0 {
+            ctx.colors.edge
+        } else {
+            ctx.colors.line
+        };
+        window.paint_quad(fill(
+            Bounds::new(point(x, plot.top), size(px(1.0), height)),
+            color,
+        ));
+        let label = format_figure_with(*value, ctx.format, decimals);
+        let width = text_width(window, &label, META, ctx.colors.soft);
+        let half = width * 0.5;
+        let low = plot.left + half;
+        let center = x.clamp(low, (plot.right - half).max(low));
+        let line = shape_line(window, &label, META, ctx.colors.soft);
+        let _ = line.paint(
+            point(center - half, plot.bottom + px(6.0)),
+            px(META.line_height),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
