@@ -10077,6 +10077,54 @@ mod macos {
         view.into()
     }
 
+    struct TimelineScene {
+        timeline: Entity<blank::timeline_view::TimelineView>,
+    }
+
+    impl Render for TimelineScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            div()
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .p(px(24.0))
+                .child(self.timeline.clone())
+        }
+    }
+
+    fn timeline_view_scene(
+        bars: Vec<blank::timeline_view::TimelineBar>,
+        scale: Option<&str>,
+        moving: bool,
+        stretching: bool,
+        cx: &mut App,
+    ) -> AnyView {
+        let scale = scale.map(str::to_string);
+        let timeline = cx.new(move |cx| {
+            let mut view = blank::timeline_view::TimelineView::new("2026-12-20", "Job", cx);
+            view.show(&bars, cx);
+            view.set_move_enabled(moving, cx);
+            view.set_start_stretch_enabled(stretching, cx);
+            view.set_end_stretch_enabled(stretching, cx);
+            if let Some(scale) = scale {
+                view.show_scale(&scale, cx);
+            }
+            view
+        });
+        cx.new(|_| TimelineScene { timeline }).into()
+    }
+
+    fn timeline_empty_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_view_scene(Vec::new(), Some("weeks"), false, false, cx)
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -12009,6 +12057,12 @@ mod macos {
                 name: "window-list-board-twelve",
                 size: (1440.0, 900.0),
                 build: blank_window_list_board_twelve,
+                hover: None,
+            },
+            Scene {
+                name: "timeline-empty",
+                size: (1440.0, 900.0),
+                build: timeline_empty_scene,
                 hover: None,
             },
         ]
