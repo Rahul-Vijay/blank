@@ -894,6 +894,8 @@ impl TimelineView {
     pub fn show(&mut self, bars: &[TimelineBar], cx: &mut Context<Self>) {
         self.entries = bars.iter().cloned().map(entry_from).collect();
         self.selected = self.selected.filter(|index| *index < self.entries.len());
+        let marked = self.marked.take();
+        self.marked = marked.filter(|mark| self.marked_arrow_exists(mark));
         if self.opening
             && let Some((width, _)) = self.measured
         {
@@ -915,6 +917,9 @@ impl TimelineView {
         self.selected = self.selected.filter(|index| *index < self.entries.len());
         self.hovered_row = self.hovered_row.filter(|index| *index < self.entries.len());
         self.hovered_bar = self.hovered_bar.filter(|index| *index < self.entries.len());
+        let marked = self.marked.take();
+        self.marked = marked.filter(|mark| self.marked_arrow_exists(mark));
+        self.link_target = None;
         self.announce_shown(cx);
         cx.notify();
     }
@@ -1515,6 +1520,22 @@ impl TimelineView {
             .collect()
     }
 
+    /// Whether the arrow a mark names is still among the bars.
+    fn marked_arrow_exists(&self, mark: &MarkedArrow) -> bool {
+        let Some(later) = self
+            .entries
+            .iter()
+            .find(|entry| entry.bar.row.as_ref() == Some(&mark.later_row))
+        else {
+            return false;
+        };
+        later.bar.after.iter().any(|id| id == &mark.earlier_id)
+            && self
+                .entries
+                .iter()
+                .any(|entry| entry.bar.id.as_deref() == Some(mark.earlier_id.as_str()))
+    }
+
     /// The arrow under `position` that a click would mark, when linking is on.
     fn arrow_mark_at(
         &self,
@@ -1957,6 +1978,9 @@ impl TimelineView {
         if self.link_drag.take().is_some() {
             self.edge_scroll = None;
             self.link_target = None;
+            handled = true;
+        }
+        if self.marked.take().is_some() {
             handled = true;
         }
         if self.drag.take().is_some() {
