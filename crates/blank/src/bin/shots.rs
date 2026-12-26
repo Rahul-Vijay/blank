@@ -10355,6 +10355,37 @@ mod macos {
         timeline_view_scene(Vec::new(), Some("weeks"), false, false, cx)
     }
 
+    fn timeline_many_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let bars = (0..500usize)
+            .map(|index| {
+                let month_index = index / 28;
+                let within = index % 28;
+                let total = 11 + month_index;
+                let year = 2026 + total / 12;
+                let month = total % 12 + 1;
+                let start_day = within % 14 + 1;
+                let end_day = start_day + (index * 3) % 14;
+                let start = format!("{year:04}-{month:02}-{start_day:02}");
+                let end = format!("{year:04}-{month:02}-{end_day:02}");
+                blank::timeline_view::TimelineBar {
+                    row: Some(parse_json(&format!(r#"{{"id": {index}}}"#)).expect("a row key")),
+                    id: Some(format!("job{}", index + 1)),
+                    name: format!("Job {}", index + 1),
+                    detail: format!("Customer {}", index % 9 + 1),
+                    start: Some(start),
+                    end: Some(end),
+                    after: Vec::new(),
+                    opens: None,
+                }
+            })
+            .collect();
+        timeline_view_scene(bars, Some("months"), false, false, cx)
+    }
+
+    fn timeline_edit_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_view_scene(timeline_sample_bars(), Some("weeks"), true, true, cx)
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -12332,6 +12363,12 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "timeline-many",
+                size: (1440.0, 900.0),
+                build: timeline_many_scene,
+                hover: None,
+            },
+            Scene {
                 name: "timeline-empty",
                 size: (1440.0, 900.0),
                 build: timeline_empty_scene,
@@ -12674,6 +12711,20 @@ mod macos {
                 build: calendar_bars_move,
                 from: (271.0, 475.0),
                 to: (765.0, 560.0),
+            },
+            DragScene {
+                name: "timeline-drag-move",
+                size: (1440.0, 900.0),
+                build: timeline_edit_scene,
+                from: (662.4, 258.0),
+                to: (722.4, 258.0),
+            },
+            DragScene {
+                name: "timeline-drag-stretch",
+                size: (1440.0, 900.0),
+                build: timeline_edit_scene,
+                from: (624.4, 150.0),
+                to: (660.4, 150.0),
             },
         ]
     }
