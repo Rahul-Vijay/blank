@@ -10890,6 +10890,68 @@ mod macos {
         )
     }
 
+    fn blank_window_list_pages_one_page(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(long_list_page(1, 50, 41), 41, 1, "", false, window, cx)
+    }
+
+    fn blank_window_list_pages_900(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(
+            long_list_page(7, 50, 4_120),
+            4_120,
+            7,
+            "",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_pages_narrow(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(
+            long_list_page(7, 50, 4_120),
+            4_120,
+            7,
+            "",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    /// A wide print orders list with more rows than one page holds.
+    fn sideways_paged_orders() -> ListPage {
+        let mut page = sideways_print_orders();
+        let base = page.rows.clone();
+        page.rows = (0..50)
+            .map(|index| {
+                let mut row = base[index % base.len()].clone();
+                row[0] = Some(format!("Order {}", index + 1));
+                row
+            })
+            .collect();
+        page.keys.clear();
+        page.row_keys.clear();
+        page.matching = Some(60);
+        page.look.per_page = 50;
+        page
+    }
+
+    fn blank_window_list_pages_sideways(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut workspace = print_orders_workspace();
+        workspace.lists[0].count = Some(60);
+        let view = cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("print_orders".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_list("print_orders", cx);
+                list.show(sideways_paged_orders(), cx);
+                list.scroll_sideways_for_scene(0.5, 1040.0, cx);
+            });
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -12960,6 +13022,30 @@ mod macos {
                 name: "window-list-pages-search",
                 size: (1440.0, 900.0),
                 build: blank_window_list_pages_search,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-one-page",
+                size: (1440.0, 900.0),
+                build: blank_window_list_pages_one_page,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-sideways",
+                size: (1040.0, 720.0),
+                build: blank_window_list_pages_sideways,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-900",
+                size: (900.0, 900.0),
+                build: blank_window_list_pages_900,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-narrow",
+                size: (560.0, 720.0),
+                build: blank_window_list_pages_narrow,
                 hover: None,
             },
         ]
