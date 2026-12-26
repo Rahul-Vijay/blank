@@ -16143,6 +16143,80 @@ mod macos {
         None
     }
 
+    /// The point in the middle of the ring part for `label`, on a ring chart drawn in
+    /// `bounds` (left, top, width, height), with its own title when `title_inside`.
+    fn ring_part_point(
+        bounds: (f32, f32, f32, f32),
+        title_inside: bool,
+        labels: &[String],
+        series: &[blank_core::ChartSeries],
+        label: usize,
+    ) -> Option<(f32, f32)> {
+        let (left, top, width, height) = bounds;
+        let first = series.first()?;
+        let values: Vec<(usize, f64)> = labels
+            .iter()
+            .enumerate()
+            .filter_map(|(index, _)| {
+                let value = first.values.get(index)?.as_f64()?;
+                (value.is_finite() && value > 0.0).then_some((index, value))
+            })
+            .collect();
+        let total: f64 = values.iter().map(|(_, value)| *value).sum();
+        let value = values
+            .iter()
+            .find(|(index, _)| *index == label)
+            .map(|(_, value)| *value)?;
+        if total <= 0.0 {
+            return None;
+        }
+        let before: f64 = values
+            .iter()
+            .take_while(|(index, _)| *index != label)
+            .map(|(_, value)| *value)
+            .sum();
+        let title_bottom = top + if title_inside { 18.0 } else { 0.0 };
+        let room_height = (top + height - title_bottom).max(0.0);
+        let stacked = width < 360.0;
+        let key_height = values.len() as f32 * 16.0;
+        let diameter = if stacked {
+            (room_height - key_height - 12.0)
+                .min(200.0)
+                .min(width)
+                .max(0.0)
+        } else {
+            room_height.min(200.0).min(width).max(0.0)
+        };
+        let group_height = if stacked {
+            diameter + 12.0 + key_height
+        } else {
+            diameter.max(key_height)
+        };
+        let group_top = title_bottom + ((room_height - group_height) * 0.5).max(0.0);
+        let ring_top = if stacked {
+            group_top
+        } else {
+            group_top + (group_height - diameter) * 0.5
+        };
+        let center_x = if stacked {
+            left + width * 0.5
+        } else {
+            left + diameter * 0.5
+        };
+        let center_y = ring_top + diameter * 0.5;
+        let outer = diameter * 0.5;
+        let band = (diameter / 6.0).max(14.0).min(outer);
+        let radius = (outer - band * 0.5).max(0.0);
+        if radius <= 0.0 {
+            return None;
+        }
+        let angle = ((before + value * 0.5) / total) as f32 * std::f32::consts::TAU;
+        Some((
+            center_x + radius * angle.sin(),
+            center_y - radius * angle.cos(),
+        ))
+    }
+
     /// Clicks the second period of a chart and a label that opens a list, on pages that
     /// have them. Empty when the workspace has no such chart.
     fn live_page_charts(
@@ -16198,12 +16272,13 @@ mod macos {
                 lines.push(format!("clicked \"{second}\" on \"{title}\""));
             }
             if let Some(index) = opens_at
-                && let Some((left, right, _, _)) = chart_block_place(&page, index)
+                && let Some((left, right, top, height)) = chart_block_place(&page, index)
                 && let blank_core::Block::Chart {
                     title,
                     shape,
                     labels,
                     series,
+                    opens,
                     opens_each,
                     periods,
                     ..
@@ -16254,11 +16329,19 @@ mod macos {
                     (left + right) / 2.0
                 };
                 let label_text = labels.get(label).cloned().unwrap_or_default();
-                cx.simulate_click(
-                    window,
-                    point(px(x), px((plot_top + plot_bottom) / 2.0)),
-                    Modifiers::default(),
-                );
+                let (mut x, mut y) = (x, (plot_top + plot_bottom) / 2.0);
+                if matches!(shape, blank_core::ChartShape::Ring) {
+                    let title_inside = periods.len() < 2 && opens.is_none();
+                    (x, y) = ring_part_point(
+                        (left, top + 14.0, right - left, height),
+                        title_inside,
+                        labels,
+                        series,
+                        label,
+                    )
+                    .ok_or_else(|| anyhow::anyhow!("the ring has no part for \"{label_text}\""))?;
+                }
+                cx.simulate_click(window, point(px(x), px(y)), Modifiers::default());
                 wait_until(cx, "the list a chart label opens", |cx| {
                     let shown = view.read(cx);
                     let list = shown.list().read(cx);
