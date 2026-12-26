@@ -1774,12 +1774,19 @@ mod macos {
 
     fn blank_window_list_views_board_not_set(window: &mut Window, cx: &mut App) -> AnyView {
         let mut board = sample_leads_board();
-        if let Some(source) = board
-            .columns
-            .iter_mut()
-            .find(|column| !column.cards.is_empty())
-        {
-            let mut card = source.cards.remove(0);
+        let moved_key = stored(r#"{"id": 1}"#);
+        if let Some(source) = board.columns.iter_mut().find(|column| {
+            column
+                .cards
+                .iter()
+                .any(|card| card.row_key.as_ref() == Some(&moved_key))
+        }) {
+            let at = source
+                .cards
+                .iter()
+                .position(|card| card.row_key.as_ref() == Some(&moved_key))
+                .unwrap_or(0);
+            let mut card = source.cards.remove(at);
             card.column = None;
             source.count = source.cards.len() as u64;
             board.columns.insert(
@@ -1818,7 +1825,7 @@ mod macos {
     fn blank_window_list_views_board_scopes(window: &mut Window, cx: &mut App) -> AnyView {
         let scopes = ["Commercial", "Repairs", "Renewals"];
         let mut board = sample_leads_board();
-        let cards: Vec<BoardCardRow> = board
+        let mut cards: Vec<BoardCardRow> = board
             .columns
             .iter_mut()
             .flat_map(|column| {
@@ -1826,6 +1833,17 @@ mod macos {
                 std::mem::take(&mut column.cards)
             })
             .collect();
+        let order: Vec<String> = sample_leads()
+            .rows
+            .iter()
+            .map(|row| row[0].clone().unwrap_or_default())
+            .collect();
+        cards.sort_by_key(|card| {
+            order
+                .iter()
+                .position(|name| name == &card.name)
+                .unwrap_or(usize::MAX)
+        });
         board.columns = scopes
             .iter()
             .map(|name| blank_core::BoardColumnPage {
