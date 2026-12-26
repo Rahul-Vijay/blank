@@ -125,8 +125,9 @@ with today marked. People know it as a Gantt chart:
 - `"name"` and `"detail"`: as on a card.
 - `"after"`: a column of the view that carries the key of the row this row comes after.
   Blank draws an arrow from that row's bar to this one, and draws it red when this row
-  starts before that one ends. The view must carry the column; it need not show it, like
-  a key column of `"links"`. It works for a list whose `"rows"` key is one column.
+  starts before that one ends. The view must carry the column. Blank does not show it among
+  the list's columns, like a column that is only a key of `"links"`. It works for a list
+  whose `"rows"` key is one column.
 
 ```sql
 ALTER TABLE org.jobs ADD COLUMN after_id bigint REFERENCES org.jobs (id) ON DELETE SET NULL;
