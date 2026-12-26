@@ -3,6 +3,7 @@
 use blank_core::TimelinePage;
 use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*, px};
 
+use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
 use crate::timeline_view::{TimelineBar, TimelineEvent, TimelineView};
 
 use super::{ListEvent, ListView, PAGE_EDGE, ROW_EDGE};
@@ -23,8 +24,16 @@ pub(super) struct TimelineState {
     view: Option<TimelineEntry>,
     /// Why the timeline's rows could not be read, when they could not.
     pub(super) problem: Option<String>,
+    /// Counts reads so late answers for older reads are ignored.
+    reads: u64,
+    /// The stretch of days the rows were last asked for.
+    stretch: Option<(String, String)>,
+    /// The days the timeline last said it shows.
+    shown: Option<(String, String)>,
     /// Whether the view has been given its first bars.
     placed: bool,
+    /// Whether a read for a stretch is on its way.
+    reading: bool,
 }
 
 impl TimelineState {
@@ -33,8 +42,31 @@ impl TimelineState {
         self.page = None;
         self.view = None;
         self.problem = None;
+        self.reads = self.reads.wrapping_add(1);
+        self.stretch = None;
+        self.shown = None;
         self.placed = false;
+        self.reading = false;
     }
+}
+
+/// A day written `YYYY-MM-DD` as a day number.
+fn day_number(text: &str) -> Option<i64> {
+    parse_day(text).map(days_from_civil)
+}
+
+/// The stretch read around the days in view: as many days again on each side.
+fn stretch_around(first_day: &str, last_day: &str) -> Option<(String, String)> {
+    let first = day_number(first_day)?;
+    let last = day_number(last_day)?;
+    let days = last - first + 1;
+    if days <= 0 {
+        return None;
+    }
+    Some((
+        day_text(day_from_days(first - days)),
+        day_text(day_from_days(last + days)),
+    ))
 }
 
 /// A timeline's rows as the timeline view draws them.
@@ -156,10 +188,90 @@ impl ListView {
         }
     }
 
+    /// Reads a stretch of days, starting again at the first rows.
+    fn read_timeline_stretch(&mut self, first: String, last: String, cx: &mut Context<Self>) {
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        if page.views.timeline.is_none() {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(list) = self.list_id.clone() else {
+            return;
+        };
+        let query = self.current_choices().query();
+        let scope = self.scope.clone();
+        self.views.timeline.reads = self.views.timeline.reads.wrapping_add(1);
+        let attempt = self.views.timeline.reads;
+        self.views.timeline.stretch = Some((first.clone(), last.clone()));
+        self.views.timeline.reading = true;
+        let asked = store.read(cx).timeline(
+            &list,
+            scope.as_deref(),
+            query.search.as_deref(),
+            query.filters,
+            Some(&first),
+            Some(&last),
+            0,
+            cx,
+        );
+        let Some(asked) = asked else {
+            self.views.timeline.reading = false;
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            this.update(cx, |this, cx| {
+                if this.list_id.as_deref() != Some(list.as_str())
+                    || this.views.timeline.reads != attempt
+                {
+                    return;
+                }
+                this.views.timeline.reading = false;
+                match answer {
+                    Ok(page) => this.timeline_answer(page, first, last, cx),
+                    Err(error) => this.fail_timeline(format!("{error:#}"), cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes a stretch's rows, keeping the days and scale shown where they are.
+    fn timeline_answer(
+        &mut self,
+        page: TimelinePage,
+        first: String,
+        last: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.views.timeline.page = Some(page);
+        self.views.timeline.stretch = Some((first, last));
+        self.views.timeline.problem = None;
+        self.apply_timeline_to_view(cx);
+        cx.notify();
+    }
+
     /// Takes what the timeline tells the list.
     fn timeline_event(&mut self, event: &TimelineEvent, cx: &mut Context<Self>) {
-        if let TimelineEvent::Opened(at) = event {
-            cx.emit(ListEvent::Opened(at.clone()));
+        match event {
+            TimelineEvent::Opened(at) => cx.emit(ListEvent::Opened(at.clone())),
+            TimelineEvent::Shown {
+                first_day,
+                last_day,
+            } => {
+                self.views.timeline.shown = Some((first_day.clone(), last_day.clone()));
+                if self.views.timeline.stretch.is_none()
+                    && let Some((first, last)) = stretch_around(first_day, last_day)
+                {
+                    self.read_timeline_stretch(first, last, cx);
+                }
+            }
+            _ => {}
         }
     }
 
