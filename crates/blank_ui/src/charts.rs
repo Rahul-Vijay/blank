@@ -72,6 +72,21 @@ pub(crate) struct ChartBox {
     pub rows: Vec<ChartBoxRow>,
 }
 
+/// The figure of a series at `index`: its ready text, or the value written with `format`.
+pub(crate) fn figure_text(
+    series: &ChartSeries,
+    index: usize,
+    value: f64,
+    format: &FigureFormat,
+) -> SharedString {
+    let shown = series.shown.as_ref().and_then(|shown| shown.get(index));
+    if let Some(text) = shown.and_then(|text| text.as_ref()) {
+        text.clone()
+    } else {
+        format_figure_with(value, format, format.decimal_places()).into()
+    }
+}
+
 fn box_position(pointer: Pixels, gap: Pixels, length: Pixels, low: Pixels, high: Pixels) -> Pixels {
     let mut start = pointer + gap;
     if start + length > high {

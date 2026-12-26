@@ -1,17 +1,19 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, Corners, IntoElement, RenderOnce, SharedString, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    App, Bounds, Corners, ElementId, Entity, IntoElement, RenderOnce, SharedString, Window, canvas,
+    div, fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
-    ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale, draw_grid,
-    draw_header, draw_no_data, draw_x_labels, fitting_labels, series_color,
+    ChartBox, ChartBoxRow, ChartMemory, ChartSeries, DrawContext, FigureFormat, PlotArea,
+    axis_labels, build_scale, draw_chart_box, draw_grid, draw_header, draw_no_data, draw_x_labels,
+    figure_text, fitting_labels, series_color, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
 #[derive(IntoElement)]
 pub struct BarChart {
+    id: Option<ElementId>,
     title: SharedString,
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
@@ -22,11 +24,18 @@ impl BarChart {
     /// Creates a bar chart with a title.
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
+            id: None,
             title: title.into(),
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
         }
+    }
+
+    /// Gives the chart its identity, so it can remember the label under the pointer.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
     }
 
     /// Sets the labels along the bottom.
@@ -49,14 +58,17 @@ impl BarChart {
 }
 
 impl RenderOnce for BarChart {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let BarChart {
+            id,
             title,
             labels,
             series,
             format,
         } = self;
+        let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
+        let state = window.use_keyed_state(key, cx, |_, _| ChartMemory::default());
         div()
             .relative()
             .w_full()
@@ -73,7 +85,7 @@ impl RenderOnce for BarChart {
                             colors: &colors,
                             format: &format,
                         };
-                        draw_bar_chart(&ctx, &title, &labels, &series, window, cx);
+                        draw_bar_chart(&ctx, &title, &labels, &series, &state, window, cx);
                     },
                 )
                 .absolute()
@@ -91,6 +103,7 @@ fn draw_bar_chart(
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
+    state: &Entity<ChartMemory>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -153,6 +166,53 @@ fn draw_bar_chart(
     let total_width = group_width + group_step * (visible_count as f32 - 1.0);
     let start_x = plot.left + px((width - total_width) * 0.5);
     let zero_y = plot.y_for(0.0, &scale);
+    let first = visible.start;
+    let locate_plot = plot;
+    track_pointer(window, state, move |position| {
+        if position.x < locate_plot.left
+            || position.x > locate_plot.right
+            || position.y < locate_plot.top
+            || position.y > locate_plot.bottom
+        {
+            return None;
+        }
+        let margin = (group_step - group_width) * 0.5;
+        for local in 0..visible_count {
+            let group_x = start_x + px(local as f32 * group_step);
+            let left = (group_x - px(margin)).max(locate_plot.left);
+            let right = (group_x + px(group_width + margin)).min(locate_plot.right);
+            if position.x >= left && position.x <= right {
+                return Some(first + local);
+            }
+        }
+        None
+    });
+    let (hovered, pointer) = {
+        let memory = state.read(cx);
+        (memory.hovered, memory.pointer)
+    };
+    let hovered_local = hovered
+        .and_then(|index| index.checked_sub(visible.start))
+        .filter(|index| *index < visible_count);
+    if let Some(local) = hovered_local {
+        let group_x = start_x + px(local as f32 * group_step);
+        let margin = px((group_step - group_width) * 0.5);
+        let left = (group_x - margin).max(plot.left);
+        let right = (group_x + px(group_width) + margin).min(plot.right);
+        let bottom = if zero_y > plot.top {
+            zero_y
+        } else {
+            plot.bottom
+        };
+        let wash = Bounds::new(
+            point(left, plot.top),
+            size(
+                (right - left).max(px(0.0)),
+                (bottom - plot.top).max(px(0.0)),
+            ),
+        );
+        window.paint_quad(fill(wash, ctx.colors.hover));
+    }
     let mut centers = Vec::with_capacity(visible_count);
     for (local_index, original_index) in visible.clone().enumerate() {
         let group_x = start_x + px(local_index as f32 * group_step);
@@ -201,6 +261,27 @@ fn draw_bar_chart(
                 fill(bar, series_color(ctx.colors, item, series_index)).corner_radii(corners),
             );
         }
+    }
+    if let (Some(pointer), Some(local)) = (pointer, hovered_local) {
+        let index = visible.start + local;
+        let rows: Vec<ChartBoxRow> = series
+            .iter()
+            .enumerate()
+            .filter_map(|(series_index, item)| {
+                let v = item.values.get(index).copied().filter(|v| v.is_finite())?;
+                let color = Some(series_color(ctx.colors, item, series_index));
+                Some((
+                    color,
+                    item.name.clone(),
+                    figure_text(item, index, v, ctx.format),
+                ))
+            })
+            .collect();
+        let content = ChartBox {
+            label: labels.get(index).cloned(),
+            rows,
+        };
+        draw_chart_box(window, cx, ctx.bounds, pointer, &content, ctx.colors);
     }
     draw_x_labels(
         window,
