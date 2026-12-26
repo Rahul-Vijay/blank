@@ -25,11 +25,12 @@ mod macos {
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
     use blank_core::{
         ActionButton, AiSetup, AiStanding, AiState, AskField, BoardCardRow, BoardPage, BoardView,
-        CalendarAdd, CalendarItemRow, CalendarPage, CalendarView as ListCalendarView, ColumnKind,
-        DayMove, Fact, FailedSetup, FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn,
-        ListEdit, ListPage, ListScope, ListSummary, ListViewKind, ListViews, Memory, Place, Proof,
-        ProofLine, QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
-        SheetField, SheetGroup, SheetRef, SheetRow, SpanColumn, SpanMove, TimelinePage,
+        CalendarAdd, CalendarDayPage, CalendarItemRow, CalendarPage,
+        CalendarView as ListCalendarView, ColumnKind, DayMove, Fact, FailedSetup, FieldKind,
+        FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListEdit, ListPage, ListScope,
+        ListSummary, ListViewKind, ListViews, Memory, Place, Proof, ProofLine, QuotePiece,
+        SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet, SheetField,
+        SheetGroup, SheetRef, SheetRow, SpanColumn, SpanMove, TimelinePage,
         TimelineRow as ListTimelineRow, TimelineView as ListTimelineView, TodayItem, TurnNewest,
         TurnPreview, TurnTab, Workspace, parse_json,
     };
@@ -2073,6 +2074,59 @@ mod macos {
         page
     }
 
+    /// Gives a test calendar its days from its rows, each day with its true count and
+    /// the rows that cover it.
+    fn filled_calendar_days(mut page: CalendarPage) -> CalendarPage {
+        let numbers: Vec<i64> = page
+            .items
+            .iter()
+            .flat_map(|row| {
+                let Some(start) = calendar_day_number(&row.day) else {
+                    return Vec::new();
+                };
+                let end = row
+                    .end_day
+                    .as_deref()
+                    .and_then(calendar_day_number)
+                    .filter(|end| *end >= start)
+                    .unwrap_or(start);
+                (start..=end).collect()
+            })
+            .collect();
+        let (Some(min), Some(max)) = (numbers.iter().min().copied(), numbers.iter().max().copied())
+        else {
+            return page;
+        };
+        page.days = (min..=max)
+            .filter_map(|number| {
+                let day = calendar_day_text(number);
+                let items: Vec<CalendarItemRow> = page
+                    .items
+                    .iter()
+                    .filter(|row| {
+                        let Some(start) = calendar_day_number(&row.day) else {
+                            return false;
+                        };
+                        let end = row
+                            .end_day
+                            .as_deref()
+                            .and_then(calendar_day_number)
+                            .filter(|end| *end >= start)
+                            .unwrap_or(start);
+                        (start..=end).contains(&number)
+                    })
+                    .cloned()
+                    .collect();
+                (!items.is_empty()).then(|| CalendarDayPage {
+                    day,
+                    count: items.len() as u64,
+                    items,
+                })
+            })
+            .collect();
+        page
+    }
+
     /// A list's calendar rows for the sample jobs, with times and row keys.
     fn sample_jobs_calendar(total: Option<u64>) -> CalendarPage {
         let rows: [(&str, Option<&str>, &str, &str); 8] = [
@@ -2110,7 +2164,8 @@ mod macos {
                 "Ironwood Storage",
             ),
         ];
-        CalendarPage {
+        filled_calendar_days(CalendarPage {
+            days: Vec::new(),
             items: rows
                 .into_iter()
                 .enumerate()
@@ -2142,9 +2197,8 @@ mod macos {
                 time: false,
                 end: None,
             }),
-            days: Vec::new(),
             total,
-        }
+        })
     }
 
     /// A window on the jobs list showing its calendar, which opens on `today`.
@@ -11540,7 +11594,7 @@ mod macos {
             "Redwood Solar",
             "Panel mounts",
         );
-        calendar
+        filled_calendar_days(calendar)
     }
 
     fn jobs_week_window(form: bool, window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
