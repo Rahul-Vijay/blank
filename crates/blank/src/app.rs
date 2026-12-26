@@ -2604,7 +2604,11 @@ impl BlankWindow {
     /// thing's sheet over the page.
     fn open_page_target(&mut self, open: Open, cx: &mut Context<Self>) {
         match open {
-            Open::List { list, scope } => {
+            Open::List {
+                list,
+                scope,
+                filters: _,
+            } => {
                 let known = scope.as_ref().is_some_and(|name| {
                     self.workspace
                         .lists

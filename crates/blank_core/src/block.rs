@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
-use crate::{FieldKind, today::text};
+use crate::{FieldKind, Filter, today::text};
 
 /// The most labels a chart keeps.
 const MOST_LABELS: usize = 60;
@@ -22,6 +22,8 @@ const MOST_ITEMS: usize = 1000;
 const MOST_BODY: usize = 2000;
 /// The most entries an action's ask keeps.
 const MOST_ASK: usize = 6;
+/// The most filters a block's open keeps.
+const MOST_OPEN_FILTERS: usize = 6;
 /// The most tiles a list keeps.
 const MOST_TILES: usize = 4;
 /// A figure's tone, when it is plainly good or bad.
@@ -35,16 +37,19 @@ pub enum Tone {
 }
 
 /// Something a block opens when a person clicks it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Open {
-    /// A list, perhaps only one of its processes.
+    /// A list, perhaps only one of its processes and with filters in place.
     List {
         /// The list's id, which is its view's name.
         list: String,
         /// The process, when only one is shown.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<String>,
+        /// The filters to put in place, empty when the person's own stay.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        filters: Vec<Filter>,
     },
     /// One thing's sheet.
     Sheet {
@@ -53,6 +58,28 @@ pub enum Open {
         /// Which one.
         key: String,
     },
+}
+
+impl std::fmt::Debug for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Open::List {
+                list,
+                scope,
+                filters,
+            } => f
+                .debug_struct("List")
+                .field("list", list)
+                .field("scope", scope)
+                .field("filters", &filters.len())
+                .finish(),
+            Open::Sheet { sheet, key } => f
+                .debug_struct("Sheet")
+                .field("sheet", sheet)
+                .field("key", key)
+                .finish(),
+        }
+    }
 }
 
 /// One line of a rows block, written as in a sheet's group.
@@ -801,9 +828,11 @@ fn open_from(value: Option<&Value>) -> Option<Open> {
             Some(Value::String(scope)) if !scope.is_empty() => Some(scope.clone()),
             _ => None,
         };
+        let filters = open_filters(object.get("filters"));
         return Some(Open::List {
             list: list.clone(),
             scope,
+            filters,
         });
     }
     let sheet = match object.get("sheet") {
@@ -812,6 +841,54 @@ fn open_from(value: Option<&Value>) -> Option<Open> {
     };
     let key = text(object.get("key"))?;
     Some(Open::Sheet { sheet, key })
+}
+
+/// Reads the filters an open puts in place, leaving out an entry that is not an object or
+/// has no column, and keeping at most six.
+fn open_filters(value: Option<&Value>) -> Vec<Filter> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    let mut filters = Vec::new();
+    for item in items {
+        let Some(object) = item.as_object() else {
+            continue;
+        };
+        let Some(Value::String(column)) = object.get("column") else {
+            continue;
+        };
+        if column.is_empty() {
+            continue;
+        }
+        let keep = match object.get("keep") {
+            Some(Value::Array(values)) => values
+                .iter()
+                .filter_map(|value| match value {
+                    Value::String(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let from = match object.get("from") {
+            Some(Value::String(from)) => Some(from.clone()),
+            _ => None,
+        };
+        let to = match object.get("to") {
+            Some(Value::String(to)) => Some(to.clone()),
+            _ => None,
+        };
+        filters.push(Filter {
+            column: column.clone(),
+            keep,
+            from,
+            to,
+        });
+        if filters.len() == MOST_OPEN_FILTERS {
+            break;
+        }
+    }
+    filters
 }
 
 /// Reads a row's, card's or item's link to a sheet: both the kind and the key, or neither.
@@ -1115,6 +1192,7 @@ mod tests {
                 opens: Some(Open::List {
                     list: "tasks".to_string(),
                     scope: Some("Open".to_string()),
+                    filters: Vec::new(),
                 }),
             })
         );
@@ -1163,6 +1241,7 @@ mod tests {
                 opens: Some(Open::List {
                     list: "jobs".to_string(),
                     scope: None,
+                    filters: Vec::new(),
                 }),
             })
         );
@@ -1310,6 +1389,53 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn an_open_reads_filters_leniently() {
+        let read = |opens: Value| match Block::from_value(&json!({
+            "kind": "number", "label": "Unpaid", "value": "1", "opens": opens,
+        })) {
+            Some(Block::Number {
+                opens: Some(Open::List { filters, .. }),
+                ..
+            }) => filters,
+            other => panic!("expected an open list, got {other:?}"),
+        };
+        let good = read(json!({
+            "list": "invoice_list", "scope": "Open",
+            "filters": [
+                {"column": "Due", "to": "2026-12-20"},
+                {"column": "Customer", "keep": ["Crestline Roof"]},
+            ],
+        }));
+        assert_eq!(good.len(), 2);
+        assert_eq!(good[0].column, "Due");
+        assert!(good[0].keep.is_empty() && good[0].from.is_none());
+        assert_eq!(good[0].to.as_deref(), Some("2026-12-20"));
+        assert_eq!(good[1].column, "Customer");
+        assert_eq!(good[1].keep, ["Crestline Roof"]);
+        assert!(good[1].from.is_none() && good[1].to.is_none());
+        let filters = read(json!({
+            "list": "invoice_list",
+            "filters": [
+                "not an object", {"keep": ["No column"]}, {"column": ""},
+                {"column": "Status", "keep": ["Sent", 7, "Paid"]},
+                {"column": "Amount", "from": "100", "to": "500"},
+                {"column": "Due", "from": "2026-12-01"},
+                {"column": "Customer", "keep": ["Crestline Roof"]},
+                {"column": "Paid", "to": "2026-12-20"},
+                {"column": "Invoice", "keep": ["1030"]},
+                {"column": "Stage", "keep": ["Sent"]},
+            ],
+        }));
+        assert_eq!(filters.len(), 6);
+        assert_eq!(filters[0].column, "Status");
+        assert_eq!(filters[0].keep, ["Sent", "Paid"]);
+        assert_eq!(filters[2].from.as_deref(), Some("2026-12-01"));
+        assert_eq!(filters[5].column, "Invoice");
+        assert!(read(json!({"list": "tasks"})).is_empty());
+        assert!(read(json!({"list": "tasks", "filters": []})).is_empty());
     }
 
     #[test]
