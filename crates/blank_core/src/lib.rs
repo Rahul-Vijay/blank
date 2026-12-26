@@ -29,7 +29,7 @@ pub use find::{Filter, ListQuery, SavedView, SortBy, ValueCount};
 pub use history::{History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
 pub use list::{
     BoardCardRow, BoardPage, BoardView, CalendarAdd, CalendarItemRow, CalendarPage, CalendarView,
-    ColumnKind, ColumnRoom, DayMove, ListColumn, ListPage, ListViewKind, ListViews,
+    ColumnKind, ColumnRoom, DayMove, ListColumn, ListPage, ListViewKind, ListViews, TimelineView,
     columns_that_fit,
 };
 pub use list::{ListLook, LookRefusal};

@@ -234,6 +234,7 @@ impl ListView {
             ListViewKind::List => true,
             ListViewKind::Board => page.views.board.is_some(),
             ListViewKind::Calendar => page.views.calendar.is_some(),
+            ListViewKind::Timeline => false,
         };
         if page.look.view == target || !drawable {
             self.views.view_override = None;

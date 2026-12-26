@@ -1626,6 +1626,7 @@ mod macos {
                 amount: Some("Value".to_string()),
             }),
             calendar: None,
+            timeline: None,
         });
         page
     }
@@ -1800,6 +1801,7 @@ mod macos {
                 amount: None,
             }),
             calendar: None,
+            timeline: None,
         });
         page.look.view = ListViewKind::List;
         let view = print_orders_window(page, window, cx);
@@ -1826,6 +1828,7 @@ mod macos {
                 name: Some("Job".to_string()),
                 detail: Some("Customer".to_string()),
             }),
+            timeline: None,
         });
         let field = |column: &str, kind: FieldKind| FieldSpec {
             column: column.to_string(),

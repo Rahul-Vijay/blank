@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{BoardMove, Json, ListEdit, SheetRef};
 
-/// Which of a list's views a person is looking at: its columns, a board or a calendar.
+/// Which of a list's views a person is looking at: its columns, a board, a calendar or a
+/// timeline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ListViewKind {
@@ -17,10 +18,12 @@ pub enum ListViewKind {
     Board,
     /// The calendar.
     Calendar,
+    /// The timeline.
+    Timeline,
 }
 
 /// The views a list's comment declares for a person to switch between besides its
-/// columns: a board and a calendar, each with the columns it reads.
+/// columns: a board, a calendar and a timeline, each with the columns it reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListViews {
     /// The board view, when the comment declares one.
@@ -29,6 +32,9 @@ pub struct ListViews {
     /// The calendar view, when the comment declares one.
     #[serde(default)]
     pub calendar: Option<CalendarView>,
+    /// The timeline view, when the comment declares one.
+    #[serde(default)]
+    pub timeline: Option<TimelineView>,
 }
 
 /// How a list's board is made: the column its columns come from, and up to three lines
@@ -59,6 +65,26 @@ pub struct CalendarView {
     /// The line under an item's name, when the comment names a column.
     #[serde(default)]
     pub detail: Option<String>,
+}
+
+/// How a list's timeline is made: the start and end columns and up to two lines of a bar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineView {
+    /// The view column that holds a day or a day and a time.
+    pub start: String,
+    /// The view column that holds the day the bar ends, when the comment names one.
+    #[serde(default)]
+    pub end: Option<String>,
+    /// The line that names a bar, when the comment names a column.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The line under a bar's name, when the comment names a column.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// The view column that holds the key of a row this row comes after, when the
+    /// comment names one.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 /// A non-empty JSON string, as a view names a column.
@@ -97,16 +123,33 @@ impl ListViews {
                 detail: view_text(calendar.get("detail")),
             })
         });
-        ListViews { board, calendar }
+        let timeline = views.get("timeline").and_then(|value| {
+            let Json::Object(timeline) = value else {
+                return None;
+            };
+            Some(TimelineView {
+                start: view_text(timeline.get("start"))?,
+                end: view_text(timeline.get("end")),
+                name: view_text(timeline.get("name")),
+                detail: view_text(timeline.get("detail")),
+                after: view_text(timeline.get("after")),
+            })
+        });
+        ListViews {
+            board,
+            calendar,
+            timeline,
+        }
     }
 
-    /// Whether the list has `view`: always the list, and a board or calendar only when
-    /// the comment declares one.
+    /// Whether the list has `view`: always the list, and a board, calendar or timeline
+    /// only when the comment declares one.
     pub fn has(&self, view: ListViewKind) -> bool {
         match view {
             ListViewKind::List => true,
             ListViewKind::Board => self.board.is_some(),
             ListViewKind::Calendar => self.calendar.is_some(),
+            ListViewKind::Timeline => self.timeline.is_some(),
         }
     }
 
@@ -150,6 +193,36 @@ impl ListViews {
                             .is_none_or(|name| has_column(columns, name))
                 })
                 .cloned(),
+            timeline: self.timeline.as_ref().and_then(|timeline| {
+                if !has_day_column(columns, &timeline.start)
+                    || timeline
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| !has_column(columns, name))
+                    || timeline
+                        .detail
+                        .as_deref()
+                        .is_some_and(|detail| !has_column(columns, detail))
+                {
+                    return None;
+                }
+                let mut timeline = timeline.clone();
+                if timeline
+                    .end
+                    .as_deref()
+                    .is_some_and(|end| !has_day_column(columns, end))
+                {
+                    timeline.end = None;
+                }
+                if timeline
+                    .after
+                    .as_deref()
+                    .is_some_and(|after| !has_column(columns, after))
+                {
+                    timeline.after = None;
+                }
+                Some(timeline)
+            }),
         }
     }
 }
@@ -320,6 +393,7 @@ impl ListLook {
         let view = match object.get("view") {
             Some(Json::String(name)) if name == "board" => ListViewKind::Board,
             Some(Json::String(name)) if name == "calendar" => ListViewKind::Calendar,
+            Some(Json::String(name)) if name == "timeline" => ListViewKind::Timeline,
             _ => ListViewKind::List,
         };
         ListLook {
@@ -1051,6 +1125,7 @@ mod tests {
                 name: Some("Job".to_string()),
                 detail: Some("Customer".to_string()),
             }),
+            timeline: None,
         };
         assert_eq!(views.on_columns(&columns), views);
         for missing in ["by", "name", "detail", "amount"] {
@@ -1064,6 +1139,7 @@ mod tests {
             let kept = ListViews {
                 board: Some(board),
                 calendar: views.calendar.clone(),
+                timeline: None,
             }
             .on_columns(&columns);
             assert_eq!(kept.board, None);
@@ -1076,6 +1152,7 @@ mod tests {
                 name: Some("Gone".to_string()),
                 detail: None,
             }),
+            timeline: None,
         };
         assert_eq!(wrong_day.on_columns(&columns).calendar, None);
         let wrong_detail = ListViews {
@@ -1085,6 +1162,7 @@ mod tests {
                 name: Some("Job".to_string()),
                 detail: Some("Gone".to_string()),
             }),
+            timeline: None,
         };
         let kept = wrong_detail.on_columns(&columns);
         assert_eq!(kept.calendar, None);
@@ -1101,6 +1179,7 @@ mod tests {
                 amount: None,
             }),
             calendar: None,
+            timeline: None,
         };
         let old: Json = serde_json::json!({"order": ["Job"]});
         assert_eq!(ListLook::from_json(Some(&old)).view, ListViewKind::List);
@@ -1115,7 +1194,17 @@ mod tests {
         };
         assert!(!board.is_empty());
         assert_eq!(board.clean_views(&views), board);
-        let unknown: Json = serde_json::json!({"view": "timeline"});
+        let unknown: Json = serde_json::json!({"view": "gantt"});
         assert_eq!(ListLook::from_json(Some(&unknown)).view, ListViewKind::List);
+        let timeline: Json = serde_json::json!({"view": "timeline"});
+        assert_eq!(
+            ListLook::from_json(Some(&timeline)).view,
+            ListViewKind::Timeline
+        );
+        let timeline_look = ListLook {
+            view: ListViewKind::Timeline,
+            ..Default::default()
+        };
+        assert_eq!(timeline_look.clean_views(&views), ListLook::default());
     }
 }
