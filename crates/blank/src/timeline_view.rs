@@ -979,13 +979,50 @@ impl TimelineView {
                 continue;
             }
             for (from, to) in shape.segments {
-                let mid = point((from.x + to.x) * 0.5, (from.y + to.y) * 0.5);
-                if mid.x >= days_left && mid.x <= days_right && bounds.contains(&mid) {
-                    return Some(mid);
+                for step in [0.5_f32, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875] {
+                    let p = point(
+                        from.x + (to.x - from.x) * step,
+                        from.y + (to.y - from.y) * step,
+                    );
+                    if p.x < days_left || p.x > days_right || !bounds.contains(&p) {
+                        continue;
+                    }
+                    if self.click_marks_arrow(bounds, p, &metrics) {
+                        return Some(p);
+                    }
                 }
             }
         }
         None
+    }
+
+    /// Whether a press at `position` would mark the arrow under it rather than start
+    /// a bar drag, stretch or open.
+    fn click_marks_arrow(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        metrics: &Metrics,
+    ) -> bool {
+        let Some(row) = self.row_at(bounds, position) else {
+            return false;
+        };
+        let x = f32::from(position.x - bounds.left());
+        if x < metrics.name_width {
+            return false;
+        }
+        let x_days = x - metrics.name_width;
+        let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+            - row as f32 * ROW_HEIGHT;
+        let left = self.shown_left(metrics);
+        if self.link_dot_hit(bounds, row, metrics, left, position)
+            || self.arrow_hit(row, metrics, left, x_days, y_row).is_some()
+            || self.drag_zone(row, left, x_days, y_row).is_some()
+            || self.bar_hit(row, left, x_days, y_row).is_some()
+        {
+            return false;
+        }
+        self.arrow_mark_at(bounds, position, metrics).is_some()
     }
 
     /// Scrolls the rows down to a row, for a picture.
