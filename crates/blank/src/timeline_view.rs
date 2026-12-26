@@ -706,6 +706,42 @@ impl TimelineView {
         }
     }
 
+    /// Where to press and let go to move `row` by `shift_days`, or stretch its end, for the
+    /// walk-through.
+    pub fn drag_points_for_scene(
+        &self,
+        row: usize,
+        shift_days: i32,
+        stretch_end: bool,
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        let bounds = self.body_bounds.get()?;
+        let entry = self.entries.get(row)?;
+        let start = entry.start?;
+        let end = entry.end?;
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let left = self.shown_left(&metrics);
+        let day_width = self.scale.day_width();
+        let (x, width) = bar_rect(start, end, left, day_width);
+        let days_left = bounds.left() + px(metrics.name_width);
+        let y = bounds.top()
+            + self.rows_scroll.offset().y
+            + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5);
+        let press_x = if stretch_end {
+            days_left + px(x + width - 1.0)
+        } else {
+            days_left + px(x + width * 0.5)
+        };
+        let press = point(press_x, y);
+        let release = point(press_x + px(shift_days as f32 * day_width), y);
+        Some((press, release))
+    }
+
+    /// Scrolls the rows down to a row, for a picture.
+    pub fn scroll_rows_for_scene(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.rows_scroll.scroll_to_top_of_item(row);
+        cx.notify();
+    }
+
     /// Puts a quiet button and count under the last row, or takes them away.
     pub fn set_more(&mut self, more: Option<TimelineMore>, cx: &mut Context<Self>) {
         if self.more != more {
