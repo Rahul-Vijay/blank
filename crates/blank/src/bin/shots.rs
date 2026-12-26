@@ -10238,8 +10238,16 @@ mod macos {
         timeline_view_scene(timeline_sample_bars(), Some(scale), false, false, cx)
     }
 
+    fn timeline_days_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_scale_scene("days", cx)
+    }
+
     fn timeline_weeks_scene(_window: &mut Window, cx: &mut App) -> AnyView {
         timeline_scale_scene("weeks", cx)
+    }
+
+    fn timeline_months_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_scale_scene("months", cx)
     }
 
     fn timeline_view_scene(
@@ -12203,9 +12211,21 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "timeline-days",
+                size: (1440.0, 900.0),
+                build: timeline_days_scene,
+                hover: None,
+            },
+            Scene {
                 name: "timeline-weeks",
                 size: (1440.0, 900.0),
                 build: timeline_weeks_scene,
+                hover: None,
+            },
+            Scene {
+                name: "timeline-months",
+                size: (1440.0, 900.0),
+                build: timeline_months_scene,
                 hover: None,
             },
             Scene {
