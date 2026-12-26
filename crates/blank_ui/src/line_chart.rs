@@ -280,7 +280,7 @@ fn draw_line_chart(
                         None => format_figure_with(v, fmt, fmt.decimal_places()).into(),
                     };
                     let color = Some(series_color(ctx.colors, item, series_index));
-                    Some((color, item.name.clone(), figure))
+                    Some((color, item.name.clone(), figure, None))
                 })
                 .collect();
             let content = ChartBox {

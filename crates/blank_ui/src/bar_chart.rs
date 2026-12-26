@@ -274,6 +274,7 @@ fn draw_bar_chart(
                     color,
                     item.name.clone(),
                     figure_text(item, index, v, ctx.format),
+                    None,
                 ))
             })
             .collect();

@@ -64,8 +64,13 @@ const BOX_COLUMN_GAP: f32 = 12.0;
 const BOX_LINE_GAP: f32 = 4.0;
 const ZERO: Pixels = px(0.0);
 
-/// One row of the box: its colour stroke, name and figure.
-pub(crate) type ChartBoxRow = (Option<Hsla>, SharedString, SharedString);
+/// One row of the box: its colour stroke, name, figure and optional note.
+pub(crate) type ChartBoxRow = (
+    Option<Hsla>,
+    SharedString,
+    SharedString,
+    Option<SharedString>,
+);
 
 pub(crate) struct ChartBox {
     pub label: Option<SharedString>,
@@ -121,9 +126,16 @@ pub(crate) fn draw_chart_box(
         .iter()
         .map(|r| text_width(window, &r.2, STRONG, ink))
         .fold(ZERO, Pixels::max);
+    let note_w = content
+        .rows
+        .iter()
+        .filter_map(|r| r.3.as_ref())
+        .map(|n| text_width(window, n, BODY, soft))
+        .fold(ZERO, Pixels::max);
+    let note_w = note_w + px(BOX_INNER_GAP) * on(note_w > ZERO);
     let (stroke, gap_in) = (px(BOX_STROKE), px(BOX_INNER_GAP));
     let fig_part = fig_w + px(BOX_COLUMN_GAP) * on(fig_w > ZERO);
-    let fixed = stroke + gap_in + fig_part;
+    let fixed = stroke + gap_in + fig_part + note_w;
     let name_max = (max - fixed).max(ZERO);
     let mut names = Vec::with_capacity(content.rows.len());
     let mut names_w = ZERO;
@@ -164,8 +176,8 @@ pub(crate) fn draw_chart_box(
         box_text!(label, META, soft, point(left + pad, y));
         y += lbl_h + gap_h;
     }
-    let figure_x = left + pad + inner_w - fig_w;
-    for (index, (color, _, figure)) in content.rows.iter().enumerate() {
+    let figure_x = left + pad + inner_w - note_w - fig_w;
+    for (index, (color, _, figure, note)) in content.rows.iter().enumerate() {
         if let Some(color) = color {
             let stroke_y = y + px((BODY.line_height - 2.0) * 0.5);
             let mark = Bounds::new(point(left + pad, stroke_y), size(stroke, px(2.0)));
@@ -174,6 +186,9 @@ pub(crate) fn draw_chart_box(
         let name_x = left + pad + stroke + gap_in;
         box_text!(&names[index], BODY, soft, point(name_x, y));
         box_text!(figure, STRONG, ink, point(figure_x, y));
+        if let Some(note) = note {
+            box_text!(note, BODY, soft, point(figure_x + fig_w + gap_in, y));
+        }
         y += px(BODY.line_height);
     }
 }

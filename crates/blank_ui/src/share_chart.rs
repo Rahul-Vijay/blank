@@ -2,18 +2,20 @@ use std::cmp::Ordering;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, TextAlign, Window,
-    canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, ElementId, Entity, FontWeight, Hsla, IntoElement, Pixels, RenderOnce,
+    SharedString, TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
-    BODY, ChartColor, ChartSeries, ChartText, DrawContext, FigureFormat, META, draw_title,
-    ellipsize, shape_line, text_on, text_width,
+    BODY, ChartBox, ChartBoxRow, ChartColor, ChartMemory, ChartSeries, ChartText, DrawContext,
+    FigureFormat, META, draw_chart_box, draw_title, ellipsize, figure_text, shape_line, text_on,
+    text_width, track_pointer,
 };
 
 /// A flat bar showing how a whole splits into parts, from the first series.
 #[derive(IntoElement)]
 pub struct ShareChart {
+    id: Option<ElementId>,
     title: SharedString,
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
@@ -25,6 +27,7 @@ impl ShareChart {
     /// Creates a share chart with a title.
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
+            id: None,
             title: title.into(),
             labels: Vec::new(),
             series: Vec::new(),
@@ -60,15 +63,18 @@ impl ShareChart {
 }
 
 impl RenderOnce for ShareChart {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let ShareChart {
+            id,
             title,
             labels,
             series,
             format,
             colors: chosen,
         } = self;
+        let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
+        let state = window.use_keyed_state(key, cx, |_, _| ChartMemory::default());
         div()
             .relative()
             .w_full()
@@ -85,7 +91,9 @@ impl RenderOnce for ShareChart {
                             colors: &colors,
                             format: &format,
                         };
-                        draw_share_chart(&ctx, &title, &labels, &series, &chosen, window, cx);
+                        draw_share_chart(
+                            &ctx, &title, &labels, &series, &chosen, &state, window, cx,
+                        );
                     },
                 )
                 .absolute()
@@ -103,6 +111,7 @@ struct SharePart {
     value: f64,
     percent: u32,
     index: usize,
+    shown: SharedString,
 }
 
 /// Whole percents of the values that add up to 100 exactly.
@@ -183,12 +192,14 @@ const PART_TEXT: ChartText = ChartText {
 };
 
 /// Draws a whole share chart in `ctx.bounds`.
+#[allow(clippy::too_many_arguments)]
 fn draw_share_chart(
     ctx: &DrawContext<'_>,
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
     chosen: &[Option<ChartColor>],
+    state: &Entity<ChartMemory>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -202,6 +213,7 @@ fn draw_share_chart(
                     value,
                     percent: 0,
                     index,
+                    shown: figure_text(first, index, value, ctx.format),
                 });
             }
         }
@@ -234,8 +246,28 @@ fn draw_share_chart(
     }
 
     let bar_top = title_bottom + px(14.0);
+    let bar_bottom = bar_top + px(PART_HEIGHT);
     let gaps_total = PART_GAP * parts.len().saturating_sub(1) as f32;
     let usable_width = (room_width - px(gaps_total)).max(px(0.0));
+    let mut hit_areas: Vec<(usize, Pixels, Pixels)> = Vec::new();
+    let mut scan = ctx.bounds.left();
+    for part in &parts {
+        let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
+        let width = px(f32::from(usable_width) * fraction);
+        if width > px(0.0) {
+            hit_areas.push((part.index, scan, scan + width));
+        }
+        scan += width + px(PART_GAP);
+    }
+    track_pointer(window, state, move |position| {
+        if position.y < bar_top || position.y > bar_bottom {
+            return None;
+        }
+        hit_areas
+            .iter()
+            .find(|(_, left, right)| position.x >= *left && position.x <= *right)
+            .map(|(index, _, _)| *index)
+    });
     let mut left = ctx.bounds.left();
     for (index, part) in parts.iter().enumerate() {
         let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
@@ -294,5 +326,23 @@ fn draw_share_chart(
             cx,
         );
         x += width + entry_gap;
+    }
+    let (hovered, pointer) = {
+        let memory = state.read(cx);
+        (memory.hovered, memory.pointer)
+    };
+    if let (Some(pointer), Some(hovered)) = (pointer, hovered)
+        && let Some((ordinal, part)) = parts.iter().enumerate().find(|(_, p)| p.index == hovered)
+    {
+        let color = share_color(ctx.colors, chosen, ordinal, part.index);
+        let note: SharedString = format!("{}%", part.percent).into();
+        let rows: Vec<ChartBoxRow> = vec![(
+            Some(color),
+            part.label.clone(),
+            part.shown.clone(),
+            Some(note),
+        )];
+        let content = ChartBox { label: None, rows };
+        draw_chart_box(window, cx, ctx.bounds, pointer, &content, ctx.colors);
     }
 }
