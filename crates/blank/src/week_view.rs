@@ -1359,6 +1359,46 @@ impl WeekView {
                 .is_some_and(|state| !state.drag.timed && state.drag.index == bar.index);
             content = content.child(all_day_bar(bar, item, movable, faint, colors, cx));
         }
+        if let Some(state) = self.move_state.as_ref()
+            && !state.drag.timed
+            && let Some((day_index, _)) = state.target
+            && let Some(item) = self.items.get(state.drag.index)
+        {
+            let span = match (
+                parse_day(&item.day),
+                item.end_day.as_deref().and_then(parse_day),
+            ) {
+                (Some(start), Some(end)) if end > start => {
+                    (days_from_civil(end) - days_from_civil(start)) as usize
+                }
+                _ => 0,
+            };
+            let end_col = (day_index + span).min(6);
+            let left = day_index as f32 / 7.0;
+            let width = (end_col - day_index + 1) as f32 / 7.0;
+            let lane = bars
+                .iter()
+                .find(|bar| bar.index == state.drag.index)
+                .map_or(0, |bar| bar.lane.min(rows.saturating_sub(1)));
+            content = content.child(
+                div()
+                    .absolute()
+                    .top(px(lane as f32 * (ALL_DAY_BAR_HEIGHT + ALL_DAY_GAP)))
+                    .left(relative(left))
+                    .w(relative(width))
+                    .h(px(ALL_DAY_BAR_HEIGHT))
+                    .px(px(1.0))
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(colors.edge)
+                            .bg(colors.fill)
+                            .opacity(0.55),
+                    ),
+            );
+        }
         if overflow {
             let hidden = bars
                 .iter()
