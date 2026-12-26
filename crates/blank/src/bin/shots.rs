@@ -14486,29 +14486,6 @@ mod macos {
         186.0 + (f32::from(minute) - 420.0) * 0.8
     }
 
-    /// Where a day's cell sits in a list's calendar at 1440 × 900: left, top, width, height.
-    fn calendar_cell_box(day: &str, span: &(String, String)) -> Option<(f32, f32, f32, f32)> {
-        let start = calendar_day_number(&span.0)?;
-        let end = calendar_day_number(&span.1)?;
-        let current = calendar_day_number(day)?;
-        if !(start..=end).contains(&current) {
-            return None;
-        }
-        let days = end - start + 1;
-        if days <= 0 || !(days as u64).is_multiple_of(7) {
-            return None;
-        }
-        let offset = current - start;
-        let width = 1388.0 / 7.0;
-        let height = 640.0 / (days / 7) as f32;
-        Some((
-            26.0 + (offset % 7) as f32 * width,
-            160.0 + (offset / 7) as f32 * height,
-            width,
-            height,
-        ))
-    }
-
     fn settle(cx: &VisualTestAppContext) {
         for _ in 0..25 {
             cx.run_until_parked();
@@ -16196,12 +16173,14 @@ mod macos {
             let today = cx
                 .read(|cx| store.read(cx).date().map(str::to_string))
                 .ok_or_else(|| anyhow::anyhow!("the workspace did not say today"))?;
-            let span = cx
-                .read(|cx| list_view.read(cx).calendar_span(cx))
-                .ok_or_else(|| anyhow::anyhow!("the list's calendar did not say its month"))?;
-            let (left, top, width, _) = calendar_cell_box(&today, &span)
-                .ok_or_else(|| anyhow::anyhow!("today is not on the calendar's grid"))?;
-            let plus = point(px(left + width - 13.0), px(top + 13.0));
+            let cell = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_month_day_bounds_for_scene(&today, cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the calendar did not place today's cell"))?;
+            let plus = point(cell.right() - px(13.0), cell.top() + px(13.0));
             cx.simulate_mouse_move(window, plus, None, Modifiers::default());
             settle(cx);
             cx.simulate_mouse_down(window, plus, MouseButton::Left, Modifiers::default());
@@ -16322,41 +16301,38 @@ mod macos {
             let span = cx
                 .read(|cx| list_view.read(cx).calendar_span(cx))
                 .ok_or_else(|| anyhow::anyhow!("the list's calendar did not say its month"))?;
-            let mut seen_days: Vec<String> = Vec::new();
             let source = page
                 .items
                 .iter()
-                .find(|item| {
-                    let first = !seen_days.contains(&item.day);
-                    if first {
-                        seen_days.push(item.day.clone());
+                .find_map(|item| {
+                    let row_key = item.row_key.as_ref()?;
+                    if !item.day.starts_with(&today[..7]) {
+                        return None;
                     }
-                    first && item.row_key.is_some() && item.day.starts_with(&today[..7])
+                    let bounds = cx.read(|cx| {
+                        list_view
+                            .read(cx)
+                            .calendar_month_item_bounds_for_scene(row_key, &item.day, cx)
+                    })?;
+                    Some((item.clone(), row_key.clone(), bounds))
                 })
-                .cloned()
                 .ok_or_else(|| anyhow::anyhow!("the calendar has no item to drag"))?;
-            let source_key = source
-                .row_key
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("the calendar item to drag has no row key"))?;
+            let (source, source_key, source_bounds) = source;
             let month_start = format!("{}01", &today[..8]);
             let target_day = if source.day == month_start {
                 format!("{}02", &today[..8])
             } else {
                 month_start
             };
-            let source_box = calendar_cell_box(&source.day, &span)
-                .ok_or_else(|| anyhow::anyhow!("the item's day is not on the calendar's grid"))?;
-            let target_box = calendar_cell_box(&target_day, &span)
+            let target_bounds = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_month_day_bounds_for_scene(&target_day, cx)
+                })
                 .ok_or_else(|| anyhow::anyhow!("the target day is not on the calendar's grid"))?;
-            let press = point(
-                px(source_box.0 + source_box.2 / 2.0),
-                px(source_box.1 + 45.0),
-            );
-            let drop = point(
-                px(target_box.0 + target_box.2 / 2.0),
-                px(target_box.1 + target_box.3 / 2.0),
-            );
+            let press = point(source_bounds.left() + px(8.0), source_bounds.center().y);
+            let drop = target_bounds.center();
             cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
             cx.simulate_mouse_move(
                 window,
@@ -16409,7 +16385,10 @@ mod macos {
             let before_turn = cx
                 .read(|cx| list_view.read(cx).calendar_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the list's calendar rows were not there"))?;
-            cx.simulate_click(window, point(px(1400.0), px(130.0)), Modifiers::default());
+            let next = cx
+                .read(|cx| list_view.read(cx).calendar_month_next_bounds_for_scene(cx))
+                .ok_or_else(|| anyhow::anyhow!("the month did not place its next button"))?;
+            cx.simulate_click(window, next.center(), Modifiers::default());
             wait_until(cx, "the calendar to turn to the next month", |cx| {
                 list_view
                     .read(cx)
@@ -16426,7 +16405,14 @@ mod macos {
             let after_next = cx
                 .read(|cx| list_view.read(cx).calendar_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the next month's calendar rows were not there"))?;
-            cx.simulate_click(window, point(px(1364.0), px(130.0)), Modifiers::default());
+            let previous = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_month_previous_bounds_for_scene(cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the month did not place its previous button"))?;
+            cx.simulate_click(window, previous.center(), Modifiers::default());
             wait_until(cx, "the calendar to turn back to the month shown", |cx| {
                 list_view
                     .read(cx)
@@ -16445,7 +16431,14 @@ mod macos {
             let month_page = cx.read(|cx| list_view.read(cx).calendar_page().cloned());
             let week_span = calendar_week_of(&today)
                 .ok_or_else(|| anyhow::anyhow!("today is not a real day"))?;
-            cx.simulate_click(window, point(px(1240.0), px(122.0)), Modifiers::default());
+            let week_choice = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_switch_choice_point_for_scene("week", cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the calendar did not place its Week choice"))?;
+            cx.simulate_click(window, week_choice, Modifiers::default());
             wait_until(cx, "the list's week to show", |cx| {
                 let list = list_view.read(cx);
                 list.calendar_span(cx).as_ref() == Some(&week_span)
@@ -16860,7 +16853,14 @@ mod macos {
                 next_week.0, next_week.1
             ));
 
-            cx.simulate_click(window, point(px(1181.0), px(122.0)), Modifiers::default());
+            let month_choice = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_switch_choice_point_for_scene("month", cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the calendar did not place its Month choice"))?;
+            cx.simulate_click(window, month_choice, Modifiers::default());
             wait_until(cx, "the calendar to show the month as it was", |cx| {
                 let list = list_view.read(cx);
                 list.calendar_span(cx).as_ref() == Some(&span)
