@@ -2,8 +2,8 @@
 
 use anyhow::Context;
 use blank_core::{
-    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, Origin, RowRef, Sheet,
-    SheetRef, parse_json,
+    EditDecl, FieldKind, FieldSpec, Json, JsonMap, ListColumn, ListEdit, ListViews, Origin, RowRef,
+    Sheet, SheetRef, parse_json,
 };
 use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
@@ -896,30 +896,87 @@ pub(crate) async fn list_declaration(
     }))
 }
 
-/// Builds what a list's window is told about changing rows by hand. `None` when the list
-/// declares nothing valid by hand.
-pub(crate) async fn list_edit(
+/// Builds what a list's window is told about changing rows by hand, from the settings,
+/// shown columns and views already read for the list. `None` when the list declares
+/// nothing valid by hand.
+pub(crate) async fn list_edit_with(
     conn: &mut PgConnection,
     list_id: &str,
+    settings: Option<&Json>,
+    shown: &[String],
+    views: &ListViews,
     columns: &[ListColumn],
 ) -> anyhow::Result<Option<ListEdit>> {
-    let Some(decl) = list_declaration(conn, list_id).await? else {
+    let Some(settings) = settings else {
         return Ok(None);
     };
+    let map: Option<String> = sqlx::query_scalar("SELECT blank.list_row_key_map($1)::text")
+        .bind(list_id)
+        .fetch_one(&mut *conn)
+        .await
+        .context("read the list's row key declaration")?;
+    let Some(map) = map else {
+        return Ok(None);
+    };
+    if !matches!(parse_json(&map), Some(Json::Object(_))) {
+        return Ok(None);
+    }
+    let table = settings
+        .get("rows")
+        .and_then(|rows| rows.get("table"))
+        .and_then(Json::as_str)
+        .map(str::to_string);
+    let Some(table) = table else {
+        return Ok(None);
+    };
+    let in_view = |column: &str| {
+        views.board.as_ref().is_some_and(|view| view.by == column)
+            || views
+                .calendar
+                .as_ref()
+                .is_some_and(|view| view.day == column || view.end.as_deref() == Some(column))
+            || views.timeline.as_ref().is_some_and(|view| {
+                view.start == column
+                    || view.end.as_deref() == Some(column)
+                    || view.after.as_deref() == Some(column)
+            })
+    };
+    let mut declared: Vec<HandColumn> = Vec::new();
+    if let Some(Json::Object(edit)) = settings.get("edit") {
+        for (view_name, value) in edit {
+            if !shown.iter().any(|shown| shown == view_name) && !in_view(view_name) {
+                continue;
+            }
+            let Some(decl) = EditDecl::read(Some(value)) else {
+                continue;
+            };
+            let Some(spec) = column_spec(conn, &table, &decl).await? else {
+                continue;
+            };
+            declared.push(HandColumn {
+                table_column: decl.column,
+                spec,
+                view_column: Some(view_name.clone()),
+                label: decl.label,
+            });
+        }
+    }
     let fields = columns
         .iter()
         .map(|column| {
-            decl.columns
+            declared
                 .iter()
                 .find(|declared| declared.view_column.as_deref() == Some(column.name.as_str()))
                 .map(|declared| declared.spec.clone())
         })
         .collect();
+    let can_add = !matches!(settings.get("add"), Some(Json::Bool(false)));
+    let can_delete = !matches!(settings.get("delete"), Some(Json::Bool(false)));
     Ok(Some(ListEdit {
-        table: decl.table,
+        table,
         fields,
-        can_add: decl.can_add,
-        can_delete: decl.can_delete,
+        can_add,
+        can_delete,
     }))
 }
 

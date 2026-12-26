@@ -289,7 +289,9 @@ pub(crate) async fn list_columns_and_edit(
     {
         first.form = Some(form);
     }
-    let edit = crate::edits::list_edit(&mut *conn, id, &columns).await?;
+    let edit =
+        crate::edits::list_edit_with(&mut *conn, id, settings.as_ref(), &names, &views, &columns)
+            .await?;
     Ok(ListColumns {
         columns,
         edit,
