@@ -3,7 +3,8 @@
 use anyhow::Context;
 use blank_core::{
     BoardCardRow, BoardMove, BoardPage, CalendarAdd, CalendarAddEnd, CalendarItemRow, CalendarPage,
-    DayMove, EditDecl, FieldKind, Filter, Json, SheetRef, SpanColumn,
+    DayMove, EditDecl, FieldKind, Filter, Json, LinkMove, SheetRef, SpanColumn, SpanMove,
+    TimelinePage, TimelineRow,
 };
 use sqlx::PgConnection;
 
@@ -298,10 +299,144 @@ pub(crate) async fn read_calendar(
     })
 }
 
+type TimelineDbRow = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    Vec<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+/// Reads a list's timeline rows on `conn`.
+pub(crate) async fn read_timeline(
+    conn: &mut PgConnection,
+    asked: &ListNarrow,
+) -> anyhow::Result<TimelinePage> {
+    let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
+    let views = crate::lists::list_views_with(&mut *conn, &asked.list, settings.as_ref()).await?;
+    let Some(view) = views.timeline else {
+        return Ok(TimelinePage::default());
+    };
+    let words = crate::finds::search_words(asked.search.as_deref());
+    let filters = crate::finds::filters_to_json(&asked.filters).to_string();
+    let rows: Vec<TimelineDbRow> = sqlx::query_as(
+        "SELECT row_id, start_day, start_time, end_day, end_time, name, detail, after_ids, \
+                row_key::text, open_kind, open_key, matching \
+           FROM blank.list_timeline_rows($1, $2, $3::text[], $4::jsonb, $5)",
+    )
+    .bind(&asked.list)
+    .bind(asked.scope.as_deref())
+    .bind(&words)
+    .bind(&filters)
+    .bind(i32::try_from(BOARD_ROWS).unwrap_or(i32::MAX))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(crate::finds::map_find_error)
+    .context("read the list's timeline rows")?;
+    let kinds = crate::sheets::sheet_kinds(&mut *conn).await?;
+    let matched = rows.first().map(|row| row.11).unwrap_or(0);
+    let mut out = Vec::with_capacity(rows.len());
+    for (
+        id,
+        start,
+        start_time,
+        end,
+        end_time,
+        name,
+        detail,
+        after,
+        row_key,
+        open_kind,
+        open_key,
+        _,
+    ) in rows
+    {
+        let opens = match (open_kind, open_key) {
+            (Some(kind), Some(key)) if kinds.iter().any(|known| known == &kind) => {
+                Some(SheetRef { kind, key })
+            }
+            _ => None,
+        };
+        out.push(TimelineRow {
+            id,
+            start,
+            start_time,
+            end,
+            end_time,
+            name,
+            detail,
+            after,
+            row_key: crate::edits::parse_row_key(row_key.as_deref())?,
+            opens,
+        });
+    }
+    let declaration = crate::edits::list_declaration(&mut *conn, &asked.list).await?;
+    let mut move_span = None;
+    let mut link = None;
+    if let Some(decl) = declaration {
+        let span_column = |name: &str| {
+            decl.columns
+                .iter()
+                .find(|column| column.view_column.as_deref() == Some(name))
+                .map(|column| SpanColumn {
+                    column: column.table_column.clone(),
+                    time: column.spec.kind == FieldKind::Moment,
+                })
+        };
+        let start = span_column(&view.start);
+        let end = view.end.as_deref().and_then(span_column);
+        if start.is_some() || end.is_some() {
+            move_span = Some(SpanMove {
+                table: decl.table.clone(),
+                start,
+                end,
+            });
+        }
+        if let Some(after) = view.after.as_deref()
+            && let Some(column) = decl
+                .columns
+                .iter()
+                .find(|column| column.view_column.as_deref() == Some(after))
+        {
+            link = Some(LinkMove {
+                table: decl.table.clone(),
+                column: column.table_column.clone(),
+            });
+        }
+    }
+    let total = (matched > out.len() as i64).then_some(matched.max(0) as u64);
+    Ok(TimelinePage {
+        rows: out,
+        move_span,
+        link,
+        total,
+    })
+}
+
 /// How many rows or items a board or calendar call returns at most.
 pub const BOARD_ROWS: u32 = 500;
 
 impl Database {
+    /// Reads a list's timeline rows, narrowed by a process, search words and filters.
+    pub fn timeline(
+        &self,
+        asked: ListNarrow,
+    ) -> impl Future<Output = anyhow::Result<TimelinePage>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            crate::lists::read_only(&db, async |conn| read_timeline(&mut *conn, &asked).await)
+                .await
+                .context("read the list's timeline")
+        })
+    }
+
     /// Reads a list's board rows, narrowed by a process, search words and filters.
     pub fn board(
         &self,
