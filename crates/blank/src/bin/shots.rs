@@ -2324,6 +2324,57 @@ mod macos {
         .into()
     }
 
+    /// A timeline page of 500 bars with more rows behind it, for the show-more picture.
+    fn sample_jobs_timeline_many() -> TimelinePage {
+        let rows = (0..500usize)
+            .map(|index| {
+                let start = 1 + index % 20;
+                let end = start + (index * 3) % 10;
+                ListTimelineRow {
+                    id: Some(format!("job{}", index + 1)),
+                    start: Some(format!("2026-12-{start:02}")),
+                    start_time: None,
+                    end: Some(format!("2026-12-{end:02}")),
+                    end_time: None,
+                    name: format!("Job {}", index + 1),
+                    detail: format!("Customer {}", index % 9 + 1),
+                    after: Vec::new(),
+                    row_key: Some(
+                        parse_json(&format!(r#"{{"id": {}}}"#, index + 1)).expect("a row key"),
+                    ),
+                    opens: Some(SheetRef {
+                        kind: "job".to_string(),
+                        key: (index + 1).to_string(),
+                    }),
+                }
+            })
+            .collect();
+        TimelinePage {
+            rows,
+            move_span: None,
+            link: None,
+            total: Some(1640),
+        }
+    }
+
+    fn blank_window_list_views_timeline_more(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = timeline_list_window(
+            jobs_with_timeline(ListViewKind::Timeline, true, true),
+            sample_jobs_timeline_many(),
+            Some("weeks"),
+            "2026-12-20",
+            window,
+            cx,
+        );
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.scroll_timeline_rows_for_scene(499, cx);
+            });
+        });
+        view.into()
+    }
+
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -11530,6 +11581,12 @@ mod macos {
                 name: "window-list-views-timeline-months",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_timeline_months,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-timeline-more",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline_more,
                 hover: None,
             },
             Scene {
