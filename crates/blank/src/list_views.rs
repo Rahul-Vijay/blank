@@ -371,6 +371,26 @@ impl ListView {
         cx.notify();
     }
 
+    /// Shows the week of `day`, written `YYYY-MM-DD`, for a picture.
+    pub fn show_calendar_week_for_picture(
+        &mut self,
+        day: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choose_calendar_mode(CalendarMode::Week, window, cx);
+        let view = self.ensure_week_view(window, cx);
+        view.update(cx, |view, cx| view.show_week(day, cx));
+        cx.notify();
+    }
+
+    /// Fixes the week's now line to minutes after midnight, for a picture.
+    pub fn set_calendar_now_for_picture(&mut self, minute: u16, cx: &mut Context<Self>) {
+        if let Some(view) = self.views.week_view.clone() {
+            view.update(cx, |view, cx| view.set_now(minute, cx));
+        }
+    }
+
     /// Shows the board rows read for this list.
     pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
         let block = board_block(&board);

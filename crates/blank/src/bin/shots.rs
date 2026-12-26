@@ -11401,6 +11401,124 @@ mod macos {
         view.into()
     }
 
+    /// The Jobs list's calendar rows for December, with timed rows and two long items.
+    fn jobs_time_calendar() -> CalendarPage {
+        let mut calendar = sample_jobs_calendar(None);
+        calendar.move_day = Some(DayMove {
+            table: "jobs".to_string(),
+            column: "starts_at".to_string(),
+            time: true,
+            end: Some(blank_core::SpanColumn {
+                column: "ends_at".to_string(),
+                time: true,
+            }),
+        });
+        calendar.add = Some(CalendarAdd {
+            field: "Starts".to_string(),
+            column: "starts_at".to_string(),
+            time: true,
+            end: Some(blank_core::CalendarAddEnd {
+                field: "Ends".to_string(),
+                column: "ends_at".to_string(),
+                time: true,
+            }),
+        });
+        let minutes = [
+            None,
+            Some(870),
+            Some(840),
+            Some(552),
+            None,
+            Some(660),
+            None,
+            Some(945),
+        ];
+        for (item, minute) in calendar.items.iter_mut().zip(minutes) {
+            item.minute = minute;
+            if item.name == "Leak repair" {
+                item.end_day = Some("2026-12-23".to_string());
+            } else if item.name == "Flashing replacement" {
+                item.time = Some("4:00 pm".to_string());
+                item.minute = Some(960);
+            } else if item.name == "Gutter guard fit" {
+                item.time = None;
+                item.minute = None;
+                item.end_day = Some("2026-12-30".to_string());
+            }
+        }
+        let mut extra = |index: usize,
+                         day: &str,
+                         minute: u16,
+                         time: &str,
+                         end_minute: Option<u16>,
+                         end_time: Option<&str>,
+                         name: &str,
+                         detail: &str| {
+            calendar.items.push(CalendarItemRow {
+                day: day.to_string(),
+                time: Some(time.to_string()),
+                minute: Some(minute),
+                end_day: end_minute.map(|_| day.to_string()),
+                end_time: end_time.map(str::to_string),
+                end_minute,
+                name: name.to_string(),
+                detail: detail.to_string(),
+                row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 20))),
+                opens: Some(SheetRef {
+                    kind: "job".to_string(),
+                    key: (index + 20).to_string(),
+                }),
+            });
+        };
+        extra(
+            0,
+            "2026-12-21",
+            510,
+            "8:30 am",
+            Some(660),
+            Some("11:00 am"),
+            "Harbor Plumbing",
+            "Yearly inspection",
+        );
+        extra(
+            1,
+            "2026-12-22",
+            810,
+            "1:30 pm",
+            None,
+            None,
+            "Marlow Bakery",
+            "Skylight leak",
+        );
+        extra(
+            2,
+            "2026-12-23",
+            555,
+            "9:15 am",
+            Some(645),
+            Some("10:45 am"),
+            "Redwood Solar",
+            "Panel mounts",
+        );
+        calendar
+    }
+
+    fn blank_window_list_views_calendar_week(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = calendar_list_window(
+            jobs_with_calendar(ListViewKind::Calendar, true),
+            jobs_time_calendar(),
+            "2026-12-23",
+            window,
+            cx,
+        );
+        let list = view.read(cx).list().clone();
+        list.update(cx, |list, cx| {
+            list.show_calendar_week_for_picture("2026-12-23", window, cx);
+            list.set_calendar_now_for_picture(630, cx);
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -13604,6 +13722,12 @@ mod macos {
                 size: (1440.0, 900.0),
                 build: timeline_link_scene,
                 hover: Some((452.4, 114.0)),
+            },
+            Scene {
+                name: "window-list-views-calendar-week",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_week,
+                hover: None,
             },
         ]
     }
