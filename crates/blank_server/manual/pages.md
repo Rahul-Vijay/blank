@@ -71,6 +71,7 @@ You decide how big a block is. Put its keys in the block's own object.
   blocks need do not fit the window, the blocks wrap onto the next line in order.
 - `"height"` is a fixed height in pixels for a chart, a board, a calendar or a short
   list. Without it each keeps its usual height.
+  A sideways bar chart needs about 28 pixels for each label.
 - A board block can say `"column_width"` to set how wide each of its columns is in
   pixels. Without it the columns share the board's width, between 240 and 320 pixels
   each.
@@ -263,8 +264,17 @@ An action: a button. The guide on `actions` says what stands behind it.
 ```
 
 `"opens"`, where a block has it, is what a click on the block shows: a list, as
-`{"list": "job_list"}` with an optional `"scope"`, or a sheet, as
-`{"sheet": "job", "key": "31"}`. The list is named by its view.
+`{"list": "job_list"}`, or a sheet, as `{"sheet": "job", "key": "31"}`. The list is named
+by its view. A list can be opened already narrowed:
+
+- `"scope"`: one of the list's tabs, by its value.
+- `"filters"`: up to six conditions on the list's columns, each a column by its name with
+  `"keep"` for the values to keep, or `"from"` and `"to"` for a range of a number, a day
+  or a moment, both ends included: `{"column": "Due", "to": "2026-12-20"}`.
+
+The person sees the filters as their own and can change or remove them. Use them so that a
+figure and what it opens always agree: a tile that says `3 invoices overdue` opens exactly
+those three.
 
 A block that cannot be read is left out, and the rest of the page is shown.
 
