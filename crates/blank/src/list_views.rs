@@ -447,6 +447,7 @@ impl ListView {
         let block = calendar_block(&calendar);
         let add = calendar.add.is_some();
         let moving = list_calendar::can_move(&calendar, self.calendar_end_declared());
+        let stretch = list_calendar::can_stretch(&calendar);
         if self.views.calendar_mode == CalendarMode::Week {
             if let Some(view) = self.views.week_view.clone() {
                 let items = week_items(&calendar);
@@ -454,6 +455,7 @@ impl ListView {
                     view.set_items(items, cx);
                     view.set_add_enabled(add, cx);
                     view.set_move_enabled(moving, cx);
+                    view.set_stretch_enabled(stretch, cx);
                 });
             }
         } else if let Some(entry) = self.views.calendar_view.as_ref() {
@@ -620,10 +622,12 @@ impl ListView {
         let add = calendar.is_some_and(|calendar| calendar.add.is_some());
         let moving =
             calendar.is_some_and(|calendar| list_calendar::can_move(calendar, end_declared));
+        let stretch = calendar.is_some_and(list_calendar::can_stretch);
         let view = cx.new(|cx| {
             let mut view = WeekView::new(&today, items, cx);
             view.set_add_enabled(add, cx);
             view.set_move_enabled(moving, cx);
+            view.set_stretch_enabled(stretch, cx);
             view
         });
         let events = cx.subscribe_in(
@@ -662,7 +666,24 @@ impl ListView {
                     self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
                 }
             }
-            WeekEvent::Stretched { .. } | WeekEvent::Shown { .. } => {}
+            WeekEvent::Stretched {
+                row,
+                end_day,
+                end_minute,
+            } => {
+                let change = self.views.calendar.as_ref().and_then(|calendar| {
+                    let move_day = calendar.move_day.as_ref()?;
+                    let item = calendar
+                        .items
+                        .iter()
+                        .find(|item| item.row_key.as_ref() == Some(row))?;
+                    list_calendar::stretch_change(move_day, item, end_day, *end_minute)
+                });
+                if let Some(change) = change {
+                    self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
+                }
+            }
+            WeekEvent::Shown { .. } => {}
         }
     }
 

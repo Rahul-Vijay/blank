@@ -12,6 +12,15 @@ pub(super) fn can_move(calendar: &CalendarPage, end_declared: bool) -> bool {
     !end_declared || move_day.end.is_some()
 }
 
+/// Whether items of `calendar` may have their end stretched.
+pub(super) fn can_stretch(calendar: &CalendarPage) -> bool {
+    calendar
+        .move_day
+        .as_ref()
+        .and_then(|move_day| move_day.end.as_ref())
+        .is_some_and(|end| end.time)
+}
+
 /// The Monday and Sunday of the week that `day` falls in, as `YYYY-MM-DD`.
 pub(super) fn week_span(day: &str) -> Option<(String, String)> {
     let day = parse_day(day)?;
@@ -76,6 +85,33 @@ fn end_value(
         return Some(format!("{shifted} {time}"));
     }
     Some(shifted)
+}
+
+/// The hand change that moves the end of `item` to `end_day` at `end_minute`.
+pub(super) fn stretch_change(
+    move_day: &DayMove,
+    item: &CalendarItemRow,
+    end_day: &str,
+    end_minute: u16,
+) -> Option<Json> {
+    let end_column = move_day.end.as_ref()?;
+    let end_day = parse_day(end_day)?;
+    let value = if end_column.time {
+        format!("{} {}", day_text(end_day), time_text(end_minute))
+    } else {
+        day_text(end_day)
+    };
+    let mut set = JsonMap::new();
+    set.insert(end_column.column.clone(), Json::String(value));
+    let mut change = JsonMap::new();
+    change.insert("op".to_string(), Json::String("update".to_string()));
+    change.insert("table".to_string(), Json::String(move_day.table.clone()));
+    change.insert(
+        "key".to_string(),
+        item.row_key.clone().unwrap_or(Json::Null),
+    );
+    change.insert("set".to_string(), Json::Object(set));
+    Some(Json::Object(change))
 }
 
 /// The hand change that moves `item` to `day`, and to `minute` when a timed block was
