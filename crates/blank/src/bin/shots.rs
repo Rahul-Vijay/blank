@@ -9231,6 +9231,45 @@ mod macos {
         view.into()
     }
 
+    /// The support tickets list after a block opens it with a filter, its chip showing.
+    fn list_open_filters_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let open = match Block::from_json(
+            r#"{"kind":"number","label":"High priority","value":"2","opens":{"list":"tickets","filters":[{"column":"Priority","keep":["High"]}]}}"#,
+        )
+        .expect("the opening block reads")
+        {
+            Block::Number {
+                opens: Some(open),
+                ..
+            } => open,
+            other => panic!("expected a number block that opens a list, got {other:?}"),
+        };
+        let rows: Vec<Vec<Option<String>>> = ticket_rows()
+            .into_iter()
+            .filter(|row| row.get(1).and_then(|cell| cell.as_deref()) == Some("High"))
+            .collect();
+        let filtered = tickets_page(rows, Some(2));
+        let view = cx.new(|cx| {
+            BlankWindow::new(
+                ticket_workspace(Vec::new(), Vec::new(), Vec::new()),
+                sample_today(),
+                window,
+                cx,
+            )
+        });
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("tickets".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_list("tickets", cx);
+                list.show(sample_tickets(), cx);
+            });
+            view.open_page_target(open, cx);
+            list.update(cx, |list, cx| list.show(filtered, cx));
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -10977,6 +11016,12 @@ mod macos {
                 name: "icons",
                 size: (760.0, 300.0),
                 build: icons_sheet,
+                hover: None,
+            },
+            Scene {
+                name: "list-open-filters",
+                size: (1440.0, 900.0),
+                build: list_open_filters_scene,
                 hover: None,
             },
         ]
