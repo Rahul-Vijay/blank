@@ -20,10 +20,10 @@ use blank_core::{
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing, BoardOf, CalendarOf,
-    ContextItem, Decided, Decision, Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer,
-    PictureAsked, RowsOf, SignInCode, SignInRedirect, Status, TimelineOf, TodayRows,
-    WorkspacePhase, call, code,
+    AccountStanding, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing, BoardOf,
+    CalendarDayMore, CalendarDayShowing, CalendarOf, ContextItem, Decided, Decision, Failure, Halt,
+    Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode,
+    SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -1380,6 +1380,69 @@ impl Store {
             showing: Vec::new(),
             include: Vec::new(),
             more: None,
+        };
+        let page = self.open_link()?.call::<call::Calendar>(asked);
+        Some(cx.background_spawn(page))
+    }
+
+    /// Reads a list's calendar days, each with its true count and first items, narrowed
+    /// by a process, search words and filters. `None` while the workspace is not open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn calendar_days(
+        &self,
+        id: &str,
+        scope: Option<&str>,
+        search: Option<&str>,
+        filters: Vec<blank_core::Filter>,
+        showing: Vec<CalendarDayShowing>,
+        include: Vec<Json>,
+        first_day: &str,
+        last_day: &str,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<CalendarPage>>> {
+        let asked = CalendarOf {
+            list: id.to_string(),
+            first_day: first_day.to_string(),
+            last_day: last_day.to_string(),
+            scope: scope.map(str::to_string),
+            search: search.map(str::to_string),
+            filters,
+            showing,
+            include,
+            more: None,
+        };
+        let page = self.open_link()?.call::<call::Calendar>(asked);
+        Some(cx.background_spawn(page))
+    }
+
+    /// Reads one day's next items of a list's calendar, after the ones already shown.
+    /// `None` while the workspace is not open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn calendar_more(
+        &self,
+        id: &str,
+        scope: Option<&str>,
+        search: Option<&str>,
+        filters: Vec<blank_core::Filter>,
+        day: &str,
+        offset: u32,
+        limit: u32,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<CalendarPage>>> {
+        let asked = CalendarOf {
+            list: id.to_string(),
+            first_day: day.to_string(),
+            last_day: day.to_string(),
+            scope: scope.map(str::to_string),
+            search: search.map(str::to_string),
+            filters,
+            showing: Vec::new(),
+            include: Vec::new(),
+            more: Some(CalendarDayMore {
+                day: day.to_string(),
+                offset,
+                limit,
+            }),
         };
         let page = self.open_link()?.call::<call::Calendar>(asked);
         Some(cx.background_spawn(page))
