@@ -7,6 +7,7 @@ use blank_core::{
 };
 use sqlx::PgConnection;
 use sqlx::postgres::PgDatabaseError;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Database;
 
@@ -942,21 +943,25 @@ pub(crate) async fn list_edit_with(
             })
     };
     let mut declared: Vec<HandColumn> = Vec::new();
+    let mut candidates: Vec<(String, EditDecl)> = Vec::new();
     if let Some(Json::Object(edit)) = settings.get("edit") {
         for (view_name, value) in edit {
             if !shown.iter().any(|shown| shown == view_name) && !in_view(view_name) {
                 continue;
             }
-            let Some(decl) = EditDecl::read(Some(value)) else {
-                continue;
-            };
-            let Some(spec) = column_spec(conn, &table, &decl).await? else {
-                continue;
-            };
+            if let Some(decl) = EditDecl::read(Some(value)) {
+                candidates.push((view_name.clone(), decl));
+            }
+        }
+    }
+    let decls: Vec<&EditDecl> = candidates.iter().map(|(_, decl)| decl).collect();
+    let specs = column_specs(conn, &table, &decls).await?;
+    for ((view_name, decl), spec) in candidates.into_iter().zip(specs) {
+        if let Some(spec) = spec {
             declared.push(HandColumn {
                 table_column: decl.column,
                 spec,
-                view_column: Some(view_name.clone()),
+                view_column: Some(view_name),
                 label: decl.label,
             });
         }
@@ -980,6 +985,136 @@ pub(crate) async fn list_edit_with(
     }))
 }
 
+type ColumnSpecRow = (String, bool, String, String, bool, String, String, i64);
+async fn column_specs(
+    conn: &mut PgConnection,
+    table: &str,
+    decls: &[&EditDecl],
+) -> anyhow::Result<Vec<Option<FieldSpec>>> {
+    if decls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: Vec<String> = decls.iter().map(|decl| decl.column.clone()).collect();
+    let rows: Vec<ColumnSpecRow> = sqlx::query_as(
+        "SELECT a.attname::text, a.attnotnull, a.attidentity::text, a.attgenerated::text, \
+                (d.adbin IS NOT NULL), t.typname::text, t.typtype::text, t.oid::bigint \
+           FROM pg_attribute a \
+           JOIN pg_class c ON c.oid = a.attrelid \
+           JOIN pg_type t ON t.oid = a.atttypid \
+           LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p') AND a.attname = ANY($2) \
+            AND a.attnum > 0 AND NOT a.attisdropped",
+    )
+    .bind(table)
+    .bind(&names)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the table columns")?;
+    let linked: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT a1.attname::text \
+           FROM pg_constraint con \
+           JOIN pg_class c1 ON c1.oid = con.conrelid \
+           JOIN pg_attribute a1 ON a1.attrelid = con.conrelid AND a1.attnum = ANY (con.conkey) \
+           JOIN pg_class c2 ON c2.oid = con.confrelid \
+           JOIN pg_attribute a2 ON a2.attrelid = con.confrelid AND a2.attnum = ANY (con.confkey) \
+          WHERE con.contype = 'f' \
+            AND c1.relnamespace = 'org'::regnamespace AND c1.relname = $1 \
+            AND c1.relkind IN ('r', 'p') AND a1.attname = ANY($2) \
+            AND array_length(con.conkey, 1) = 1 AND array_length(con.confkey, 1) = 1 \
+            AND c2.relnamespace = 'org'::regnamespace AND c2.relkind IN ('r', 'p')",
+    )
+    .bind(table)
+    .bind(&names)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the columns' foreign keys")?;
+    let linked: HashSet<String> = linked.into_iter().collect();
+    let enum_oids: Vec<i64> = rows
+        .iter()
+        .filter(|row| row.6 == "e")
+        .map(|row| row.7)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut enums: HashMap<i64, Vec<String>> = HashMap::new();
+    if !enum_oids.is_empty() {
+        let labels: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT enumtypid::bigint, enumlabel::text FROM pg_enum \
+              WHERE enumtypid = ANY($1::bigint[]) ORDER BY enumtypid, enumsortorder",
+        )
+        .bind(&enum_oids)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the enum's values")?;
+        for (oid, label) in labels {
+            enums.entry(oid).or_default().push(label);
+        }
+    }
+    let attrs: HashMap<String, ColumnSpecRow> =
+        rows.into_iter().map(|row| (row.0.clone(), row)).collect();
+    let mut out = Vec::with_capacity(decls.len());
+    for decl in decls {
+        let Some(row) = attrs.get(&decl.column) else {
+            out.push(None);
+            continue;
+        };
+        let (_, not_null, identity, generated, has_default, type_name, type_kind, type_oid) = row;
+        if !generated.is_empty() || identity == "a" {
+            out.push(None);
+            continue;
+        }
+        let required = *not_null && identity.is_empty() && !*has_default;
+        let (kind, choices) = if linked.contains(&decl.column) {
+            (FieldKind::Link, Vec::new())
+        } else {
+            match type_name.as_str() {
+                "text" | "varchar" => {
+                    if let Some(choices) = &decl.choices {
+                        (FieldKind::Choice, choices.clone())
+                    } else {
+                        let kind = match decl.as_kind.as_deref() {
+                            Some("long_text") => FieldKind::LongText,
+                            Some("email") => FieldKind::Email,
+                            Some("phone") => FieldKind::Phone,
+                            Some("web") => FieldKind::Web,
+                            Some("file") => FieldKind::File,
+                            _ => FieldKind::Text,
+                        };
+                        (kind, Vec::new())
+                    }
+                }
+                "int2" | "int4" | "int8" | "numeric" | "float4" | "float8" => {
+                    let kind = match decl.as_kind.as_deref() {
+                        Some("money") => FieldKind::Money,
+                        Some("percent") => FieldKind::Percent,
+                        _ => FieldKind::Number,
+                    };
+                    (kind, Vec::new())
+                }
+                "date" => (FieldKind::Date, Vec::new()),
+                "timestamp" | "timestamptz" => (FieldKind::Moment, Vec::new()),
+                "bool" => (FieldKind::Flag, Vec::new()),
+                "uuid" => (FieldKind::Text, Vec::new()),
+                _ if type_kind == "e" => (
+                    FieldKind::Choice,
+                    enums.get(type_oid).cloned().unwrap_or_default(),
+                ),
+                _ => {
+                    out.push(None);
+                    continue;
+                }
+            }
+        };
+        out.push(Some(FieldSpec {
+            column: decl.column.clone(),
+            kind,
+            required,
+            choices,
+        }));
+    }
+    Ok(out)
+}
 /// Works out the field a declared table column is edited as, from the table itself and
 /// the hints in the declaration. `None` when the table or column is not there.
 async fn column_spec(
