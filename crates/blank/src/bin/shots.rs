@@ -10272,6 +10272,85 @@ mod macos {
         cx.new(|_| TimelineScene { timeline }).into()
     }
 
+    fn timeline_conflict_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let bars = timeline_bars(&[
+            (
+                1,
+                "crestline",
+                "Crestline Roof",
+                "North slope replacement",
+                Some("2026-12-08"),
+                Some("2026-12-23"),
+                &[],
+            ),
+            (
+                2,
+                "kestrel",
+                "Kestrel Foods",
+                "Flat roof coating",
+                Some("2026-12-18"),
+                Some("2026-12-30"),
+                &["crestline"],
+            ),
+            (
+                3,
+                "northgate",
+                "Northgate School",
+                "Gutter clean",
+                Some("2027-01-06"),
+                Some("2027-01-10"),
+                &["kestrel"],
+            ),
+        ]);
+        timeline_view_scene(bars, Some("weeks"), false, false, cx)
+    }
+
+    fn timeline_out_of_view_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let bars = timeline_bars(&[
+            (
+                1,
+                "crestline",
+                "Crestline Roof",
+                "North slope replacement",
+                Some("2026-12-14"),
+                Some("2026-12-23"),
+                &[],
+            ),
+            (
+                2,
+                "kestrel",
+                "Kestrel Foods",
+                "Flat roof coating",
+                Some("2026-12-18"),
+                Some("2026-12-30"),
+                &[],
+            ),
+            (
+                3,
+                "northgate",
+                "Northgate School",
+                "Gutter clean",
+                Some("2026-10-05"),
+                Some("2026-10-09"),
+                &[],
+            ),
+            (
+                4,
+                "vanguard",
+                "Vanguard Cold Storage",
+                "Roof replacement",
+                Some("2027-05-03"),
+                Some("2027-05-14"),
+                &[],
+            ),
+        ]);
+        timeline_view_scene(bars, Some("weeks"), false, false, cx)
+    }
+
+    fn timeline_900_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_scale_scene("weeks", cx)
+    }
+
     fn timeline_empty_scene(_window: &mut Window, cx: &mut App) -> AnyView {
         timeline_view_scene(Vec::new(), Some("weeks"), false, false, cx)
     }
@@ -12226,6 +12305,30 @@ mod macos {
                 name: "timeline-months",
                 size: (1440.0, 900.0),
                 build: timeline_months_scene,
+                hover: None,
+            },
+            Scene {
+                name: "timeline-conflict",
+                size: (1440.0, 900.0),
+                build: timeline_conflict_scene,
+                hover: None,
+            },
+            Scene {
+                name: "timeline-out-of-view",
+                size: (1440.0, 900.0),
+                build: timeline_out_of_view_scene,
+                hover: None,
+            },
+            Scene {
+                name: "timeline-hover",
+                size: (1440.0, 900.0),
+                build: timeline_weeks_scene,
+                hover: Some((524.4, 186.0)),
+            },
+            Scene {
+                name: "timeline-900",
+                size: (900.0, 900.0),
+                build: timeline_900_scene,
                 hover: None,
             },
             Scene {
