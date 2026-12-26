@@ -7960,6 +7960,38 @@ mod macos {
         )
     }
 
+    fn week_move(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: week_main_items(),
+                today: "2026-12-23",
+                now: Some(630),
+                add: false,
+                move_items: true,
+                stretch: false,
+                show: None,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn week_stretch(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: week_main_items(),
+                today: "2026-12-23",
+                now: Some(630),
+                add: false,
+                move_items: true,
+                stretch: true,
+                show: None,
+            },
+            window,
+            cx,
+        )
+    }
+
     /// The forty items of the busy week picture, eight overlapping on Wednesday.
     fn week_busy_items() -> Vec<blank::week_view::WeekItem> {
         let mut items = Vec::new();
@@ -12987,6 +13019,20 @@ mod macos {
                 build: timeline_edit_scene,
                 from: (624.4, 150.0),
                 to: (660.4, 150.0),
+            },
+            DragScene {
+                name: "week-drag-move",
+                size: (1440.0, 900.0),
+                build: week_move,
+                from: (175.0, 196.0),
+                to: (743.0, 304.0),
+            },
+            DragScene {
+                name: "week-drag-stretch",
+                size: (1440.0, 900.0),
+                build: week_stretch,
+                from: (175.0, 517.0),
+                to: (175.0, 616.0),
             },
         ]
     }
