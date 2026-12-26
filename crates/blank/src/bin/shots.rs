@@ -7960,6 +7960,56 @@ mod macos {
         )
     }
 
+    /// The forty items of the busy week picture, eight overlapping on Wednesday.
+    fn week_busy_items() -> Vec<blank::week_view::WeekItem> {
+        let mut items = Vec::new();
+        for index in 0..8 {
+            let key = (index + 1).to_string();
+            let name = format!("Crew job {}", index + 1);
+            items.push(week_item("2026-12-23", 780, &name, "Site visit", &key));
+        }
+        let days = [
+            "2026-12-21",
+            "2026-12-22",
+            "2026-12-23",
+            "2026-12-24",
+            "2026-12-25",
+            "2026-12-26",
+            "2026-12-27",
+        ];
+        let names = [
+            "Marlow Bakery",
+            "Crestline Roof",
+            "Redwood Solar",
+            "Harbor Plumbing",
+        ];
+        for index in 0..32 {
+            let key = (index + 9).to_string();
+            let day = days[index % days.len()];
+            let hour = 8 + ((index / days.len()) as u16) * 2;
+            let minute = hour * 60 + ((index % 4) as u16) * 15;
+            let name = format!("{} {}", names[index % names.len()], index + 1);
+            items.push(week_item(day, minute, &name, "On site", &key));
+        }
+        items
+    }
+
+    fn week_busy(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: week_busy_items(),
+                today: "2026-12-23",
+                now: Some(630),
+                add: false,
+                move_items: false,
+                stretch: false,
+                show: None,
+            },
+            window,
+            cx,
+        )
+    }
+
     /// The sample workspace with an Overview page after Today and before its lists.
     fn overview_workspace() -> Workspace {
         let mut workspace = sample_workspace();
@@ -11960,6 +12010,12 @@ mod macos {
                 name: "week-narrow",
                 size: (900.0, 900.0),
                 build: week_narrow,
+                hover: None,
+            },
+            Scene {
+                name: "week-busy",
+                size: (1440.0, 900.0),
+                build: week_busy,
                 hover: None,
             },
             Scene {
