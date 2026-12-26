@@ -5785,6 +5785,73 @@ mod macos {
         .into()
     }
 
+    /// A line chart with three series.
+    fn chart_ca_line_three(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                LineChart::new("Money in and out")
+                    .labels(vec!["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
+                    .series(vec![
+                        ChartSeries::new(
+                            "In",
+                            vec![8200.0, 9100.0, 7600.0, 10400.0, 11800.0, 12400.0],
+                        ),
+                        ChartSeries::new(
+                            "Out",
+                            vec![6900.0, 7200.0, 7900.0, 8100.0, 8600.0, 9300.0],
+                        ),
+                        ChartSeries::new(
+                            "Net",
+                            vec![1300.0, 1900.0, -300.0, 2300.0, 3200.0, 3100.0],
+                        ),
+                    ])
+                    .format(FigureFormat::new().prefix("£"))
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A share with four parts in named colours.
+    fn chart_ca_share_four(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                ShareChart::new("Tasks by status")
+                    .labels(vec!["To do", "Doing", "Waiting", "Done"])
+                    .series(vec![
+                        ChartSeries::new("Tasks", vec![8.0, 3.0, 2.0, 13.0])
+                            .shown_texts(vec!["8", "3", "2", "13"]),
+                    ])
+                    .colors(vec![
+                        Some(blank_ui::ChartColor::Blue),
+                        Some(blank_ui::ChartColor::Amber),
+                        Some(blank_ui::ChartColor::Violet),
+                        Some(blank_ui::ChartColor::Grey),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A share with eight parts, the seventh and eighth grey by default.
+    fn chart_ca_share_eight(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels = vec!["A", "B", "C", "D", "E", "F", "G", "H"];
+                let values = vec![40.0, 25.0, 12.0, 9.0, 6.0, 4.0, 3.0, 1.0];
+                let shown = ["40", "25", "12", "9", "6", "4", "3", "1"];
+                ShareChart::new("Orders by size")
+                    .labels(labels)
+                    .series(vec![
+                        ChartSeries::new("Orders", values).shown_texts(shown.to_vec()),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
     /// The model and effort lists Claude Code offers in the Settings pictures, with the
     /// chosen model and effort, when there are any.
     fn settings_ai_choices(
@@ -10427,6 +10494,24 @@ mod macos {
                 size: (720.0, 360.0),
                 build: chart_ca_bar_six,
                 hover: Some((650.0, 200.0)),
+            },
+            Scene {
+                name: "chart-ca-line-three",
+                size: (720.0, 360.0),
+                build: chart_ca_line_three,
+                hover: Some((440.0, 200.0)),
+            },
+            Scene {
+                name: "chart-ca-share-four",
+                size: (720.0, 280.0),
+                build: chart_ca_share_four,
+                hover: Some((270.0, 70.0)),
+            },
+            Scene {
+                name: "chart-ca-share-eight",
+                size: (720.0, 280.0),
+                build: chart_ca_share_eight,
+                hover: Some((350.0, 70.0)),
             },
             Scene {
                 name: "controls-date",
