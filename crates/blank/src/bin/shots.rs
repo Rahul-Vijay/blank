@@ -11576,6 +11576,37 @@ mod macos {
         jobs_week_window(true, window, cx).into()
     }
 
+    fn blank_window_list_views_calendar_long(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_list_window(
+            jobs_time_page(),
+            jobs_time_calendar(),
+            "2026-12-23",
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    fn sample_calendar_only_page() -> blank_core::Page {
+        blank_core::Page {
+            rows: vec![vec![calendar_block(
+                "Visits and due dates",
+                calendar_busy_items(),
+            )]],
+            layout: Vec::new(),
+        }
+    }
+
+    fn page_calendar_only(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |page, cx| {
+                page.show_on_day(sample_calendar_only_page(), Some("2026-12-20"), cx)
+            });
+        });
+        view.into()
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -13796,6 +13827,18 @@ mod macos {
                 name: "window-list-views-calendar-week-900",
                 size: (900.0, 900.0),
                 build: blank_window_list_views_calendar_week,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar-long",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_long,
+                hover: None,
+            },
+            Scene {
+                name: "window-page-calendar",
+                size: (1440.0, 900.0),
+                build: page_calendar_only,
                 hover: None,
             },
         ]
