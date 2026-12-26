@@ -604,7 +604,8 @@ fn draw_sideways_bars(
     let series_count = series.len();
     let bar_count = if is_stacked { 1 } else { series_count };
     let gap = if bar_count > 1 { 2.0 } else { 0.0 };
-    let thickness = ((row_height - gap * bar_count.saturating_sub(1) as f32) / bar_count as f32)
+    let thickness = ((row_height * 0.7 - gap * bar_count.saturating_sub(1) as f32)
+        / bar_count as f32)
         .clamp(0.0, 24.0);
     let zero_x = plot.x_for(0.0, scale);
     if thickness > 0.0 {
