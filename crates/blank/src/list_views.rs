@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    Block, BoardCard, BoardColumn, BoardPage, CalendarItem, CalendarPage, Filter, Json, JsonMap,
-    ListViewKind, ListViews,
+    Block, BoardCard, BoardColumn, BoardPage, CALENDAR_DAY_ITEMS, CalendarItem, CalendarItemRow,
+    CalendarPage, Filter, Json, JsonMap, ListViewKind, ListViews,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -17,7 +17,7 @@ use gpui::{
 
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
-use crate::calendar_view::{self, CalendarEvent, CalendarView};
+use crate::calendar_view::{self, CalendarDay, CalendarEvent, CalendarView};
 use crate::week_view::{WeekEvent, WeekItem, WeekView};
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
@@ -601,7 +601,9 @@ impl ListView {
 
     /// Shows the calendar rows read for this list.
     pub fn show_calendar(&mut self, mut calendar: CalendarPage, cx: &mut Context<Self>) {
-        calendar_view::order_items_by_time(&mut calendar.items);
+        for day in &mut calendar.days {
+            calendar_view::order_items_by_time(&mut day.items);
+        }
         let block = calendar_block(&calendar);
         let add = calendar.add.is_some();
         let moving = list_calendar::can_move(&calendar, self.calendar_end_declared());
@@ -609,16 +611,20 @@ impl ListView {
         if self.views.calendar_mode == CalendarMode::Week {
             if let Some(view) = self.views.week_view.clone() {
                 let items = week_items(&calendar);
+                let more = week_day_more(&calendar);
                 view.update(cx, |view, cx| {
                     view.set_items(items, cx);
+                    view.set_day_more(more, cx);
                     view.set_add_enabled(add, cx);
                     view.set_move_enabled(moving, cx);
                     view.set_stretch_enabled(stretch, cx);
                 });
             }
         } else if let Some(entry) = self.views.calendar_view.as_ref() {
+            let days = calendar_days(&calendar);
             entry.view.update(cx, |view, cx| {
                 view.set_block(&block, cx);
+                view.set_days(&days, cx);
                 view.set_add_enabled(add, cx);
                 view.set_move_enabled(moving, cx);
             });
@@ -636,12 +642,16 @@ impl ListView {
         self.views.calendar_block = None;
         if self.views.calendar_mode == CalendarMode::Week {
             if let Some(view) = self.views.week_view.as_ref() {
-                view.update(cx, |view, cx| view.set_items(Vec::new(), cx));
+                view.update(cx, |view, cx| {
+                    view.set_items(Vec::new(), cx);
+                    view.set_day_more(HashMap::new(), cx);
+                });
             }
         } else if let Some(entry) = self.views.calendar_view.as_ref() {
-            entry
-                .view
-                .update(cx, |view, cx| view.set_block(&empty_calendar_block(), cx));
+            entry.view.update(cx, |view, cx| {
+                view.set_block(&empty_calendar_block(), cx);
+                view.clear_days(cx);
+            });
         }
         cx.notify();
     }
@@ -1367,27 +1377,6 @@ impl ListView {
                         .child(view),
                 ),
         );
-        if self.views.calendar_mode == CalendarMode::Month
-            && let Some(total) = self
-                .views
-                .calendar
-                .as_ref()
-                .and_then(|calendar| calendar.total)
-        {
-            let colors = cx.theme().colors;
-            body = body.child(
-                div()
-                    .flex_none()
-                    .px(px(ROW_EDGE))
-                    .pb(px(8.0))
-                    .text_meta()
-                    .text_color(colors.soft)
-                    .child(format!(
-                        "Showing the first 500 of {} this month. Search or filter to find the rest.",
-                        grouped(total)
-                    )),
-            );
-        }
         if can_add && self.form.is_none() {
             body = body.child(self.board_new_row(cx));
         }
@@ -1667,12 +1656,80 @@ fn calendar_mode_key(mode: CalendarMode) -> &'static str {
     }
 }
 
+/// One list calendar row as a calendar item draws it.
+fn calendar_item(row: &CalendarItemRow, movable: bool) -> CalendarItem {
+    let time = row.time.as_deref().filter(|time| !time.is_empty());
+    let detail = match time {
+        Some(time) if row.detail.is_empty() => time.to_string(),
+        Some(time) => format!("{time}, {}", row.detail),
+        None => row.detail.clone(),
+    };
+    CalendarItem {
+        day: row.day.clone(),
+        end: row.end_day.clone(),
+        name: row.name.clone(),
+        detail,
+        sheet: row.opens.as_ref().map(|at| at.kind.clone()),
+        key: row.opens.as_ref().map(|at| at.key.clone()),
+        row: movable.then(|| row.row_key.clone()).flatten(),
+    }
+}
+
+/// The calendar's rows once each, in the order the days give them.
+fn unique_rows(page: &CalendarPage, limit: Option<usize>) -> Vec<CalendarItemRow> {
+    let mut rows: Vec<CalendarItemRow> = Vec::new();
+    for day in &page.days {
+        let items = day.items.iter().take(limit.unwrap_or(usize::MAX));
+        for row in items {
+            let duplicate = match &row.row_key {
+                Some(key) => rows.iter().any(|held| held.row_key.as_ref() == Some(key)),
+                None => rows.contains(row),
+            };
+            if !duplicate {
+                rows.push(row.clone());
+            }
+        }
+    }
+    calendar_view::order_items_by_time(&mut rows);
+    rows
+}
+
+/// A list calendar's days with their true counts and items, as the month view draws
+/// them.
+fn calendar_days(page: &CalendarPage) -> Vec<CalendarDay> {
+    let movable = page.move_day.is_some();
+    page.days
+        .iter()
+        .map(|day| CalendarDay {
+            day: day.day.clone(),
+            count: day.count,
+            items: day
+                .items
+                .iter()
+                .map(|row| calendar_item(row, movable))
+                .collect(),
+        })
+        .collect()
+}
+
+/// How many more items each day holds than its first ones, for the week view.
+fn week_day_more(page: &CalendarPage) -> HashMap<String, u64> {
+    page.days
+        .iter()
+        .filter_map(|day| {
+            let shown = day.items.len() as u64;
+            (day.count > shown).then(|| (day.day.clone(), day.count - shown))
+        })
+        .collect()
+}
+
 /// A calendar's items as the week view draws them.
 fn week_items(page: &CalendarPage) -> Vec<WeekItem> {
-    page.items
-        .iter()
+    let rows = unique_rows(page, None);
+    let movable = page.move_day.is_some();
+    rows.iter()
         .map(|row| WeekItem {
-            row: page.move_day.as_ref().and(row.row_key.clone()),
+            row: movable.then(|| row.row_key.clone()).flatten(),
             name: row.name.clone(),
             detail: row.detail.clone(),
             day: row.day.clone(),
@@ -1691,27 +1748,9 @@ fn week_items(page: &CalendarPage) -> Vec<WeekItem> {
 
 /// A calendar's items as the calendar view draws them.
 fn calendar_block(page: &CalendarPage) -> Block {
-    let items = page
-        .items
-        .iter()
-        .map(|row| {
-            let time = row.time.as_deref().filter(|time| !time.is_empty());
-            let detail = match time {
-                Some(time) if row.detail.is_empty() => time.to_string(),
-                Some(time) => format!("{time}, {}", row.detail),
-                None => row.detail.clone(),
-            };
-            CalendarItem {
-                day: row.day.clone(),
-                end: row.end_day.clone(),
-                name: row.name.clone(),
-                detail,
-                sheet: row.opens.as_ref().map(|at| at.kind.clone()),
-                key: row.opens.as_ref().map(|at| at.key.clone()),
-                row: page.move_day.as_ref().and(row.row_key.clone()),
-            }
-        })
-        .collect();
+    let rows = unique_rows(page, Some(CALENDAR_DAY_ITEMS as usize));
+    let movable = page.move_day.is_some();
+    let items = rows.iter().map(|row| calendar_item(row, movable)).collect();
     Block::Calendar {
         title: String::new(),
         items,
