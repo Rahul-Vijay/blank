@@ -4928,8 +4928,8 @@ mod macos {
     }
 
     use blank_ui::{
-        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, ShareChart,
-        TileTone,
+        BarChart, ChartSeries, FigureFormat, LineChart, NumberTile, ProgressBar, RingChart,
+        ShareChart, TileTone,
     };
 
     /// Four number tiles side by side, the first one under the pointer.
@@ -6123,6 +6123,92 @@ mod macos {
                     .series(vec![ChartSeries::new("Visits", values)])
                     .into_any_element()
             },
+        })
+        .into()
+    }
+
+    /// A ring with four parts, the money coming in.
+    fn chart_cc_ring_four(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                RingChart::new("Where the money comes from")
+                    .labels(vec!["Repairs", "Installs", "Inspections", "Other"])
+                    .series(vec![ChartSeries::new(
+                        "Revenue",
+                        vec![42000.0, 31000.0, 18000.0, 9000.0],
+                    )])
+                    .format(FigureFormat::new().prefix("£"))
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A ring with eight parts, the seventh and eighth grey by default.
+    fn chart_cc_ring_eight(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels = vec!["A", "B", "C", "D", "E", "F", "G", "H"];
+                let values = vec![40.0, 25.0, 12.0, 9.0, 6.0, 4.0, 3.0, 1.0];
+                RingChart::new("Orders by size")
+                    .labels(labels)
+                    .series(vec![ChartSeries::new("Orders", values)])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A ring with two parts where one is 97%.
+    fn chart_cc_ring_ninety_seven(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                RingChart::new("Invoices paid")
+                    .labels(vec!["Paid", "Unpaid"])
+                    .series(vec![ChartSeries::new("Invoices", vec![97.0, 3.0])])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A ring 300 px wide, with its key under the ring.
+    fn chart_cc_ring_narrow(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                RingChart::new("Tasks by status")
+                    .labels(vec!["To do", "Doing", "Waiting", "Done"])
+                    .series(vec![
+                        ChartSeries::new("Tasks", vec![8.0, 3.0, 2.0, 13.0])
+                            .shown_texts(vec!["8", "3", "2", "13"]),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A ring with the pointer on its first part and the box beside it.
+    fn chart_cc_ring_hover(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                RingChart::new("Where the money comes from")
+                    .labels(vec!["Repairs", "Installs", "Inspections", "Other"])
+                    .series(vec![ChartSeries::new(
+                        "Revenue",
+                        vec![42000.0, 31000.0, 18000.0, 9000.0],
+                    )])
+                    .format(FigureFormat::new().prefix("£"))
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A ring with no figures above zero.
+    fn chart_cc_ring_empty(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || RingChart::new("Money by source").into_any_element(),
         })
         .into()
     }
@@ -10980,6 +11066,42 @@ mod macos {
                 name: "chart-cb-line-sixty",
                 size: (700.0, 300.0),
                 build: chart_cb_line_sixty,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cc-ring-four",
+                size: (520.0, 260.0),
+                build: chart_cc_ring_four,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cc-ring-eight",
+                size: (520.0, 260.0),
+                build: chart_cc_ring_eight,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cc-ring-ninety-seven",
+                size: (520.0, 260.0),
+                build: chart_cc_ring_ninety_seven,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cc-ring-narrow",
+                size: (300.0, 280.0),
+                build: chart_cc_ring_narrow,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cc-ring-hover",
+                size: (520.0, 260.0),
+                build: chart_cc_ring_hover,
+                hover: Some((187.0, 96.0)),
+            },
+            Scene {
+                name: "chart-cc-ring-empty",
+                size: (520.0, 240.0),
+                build: chart_cc_ring_empty,
                 hover: None,
             },
             Scene {
