@@ -14530,6 +14530,23 @@ mod macos {
         format!("{shown}:{:02} {suffix}", minute % 60)
     }
 
+    /// A calendar's rows once each, in the order its days give them.
+    fn calendar_rows(page: &CalendarPage) -> Vec<CalendarItemRow> {
+        let mut rows: Vec<CalendarItemRow> = Vec::new();
+        for day in &page.days {
+            for row in &day.items {
+                let duplicate = match &row.row_key {
+                    Some(key) => rows.iter().any(|held| held.row_key.as_ref() == Some(key)),
+                    None => rows.contains(row),
+                };
+                if !duplicate {
+                    rows.push(row.clone());
+                }
+            }
+        }
+        rows
+    }
+
     fn settle(cx: &VisualTestAppContext) {
         for _ in 0..25 {
             cx.run_until_parked();
@@ -16200,9 +16217,9 @@ mod macos {
                 let list = list_view.read(cx);
                 list.shows_calendar()
                     && list.saved_view() == Some(ListViewKind::Calendar)
-                    && list
-                        .calendar_page()
-                        .is_some_and(|calendar| !calendar.items.is_empty())
+                    && list.calendar_page().is_some_and(|calendar| {
+                        calendar.days.iter().any(|day| !day.items.is_empty())
+                    })
             })?;
             settle(cx);
             let items = cx
@@ -16210,7 +16227,7 @@ mod macos {
                     list_view
                         .read(cx)
                         .calendar_page()
-                        .map(|page| page.items.len())
+                        .map(|page| calendar_rows(page).len())
                 })
                 .unwrap_or(0);
             calendar.opened = Some(format!("clicked Calendar on \"{name}\", {items} items"));
@@ -16262,8 +16279,9 @@ mod macos {
                         && toast.action.as_deref() == Some(blank::attention::UNDO)
                 });
                 let shown = list_view.read(cx).calendar_page().is_some_and(|page| {
-                    page.items
+                    page.days
                         .iter()
+                        .flat_map(|day| day.items.iter())
                         .any(|item| item.name == added_title && item.day == today)
                 });
                 told && shown
@@ -16345,14 +16363,14 @@ mod macos {
             let span = cx
                 .read(|cx| list_view.read(cx).calendar_span(cx))
                 .ok_or_else(|| anyhow::anyhow!("the list's calendar did not say its month"))?;
-            let source = page
-                .items
-                .iter()
+            let source = calendar_rows(&page)
+                .into_iter()
                 .find_map(|item| {
                     let row_key = item.row_key.as_ref()?;
                     if !item.day.starts_with(&today[..7]) {
                         return None;
                     }
+                    let item = item.clone();
                     let bounds = cx.read(|cx| {
                         list_view
                             .read(cx)
@@ -16493,7 +16511,7 @@ mod macos {
                 list_view
                     .read(cx)
                     .calendar_page()
-                    .map(|page| page.items.len())
+                    .map(|page| calendar_rows(page).len())
                     .unwrap_or(0)
             });
             calendar.week = Some(format!(
