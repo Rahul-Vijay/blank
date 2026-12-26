@@ -4,7 +4,18 @@ use blank_core::{ChartColor as CoreChartColor, ChartSeries as CoreChartSeries, C
 use blank_ui::{BarChart, ChartColor, ChartSeries, LineChart, ShareChart};
 use gpui::{AnyElement, IntoElement, div, prelude::*, px};
 
-use crate::page::chart_color;
+/// A chart colour handed from a chart block to its drawing.
+fn chart_color(color: CoreChartColor) -> ChartColor {
+    match color {
+        CoreChartColor::Blue => ChartColor::Blue,
+        CoreChartColor::Amber => ChartColor::Amber,
+        CoreChartColor::Teal => ChartColor::Teal,
+        CoreChartColor::Red => ChartColor::Red,
+        CoreChartColor::Violet => ChartColor::Violet,
+        CoreChartColor::Green => ChartColor::Green,
+        CoreChartColor::Grey => ChartColor::Grey,
+    }
+}
 
 /// A chart block, drawn as bars, a line or a share of a whole.
 pub(crate) fn chart_block(

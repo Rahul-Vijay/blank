@@ -2,11 +2,10 @@
 
 use std::collections::HashSet;
 
-use blank_core::{Block, BoardCard, ChartColor as CoreChartColor, Open, Page, Tone};
+use blank_core::{Block, BoardCard, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    Button, ChartColor, EmptyState, NumberTile, ProgressBar, TextStyles, TileTone, WorkingRing,
-    WorkingRingSize,
+    Button, EmptyState, NumberTile, ProgressBar, TextStyles, TileTone, WorkingRing, WorkingRingSize,
 };
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
@@ -426,19 +425,6 @@ fn frame(content: impl IntoElement) -> Div {
         .min_h_0()
         .w_full()
         .child(content)
-}
-
-/// A chart colour handed from a chart block to its drawing.
-pub(crate) fn chart_color(color: CoreChartColor) -> ChartColor {
-    match color {
-        CoreChartColor::Blue => ChartColor::Blue,
-        CoreChartColor::Amber => ChartColor::Amber,
-        CoreChartColor::Teal => ChartColor::Teal,
-        CoreChartColor::Red => ChartColor::Red,
-        CoreChartColor::Violet => ChartColor::Violet,
-        CoreChartColor::Green => ChartColor::Green,
-        CoreChartColor::Grey => ChartColor::Grey,
-    }
 }
 
 /// What the page knows about one block besides the block itself.
