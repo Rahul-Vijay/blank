@@ -8386,14 +8386,14 @@ mod macos {
     }
 
     const CG_STACKED_PERIODS: &str = r#"{"rows":[[
-      {"kind":"chart","shape":"bar","title":"Jobs by month","stacked":true,"format":"FM999,990",
-       "periods":[
+      {"kind":"chart","shape":"bar","title":"Money in by month","stacked":true,
+       "format":"FM$999,990","periods":[
         {"name":"This year","labels":["Sep","Oct","Nov","Dec"],
-         "series":[{"name":"Started","values":[6,9,7,11],"color":"blue"},{"name":"Finished","values":[5,8,8,6],"color":"green"}]},
+         "series":[{"name":"Paid","values":[6200,9100,7300,11500],"color":"blue"},{"name":"Unpaid","values":[3400,2100,4600,3200],"color":"amber"}]},
         {"name":"Last year","labels":["Sep","Oct","Nov","Dec"],
-         "series":[{"name":"Started","values":[4,7,9,8],"color":"blue"},{"name":"Finished","values":[3,6,7,7],"color":"green"}]},
+         "series":[{"name":"Paid","values":[5100,7800,8600,9800],"color":"blue"},{"name":"Unpaid","values":[2800,3600,3200,4100],"color":"amber"}]},
         {"name":"Two years ago","labels":["Sep","Oct","Nov","Dec"],
-         "series":[{"name":"Started","values":[5,5,8,10],"color":"blue"},{"name":"Finished","values":[4,5,6,9],"color":"green"}]}]}
+         "series":[{"name":"Paid","values":[4800,6200,7500,9000],"color":"blue"},{"name":"Unpaid","values":[2500,3100,3800,4000],"color":"amber"}]}]}
     ]]}"#;
     const CG_SIDEWAYS_ONE: &str = r#"{"rows":[[
       {"kind":"chart","shape":"bar","title":"Top customers","format":"FM$999,999,990",
@@ -12627,7 +12627,7 @@ mod macos {
                 name: "page-chart-cg-stacked-periods",
                 size: (1440.0, 420.0),
                 build: page_chart_cg_stacked_periods,
-                hover: Some((675.0, 250.0)),
+                hover: Some((685.0, 250.0)),
             },
             Scene {
                 name: "page-chart-cg-sideways-one",
