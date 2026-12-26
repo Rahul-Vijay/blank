@@ -1,6 +1,7 @@
 //! A list's timeline: its rows as bars under the heading of days.
 
-use blank_core::{Json, JsonMap, TimelinePage};
+use blank_core::{Json, JsonMap, Origin, TimelinePage};
+use blank_ui::ToastTone;
 use gpui::{AnyElement, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 
 use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
@@ -437,11 +438,54 @@ impl ListView {
         change.insert("table".to_string(), Json::String(span.table.clone()));
         change.insert("key".to_string(), row.clone());
         change.insert("set".to_string(), Json::Object(set));
-        self.send_changes(
-            vec![Json::Object(change)],
-            super::ChangeOutcome::MoveItem,
-            cx,
-        );
+        self.send_timeline_change(Json::Object(change), cx);
+    }
+
+    /// Sends one hand change from the timeline and takes how it went.
+    fn send_timeline_change(&mut self, change: Json, cx: &mut Context<Self>) {
+        let origin = Origin::List {
+            list: self.list_id.clone().unwrap_or_default(),
+        };
+        let Some(asked) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).change(origin, vec![change], cx))
+        else {
+            self.apply_timeline_to_view(cx);
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| match result {
+                Ok(changed) if changed.done => {
+                    tracing::info!(rows = 1, "a list change was done");
+                    this.tell("Saved.", ToastTone::Good, changed.change, cx);
+                }
+                Ok(changed) => {
+                    tracing::info!("a list change was refused");
+                    let words = changed.refusal.unwrap_or_else(|| {
+                        "This could not be saved, and nothing was changed.".to_string()
+                    });
+                    this.tell(words, ToastTone::Bad, None, cx);
+                    this.apply_timeline_to_view(cx);
+                    cx.notify();
+                }
+                Err(_) => {
+                    tracing::warn!("a list change did not go through");
+                    this.tell(
+                        "Blank could not save this. Nothing was changed.",
+                        ToastTone::Bad,
+                        None,
+                        cx,
+                    );
+                    this.apply_timeline_to_view(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The timeline in place of the rows and the column names.
