@@ -169,6 +169,51 @@ async fn read_board_column(
     Ok((total, cards))
 }
 
+/// Reads one row's card on a board by its table row key, when it still matches the
+/// column read's tab, search words and filters.
+#[allow(dead_code)]
+async fn read_board_row(
+    conn: &mut PgConnection,
+    query: &BoardQuery<'_>,
+    key: &Json,
+) -> anyhow::Result<Option<BoardCardRow>> {
+    let key_text = key.to_string();
+    let row: Option<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT by_value, name, detail, amount, row_key::text, open_kind, open_key \
+           FROM blank.list_board_row($1, $2::jsonb, $3, $4::text[], $5::jsonb)",
+    )
+    .bind(query.list)
+    .bind(&key_text)
+    .bind(query.scope)
+    .bind(query.words)
+    .bind(query.filters)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(crate::finds::map_find_error)
+    .context("read a board card by its row key")?;
+    let Some((by_value, name, detail, amount, row_key, open_kind, open_key)) = row else {
+        return Ok(None);
+    };
+    board_card(
+        by_value,
+        name,
+        detail,
+        amount,
+        row_key,
+        open_kind,
+        open_key,
+        query.kinds,
+    )
+}
+
 /// Reads a list's board rows on `conn`.
 pub(crate) async fn read_board(
     conn: &mut PgConnection,
