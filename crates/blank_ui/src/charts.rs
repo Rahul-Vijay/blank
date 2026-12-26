@@ -1019,34 +1019,17 @@ pub(crate) fn draw_x_labels(
         .iter()
         .map(|text| text_width(window, text, META, colors.soft))
         .collect();
-    let mut stride = 1usize;
-    while stride < count {
-        let mut fits = true;
-        let mut index = 0usize;
-        while index + stride < count {
-            let next = index + stride;
-            let distance = if centers[next] >= centers[index] {
-                centers[next] - centers[index]
-            } else {
-                centers[index] - centers[next]
-            };
-            if distance < (widths[index] + widths[next]) * 0.5 + px(8.0) {
-                fits = false;
-                break;
-            }
-            index += stride;
-        }
-        if fits {
-            break;
-        }
-        stride += 1;
-    }
-    for index in (0..count).step_by(stride) {
+    let drawn_centers: Vec<Pixels> = (0..count)
+        .map(|index| {
+            let width = widths[index];
+            let min_center = plot.left + width * 0.5;
+            let max_center = (plot.right - width * 0.5).max(min_center);
+            centers[index].max(min_center).min(max_center)
+        })
+        .collect();
+    for index in spread_label_indices(count, &drawn_centers, &widths, px(8.0)) {
         let width = widths[index];
-        let min_center = plot.left + width * 0.5;
-        let max_center = (plot.right - width * 0.5).max(min_center);
-        let center = centers[index].max(min_center).min(max_center);
-        let left = center - width * 0.5;
+        let left = drawn_centers[index] - width * 0.5;
         let line = shape_line(window, &texts[index], META, colors.soft);
         let _ = line.paint(
             point(left, y),
@@ -1058,6 +1041,43 @@ pub(crate) fn draw_x_labels(
         );
     }
 }
+
+/// The indices of labels left out evenly so neighbours stand at least `gap` apart,
+/// always keeping the first and the last.
+fn spread_label_indices(
+    count: usize,
+    centers: &[Pixels],
+    widths: &[Pixels],
+    gap: Pixels,
+) -> Vec<usize> {
+    if count <= 1 {
+        return (0..count).collect();
+    }
+    let chosen = |total: usize| -> Vec<usize> {
+        (0..total)
+            .map(|step| ((step as f64 * (count - 1) as f64) / (total - 1) as f64).round() as usize)
+            .collect()
+    };
+    let fits = |total: usize| -> bool {
+        let indices = chosen(total);
+        indices.windows(2).all(|pair| {
+            let (left, right) = (pair[0], pair[1]);
+            let distance = (centers[right] - centers[left]).abs();
+            distance >= (widths[left] + widths[right]) * 0.5 + gap
+        })
+    };
+    if fits(count) {
+        return (0..count).collect();
+    }
+    for total in (2..count).rev() {
+        if fits(total) {
+            return chosen(total);
+        }
+    }
+    vec![0, count - 1]
+}
+
+/* cb additions: stacked, sideways, targets and many points */
 
 #[cfg(test)]
 mod tests {
@@ -1119,6 +1139,23 @@ mod tests {
         assert_eq!(format_figure_with(0.0001, &format, 4), "0.0001");
         assert_eq!(format_figure_with(-0.0002, &format, 4), "-0.0002");
         assert_eq!(build_scale(0.0, 0.000004, true).step_decimals, 4);
+    }
+
+    /// Labels are left out evenly, keeping the first and the last, until none overlap.
+    #[test]
+    fn labels_are_left_out_evenly_and_keep_their_ends() {
+        let centers = [0.0_f32, 15.0, 30.0, 45.0, 60.0];
+        let widths = [20.0_f32; 5];
+        let centers: Vec<Pixels> = centers.into_iter().map(px).collect();
+        let widths: Vec<Pixels> = widths.into_iter().map(px).collect();
+        assert_eq!(
+            spread_label_indices(5, &centers, &widths, px(8.0_f32)),
+            vec![0, 2, 4]
+        );
+        assert_eq!(
+            spread_label_indices(1, &centers[..1], &widths[..1], px(8.0_f32)),
+            vec![0]
+        );
     }
 
     /// Scale lines are round values, cover the range and never number more than five.
