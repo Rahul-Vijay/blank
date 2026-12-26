@@ -909,6 +909,11 @@ impl TimelineView {
     pub fn set_link_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.link_enabled != enabled {
             self.link_enabled = enabled;
+            if !enabled {
+                self.link_drag = None;
+                self.link_target = None;
+                self.edge_scroll = None;
+            }
             cx.notify();
         }
     }
@@ -1404,6 +1409,9 @@ impl TimelineView {
         let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
             - row as f32 * ROW_HEIGHT;
         let left = self.shown_left(&metrics);
+        if self.link_dot_hit(bounds, row, &metrics, left, position) {
+            return CursorStyle::PointingHand;
+        }
         if self.arrow_hit(row, &metrics, left, x_days, y_row).is_some() {
             return CursorStyle::PointingHand;
         }
@@ -1455,6 +1463,7 @@ impl TimelineView {
                 bounds,
             });
             self.link_target = None;
+            self.start_edge_scroll(cx);
             cx.notify();
             return;
         }
@@ -1503,16 +1512,17 @@ impl TimelineView {
         self.start_edge_scroll(cx);
     }
 
-    /// Which way a dragged bar at `drag` moves the view along: -1 left, 1 right, 0 still.
-    fn edge_scroll_dir(drag: &DragState) -> i8 {
-        if drag.pointer.y < drag.bounds.top() || drag.pointer.y > drag.bounds.bottom() {
+    /// Which way a point at `pointer` near the days' sides moves the view along:
+    /// -1 left, 1 right, 0 still.
+    fn edge_scroll_dir_at(bounds: Bounds<Pixels>, pointer: Point<Pixels>) -> i8 {
+        if pointer.y < bounds.top() || pointer.y > bounds.bottom() {
             return 0;
         }
-        let metrics = Metrics::new(f32::from(drag.bounds.size.width));
-        let days_left = drag.bounds.left() + px(metrics.name_width);
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let days_left = bounds.left() + px(metrics.name_width);
         let days_right = days_left + px(metrics.days_width);
-        let left = (drag.pointer.x - days_left).abs();
-        let right = (days_right - drag.pointer.x).abs();
+        let left = (pointer.x - days_left).abs();
+        let right = (days_right - pointer.x).abs();
         let to_left = left <= px(EDGE_ZONE);
         let to_right = right <= px(EDGE_ZONE);
         if to_left && (!to_right || left <= right) {
@@ -1522,6 +1532,11 @@ impl TimelineView {
         } else {
             0
         }
+    }
+
+    /// Which way a dragged bar at `drag` moves the view along: -1 left, 1 right, 0 still.
+    fn edge_scroll_dir(drag: &DragState) -> i8 {
+        Self::edge_scroll_dir_at(drag.bounds, drag.pointer)
     }
 
     /// Keeps the view following a dragged bar at its side until the drag ends.
@@ -1545,20 +1560,35 @@ impl TimelineView {
         self.edge_scroll = Some(task);
     }
 
-    /// One tick of the view following a dragged bar at its side.
+    /// One tick of the view following a dragged bar or link at its side.
     fn edge_scroll_step(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(drag) = self.drag.as_ref() else {
-            return false;
-        };
-        if !drag.moved {
+        if let Some(drag) = self.drag.as_ref() {
+            if !drag.moved {
+                return true;
+            }
+            let dir = Self::edge_scroll_dir(drag);
+            let day_width = drag.day_width;
+            if dir != 0 {
+                self.left_day += f64::from(EDGE_STEP * f32::from(dir)) / f64::from(day_width);
+                self.announce_shown(cx);
+                self.update_drag_days(cx);
+                cx.notify();
+            }
             return true;
         }
-        let dir = Self::edge_scroll_dir(drag);
-        let day_width = drag.day_width;
+        let Some(link) = self.link_drag.as_ref() else {
+            return false;
+        };
+        if !link.moved {
+            return true;
+        }
+        let dir = Self::edge_scroll_dir_at(link.bounds, link.pointer);
+        let (bounds, pointer, from) = (link.bounds, link.pointer, link.from);
         if dir != 0 {
+            let day_width = self.scale.day_width();
             self.left_day += f64::from(EDGE_STEP * f32::from(dir)) / f64::from(day_width);
             self.announce_shown(cx);
-            self.update_drag_days(cx);
+            self.link_target = self.link_target_at(bounds, pointer, from);
             cx.notify();
         }
         true
@@ -2256,15 +2286,19 @@ impl Render for TimelineView {
                             let row = bounds.and_then(|bounds| this.row_at(bounds, event.position));
                             let bar = bounds
                                 .and_then(|bounds| this.bar_under_pointer(bounds, event.position));
-                            let cursor = match this.drag.as_ref() {
-                                Some(drag) => match (drag.mode, drag.moved) {
-                                    (DragMode::Move, true) => CursorStyle::ClosedHand,
-                                    (DragMode::Move, false) => CursorStyle::OpenHand,
-                                    _ => CursorStyle::ResizeLeftRight,
-                                },
-                                None => bounds.map_or(CursorStyle::Arrow, |b| {
-                                    this.cursor_at(b, event.position)
-                                }),
+                            let cursor = if this.link_drag.is_some() {
+                                CursorStyle::Crosshair
+                            } else {
+                                match this.drag.as_ref() {
+                                    Some(drag) => match (drag.mode, drag.moved) {
+                                        (DragMode::Move, true) => CursorStyle::ClosedHand,
+                                        (DragMode::Move, false) => CursorStyle::OpenHand,
+                                        _ => CursorStyle::ResizeLeftRight,
+                                    },
+                                    None => bounds.map_or(CursorStyle::Arrow, |b| {
+                                        this.cursor_at(b, event.position)
+                                    }),
+                                }
                             };
                             if this.hovered_row != row
                                 || this.hovered_bar != bar
