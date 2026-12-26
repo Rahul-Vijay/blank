@@ -18,6 +18,7 @@ use gpui::{
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
 use crate::calendar_view::{self, CalendarEvent, CalendarView};
+use crate::week_view::{WeekItem, WeekView};
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
@@ -51,6 +52,13 @@ struct CalendarEntry {
     view: Entity<CalendarView>,
     _events: Subscription,
     _months: Subscription,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CalendarMode {
+    #[default]
+    Month,
+    Week,
 }
 
 /// What a list keeps for its switch and its board.
@@ -96,6 +104,10 @@ pub(super) struct ListViewState {
     calendar_span: Option<(String, String)>,
     /// What a list keeps for its timeline.
     pub(super) timeline: super::list_timeline::TimelineState,
+    week_view: Option<Entity<WeekView>>,
+    calendar_mode: CalendarMode,
+    calendar_switch: Option<Entity<Segmented>>,
+    calendar_switch_events: Option<Subscription>,
     /// Today's day for pictures, when the window has no store.
     scene_today: Option<String>,
 }
@@ -121,6 +133,10 @@ impl ListViewState {
         self.calendar_reads = self.calendar_reads.wrapping_add(1);
         self.calendar_span = None;
         self.timeline.clear();
+        self.week_view = None;
+        self.calendar_mode = CalendarMode::Month;
+        self.calendar_switch = None;
+        self.calendar_switch_events = None;
     }
 }
 
@@ -420,7 +436,12 @@ impl ListView {
         let block = calendar_block(&calendar);
         let add = calendar.add.is_some();
         let moving = list_calendar::can_move(&calendar, self.calendar_end_declared());
-        if let Some(entry) = self.views.calendar_view.as_ref() {
+        if self.views.calendar_mode == CalendarMode::Week {
+            if let Some(view) = self.views.week_view.clone() {
+                let items = week_items(&calendar);
+                view.update(cx, |view, cx| view.set_items(items, cx));
+            }
+        } else if let Some(entry) = self.views.calendar_view.as_ref() {
             entry.view.update(cx, |view, cx| {
                 view.set_block(&block, cx);
                 view.set_add_enabled(add, cx);
@@ -559,6 +580,86 @@ impl ListView {
             _months: months,
         });
         view
+    }
+
+    fn ensure_week_view(&mut self, cx: &mut Context<Self>) -> Entity<WeekView> {
+        if let Some(view) = self.views.week_view.as_ref() {
+            return view.clone();
+        }
+        let today = self.calendar_today(cx).unwrap_or_default();
+        let items = self
+            .views
+            .calendar
+            .as_ref()
+            .map(week_items)
+            .unwrap_or_default();
+        let view = cx.new(|cx| WeekView::new(&today, items, cx));
+        self.views.week_view = Some(view.clone());
+        view
+    }
+
+    fn calendar_heading_switch(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Segmented> {
+        let switch = if let Some(switch) = self.views.calendar_switch.clone() {
+            switch
+        } else {
+            let mode = self.views.calendar_mode;
+            let switch = cx.new(|cx| {
+                Segmented::new(cx)
+                    .with_choices(vec![
+                        PickChoice::new("month", "Month"),
+                        PickChoice::new("week", "Week"),
+                    ])
+                    .with_chosen(if mode == CalendarMode::Week {
+                        "week"
+                    } else {
+                        "month"
+                    })
+            });
+            let events = cx.subscribe_in(
+                &switch,
+                window,
+                |this: &mut ListView, _, event: &SegmentedEvent, window, cx| {
+                    let SegmentedEvent::Picked(key) = event;
+                    let mode = match key.as_ref() {
+                        "week" => CalendarMode::Week,
+                        _ => CalendarMode::Month,
+                    };
+                    this.choose_calendar_mode(mode, window, cx);
+                },
+            );
+            self.views.calendar_switch = Some(switch.clone());
+            self.views.calendar_switch_events = Some(events);
+            switch
+        };
+        let chosen = calendar_mode_key(self.views.calendar_mode);
+        switch.update(cx, |switch, cx| {
+            switch.set_chosen(Some(SharedString::from(chosen)), cx)
+        });
+        switch
+    }
+
+    /// Shows the month or the week.
+    fn choose_calendar_mode(
+        &mut self,
+        mode: CalendarMode,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.views.calendar_mode == mode {
+            return;
+        }
+        match mode {
+            CalendarMode::Week => {
+                self.views.calendar_mode = CalendarMode::Week;
+                let _ = self.ensure_week_view(cx);
+            }
+            CalendarMode::Month => self.views.calendar_mode = CalendarMode::Month,
+        }
+        cx.notify();
     }
 
     /// The board view, made the first time the board is shown.
@@ -905,7 +1006,20 @@ impl ListView {
                     .child(form),
             );
         }
-        let view = self.ensure_calendar_view(window, cx);
+        let switch = self.calendar_heading_switch(window, cx);
+        let view: AnyElement = if self.views.calendar_mode == CalendarMode::Month {
+            let view = self.ensure_calendar_view(window, cx);
+            view.update(cx, |view, cx| {
+                view.set_heading_switch(Some(switch.clone().into()), cx)
+            });
+            view.into_any_element()
+        } else {
+            let view = self.ensure_week_view(cx);
+            view.update(cx, |view, cx| {
+                view.set_heading_switch(Some(switch.clone().into()), cx)
+            });
+            view.into_any_element()
+        };
         body = body.child(
             div()
                 .flex()
@@ -1205,6 +1319,37 @@ pub(super) fn grouped(number: u64) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+/// The key of a calendar mode in the heading switch.
+fn calendar_mode_key(mode: CalendarMode) -> &'static str {
+    if mode == CalendarMode::Week {
+        "week"
+    } else {
+        "month"
+    }
+}
+
+/// A calendar's items as the week view draws them.
+fn week_items(page: &CalendarPage) -> Vec<WeekItem> {
+    page.items
+        .iter()
+        .map(|row| WeekItem {
+            row: page.move_day.as_ref().and(row.row_key.clone()),
+            name: row.name.clone(),
+            detail: row.detail.clone(),
+            day: row.day.clone(),
+            minute: row.minute,
+            time: row
+                .time
+                .as_deref()
+                .filter(|time| !time.trim().is_empty())
+                .map(str::to_string),
+            end_day: row.end_day.clone(),
+            end_minute: row.end_minute,
+            opens: row.opens.clone(),
+        })
+        .collect()
 }
 
 /// A calendar's items as the calendar view draws them.
