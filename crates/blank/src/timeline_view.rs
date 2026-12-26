@@ -8,11 +8,14 @@ use blank_ui::{
     Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, Tooltip, icons,
 };
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
-    FontWeight, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle, Subscription, Task, Window,
-    canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyBinding, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
+    Render, ScrollEvent, ScrollHandle, Subscription, Task, Window, actions, canvas, div, fill,
+    point, prelude::*, px, size,
 };
+
+actions!(timeline, [TimelineUp, TimelineDown, TimelineEnter]);
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, day_text, days_from_civil, parse_day, weekday};
 
@@ -358,6 +361,7 @@ fn paint_grid(
     today: Option<i64>,
     left: f64,
     hovered_row: Option<usize>,
+    selected_row: Option<usize>,
     rows_scroll: ScrollHandle,
     colors: ThemeColors,
 ) {
@@ -387,12 +391,16 @@ fn paint_grid(
                 );
             }
         }
-        if let Some(row) = hovered_row {
-            let y = f32::from(rows_scroll.offset().y) + row as f32 * ROW_HEIGHT;
-            let top = (bounds.top() + px(y)).max(bounds.top());
-            let bottom = (bounds.top() + px(y + ROW_HEIGHT)).min(bounds.bottom());
-            let right = days_left + px(metrics.days_width);
-            paint_rect(window, days_left, top, right, bottom, colors.hover);
+        for (slot, row) in [hovered_row, selected_row].into_iter().enumerate() {
+            if let Some(row) = row
+                && (slot == 0 || selected_row != hovered_row)
+            {
+                let y = f32::from(rows_scroll.offset().y) + row as f32 * ROW_HEIGHT;
+                let top = (bounds.top() + px(y)).max(bounds.top());
+                let bottom = (bounds.top() + px(y + ROW_HEIGHT)).min(bounds.bottom());
+                let right = days_left + px(metrics.days_width);
+                paint_rect(window, days_left, top, right, bottom, colors.hover);
+            }
         }
         match scale {
             Scale::Days | Scale::Weeks => {
@@ -478,6 +486,10 @@ pub struct TimelineView {
     today: Option<i64>,
     /// The bars shown, in the order of their rows.
     entries: Vec<Entry>,
+    /// The row the keys are on, if any.
+    selected: Option<usize>,
+    /// The keyboard's handle on the timeline.
+    focus_handle: FocusHandle,
     /// Whether bars with a row may be dragged, stretched at the start, or at the end.
     move_enabled: bool,
     start_stretch_enabled: bool,
@@ -540,6 +552,8 @@ impl TimelineView {
         Self {
             today: parse_day(today).map(days_from_civil),
             entries: Vec::new(),
+            selected: None,
+            focus_handle: cx.focus_handle().tab_stop(true),
             move_enabled: false,
             start_stretch_enabled: false,
             end_stretch_enabled: false,
@@ -566,6 +580,7 @@ impl TimelineView {
     /// Shows `bars` in the order of their rows.
     pub fn show(&mut self, bars: &[TimelineBar], cx: &mut Context<Self>) {
         self.entries = bars.iter().cloned().map(entry_from).collect();
+        self.selected = self.selected.filter(|index| *index < self.entries.len());
         if self.opening
             && let Some((width, _)) = self.measured
         {
@@ -1235,6 +1250,42 @@ impl TimelineView {
         self.bar_hit(row, left, x_days, y_row).map(|_| row)
     }
 
+    /// Moves the keys a row down or up, keeping the marked row in view.
+    fn step_selected(&mut self, down: bool, cx: &mut Context<Self>) {
+        if self.entries.is_empty() {
+            self.selected = None;
+            return;
+        }
+        let next = match (self.selected, down) {
+            (None, _) => 0,
+            (Some(index), true) => (index + 1).min(self.entries.len() - 1),
+            (Some(index), false) => index.saturating_sub(1),
+        };
+        self.selected = Some(next);
+        self.rows_scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
+    fn on_up(&mut self, _: &TimelineUp, _window: &mut Window, cx: &mut Context<Self>) {
+        self.step_selected(false, cx);
+    }
+
+    fn on_down(&mut self, _: &TimelineDown, _window: &mut Window, cx: &mut Context<Self>) {
+        self.step_selected(true, cx);
+    }
+
+    /// Opens the sheet of the marked row, when it opens one.
+    fn on_enter(&mut self, _: &TimelineEnter, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(opens) = self
+            .selected
+            .and_then(|index| self.entries.get(index))
+            .and_then(|entry| entry.bar.opens.clone())
+        else {
+            return;
+        };
+        cx.emit(TimelineEvent::Opened(opens));
+    }
+
     /// One row: its name and detail at the left, its bar at its days.
     fn render_row(
         &self,
@@ -1334,9 +1385,10 @@ impl TimelineView {
                     .h_full()
                     .min_w_0()
                     .overflow_hidden()
-                    .when(self.hovered_row == Some(index), |this| {
-                        this.bg(colors.hover)
-                    })
+                    .when(
+                        self.hovered_row == Some(index) || self.selected == Some(index),
+                        |this| this.bg(colors.hover),
+                    )
                     .child(name),
             )
             .child(days)
@@ -1345,6 +1397,22 @@ impl TimelineView {
 }
 
 impl EventEmitter<TimelineEvent> for TimelineView {}
+
+impl Focusable for TimelineView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+/// Registers the timeline's key bindings under the key context `Timeline`. Call once at
+/// start-up.
+pub fn bind_timeline_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", TimelineUp, Some("Timeline")),
+        KeyBinding::new("down", TimelineDown, Some("Timeline")),
+        KeyBinding::new("enter", TimelineEnter, Some("Timeline")),
+    ]);
+}
 
 impl Render for TimelineView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1520,6 +1588,7 @@ impl Render for TimelineView {
         let scale = self.scale;
         let today = self.today;
         let hovered_row = self.hovered_row;
+        let selected = self.selected;
         let rows_scroll = self.rows_scroll.clone();
         let grid = canvas(
             |_, _, _| {},
@@ -1532,6 +1601,7 @@ impl Render for TimelineView {
                     today,
                     left,
                     hovered_row,
+                    selected,
                     rows_scroll,
                     colors,
                 );
@@ -1663,19 +1733,22 @@ impl Render for TimelineView {
                 });
                 let down_entity = down_entity.clone();
                 let down_read = down_read.clone();
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                         return;
                     }
                     let bounds = down_read.get();
-                    down_entity
+                    let focus = down_entity
                         .update(cx, |this, cx| {
                             if let Some(bounds) = bounds {
                                 this.pointer_down(bounds, event.position, cx);
                             }
-                            cx.notify();
+                            this.focus_handle.clone()
                         })
                         .ok();
+                    if let Some(focus) = focus {
+                        window.focus(&focus, cx);
+                    }
                 });
                 let up_entity = up_entity.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
@@ -1726,6 +1799,11 @@ impl Render for TimelineView {
         .size_full();
         div()
             .id(("timeline-view", cx.entity_id()))
+            .track_focus(&self.focus_handle)
+            .key_context("Timeline")
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_enter))
             .relative()
             .cursor(self.cursor)
             .flex()
