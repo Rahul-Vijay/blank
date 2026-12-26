@@ -102,6 +102,14 @@ pub(super) struct ListViewState {
     calendar_reads: u64,
     /// The span of days the calendar was last asked for.
     calendar_span: Option<(String, String)>,
+    /// The tab, search and filters the calendar was last read under.
+    calendar_query: Option<BoardQueryKey>,
+    /// How many items of each day to keep showing.
+    calendar_shown: HashMap<String, u32>,
+    /// Row keys to keep among their day's items after a move.
+    calendar_include: Vec<Json>,
+    /// The day whose next items are being read.
+    calendar_more_loading: Option<String>,
     /// What a list keeps for its timeline.
     pub(super) timeline: super::list_timeline::TimelineState,
     week_view: Option<Entity<WeekView>>,
@@ -134,6 +142,10 @@ impl ListViewState {
         self.calendar_problem = None;
         self.calendar_reads = self.calendar_reads.wrapping_add(1);
         self.calendar_span = None;
+        self.calendar_query = None;
+        self.calendar_shown.clear();
+        self.calendar_include.clear();
+        self.calendar_more_loading = None;
         self.timeline.clear();
         self.week_view = None;
         self.week_changes = None;
@@ -295,11 +307,18 @@ impl ListView {
             filters: query.filters,
         };
         if self.views.board_query.as_ref() != Some(&query) {
-            self.views.board_query = Some(query);
+            self.views.board_query = Some(query.clone());
             self.views.board_shown.clear();
             self.views.board_include.clear();
             self.views.board_more_loading.clear();
             self.views.board_reads = self.views.board_reads.wrapping_add(1);
+        }
+        if self.views.calendar_query.as_ref() != Some(&query) {
+            self.views.calendar_query = Some(query);
+            self.views.calendar_shown.clear();
+            self.views.calendar_include.clear();
+            self.views.calendar_more_loading = None;
+            self.views.calendar_reads = self.views.calendar_reads.wrapping_add(1);
         }
         let Some(target) = self.views.view_override else {
             return;
@@ -622,9 +641,11 @@ impl ListView {
             }
         } else if let Some(entry) = self.views.calendar_view.as_ref() {
             let days = calendar_days(&calendar);
+            let loading = self.views.calendar_more_loading.clone();
             entry.view.update(cx, |view, cx| {
                 view.set_block(&block, cx);
                 view.set_days(&days, cx);
+                view.set_more_loading(loading.as_deref(), cx);
                 view.set_add_enabled(add, cx);
                 view.set_move_enabled(moving, cx);
             });
@@ -662,6 +683,9 @@ impl ListView {
             return;
         };
         if self.views.calendar_span.as_ref() != Some(&span) {
+            self.views.calendar_shown.clear();
+            self.views.calendar_include.clear();
+            self.views.calendar_more_loading = None;
             self.reload_calendar(cx);
         }
     }
@@ -688,13 +712,40 @@ impl ListView {
         let search = query.search;
         let filters = query.filters;
         let scope = self.scope.clone();
+        let mut showing = Vec::new();
+        if self.views.calendar_mode == CalendarMode::Week {
+            for day in list_calendar::span_days(&first, &last) {
+                showing.push(blank_protocol::CalendarDayShowing {
+                    day,
+                    count: blank_core::CALENDAR_MORE_ITEMS,
+                });
+            }
+        } else if let Some(day) = self
+            .views
+            .calendar_view
+            .as_ref()
+            .and_then(|entry| entry.view.read(cx).opened_day())
+        {
+            let count = self
+                .views
+                .calendar_shown
+                .get(&day)
+                .copied()
+                .unwrap_or(blank_core::CALENDAR_MORE_ITEMS)
+                .max(blank_core::CALENDAR_MORE_ITEMS);
+            self.views.calendar_shown.insert(day.clone(), count);
+            showing.push(blank_protocol::CalendarDayShowing { day, count });
+        }
+        let include = self.views.calendar_include.clone();
         self.views.calendar_reads = self.views.calendar_reads.wrapping_add(1);
         let attempt = self.views.calendar_reads;
-        let asked = store.read(cx).calendar(
+        let asked = store.read(cx).calendar_days(
             &list,
             scope.as_deref(),
             search.as_deref(),
             filters,
+            showing,
+            include,
             &first,
             &last,
             cx,
@@ -752,6 +803,14 @@ impl ListView {
             view.set_move_enabled(moving, cx);
             view
         });
+        if let Some(calendar) = self.views.calendar.as_ref() {
+            let days = calendar_days(calendar);
+            let loading = self.views.calendar_more_loading.clone();
+            view.update(cx, |view, cx| {
+                view.set_days(&days, cx);
+                view.set_more_loading(loading.as_deref(), cx);
+            });
+        }
         let events = cx.subscribe_in(
             &view,
             window,
@@ -791,8 +850,15 @@ impl ListView {
         let moving =
             calendar.is_some_and(|calendar| list_calendar::can_move(calendar, end_declared));
         let stretch = calendar.is_some_and(list_calendar::can_stretch);
+        let more = self
+            .views
+            .calendar
+            .as_ref()
+            .map(week_day_more)
+            .unwrap_or_default();
         let view = cx.new(|cx| {
             let mut view = WeekView::new(&today, items, cx);
+            view.set_day_more(more, cx);
             view.set_add_enabled(add, cx);
             view.set_move_enabled(moving, cx);
             view.set_stretch_enabled(stretch, cx);
@@ -851,7 +917,8 @@ impl ListView {
                     self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
                 }
             }
-            WeekEvent::Shown { .. } | WeekEvent::MoreOn { .. } => {}
+            WeekEvent::Shown { .. } => {}
+            WeekEvent::MoreOn { .. } => {}
         }
     }
 

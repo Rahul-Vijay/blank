@@ -33,6 +33,20 @@ pub(super) fn shift_day(day: &str, delta: i64) -> Option<String> {
     Some(day_text(add_days(parse_day(day)?, delta)))
 }
 
+/// Each day from `first` through `last`, both included, written `YYYY-MM-DD`.
+pub(super) fn span_days(first: &str, last: &str) -> Vec<String> {
+    let (Some(first), Some(last)) = (parse_day(first), parse_day(last)) else {
+        return Vec::new();
+    };
+    let count = days_from_civil(last) - days_from_civil(first);
+    if count < 0 {
+        return Vec::new();
+    }
+    (0..=count)
+        .map(|offset| day_text(add_days(first, offset)))
+        .collect()
+}
+
 /// The time a minute after midnight is written, such as `9:12 am` or `12:00 pm`.
 pub(super) fn time_text(minute: u16) -> String {
     let hour = minute / 60;
