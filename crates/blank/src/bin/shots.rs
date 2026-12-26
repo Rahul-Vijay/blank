@@ -14359,6 +14359,10 @@ mod macos {
         stretched_back: Option<String>,
         /// Switching the timeline to Months and back to Weeks.
         scaled: Option<String>,
+        /// Drawing an arrow from one bar to another and the notice.
+        linked: Option<String>,
+        /// Taking the drawn arrow back with Cmd+Z.
+        linked_back: Option<String>,
         /// Clicking List and finding the list as it was.
         listed: Option<String>,
     }
@@ -16474,6 +16478,102 @@ mod macos {
             settle(cx);
             timeline.scaled = Some("switched to Months and back to Weeks".to_string());
 
+            let link_page = cx.read(|cx| list_view.read(cx).timeline_page().cloned());
+            if link_page.as_ref().is_some_and(|page| page.link.is_some())
+                && let Some(page) = link_page
+                && let Some((from, to, press, release)) = (|| {
+                    for from in 0..page.rows.len() {
+                        let source = &page.rows[from];
+                        if source.row_key.is_none() || source.id.is_none() || source.start.is_none()
+                        {
+                            continue;
+                        }
+                        for (to, target) in page.rows.iter().enumerate() {
+                            if from == to
+                                || target.row_key.is_none()
+                                || target.id.is_none()
+                                || target.start.is_none()
+                                || !target.after.is_empty()
+                            {
+                                continue;
+                            }
+                            let can = cx.read(|cx| {
+                                list_view.read(cx).timeline_can_link_for_scene(from, to, cx)
+                            });
+                            if !can {
+                                continue;
+                            }
+                            if let Some((press, release)) = cx.read(|cx| {
+                                list_view
+                                    .read(cx)
+                                    .timeline_link_points_for_scene(from, to, cx)
+                            }) {
+                                return Some((from, to, press, release));
+                            }
+                        }
+                    }
+                    None
+                })()
+            {
+                let source = page.rows[from].clone();
+                let target = page.rows[to].clone();
+                let source_id = source.id.clone().unwrap_or_default();
+                let target_key = target.row_key.clone();
+                let target_after = |cx: &App| -> Option<Vec<String>> {
+                    let page = list_view.read(cx).timeline_page()?;
+                    let row = page.rows.iter().find(|row| row.row_key == target_key)?;
+                    Some(row.after.clone())
+                };
+                cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
+                cx.simulate_mouse_move(
+                    window,
+                    point(press.x + px(8.0), press.y),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_move(
+                    window,
+                    release,
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_up(window, release, MouseButton::Left, Modifiers::default());
+                wait_until(cx, "the drawn timeline arrow to be saved", |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Saved."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.as_deref() == Some(blank::attention::UNDO)
+                    });
+                    let linked =
+                        target_after(cx).is_some_and(|after| after == vec![source_id.clone()]);
+                    told && linked
+                })?;
+                settle(cx);
+                timeline.linked = Some(format!(
+                    "drew an arrow from \"{}\" to \"{}\": \"Saved.\" with Undo, the later row's after holds {source_id}",
+                    source.name, target.name
+                ));
+                cx.simulate_keystrokes(window, "cmd-z");
+                wait_until(
+                    cx,
+                    "taking the drawn timeline arrow back with Cmd+Z",
+                    |cx| {
+                        let told = view.read(cx).last_toast().is_some_and(|toast| {
+                            toast.words == "Taken back."
+                                && toast.tone == blank_ui::ToastTone::Good
+                                && toast.action.is_none()
+                        });
+                        let gone = target_after(cx).is_some_and(|after| after.is_empty());
+                        told && gone
+                    },
+                )?;
+                settle(cx);
+                timeline.linked_back = Some(
+                    "took it back with Cmd+Z: \"Taken back.\", the later row's after is empty again"
+                        .to_string(),
+                );
+            }
+
             cx.simulate_click(
                 window,
                 point(px(TIMELINE_LIST_CLICK.0), px(TIMELINE_LIST_CLICK.1)),
@@ -17746,6 +17846,12 @@ mod macos {
             println!("list timeline: {line}");
         }
         if let Some(line) = timeline.scaled {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.linked {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.linked_back {
             println!("list timeline: {line}");
         }
         if let Some(line) = timeline.listed {
