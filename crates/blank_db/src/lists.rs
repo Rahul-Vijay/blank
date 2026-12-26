@@ -459,8 +459,8 @@ pub(crate) async fn read_list_page(
 }
 
 impl Database {
-    /// Reads `limit` rows of a list, skipping the first `offset`. With a `scope`, only the
-    /// rows of that process.
+    /// Reads `limit` rows of a list, skipping the first `offset`, and how many rows match in
+    /// all. With a `scope`, only the rows of that process.
     pub fn list_page(
         &self,
         id: impl Into<String>,
@@ -468,14 +468,14 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> impl Future<Output = anyhow::Result<ListPage>> + Send + 'static {
-        let id = id.into();
-        let db = self.clone();
-        self.run(async move {
-            read_only(&db, async |conn| {
-                read_list_page(&mut *conn, &id, scope.as_deref(), limit, offset).await
-            })
-            .await
-            .context("read the list")
+        self.find_list_page(crate::ListFind {
+            list: id.into(),
+            scope,
+            limit,
+            offset,
+            sort: None,
+            search: None,
+            filters: Vec::new(),
         })
     }
 }

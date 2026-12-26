@@ -61,8 +61,8 @@ pub struct ListFind {
 
 impl Database {
     /// Reads `limit` rows of a list, skipping the first `offset`, with a sort, a search and
-    /// filters. `matching` says how many rows match in all when a search or filters were
-    /// given. With a `scope`, only the rows of that process.
+    /// filters. `matching` says how many rows match in all. With a `scope`, only the rows of
+    /// that process.
     pub fn find_list_page(
         &self,
         asked: ListFind,
@@ -71,7 +71,6 @@ impl Database {
         let scope = asked.scope;
         let limit = i32::try_from(asked.limit).unwrap_or(i32::MAX);
         let offset = i32::try_from(asked.offset).unwrap_or(i32::MAX);
-        let wants_matching = asked.search.is_some() || !asked.filters.is_empty();
         let sort = asked.sort;
         let search = asked.search;
         let filters = asked.filters;
@@ -128,7 +127,7 @@ impl Database {
                     keys,
                     edit: read_columns.edit,
                     row_keys,
-                    matching: if wants_matching { matching } else { None },
+                    matching,
                     look: read_columns.look,
                     views: Box::new(read_columns.views),
                 })
