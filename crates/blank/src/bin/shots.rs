@@ -1897,6 +1897,10 @@ mod macos {
                 .map(|(index, (day, time, name, detail))| CalendarItemRow {
                     day: day.to_string(),
                     time: time.map(str::to_string),
+                    minute: None,
+                    end_day: None,
+                    end_time: None,
+                    end_minute: None,
                     name: name.to_string(),
                     detail: detail.to_string(),
                     row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
@@ -1910,10 +1914,13 @@ mod macos {
                 table: "jobs".to_string(),
                 column: "starts_on".to_string(),
                 time: false,
+                end: None,
             }),
             add: Some(CalendarAdd {
                 field: "Starts".to_string(),
                 column: "starts_on".to_string(),
+                time: false,
+                end: None,
             }),
             total,
         }

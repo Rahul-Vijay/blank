@@ -214,6 +214,10 @@ pub(crate) async fn read_calendar(
         items.push(CalendarItemRow {
             day,
             time,
+            minute: None,
+            end_day: None,
+            end_time: None,
+            end_minute: None,
             name,
             detail,
             row_key: crate::edits::parse_row_key(row_key.as_deref())?,
@@ -233,11 +237,14 @@ pub(crate) async fn read_calendar(
             table: decl.table.clone(),
             column: column.table_column.clone(),
             time: matches!(type_name.as_str(), "timestamp" | "timestamptz"),
+            end: None,
         });
         if decl.can_add && matches!(column.spec.kind, FieldKind::Date | FieldKind::Moment) {
             add = Some(CalendarAdd {
                 field: column.view_column.clone().unwrap_or_else(|| day.clone()),
                 column: column.table_column.clone(),
+                time: matches!(type_name.as_str(), "timestamp" | "timestamptz"),
+                end: None,
             });
         }
     }

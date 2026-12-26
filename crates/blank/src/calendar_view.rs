@@ -1274,6 +1274,10 @@ mod tests {
         let row = |name: &str, time: Option<&str>| CalendarItemRow {
             day: "2026-12-20".to_string(),
             time: time.map(str::to_string),
+            minute: None,
+            end_day: None,
+            end_time: None,
+            end_minute: None,
             name: name.to_string(),
             detail: String::new(),
             row_key: None,

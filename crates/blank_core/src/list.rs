@@ -585,6 +585,18 @@ pub struct CalendarItemRow {
     /// The time of day as the list writes it, when the column holds a time.
     #[serde(default)]
     pub time: Option<String>,
+    /// Minutes after midnight of `time`, when there is a time.
+    #[serde(default)]
+    pub minute: Option<u16>,
+    /// The day the item ends as `YYYY-MM-DD`, when the calendar has an end and it is set.
+    #[serde(default)]
+    pub end_day: Option<String>,
+    /// The end's time of day as the list writes it, when the end column holds a time.
+    #[serde(default)]
+    pub end_time: Option<String>,
+    /// Minutes after midnight of `end_time`, when there is one.
+    #[serde(default)]
+    pub end_minute: Option<u16>,
     /// What names the item: the calendar's `name` column, or the list's first column.
     pub name: String,
     /// What stands under the name, or empty.
@@ -608,6 +620,10 @@ pub struct DayMove {
     pub column: String,
     /// Whether the column holds a time of day as well as a day.
     pub time: bool,
+    /// The table column that holds the end, when the calendar has one and `"edit"`
+    /// names it.
+    #[serde(default)]
+    pub end: Option<SpanColumn>,
 }
 
 /// The field of a list's new-row form that holds a day, for adding a row from a calendar.
@@ -617,6 +633,32 @@ pub struct CalendarAdd {
     pub field: String,
     /// The table column the field writes.
     pub column: String,
+    /// Whether the day field holds a time of day as well as a day.
+    #[serde(default)]
+    pub time: bool,
+    /// The end field of the new-row form, when the calendar's end column is one.
+    #[serde(default)]
+    pub end: Option<CalendarAddEnd>,
+}
+
+/// The new-row form's end field, for adding a row from a calendar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarAddEnd {
+    /// The field's name in the new-row form: the list's view column name.
+    pub field: String,
+    /// The table column the field writes.
+    pub column: String,
+    /// Whether the end field holds a time of day as well as a day.
+    pub time: bool,
+}
+
+/// One table column a view writes to hold a day, and whether it holds a time of day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpanColumn {
+    /// The table column behind the view's column.
+    pub column: String,
+    /// Whether the column holds a time of day as well as a day.
+    pub time: bool,
 }
 
 /// How much room a column asks for across the window.
