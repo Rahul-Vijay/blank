@@ -2,11 +2,22 @@
 //! stand under the table and how many rows the page shows.
 
 use blank_core::{ListLook, ListPage};
-use gpui::Context;
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles, TooltipExt, icons, sizes};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use crate::list_choices::grouped;
 
-use super::{ListNotice, ListView};
+use super::{ListNotice, ListView, ROW_EDGE};
+
+/// The room between the parts along the page line.
+const PAGE_LINE_GAP: f32 = 12.0;
+/// The room between the back arrow, the page numbers and the on arrow.
+const PAGE_GAP: f32 = 6.0;
+/// How wide the gap in the page numbers is.
+const PAGE_DOTS_WIDTH: f32 = 18.0;
+/// How wide a page number is at least.
+const PAGE_NUMBER_MIN: f32 = 26.0;
 
 /// Where a list is in its pages: the page asked for, the page shown, and the page size
 /// the window last learned from the list.
@@ -92,6 +103,124 @@ impl ListView {
     /// Moves the page asked for to `last`, for when it no longer exists.
     pub fn clamp_page(&mut self, last: usize) {
         self.pages.clamp(last);
+    }
+
+    /// The words and page buttons under a list that has more rows than one page holds.
+    pub(super) fn page_line(
+        &mut self,
+        _list_width: f32,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let page = self.page.as_ref()?;
+        let per_page = page.look.per_page;
+        let total = page.matching.unwrap_or(page.rows.len() as u64);
+        if total <= u64::from(per_page) {
+            return None;
+        }
+        let pages = page_count(total, per_page);
+        let page_no = self.pages.shown.clamp(1, pages);
+        let words = page_words(page_no, per_page, total);
+        let marks = page_marks(page_no, pages);
+        let colors = cx.theme().colors;
+        let previous = Button::new("list-page-previous", "")
+            .plain()
+            .icon_only(icons::CHEVRON_LEFT)
+            .disabled(page_no <= 1)
+            .on_click(cx.listener(|this, _, _, cx| this.turn_page(false, cx)));
+        let next = Button::new("list-page-next", "")
+            .plain()
+            .icon_only(icons::CHEVRON_RIGHT)
+            .disabled(page_no >= pages)
+            .on_click(cx.listener(|this, _, _, cx| this.turn_page(true, cx)));
+        let mut numbers = div().flex().items_center().gap(px(2.0)).flex_none();
+        for mark in marks {
+            match mark {
+                PageMark::Gap => {
+                    numbers = numbers.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .w(px(PAGE_DOTS_WIDTH))
+                            .h(px(26.0))
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child("…"),
+                    );
+                }
+                PageMark::Number(number) => {
+                    let chosen = number == page_no;
+                    let number_text = number.to_string();
+                    let button = div()
+                        .id(("list-page-number", number))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .h(px(26.0))
+                        .min_w(px(PAGE_NUMBER_MIN))
+                        .px(px(8.0))
+                        .rounded(px(sizes::CORNER_SMALL))
+                        .text_button()
+                        .text_color(if chosen { colors.ink } else { colors.soft })
+                        .when(chosen, |this| this.bg(colors.pick))
+                        .when(!chosen, |this| {
+                            this.cursor_pointer().hover(move |style| {
+                                style.bg(colors.btn_over).text_color(colors.ink)
+                            })
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.go_to_page(number, cx)))
+                        .child(number_text);
+                    numbers = numbers.child(button);
+                }
+            }
+        }
+        let pager = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(PAGE_GAP))
+            .child(
+                div()
+                    .id("list-page-previous-tip")
+                    .flex_none()
+                    .with_tooltip("Previous page")
+                    .child(previous),
+            )
+            .child(numbers)
+            .child(
+                div()
+                    .id("list-page-next-tip")
+                    .flex_none()
+                    .with_tooltip("Next page")
+                    .child(next),
+            );
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap(px(PAGE_LINE_GAP))
+                .h(px(sizes::CONTROL_HEIGHT))
+                .w_full()
+                .px(px(ROW_EDGE))
+                .border_t_1()
+                .border_color(colors.edge)
+                .bg(colors.bg)
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_meta()
+                        .text_color(colors.soft)
+                        .child(words),
+                )
+                .child(pager)
+                .into_any_element(),
+        )
     }
 
     /// Shows `page` of the open list, if it is not already the page asked for.

@@ -2191,16 +2191,20 @@ impl Render for ListView {
             root = root.child(row);
         }
 
-        let Some(page) = self.page.as_ref() else {
-            return root;
-        };
-
         let choices = self.current_choices();
         let finding = choices.is_finding();
         let board_shown = self.shows_board();
         let calendar_shown = self.shows_calendar();
         let rows_view_hidden = board_shown || calendar_shown;
         let list_width = self.list_room_width(window);
+        let mut page_line = if rows_view_hidden {
+            None
+        } else {
+            self.page_line(list_width, window, cx)
+        };
+        let Some(page) = self.page.as_ref() else {
+            return root;
+        };
         let geometry = self.table_geometry(page, list_width);
         let room_width = list_width - COLUMNS_EDGE;
         let rows_empty = page.rows.is_empty();
@@ -2422,7 +2426,8 @@ impl Render for ListView {
                         .child(tracker)
                         .child(sideways_scroll_area(scroll.clone(), false, None)),
                 )
-                .child(self.rows_scrollbar(&bar_scroll, bar_room));
+                .child(self.rows_scrollbar(&bar_scroll, bar_room))
+                .when_some(page_line.take(), |root, line| root.child(line));
         }
         let row_count = page.rows.len() + usize::from(can_add);
         let rows = uniform_list(
@@ -2516,5 +2521,6 @@ impl Render for ListView {
                     .child(sideways_scroll_area(scroll.clone(), false, None)),
             )
             .child(self.rows_scrollbar(&bar_scroll, bar_room))
+            .when_some(page_line, |root, line| root.child(line))
     }
 }
