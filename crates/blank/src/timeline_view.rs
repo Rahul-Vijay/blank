@@ -4,10 +4,10 @@ use std::{cell::Cell, rc::Rc};
 
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles, icons};
+use blank_ui::{Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, icons};
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, Entity, FontWeight, Hsla, Pixels, Render,
-    Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
+    ScrollHandle, Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
@@ -62,6 +62,9 @@ const NAME_WIDTH: f32 = 240.0;
 const NAME_WIDTH_NARROW: f32 = 180.0;
 /// The height of the heading line.
 const HEADING_HEIGHT: f32 = 32.0;
+const ROW_HEIGHT: f32 = 36.0;
+const BAR_HEIGHT: f32 = 20.0;
+const BAR_LEAST_WIDTH: f32 = 6.0;
 /// The heights of the two lines over the days: months and years, then days.
 const LINE_ONE: f32 = 18.0;
 const LINE_TWO: f32 = 22.0;
@@ -71,6 +74,30 @@ const HEADER_HEIGHT: f32 = LINE_ONE + LINE_TWO;
 /// The short name of a month, such as `Jan`.
 fn short_month(month: u8) -> &'static str {
     &MONTH_NAMES[usize::from(month - 1)][..3]
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    bar: TimelineBar,
+    start: Option<i64>,
+    end: Option<i64>,
+}
+
+fn entry_from(bar: TimelineBar) -> Entry {
+    let start = bar
+        .start
+        .as_deref()
+        .and_then(parse_day)
+        .map(days_from_civil);
+    let end = match (
+        start,
+        bar.end.as_deref().and_then(parse_day).map(days_from_civil),
+    ) {
+        (Some(first), Some(last)) if last >= first => Some(last),
+        (Some(first), _) => Some(first),
+        _ => None,
+    };
+    Entry { bar, start, end }
 }
 
 /// The widths the part is laid out with.
@@ -233,6 +260,10 @@ fn paint_grid(
 pub struct TimelineView {
     /// Today's day as days from 1 January 1970.
     today: Option<i64>,
+    /// The bars shown, in the order of their rows.
+    entries: Vec<Entry>,
+    /// Where the rows are scrolled to upwards and downwards.
+    rows_scroll: ScrollHandle,
     /// The words that head the name column.
     name_heading: String,
     /// The days' width.
@@ -273,6 +304,8 @@ impl TimelineView {
         );
         Self {
             today: parse_day(today).map(days_from_civil),
+            entries: Vec::new(),
+            rows_scroll: ScrollHandle::new(),
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
             left_day: 0.0,
@@ -282,6 +315,12 @@ impl TimelineView {
             segmented,
             _segmented_events: events,
         }
+    }
+
+    /// Shows `bars` in the order of their rows.
+    pub fn show(&mut self, bars: &[TimelineBar], cx: &mut Context<Self>) {
+        self.entries = bars.iter().cloned().map(entry_from).collect();
+        cx.notify();
     }
 
     /// Changes the scale from the switch, keeping the day at the left edge.
@@ -473,6 +512,86 @@ impl TimelineView {
             self.initialized = true;
             cx.notify();
         }
+    }
+
+    /// One row: its name and detail at the left, its bar at its days.
+    fn render_row(
+        &self,
+        index: usize,
+        entry: &Entry,
+        metrics: Metrics,
+        left: f64,
+        colors: ThemeColors,
+    ) -> AnyElement {
+        let dw = f64::from(self.scale.day_width());
+        let mut days = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden();
+        if let (Some(start), Some(end)) = (entry.start, entry.end) {
+            let x = ((start as f64 - left) * dw) as f32;
+            let width = (((end - start + 1) as f64 * dw) as f32).max(BAR_LEAST_WIDTH);
+            if x + width > 0.0 && x < metrics.days_width {
+                days = days.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px((ROW_HEIGHT - BAR_HEIGHT) * 0.5))
+                        .w(px(width))
+                        .h(px(BAR_HEIGHT))
+                        .rounded(px(4.0))
+                        .bg(colors.wait_line),
+                );
+            }
+        }
+        let mut name = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h_full()
+            .w_full()
+            .min_w_0()
+            .px(px(6.0))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child(entry.bar.name.clone()),
+            );
+        if !entry.bar.detail.is_empty() {
+            name = name.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(entry.bar.detail.clone()),
+            );
+        }
+        div()
+            .id(("timeline-row", index))
+            .relative()
+            .flex_none()
+            .flex()
+            .h(px(ROW_HEIGHT))
+            .w_full()
+            .border_b_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(metrics.name_width))
+                    .h_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(name),
+            )
+            .child(days)
+            .into_any_element()
     }
 }
 
@@ -704,7 +823,30 @@ impl Render for TimelineView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .child(grid),
+                    .child(grid)
+                    .child(
+                        div()
+                            .id(("timeline-rows", cx.entity_id()))
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.rows_scroll)
+                            .children(self.entries.iter().enumerate().map(|(index, entry)| {
+                                self.render_row(index, entry, metrics, left, colors)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .w(px(10.0))
+                            .child(Scrollbar::vertical("timeline-scrollbar", &self.rows_scroll)),
+                    ),
             )
             .child(measure)
     }
