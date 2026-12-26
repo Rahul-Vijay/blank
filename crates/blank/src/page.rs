@@ -212,8 +212,12 @@ impl PageView {
                 .iter()
                 .map(|name| PickChoice::new(name.clone(), name.clone()))
                 .collect();
-            let segmented =
-                cx.new(|cx| Segmented::new(cx).with_choices(choices).with_chosen(chosen));
+            let segmented = cx.new(|cx| {
+                Segmented::new(cx)
+                    .with_choices(choices)
+                    .with_chosen(chosen)
+                    .small()
+            });
             let event = cx.subscribe(
                 &segmented,
                 move |this: &mut PageView, _, event: &SegmentedEvent, cx| {
