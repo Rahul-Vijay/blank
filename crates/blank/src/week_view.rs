@@ -1,7 +1,9 @@
 //! A week of a calendar drawn with the hours down the side.
 
 use std::{
+    cell::RefCell,
     mem::MaybeUninit,
+    rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -9,8 +11,9 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
-    AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, ScrollHandle,
-    SharedString, Task, Window, div, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, canvas, div, point,
+    prelude::*, px, relative,
 };
 
 use crate::days::{
@@ -154,6 +157,47 @@ fn local_minute() -> u16 {
 /// The height in the hours of a minute after midnight.
 fn minute_to_y(minute: u16) -> f32 {
     f32::from(minute) * PX_PER_MINUTE
+}
+
+/// The minute after midnight, in steps of 15, that a height in the hours falls on.
+fn minute_from_y(y: f32) -> u16 {
+    let steps = (y / PX_PER_MINUTE / 15.0).round();
+    (steps * 15.0).clamp(0.0, 1425.0) as u16
+}
+
+/// What is dragged when a timed block moves.
+#[derive(Clone)]
+struct MoveDrag {
+    index: usize,
+}
+
+/// A move in progress: what is dragged, how it was grabbed, and where it will land.
+struct MoveState {
+    drag: MoveDrag,
+    grab_y: f32,
+    target: Option<(usize, u16)>,
+}
+
+/// The empty face that follows the pointer while a week item is dragged.
+struct WeekDragGhost;
+
+impl Render for WeekDragGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Keeps the bounds of an area for working out where a drag lands.
+fn track_bounds(cell: Rc<RefCell<Option<Bounds<Pixels>>>>) -> AnyElement {
+    canvas(
+        move |bounds, _, _| *cell.borrow_mut() = Some(bounds),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
 }
 
 /// One timed item in its day's column.
@@ -384,6 +428,8 @@ fn timed_block(
     inner_id: (&'static str, usize),
     item: &WeekItem,
     block: &TimedBlock,
+    movable: bool,
+    faint: bool,
     colors: ThemeColors,
     cx: &mut Context<WeekView>,
 ) -> gpui::Div {
@@ -411,6 +457,7 @@ fn timed_block(
         .border_color(colors.fill)
         .bg(colors.fill)
         .hover(move |style| style.border_color(colors.edge_over))
+        .when(faint, |this| this.opacity(0.4))
         .child(
             div()
                 .min_w_0()
@@ -438,6 +485,17 @@ fn timed_block(
                 cx.stop_propagation();
                 cx.emit(WeekEvent::Opened(sheet.clone()));
             }));
+    }
+    if movable {
+        let entity = cx.entity().downgrade();
+        let drag = MoveDrag { index: block.index };
+        element =
+            element
+                .cursor_grab()
+                .on_drag(drag, move |drag: &MoveDrag, offset, window, cx| {
+                    let _ = entity.update(cx, |this, cx| this.begin_move(drag, offset, window, cx));
+                    cx.new(|_| WeekDragGhost)
+                });
     }
     div()
         .absolute()
@@ -530,6 +588,12 @@ pub struct WeekView {
     _now_task: Option<Task<()>>,
     /// Whether a click on an empty place adds something there.
     add_enabled: bool,
+    /// Whether items with a row can be dragged to another place.
+    move_enabled: bool,
+    /// Where the hours stand on screen, last drawn.
+    hours_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// The timed block being dragged, when one is.
+    move_state: Option<MoveState>,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
 }
@@ -562,6 +626,9 @@ impl WeekView {
             now_fixed: false,
             _now_task: None,
             add_enabled: false,
+            move_enabled: false,
+            hours_bounds: Rc::new(RefCell::new(None)),
+            move_state: None,
             heading_switch: None,
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
@@ -593,6 +660,14 @@ impl WeekView {
     pub fn set_add_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.add_enabled != enabled {
             self.add_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Turns dragging items to another day and time on or off.
+    pub fn set_move_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.move_enabled != enabled {
+            self.move_enabled = enabled;
             cx.notify();
         }
     }
@@ -646,6 +721,57 @@ impl WeekView {
         });
         cx.notify();
         true
+    }
+
+    fn move_target(&self, grab_y: f32, pointer: Point<Pixels>) -> Option<(usize, u16)> {
+        let bounds = (*self.hours_bounds.borrow())?;
+        let left = f32::from(bounds.left());
+        let top = f32::from(bounds.top());
+        let height = f32::from(bounds.size.height);
+        let width = f32::from(bounds.size.width) - SCROLLBAR_ROOM - GUTTER_WIDTH;
+        if width <= 0.0 || f32::from(pointer.y) < top || f32::from(pointer.y) > top + height {
+            return None;
+        }
+        let x = f32::from(pointer.x) - left - GUTTER_WIDTH;
+        if x < 0.0 || x > width {
+            return None;
+        }
+        let day_index = ((x / (width / 7.0)).floor() as usize).min(6);
+        let content_y = f32::from(pointer.y) - top - f32::from(self.scroll.offset().y);
+        Some((day_index, minute_from_y(content_y - grab_y)))
+    }
+
+    /// Notes that a timed block has started being dragged.
+    fn begin_move(
+        &mut self,
+        drag: &MoveDrag,
+        offset: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let grab_y = f32::from(offset.y);
+        let target = self.move_target(grab_y, window.mouse_position());
+        self.move_state = Some(MoveState {
+            drag: drag.clone(),
+            grab_y,
+            target,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Notes where the pointer is while a timed block is dragged.
+    fn move_pointer(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let target = match self.move_state.as_ref() {
+            Some(state) => self.move_target(state.grab_y, pointer),
+            None => return,
+        };
+        if let Some(state) = self.move_state.as_mut()
+            && state.target != target
+        {
+            state.target = target;
+            cx.notify();
+        }
     }
 
     /// Turns the shown week by `delta` weeks.
@@ -948,10 +1074,17 @@ impl WeekView {
             }
             for block in blocks.iter().filter(|block| block.day_index == index) {
                 let item = &self.items[block.index];
+                let movable = self.move_enabled && item.row.is_some();
+                let faint = self
+                    .move_state
+                    .as_ref()
+                    .is_some_and(|state| state.drag.index == block.index);
                 column = column.child(timed_block(
                     ("week-item", block.index),
                     item,
                     block,
+                    movable,
+                    faint,
                     colors,
                     cx,
                 ));
@@ -1000,6 +1133,7 @@ impl WeekView {
                     .w(px(SCROLLBAR_ROOM))
                     .child(Scrollbar::vertical("week-hours-scrollbar", &self.scroll)),
             )
+            .child(track_bounds(self.hours_bounds.clone()))
     }
 
     /// The heading line: the week in words, and Today with the two arrows.
@@ -1056,14 +1190,24 @@ impl EventEmitter<WeekEvent> for WeekView {}
 
 impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.move_state.is_some() && !cx.has_active_drag() {
+            self.move_state = None;
+        }
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
         let heads = self.day_heads(colors);
         let all_day = self.all_day_line(colors, cx);
         let hours = self.hours_view(colors, cx);
+        let drag_moves = cx.entity().downgrade();
         div()
             .id("week-view")
             .track_focus(&self.focus_handle)
+            .on_drag_move::<MoveDrag>(move |event: &gpui::DragMoveEvent<MoveDrag>, _, cx| {
+                let pointer = event.event.position;
+                drag_moves
+                    .update(cx, |this, cx| this.move_pointer(pointer, cx))
+                    .ok();
+            })
             .flex()
             .flex_col()
             .flex_1()
