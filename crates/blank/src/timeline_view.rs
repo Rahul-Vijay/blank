@@ -936,7 +936,10 @@ impl TimelineView {
                 + self.rows_scroll.offset().y
                 + px(to as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5),
         );
-        (bounds.contains(&press) && bounds.contains(&release)).then_some((press, release))
+        let days_right = days_left + px(metrics.days_width);
+        let in_days =
+            |p: Point<Pixels>| p.x >= days_left && p.x <= days_right && bounds.contains(&p);
+        (in_days(press) && in_days(release)).then_some((press, release))
     }
 
     /// Whether the bar at `to` may take a link from the bar at `from`, for scenes.
