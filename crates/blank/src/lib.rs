@@ -39,6 +39,7 @@ pub mod timeline_view;
 pub mod today;
 pub mod tour;
 pub mod update;
+pub mod week_view;
 
 use std::path::PathBuf;
 
