@@ -638,7 +638,7 @@ impl ListView {
         for day in &mut calendar.days {
             calendar_view::order_items_by_time(&mut day.items);
         }
-        let block = calendar_block(&calendar);
+        let block = calendar_block(&calendar, &self.views.calendar_include);
         let add = calendar.add.is_some();
         let moving = list_calendar::can_move(&calendar, self.calendar_end_declared());
         let stretch = list_calendar::can_stretch(&calendar);
@@ -2015,9 +2015,19 @@ fn week_items(page: &CalendarPage) -> Vec<WeekItem> {
         .collect()
 }
 
-/// A calendar's items as the calendar view draws them.
-fn calendar_block(page: &CalendarPage) -> Block {
+/// A calendar's items as the calendar view draws them, with included rows first.
+fn calendar_block(page: &CalendarPage, include: &[Json]) -> Block {
     let rows = unique_rows(page);
+    let rows: Vec<CalendarItemRow> = if include.is_empty() {
+        rows
+    } else {
+        let (included, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
+            row.row_key
+                .as_ref()
+                .is_some_and(|key| include.contains(key))
+        });
+        included.into_iter().chain(rest).collect()
+    };
     let movable = page.move_day.is_some();
     let items = rows.iter().map(|row| calendar_item(row, movable)).collect();
     Block::Calendar {
