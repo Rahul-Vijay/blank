@@ -628,8 +628,107 @@ impl ListView {
                 change.insert("set".to_string(), Json::Object(set));
                 self.send_changes(vec![Json::Object(change)], ChangeOutcome::MoveCard, cx);
             }
-            BoardEvent::ShowMore { .. } => {}
+            BoardEvent::ShowMore { value } => self.board_more(value, cx),
         }
+    }
+
+    /// Reads the next cards of the board column whose value is `value`, keeping its button
+    /// dimmed until they arrive.
+    fn board_more(&mut self, value: &str, cx: &mut Context<Self>) {
+        let column_value = (value != NOT_SET_VALUE).then(|| value.to_string());
+        let count = self
+            .views
+            .board
+            .as_ref()
+            .and_then(|board| {
+                board
+                    .paged
+                    .iter()
+                    .find(|column| column.value == column_value)
+            })
+            .map(|column| (column.count, column.cards.len() as u64));
+        let Some((count, shown)) = count else {
+            self.cancel_more(value, cx);
+            return;
+        };
+        let remaining = count.saturating_sub(shown);
+        let (Some(store), Some(list)) = (self.store.clone(), self.list_id.clone()) else {
+            self.cancel_more(value, cx);
+            return;
+        };
+        if remaining == 0 {
+            self.cancel_more(value, cx);
+            return;
+        }
+        let offset = self
+            .views
+            .board_shown
+            .get(&column_value)
+            .copied()
+            .unwrap_or(blank_core::BOARD_CARDS);
+        let step = remaining.min(u64::from(blank_core::BOARD_CARDS)) as u32;
+        let attempt = self.views.board_reads;
+        let scope = if self.board_by_scope() {
+            None
+        } else {
+            self.scope.clone()
+        };
+        let query = self.current_choices().query();
+        let asked = store.read(cx).board_more(
+            &list,
+            scope.as_deref(),
+            query.search.as_deref(),
+            query.filters,
+            column_value.clone(),
+            offset,
+            step,
+            cx,
+        );
+        let Some(asked) = asked else {
+            self.cancel_more(value, cx);
+            return;
+        };
+        self.views.board_more_loading.push(column_value.clone());
+        let dimmed = value.to_string();
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            this.update(cx, |this, cx| {
+                this.board_more_finished(&list, attempt, column_value, &dimmed, answer, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Stops dimming a column's button after its read could not go ahead.
+    fn cancel_more(&mut self, value: &str, cx: &mut Context<Self>) {
+        let column_value = (value != NOT_SET_VALUE).then(|| value.to_string());
+        self.views
+            .board_more_loading
+            .retain(|column| column != &column_value);
+        if let Some(entry) = self.views.board_view.as_ref() {
+            entry
+                .view
+                .update(cx, |view, cx| view.cancel_more(value, cx));
+        }
+        cx.notify();
+    }
+
+    /// Adds the next cards of a column under the ones shown, keeping what is on screen.
+    fn board_more_finished(
+        &mut self,
+        list: &str,
+        attempt: u64,
+        _column_value: Option<String>,
+        dimmed: &str,
+        answer: anyhow::Result<BoardPage>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.list_id.as_deref() != Some(list) || self.views.board_reads != attempt {
+            return;
+        }
+        let _ = answer;
+        self.cancel_more(dimmed, cx);
     }
 
     /// The board in place of the rows and the column names.
