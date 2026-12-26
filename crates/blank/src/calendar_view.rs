@@ -12,8 +12,9 @@ use gpui::{
 };
 
 use crate::days::{
-    Day, MONTH_NAMES, WEEKDAY_NAMES, WEEKDAY_SHORT, add_days, day_text, first_weekday, month_len,
-    parse_day, parse_month, shift_month, shift_month_to, weekday, weeks_in_month,
+    Day, MONTH_NAMES, WEEKDAY_NAMES, WEEKDAY_SHORT, add_days, day_text, days_from_civil,
+    first_weekday, month_len, parse_day, parse_month, shift_month, shift_month_to, weekday,
+    weeks_in_month,
 };
 
 actions!(
@@ -38,8 +39,12 @@ const MIN_WEEK_HEIGHT: f32 = 96.0;
 const ITEM_HEIGHT: f32 = 36.0;
 /// The gap between rows of a day's items.
 const ITEM_GAP: f32 = 2.0;
+/// The height of one bar of a multi-day item.
+const BAR_HEIGHT: f32 = 22.0;
 /// The height of one row of an opened day.
 const OPENED_ROW_HEIGHT: f32 = 34.0;
+/// The margin above a list of items, and above and below a week's bars.
+const LIST_GAP: f32 = 4.0;
 
 /// Where a key moves the keys on the month grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +92,47 @@ fn rows_that_fit(grid_height: f32, weeks: usize) -> usize {
         return 0;
     }
     ((list_height + ITEM_GAP) / (ITEM_HEIGHT + ITEM_GAP)).floor() as usize
+}
+
+/// The part of a bar that lies in one week of the month's grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BarPiece {
+    /// The week row the piece lies in, 0 for the grid's first week.
+    week: usize,
+    /// The first and last columns of that week the piece covers, 0 for Monday and 6 for
+    /// Sunday.
+    first: usize,
+    last: usize,
+    /// Whether this piece holds the bar's own first day.
+    rounds_start: bool,
+    /// Whether this piece holds the bar's own last day.
+    rounds_end: bool,
+}
+
+/// The pieces of a bar from `start` through `end`, one for each week of a grid of `weeks`
+/// weeks starting on `grid_start` (a Monday), clipped to the grid.
+fn bar_pieces(start: Day, end: Day, grid_start: Day, weeks: usize) -> Vec<BarPiece> {
+    let grid_end = add_days(grid_start, weeks as i64 * 7 - 1);
+    let first_day = start.max(grid_start);
+    let last_day = end.min(grid_end);
+    let mut pieces = Vec::new();
+    let mut day = first_day;
+    while day <= last_day {
+        let offset = days_from_civil(day) - days_from_civil(grid_start);
+        let week = (offset / 7) as usize;
+        let week_end = add_days(grid_start, (week as i64 + 1) * 7 - 1);
+        let piece_end = last_day.min(week_end);
+        let end_offset = days_from_civil(piece_end) - days_from_civil(grid_start);
+        pieces.push(BarPiece {
+            week,
+            first: (offset % 7) as usize,
+            last: (end_offset % 7) as usize,
+            rounds_start: day == start,
+            rounds_end: piece_end == end,
+        });
+        day = add_days(piece_end, 1);
+    }
+    pieces
 }
 
 /// One item of the block, with its day already read. Items whose day cannot be read are
@@ -239,6 +285,46 @@ fn item_block(name: &str, detail: &str, colors: ThemeColors) -> gpui::Div {
         block = block.child(
             div()
                 .min_w_0()
+                .truncate()
+                .text_meta()
+                .text_color(colors.soft_on)
+                .child(detail.to_string()),
+        );
+    }
+    block
+}
+
+/// The face of one piece of a bar, with its own rounded ends where the bar starts and ends.
+fn bar_block(name: &str, detail: &str, piece: &BarPiece, colors: ThemeColors) -> gpui::Div {
+    let mut block = div()
+        .flex_none()
+        .h_full()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(6.0))
+        .border_1()
+        .border_color(colors.fill)
+        .bg(colors.fill)
+        .when(piece.rounds_start, |this| this.rounded_l(px(4.0)))
+        .when(piece.rounds_end, |this| this.rounded_r(px(4.0)))
+        .child(
+            div()
+                .min_w_0()
+                .flex_shrink(1.0)
+                .truncate()
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(name.to_string()),
+        );
+    if !detail.is_empty() {
+        block = block.child(
+            div()
+                .min_w_0()
+                .flex_shrink(8.0)
                 .truncate()
                 .text_meta()
                 .text_color(colors.soft_on)
@@ -745,6 +831,25 @@ impl Render for CalendarView {
         // The title, month line and weekday line take 80 above the grid.
         let grid_height = (layout_height - 80.0 - opened_height).max(min_grid_height);
         let row_capacity = rows_that_fit(grid_height, weeks);
+        let grid_start = add_days(
+            Day {
+                year,
+                month,
+                day: 1,
+            },
+            -(first as i64),
+        );
+        let mut pieces_by_week: Vec<Vec<(usize, BarPiece)>> = vec![Vec::new(); weeks];
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            if !entry.is_bar() {
+                continue;
+            }
+            for piece in bar_pieces(entry.day, entry.end, grid_start, weeks) {
+                if piece.week < weeks {
+                    pieces_by_week[piece.week].push((entry_index, piece));
+                }
+            }
+        }
 
         let title = div()
             .flex_none()
@@ -815,11 +920,12 @@ impl Render for CalendarView {
             .flex_1()
             .min_h(px(min_grid_height));
 
-        for week in 0..weeks {
+        for (week, week_pieces) in pieces_by_week.into_iter().enumerate() {
             let mut row = div()
                 .flex()
                 .flex_1()
                 .min_h(px(MIN_WEEK_HEIGHT))
+                .when(!week_pieces.is_empty(), |this| this.relative())
                 .when(week + 1 < weeks, |this| {
                     this.border_b_1().border_color(colors.line)
                 });
@@ -922,7 +1028,7 @@ impl Render for CalendarView {
                             row_capacity.saturating_sub(1)
                         };
                         let mut list = div()
-                            .mt(px(4.0))
+                            .mt(px(LIST_GAP))
                             .flex()
                             .flex_col()
                             .flex_none()
@@ -1044,6 +1150,35 @@ impl Render for CalendarView {
                     }
                 }
                 row = row.child(cell);
+            }
+            if !week_pieces.is_empty() {
+                let mut overlay = div()
+                    .absolute()
+                    .top(px(27.0))
+                    .left_0()
+                    .right_0()
+                    .h(px(BAR_HEIGHT));
+                for (entry_index, piece) in &week_pieces {
+                    let entry = &self.entries[*entry_index];
+                    let left = piece.first as f32 / 7.0;
+                    let width = (piece.last - piece.first + 1) as f32 / 7.0;
+                    overlay = overlay.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(gpui::relative(left))
+                            .w(gpui::relative(width))
+                            .h(px(BAR_HEIGHT))
+                            .px(px(6.0))
+                            .child(bar_block(
+                                &entry.item.name,
+                                &entry.item.detail,
+                                piece,
+                                colors,
+                            )),
+                    );
+                }
+                row = row.child(overlay);
             }
             grid = grid.child(row);
         }
