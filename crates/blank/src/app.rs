@@ -2607,7 +2607,7 @@ impl BlankWindow {
             Open::List {
                 list,
                 scope,
-                filters: _,
+                filters,
             } => {
                 let known = scope.as_ref().is_some_and(|name| {
                     self.workspace
@@ -2626,7 +2626,20 @@ impl BlankWindow {
                 } else {
                     self.chosen_scopes.remove(&list);
                 }
-                self.go_to(Place::List(list), cx);
+                let filters_set = !filters.is_empty();
+                if filters_set {
+                    let mut book = self.chosen_finds.borrow_mut();
+                    let choices = book.entry(list.clone()).or_default();
+                    choices.search.clear();
+                    choices.filters = filters;
+                    self.list_rows = LIST_ROWS;
+                }
+                self.go_to(Place::List(list.clone()), cx);
+                if filters_set {
+                    self.list.update(cx, |list, cx| {
+                        list.sync_choices_from_outside(cx);
+                    });
+                }
             }
             Open::Sheet { sheet, key } => {
                 self.open_sheet(SheetRef { kind: sheet, key }, cx);

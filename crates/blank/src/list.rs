@@ -595,6 +595,23 @@ impl ListView {
         cx.notify();
     }
 
+    /// Puts the list in step with choices set from outside, such as the filters a block
+    /// gives when clicked: the search field empties, the row of filters shows them, and
+    /// the list starts again among the rows that match.
+    pub fn sync_choices_from_outside(&mut self, cx: &mut Context<Self>) {
+        self.search_debounce = None;
+        let search = self.current_choices().search;
+        if let Some(input) = self.search_input.clone() {
+            input.update(cx, |input, cx| {
+                if input.text() != search {
+                    input.set_text(search, cx);
+                }
+            });
+        }
+        self.sync_filter_bar(cx);
+        self.restart(true, cx);
+    }
+
     /// Clears the search text and every filter, keeping the sort, and reads the list again.
     pub fn clear_search_and_filters(&mut self, cx: &mut Context<Self>) {
         self.search_debounce = None;
