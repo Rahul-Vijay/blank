@@ -378,6 +378,21 @@ impl ListView {
         cx.notify();
     }
 
+    /// Opens `day` under the grid and scrolls to its end, for a picture.
+    pub fn open_calendar_day_for_picture(
+        &mut self,
+        day: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.ensure_calendar_view(window, cx);
+        view.update(cx, |view, cx| {
+            view.open_day_for_scene(day, window, cx);
+            view.scroll_to_end_for_scene(cx);
+        });
+        cx.notify();
+    }
+
     /// Turns the calendar to `month`, written `YYYY-MM`, for a picture.
     pub(crate) fn show_calendar_month_for_picture(
         &mut self,

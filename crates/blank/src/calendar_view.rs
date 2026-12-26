@@ -657,6 +657,12 @@ impl CalendarView {
         self.opened.map(day_text)
     }
 
+    /// Scrolls the month to the end of its content, for a picture.
+    pub fn scroll_to_end_for_scene(&mut self, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     /// Opens `day` under the grid, written `YYYY-MM-DD`, for the walk-through and a click
     /// on more of a day in the week.
     pub fn open_day_for_scene(&mut self, day: &str, window: &mut Window, cx: &mut Context<Self>) {
