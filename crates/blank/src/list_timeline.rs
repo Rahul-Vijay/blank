@@ -186,7 +186,9 @@ impl ListView {
     pub fn fail_timeline(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.views.timeline.problem = Some(reason.into());
         self.views.timeline.page = None;
+        self.views.timeline.stretch = None;
         self.views.timeline.more_loading = false;
+        self.views.timeline.reading = false;
         if let Some(entry) = self.views.timeline.view.as_ref() {
             let view = entry.view.clone();
             view.update(cx, |view, cx| {
