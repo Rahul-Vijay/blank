@@ -6,7 +6,8 @@ use blank_core::SheetRef;
 use blank_db::{Database, Outcome};
 use blank_protocol::{
     Ask, BoardOf, CalendarOf, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice,
-    PictureAnswer, RowsOf, SheetFound, SignInCode, SignInRedirect, TodayRows, call, code,
+    PictureAnswer, RowsOf, SheetFound, SignInCode, SignInRedirect, TimelineOf, TodayRows, call,
+    code,
 };
 use serde_json::Value;
 
@@ -130,6 +131,20 @@ pub(crate) async fn answer(
             reply::<call::Board, _, _>(params, |asked: BoardOf| async move {
                 open(shared)?
                     .board(blank_db::ListNarrow {
+                        list: asked.list,
+                        scope: asked.scope,
+                        search: asked.search,
+                        filters: asked.filters,
+                    })
+                    .await
+                    .map_err(find_failed)
+            })
+            .await
+        }
+        name if name == call::Timeline::NAME => {
+            reply::<call::Timeline, _, _>(params, |asked: TimelineOf| async move {
+                open(shared)?
+                    .timeline(blank_db::ListNarrow {
                         list: asked.list,
                         scope: asked.scope,
                         search: asked.search,

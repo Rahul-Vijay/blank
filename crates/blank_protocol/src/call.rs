@@ -1,11 +1,11 @@
 //! The calls the app can make.
 
-use blank_core::{BoardPage, CalendarPage, ListPage, SheetRef};
+use blank_core::{BoardPage, CalendarPage, ListPage, SheetRef, TimelinePage};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     Ask, Asked, BoardOf, CalendarOf, Decided, Decision, Halt, Nothing, RowsOf, SheetFound,
-    SignInCode, SignInRedirect, SignInUrl, TodayRows,
+    SignInCode, SignInRedirect, SignInUrl, TimelineOf, TodayRows,
 };
 
 /// One call: its name on the wire, what it is asked with and what it answers.
@@ -127,6 +127,15 @@ impl Method for Board {
     const NAME: &'static str = "board";
     type Params = BoardOf;
     type Answer = BoardPage;
+}
+
+/// The rows of one list's timeline.
+pub struct Timeline;
+
+impl Method for Timeline {
+    const NAME: &'static str = "timeline";
+    type Params = TimelineOf;
+    type Answer = TimelinePage;
 }
 
 /// The rows of one list's calendar in a span of days.

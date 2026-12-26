@@ -33,6 +33,22 @@ pub struct BoardOf {
     pub filters: Vec<Filter>,
 }
 
+/// Which rows of a list's timeline to read.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineOf {
+    /// The list's id.
+    pub list: String,
+    /// The process whose rows to read. `None` reads the whole list.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Words a person typed. Only the first 200 characters count.
+    #[serde(default)]
+    pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+}
+
 /// Which rows of a list's calendar to read, for a span of days.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarOf {

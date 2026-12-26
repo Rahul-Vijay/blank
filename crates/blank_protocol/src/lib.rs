@@ -19,7 +19,7 @@ mod picture;
 mod types;
 
 pub use call::Method;
-pub use find::{Act, BoardOf, CalendarOf, Values, ValuesOf};
+pub use find::{Act, BoardOf, CalendarOf, TimelineOf, Values, ValuesOf};
 pub use frame::{Failure, Frame, Message, code};
 pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};
 pub use looks::{Arrange, Arranged};
