@@ -1962,4 +1962,43 @@ mod tests {
             other => panic!("expected an action, got {other:?}"),
         }
     }
+
+    #[test]
+    fn a_timeline_block_is_read_leniently() {
+        let block = Block::from_json(
+            r#"{"kind":"timeline","title":"Jobs under way","bars":[
+                {"name":"No start","id":"gone"},
+                {"name":"Roof strip","detail":"Crestline Roof","start":"2026-12-21","end":"2026-12-18","id":31,"after":"before","sheet":"job","key":"31"},
+                {"name":"Ridge caps","detail":"Crestline Roof","start":"2026-12-28","end":"2026-12-29","id":"32","after":["31","before"]}
+            ]}"#,
+        );
+        assert_eq!(
+            block,
+            Some(Block::Timeline {
+                title: "Jobs under way".to_string(),
+                bars: vec![
+                    TimelineBar {
+                        name: "Roof strip".to_string(),
+                        detail: "Crestline Roof".to_string(),
+                        start: "2026-12-21".to_string(),
+                        end: None,
+                        id: Some("31".to_string()),
+                        after: vec!["before".to_string()],
+                        sheet: Some("job".to_string()),
+                        key: Some("31".to_string()),
+                    },
+                    TimelineBar {
+                        name: "Ridge caps".to_string(),
+                        detail: "Crestline Roof".to_string(),
+                        start: "2026-12-28".to_string(),
+                        end: Some("2026-12-29".to_string()),
+                        id: Some("32".to_string()),
+                        after: vec!["31".to_string(), "before".to_string()],
+                        sheet: None,
+                        key: None,
+                    },
+                ],
+            })
+        );
+    }
 }
