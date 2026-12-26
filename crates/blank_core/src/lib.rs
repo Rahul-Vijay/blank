@@ -37,7 +37,7 @@ pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, Sheet
 
 pub use block::{
     ActionButton, AskField, Block, BlockRow, BoardCard, BoardColumn, BoardMove, CalendarItem,
-    ChartSeries, ChartShape, Open, Tone,
+    ChartColor, ChartPeriod, ChartSeries, ChartShape, ChartTarget, Open, Tone,
 };
 pub use page::{Page, PageSummary};
 

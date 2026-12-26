@@ -2,11 +2,14 @@
 
 use std::collections::HashSet;
 
-use blank_core::{Block, BoardCard, ChartSeries as CoreChartSeries, ChartShape, Open, Page, Tone};
+use blank_core::{
+    Block, BoardCard, ChartColor as CoreChartColor, ChartSeries as CoreChartSeries, ChartShape,
+    Open, Page, Tone,
+};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    BarChart, Button, ChartSeries, EmptyState, LineChart, NumberTile, ProgressBar, ShareChart,
-    TextStyles, TileTone, WorkingRing, WorkingRingSize,
+    BarChart, Button, ChartColor, ChartSeries, EmptyState, LineChart, NumberTile, ProgressBar,
+    ShareChart, TextStyles, TileTone, WorkingRing, WorkingRingSize,
 };
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
@@ -425,12 +428,26 @@ fn frame(content: impl IntoElement) -> Div {
         .child(content)
 }
 
+/// A chart colour handed from a chart block to its drawing.
+fn chart_color(color: CoreChartColor) -> ChartColor {
+    match color {
+        CoreChartColor::Blue => ChartColor::Blue,
+        CoreChartColor::Amber => ChartColor::Amber,
+        CoreChartColor::Teal => ChartColor::Teal,
+        CoreChartColor::Red => ChartColor::Red,
+        CoreChartColor::Violet => ChartColor::Violet,
+        CoreChartColor::Green => ChartColor::Green,
+        CoreChartColor::Grey => ChartColor::Grey,
+    }
+}
+
 /// A chart block, drawn as bars, a line or a share of a whole.
 fn chart_block(
     shape: ChartShape,
     title: String,
     labels: Vec<String>,
     core_series: &[CoreChartSeries],
+    core_colors: &[Option<CoreChartColor>],
     height: f32,
 ) -> AnyElement {
     let series: Vec<ChartSeries> = core_series
@@ -441,13 +458,20 @@ fn chart_block(
                 .iter()
                 .map(|value| value.as_f64().unwrap_or(0.0))
                 .collect();
-            let chart = ChartSeries::new(series.name.clone(), values);
+            let mut chart = ChartSeries::new(series.name.clone(), values);
+            if let Some(color) = series.color {
+                chart = chart.color(chart_color(color));
+            }
             if series.shown.len() == series.values.len() && !series.shown.is_empty() {
                 chart.shown_texts(series.shown.clone())
             } else {
                 chart
             }
         })
+        .collect();
+    let colors: Vec<Option<ChartColor>> = core_colors
+        .iter()
+        .map(|color| color.map(chart_color))
         .collect();
     let chart: AnyElement = match shape {
         ChartShape::Bar => BarChart::new(title)
@@ -461,6 +485,7 @@ fn chart_block(
         ChartShape::Share | ChartShape::Ring => ShareChart::new(title)
             .labels(labels)
             .series(series)
+            .colors(colors)
             .into_any_element(),
     };
     let room = div()
@@ -559,12 +584,14 @@ fn block_cell(
             title,
             labels,
             series,
+            colors,
             ..
         } => chart_block(
             *shape,
             title.clone(),
             labels.clone(),
             series,
+            colors,
             height.unwrap_or(TALL_BLOCK_HEIGHT),
         ),
         Block::Rows { title, rows, opens } => {
