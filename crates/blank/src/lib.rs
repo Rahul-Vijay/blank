@@ -27,6 +27,7 @@ pub mod look;
 pub mod new_file;
 pub mod page;
 pub mod page_chart;
+pub mod page_timeline;
 pub mod picture;
 pub mod quote;
 pub mod settings;
