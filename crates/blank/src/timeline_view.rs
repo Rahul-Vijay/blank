@@ -6,8 +6,9 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, icons};
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, Entity, FontWeight, Hsla, Pixels, Render,
-    ScrollHandle, Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, Bounds, ContentMask, Context, DispatchPhase, Entity, FontWeight, Hsla,
+    MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle, Subscription, Window,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
@@ -124,6 +125,13 @@ impl Metrics {
     }
 }
 
+/// A bar's left edge and width in the days, from its first to its last day.
+fn bar_rect(start: i64, end: i64, left: f64, day_width: f32) -> (f32, f32) {
+    let x = ((start as f64 - left) * f64::from(day_width)) as f32;
+    let natural = ((end - start + 1) as f64 * f64::from(day_width)) as f32;
+    (x, natural.max(BAR_LEAST_WIDTH))
+}
+
 /// Paints a solid rectangle between two corners, when it has room.
 fn paint_rect(
     window: &mut Window,
@@ -143,6 +151,7 @@ fn paint_rect(
 }
 
 /// Paints the day grid in the body of the timeline: weekend wash, day lines and today.
+#[allow(clippy::too_many_arguments)]
 fn paint_grid(
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -150,6 +159,8 @@ fn paint_grid(
     scale: Scale,
     today: Option<i64>,
     left: f64,
+    hovered_row: Option<usize>,
+    rows_scroll: ScrollHandle,
     colors: ThemeColors,
 ) {
     let dw = scale.day_width();
@@ -177,6 +188,13 @@ fn paint_grid(
                     colors.shut,
                 );
             }
+        }
+        if let Some(row) = hovered_row {
+            let y = f32::from(rows_scroll.offset().y) + row as f32 * ROW_HEIGHT;
+            let top = (bounds.top() + px(y)).max(bounds.top());
+            let bottom = (bounds.top() + px(y + ROW_HEIGHT)).min(bounds.bottom());
+            let right = days_left + px(metrics.days_width);
+            paint_rect(window, days_left, top, right, bottom, colors.hover);
         }
         match scale {
             Scale::Days | Scale::Weeks => {
@@ -264,6 +282,11 @@ pub struct TimelineView {
     entries: Vec<Entry>,
     /// Where the rows are scrolled to upwards and downwards.
     rows_scroll: ScrollHandle,
+    /// The row under the pointer and the bar under it, if any.
+    hovered_row: Option<usize>,
+    hovered_bar: Option<usize>,
+    /// The body's bounds on the window, last drawn.
+    body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The words that head the name column.
     name_heading: String,
     /// The days' width.
@@ -306,6 +329,9 @@ impl TimelineView {
             today: parse_day(today).map(days_from_civil),
             entries: Vec::new(),
             rows_scroll: ScrollHandle::new(),
+            hovered_row: None,
+            hovered_bar: None,
+            body_bounds: Rc::new(Cell::new(None)),
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
             left_day: 0.0,
@@ -514,6 +540,41 @@ impl TimelineView {
         }
     }
 
+    /// The row under `position`, from the body's bounds on the window.
+    fn row_at(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
+        if !bounds.contains(&position) {
+            return None;
+        }
+        let from_top = position.y - bounds.top() - self.rows_scroll.offset().y;
+        if from_top < px(0.0) {
+            return None;
+        }
+        let row = (f32::from(from_top) / ROW_HEIGHT).floor() as usize;
+        (row < self.entries.len()).then_some(row)
+    }
+
+    /// The row whose bar is under `position`, if any.
+    fn bar_under_pointer(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
+        let row = self.row_at(bounds, position)?;
+        let entry = self.entries.get(row)?;
+        let (start, end) = (entry.start?, entry.end?);
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let x = f32::from(position.x - bounds.left()) - metrics.name_width;
+        let y = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+            - row as f32 * ROW_HEIGHT;
+        let bar_top = (ROW_HEIGHT - BAR_HEIGHT) * 0.5;
+        if y < bar_top || y > bar_top + BAR_HEIGHT || x < 0.0 {
+            return None;
+        }
+        let (left, width) = bar_rect(
+            start,
+            end,
+            self.shown_left(&metrics),
+            self.scale.day_width(),
+        );
+        (x >= left && x < left + width).then_some(row)
+    }
+
     /// One row: its name and detail at the left, its bar at its days.
     fn render_row(
         &self,
@@ -523,7 +584,6 @@ impl TimelineView {
         left: f64,
         colors: ThemeColors,
     ) -> AnyElement {
-        let dw = f64::from(self.scale.day_width());
         let mut days = div()
             .relative()
             .flex_1()
@@ -531,8 +591,7 @@ impl TimelineView {
             .h_full()
             .overflow_hidden();
         if let (Some(start), Some(end)) = (entry.start, entry.end) {
-            let x = ((start as f64 - left) * dw) as f32;
-            let width = (((end - start + 1) as f64 * dw) as f32).max(BAR_LEAST_WIDTH);
+            let (x, width) = bar_rect(start, end, left, self.scale.day_width());
             if x + width > 0.0 && x < metrics.days_width {
                 days = days.child(
                     div()
@@ -542,7 +601,10 @@ impl TimelineView {
                         .w(px(width))
                         .h(px(BAR_HEIGHT))
                         .rounded(px(4.0))
-                        .bg(colors.wait_line),
+                        .bg(colors.wait_line)
+                        .when(self.hovered_bar == Some(index), |this| {
+                            this.border_1().border_color(colors.main)
+                        }),
                 );
             }
         }
@@ -588,6 +650,9 @@ impl TimelineView {
                     .h_full()
                     .min_w_0()
                     .overflow_hidden()
+                    .when(self.hovered_row == Some(index), |this| {
+                        this.bg(colors.hover)
+                    })
                     .child(name),
             )
             .child(days)
@@ -768,10 +833,72 @@ impl Render for TimelineView {
         .size_full();
         let scale = self.scale;
         let today = self.today;
+        let hovered_row = self.hovered_row;
+        let rows_scroll = self.rows_scroll.clone();
         let grid = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                paint_grid(bounds, window, metrics, scale, today, left, colors);
+                paint_grid(
+                    bounds,
+                    window,
+                    metrics,
+                    scale,
+                    today,
+                    left,
+                    hovered_row,
+                    rows_scroll,
+                    colors,
+                );
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let body_bounds = self.body_bounds.clone();
+        let hover_entity = cx.entity().downgrade();
+        let hover_read = body_bounds.clone();
+        let exit_entity = cx.entity().downgrade();
+        let tracker = canvas(
+            move |bounds, _, _| {
+                body_bounds.set(Some(bounds));
+            },
+            move |_, _, window, _| {
+                let entity = hover_entity.clone();
+                let bounds_cell = hover_read.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let bounds = bounds_cell.get();
+                    entity
+                        .update(cx, |this, cx| {
+                            let row = bounds.and_then(|bounds| this.row_at(bounds, event.position));
+                            let bar = bounds
+                                .and_then(|bounds| this.bar_under_pointer(bounds, event.position));
+                            if this.hovered_row != row || this.hovered_bar != bar {
+                                this.hovered_row = row;
+                                this.hovered_bar = bar;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                });
+                let entity = exit_entity.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    entity
+                        .update(cx, |this, cx| {
+                            if this.hovered_row.take().is_some()
+                                || this.hovered_bar.take().is_some()
+                            {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                });
             },
         )
         .absolute()
@@ -846,7 +973,8 @@ impl Render for TimelineView {
                             .h_full()
                             .w(px(10.0))
                             .child(Scrollbar::vertical("timeline-scrollbar", &self.rows_scroll)),
-                    ),
+                    )
+                    .child(tracker),
             )
             .child(measure)
     }
