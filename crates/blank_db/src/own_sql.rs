@@ -355,6 +355,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0086_list_board_cards_pick.sql",
         include_str!("../sql/0086_list_board_cards_pick.sql"),
     ),
+    (
+        87,
+        "0087_list_plain_reverse.sql",
+        include_str!("../sql/0087_list_plain_reverse.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
