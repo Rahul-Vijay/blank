@@ -562,6 +562,7 @@ impl ListView {
                 change.insert("set".to_string(), Json::Object(set));
                 self.send_changes(vec![Json::Object(change)], ChangeOutcome::MoveCard, cx);
             }
+            BoardEvent::ShowMore { .. } => {}
         }
     }
 

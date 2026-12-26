@@ -6,10 +6,10 @@ use std::{
     time::Duration,
 };
 
-use blank_core::{Block, BoardCard, BoardColumn, BoardMove, SheetRef};
+use blank_core::{BOARD_CARDS, Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextStyles, UI_FONT, icons,
+    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextStyles, UI_FONT, icons, sizes,
     ui_font_features,
 };
 use gpui::{
@@ -47,6 +47,11 @@ pub enum BoardEvent {
         /// The column of the table that holds the value.
         column: String,
         /// The value of the column the card goes to.
+        value: String,
+    },
+    /// A column's button under its cards was clicked to read more of its cards.
+    ShowMore {
+        /// The column's value, as the board's block gives it.
         value: String,
     },
 }
@@ -239,6 +244,19 @@ fn keep_column_scrolls(
     scrolls
 }
 
+/// A count written the way people write it: 1,284.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 /// One board block: its columns of cards, shown side by side.
 pub struct BoardView {
     /// The keyboard's handle on the board.
@@ -247,6 +265,11 @@ pub struct BoardView {
     title: String,
     /// The columns, in the block's order.
     columns: Vec<BoardColumn>,
+    /// How many cards each column holds in all, when read on its own. Empty for a board
+    /// given its cards by a page.
+    counts: Vec<u64>,
+    /// The values of the columns whose next cards are being read.
+    loading_more: Vec<String>,
     /// What moving a card does, when a person may move one.
     move_to: Option<BoardMove>,
     /// The width each column takes, when the page's layout gives one.
@@ -403,6 +426,8 @@ impl BoardView {
             focus_handle: cx.focus_handle().tab_stop(true),
             title: String::new(),
             columns: Vec::new(),
+            counts: Vec::new(),
+            loading_more: Vec::new(),
             move_to: None,
             column_width: None,
             cursor: None,
@@ -427,8 +452,15 @@ impl BoardView {
         self.column_width = width;
     }
 
-    /// Shows the board block `block` in place of the one shown before.
+    /// Shows the board block `block` in place of the one shown before, as a page gives
+    /// it its cards.
     pub fn show(&mut self, block: Block, cx: &mut Context<Self>) {
+        self.show_counted(block, Vec::new(), cx);
+    }
+
+    /// Shows the board block `block` with each column's true count, when it was read on
+    /// its own.
+    pub fn show_counted(&mut self, block: Block, counts: Vec<u64>, cx: &mut Context<Self>) {
         let (title, columns, move_to) = match block {
             Block::Board {
                 title,
@@ -437,6 +469,8 @@ impl BoardView {
             } => (title, columns, move_to),
             _ => (String::new(), Vec::new(), None),
         };
+        self.counts = counts;
+        self.loading_more.clear();
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
         let old_columns = std::mem::replace(&mut self.columns, columns);
@@ -1031,6 +1065,55 @@ impl BoardView {
             .into_any_element()
     }
 
+    /// The quiet button under a column's last card that reads more of its cards, when the
+    /// column holds more than it shows.
+    fn render_show_more(
+        &self,
+        column_index: usize,
+        column: &BoardColumn,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let count = self.counts.get(column_index).copied()?;
+        let shown = column.cards.len() as u64;
+        if count <= shown {
+            return None;
+        }
+        let step = (count - shown).min(u64::from(BOARD_CARDS));
+        let loading = self.loading_more.iter().any(|value| value == &column.value);
+        let colors = cx.theme().colors;
+        let pending = column.value.clone();
+        let value = column.value.clone();
+        let mut button = div()
+            .id(("board-show-more", column_index))
+            .w_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(sizes::CONTROL_HEIGHT))
+            .px(px(12.0))
+            .rounded(px(sizes::CORNER_CONTROL))
+            .text_button()
+            .text_color(if loading { colors.off } else { colors.ink })
+            .child(format!("Show {step} more"));
+        if !loading {
+            button = button
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.fill))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if this.loading_more.iter().any(|loading| loading == &pending) {
+                        return;
+                    }
+                    this.loading_more.push(pending.clone());
+                    cx.emit(BoardEvent::ShowMore {
+                        value: value.clone(),
+                    });
+                    cx.notify();
+                }));
+        }
+        Some(button.into_any_element())
+    }
+
     /// One column: its heading above its body of cards.
     fn render_column(
         &self,
@@ -1039,6 +1122,11 @@ impl BoardView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
+        let count = self
+            .counts
+            .get(column_index)
+            .copied()
+            .unwrap_or(column.cards.len() as u64);
         let heading = div()
             .flex_none()
             .flex()
@@ -1059,7 +1147,7 @@ impl BoardView {
                     .flex_none()
                     .text_meta()
                     .text_color(colors.soft)
-                    .child(column.cards.len().to_string()),
+                    .child(grouped(count)),
             );
 
         let mut body = div()
@@ -1086,6 +1174,9 @@ impl BoardView {
             for (card_index, card) in column.cards.iter().enumerate() {
                 body = body.child(self.render_card(column_index, card_index, card, cx));
             }
+        }
+        if let Some(more) = self.render_show_more(column_index, column, cx) {
+            body = body.child(more);
         }
 
         let lit = self.drag.as_ref().and_then(|drag| drag.target) == Some(column_index);

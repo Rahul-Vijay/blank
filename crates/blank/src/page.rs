@@ -229,6 +229,8 @@ impl PageView {
                     column_name,
                 });
             }
+            // A page gives its board all its cards; there is no more to read.
+            BoardEvent::ShowMore { .. } => {}
         }
     }
 
