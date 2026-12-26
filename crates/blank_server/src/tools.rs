@@ -1954,6 +1954,8 @@ struct LookAsked {
     #[serde(default)]
     month: Option<String>,
     #[serde(default)]
+    week: Option<String>,
+    #[serde(default)]
     sheet: Option<SheetRef>,
     #[serde(default)]
     page: Option<String>,
@@ -1981,12 +1983,16 @@ fn look_takes() -> Value {
             },
             "as": {
                 "type": "string",
-                "enum": ["board", "calendar"],
-                "description": "With list: show the list as its board or its calendar, when it has one.",
+                "enum": ["board", "calendar", "timeline"],
+                "description": "With list: show the list as its board, its calendar or its timeline, when it has one.",
             },
             "month": {
                 "type": "string",
-                "description": "With as set to calendar: the month to show. Left out, this month.",
+                "description": "With as set to calendar or timeline: the month to show. Left out, this month for a calendar, and for a timeline the days around today.",
+            },
+            "week": {
+                "type": "string",
+                "description": "With as set to calendar: any day of a week, to show that week with its hours in place of a month.",
             },
             "sheet": {
                 "type": "object",
@@ -2024,6 +2030,35 @@ fn look_takes() -> Value {
         },
         "additionalProperties": false,
     })
+}
+
+/// Whether `text` is a real day written `YYYY-MM-DD`.
+fn is_day(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| at != 4 && at != 7 && !byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = text[0..4].parse::<u32>().unwrap_or(0);
+    let month = text[5..7].parse::<u32>().unwrap_or(0);
+    let day = text[8..10].parse::<u32>().unwrap_or(0);
+    if year == 0 || !(1..=12).contains(&month) || day == 0 {
+        return false;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if leap => 29,
+        _ => 28,
+    };
+    day <= days
 }
 
 /// Whether `text` is a month written `YYYY-MM`.
@@ -2094,14 +2129,33 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         None => None,
         Some("board") => Some(ListViewKind::Board),
         Some("calendar") => Some(ListViewKind::Calendar),
-        Some(_) => return Said::no("The as key takes \"board\" or \"calendar\"."),
+        Some("timeline") => Some(ListViewKind::Timeline),
+        Some(_) => return Said::no("The as key takes \"board\", \"calendar\" or \"timeline\"."),
     };
-    if asked.month.is_some() && as_view != Some(ListViewKind::Calendar) {
-        return Said::no("The month key goes with as set to calendar.");
+    if asked.month.is_some()
+        && !matches!(
+            as_view,
+            Some(ListViewKind::Calendar | ListViewKind::Timeline)
+        )
+    {
+        return Said::no("The month key goes with as set to calendar or timeline.");
+    }
+    if asked.week.is_some() && as_view != Some(ListViewKind::Calendar) {
+        return Said::no("The week key goes with as set to calendar.");
+    }
+    if asked.week.is_some() && asked.month.is_some() {
+        return Said::no("Give a month or a week, not both.");
     }
     let month = match asked.month.as_deref() {
         Some(month) if is_month(month) => Some(month.to_string()),
         Some(_) => return Said::no("Write the month as YYYY-MM, such as 2027-01."),
+        None => None,
+    };
+    let week = match asked.week.as_deref() {
+        Some(week) if is_day(week) => Some(week.to_string()),
+        Some(_) => {
+            return Said::no("Write the week as a day in it, YYYY-MM-DD, such as 2027-01-05.");
+        }
         None => None,
     };
     let size = match (asked.width, asked.height) {
@@ -2118,14 +2172,14 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
                 list: list.to_string(),
                 view: as_view,
                 month: month.clone(),
-                week: None,
+                week: week.clone(),
             },
             LookAt::List {
                 list: list.to_string(),
                 form: asked.form.unwrap_or(false),
                 view: as_view,
                 month,
-                week: None,
+                week,
             },
         ),
         (_, Some(page), _) => (
