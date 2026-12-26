@@ -1,7 +1,9 @@
 //! A list's switch between its rows and its board, and the board itself.
 
+use std::collections::HashMap;
+
 use blank_core::{
-    Block, BoardCard, BoardColumn, BoardPage, CalendarItem, CalendarPage, Json, JsonMap,
+    Block, BoardCard, BoardColumn, BoardPage, CalendarItem, CalendarPage, Filter, Json, JsonMap,
     ListViewKind, ListViews,
 };
 use blank_theme::ActiveTheme;
@@ -25,6 +27,14 @@ const NARROW_VIEW_WIDTH: f32 = 1000.0;
 const NOT_SET_VALUE: &str = "\u{0}";
 /// What the column for cards with no value is called.
 const NOT_SET_NAME: &str = "Not set";
+
+/// What the board's columns are read under: a tab, search words and filters.
+#[derive(Clone, PartialEq, Eq)]
+struct BoardQueryKey {
+    scope: Option<String>,
+    search: Option<String>,
+    filters: Vec<Filter>,
+}
 
 /// The board view showing a list's board, and the subscription to what it tells the list.
 struct BoardEntry {
@@ -59,6 +69,16 @@ pub(super) struct ListViewState {
     board_block: Option<Block>,
     /// Why the board's rows could not be read, when they could not.
     board_problem: Option<String>,
+    /// The tab, search and filters the board's columns were read under.
+    board_query: Option<BoardQueryKey>,
+    /// How many cards from the start of each column to keep showing.
+    board_shown: HashMap<Option<String>, u32>,
+    /// Row keys to keep among their column's cards even when beyond its first.
+    board_include: Vec<Json>,
+    /// Counts board reads so late answers for older reads are ignored.
+    board_reads: u64,
+    /// The columns whose next cards are being read.
+    board_more_loading: Vec<Option<String>>,
     /// The rows of the list's calendar, when it declares one.
     calendar: Option<CalendarPage>,
     /// The calendar view, once it has been drawn.
@@ -84,6 +104,11 @@ impl ListViewState {
         self.board_view = None;
         self.board_block = None;
         self.board_problem = None;
+        self.board_query = None;
+        self.board_shown.clear();
+        self.board_include.clear();
+        self.board_more_loading.clear();
+        self.board_reads = self.board_reads.wrapping_add(1);
         self.calendar = None;
         self.calendar_view = None;
         self.calendar_block = None;
@@ -223,6 +248,19 @@ impl ListView {
     pub(super) fn sync_views_after_show(&mut self) {
         self.views.board_problem = None;
         self.views.calendar_problem = None;
+        let query = self.current_choices().query();
+        let query = BoardQueryKey {
+            scope: self.scope.clone(),
+            search: query.search,
+            filters: query.filters,
+        };
+        if self.views.board_query.as_ref() != Some(&query) {
+            self.views.board_query = Some(query);
+            self.views.board_shown.clear();
+            self.views.board_include.clear();
+            self.views.board_more_loading.clear();
+            self.views.board_reads = self.views.board_reads.wrapping_add(1);
+        }
         let Some(target) = self.views.view_override else {
             return;
         };
@@ -244,6 +282,20 @@ impl ListView {
     /// The rows of the list's board that were read last, when the list declares a board.
     pub fn board_page(&self) -> Option<&BoardPage> {
         self.views.board.as_ref()
+    }
+
+    /// How many cards from the start of each column the board keeps showing.
+    pub fn board_showing(&self) -> Vec<(Option<String>, u32)> {
+        self.views
+            .board_shown
+            .iter()
+            .map(|(column, count)| (column.clone(), *count))
+            .collect()
+    }
+
+    /// Row keys the board keeps among their column's cards even when beyond its first.
+    pub fn board_include(&self) -> Vec<Json> {
+        self.views.board_include.clone()
     }
 
     /// Shows `view` in a picture without saving it as the list's chosen view.
@@ -268,6 +320,14 @@ impl ListView {
     pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
         let block = board_block(&board);
         let counts = board.paged.iter().map(|column| column.count).collect();
+        for column in &board.paged {
+            self.views
+                .board_shown
+                .entry(column.value.clone())
+                .or_insert(blank_core::BOARD_CARDS);
+        }
+        self.views.board_more_loading.clear();
+        self.views.board_reads = self.views.board_reads.wrapping_add(1);
         self.views.board = Some(board);
         self.views.board_block = Some(block.clone());
         self.views.board_problem = None;
