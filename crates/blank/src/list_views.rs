@@ -811,7 +811,19 @@ impl ListView {
         answer: anyhow::Result<CalendarPage>,
         cx: &mut Context<Self>,
     ) {
-        if self.list_id.as_deref() != Some(list) || self.views.calendar_reads != attempt {
+        if self.list_id.as_deref() != Some(list) {
+            return;
+        }
+        if self.views.calendar_reads != attempt {
+            if self.views.calendar_more_loading.as_deref() == Some(day) {
+                self.views.calendar_more_loading = None;
+                if let Some(entry) = self.views.calendar_view.as_ref() {
+                    entry
+                        .view
+                        .update(cx, |view, cx| view.set_more_loading(None, cx));
+                }
+                cx.notify();
+            }
             return;
         }
         self.views.calendar_more_loading = None;
@@ -843,6 +855,7 @@ impl ListView {
 
     /// Stops dimming an opened day's Show more button after a read that gave nothing.
     fn cancel_calendar_more(&mut self, cx: &mut Context<Self>) {
+        self.views.calendar_more_loading = None;
         if let Some(entry) = self.views.calendar_view.as_ref() {
             entry
                 .view
@@ -887,6 +900,13 @@ impl ListView {
             return;
         };
         self.views.calendar_span = Some((first.clone(), last.clone()));
+        if self.views.calendar_more_loading.take().is_some()
+            && let Some(entry) = self.views.calendar_view.as_ref()
+        {
+            entry
+                .view
+                .update(cx, |view, cx| view.set_more_loading(None, cx));
+        }
         let query = self.current_choices().query();
         let search = query.search;
         let filters = query.filters;
