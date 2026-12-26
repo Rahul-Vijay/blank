@@ -82,6 +82,8 @@ pub enum ScreenProblem {
     NoBoard,
     /// The list has no calendar to show.
     NoCalendar,
+    /// The list has no timeline to show.
+    NoTimeline,
     /// The tried change could not be applied for the look.
     Trial(String),
 }
@@ -108,6 +110,10 @@ impl ScreenProblem {
             }
             ScreenProblem::NoCalendar => {
                 "This list has no calendar. Give it one with \"show_as\": see the guide on lists."
+                    .to_string()
+            }
+            ScreenProblem::NoTimeline => {
+                "This list has no timeline. Give it one with \"show_as\": see the guide on lists."
                     .to_string()
             }
             ScreenProblem::Trial(why) => {
@@ -1110,6 +1116,73 @@ fn month_span(month: &str) -> Option<(String, String)> {
     ))
 }
 
+/// How many days from 1 January 1970 to `year-month-day` in the Gregorian calendar.
+fn day_number(year: i32, month: u32, day: u32) -> i64 {
+    let month = i64::from(month);
+    let year = if month <= 2 {
+        i64::from(year) - 1
+    } else {
+        i64::from(year)
+    };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The day `number` days from 1 January 1970, as its year, month and day.
+fn day_of(number: i64) -> (i32, u32, u32) {
+    let shifted = number + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = month_part + if month_part < 10 { 3 } else { -9 };
+    (
+        (year + if month <= 2 { 1 } else { 0 }) as i32,
+        month as u32,
+        day as u32,
+    )
+}
+
+/// The first and last days, as `YYYY-MM-DD`, of the Monday-to-Sunday week that holds
+/// `day`, written `YYYY-MM-DD`.
+fn week_span(day: &str) -> Option<(String, String)> {
+    let bytes = day.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(at, byte)| at != 4 && at != 7 && !byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let year = day[0..4].parse::<i32>().ok()?;
+    let mon = day[5..7].parse::<u32>().ok()?;
+    let date = day[8..10].parse::<u32>().ok()?;
+    if year < 1 || !(1..=12).contains(&mon) || date == 0 || date > month_length(year, mon) {
+        return None;
+    }
+    let offset = i64::from(weekday(year, mon, date));
+    let number = day_number(year, mon, date);
+    let text = |(y, m, d): (i32, u32, u32)| format!("{y:04}-{m:02}-{d:02}");
+    Some((
+        text(day_of(number - offset)),
+        text(day_of(number - offset + 6)),
+    ))
+}
+
 /// Loads one screen on `conn`, as the person the workspace is open as sees it.
 async fn load_screen(
     db: &Database,
@@ -1137,7 +1210,7 @@ async fn load_screen(
             list,
             view,
             month,
-            week: _,
+            week,
         } => {
             let Some(summary) = workspace
                 .lists
@@ -1150,6 +1223,7 @@ async fn load_screen(
             let page = crate::lists::read_list_page(&mut *conn, list, None, SCREEN_ROWS, 0).await?;
             let mut board = None;
             let mut calendar = None;
+            let mut timeline = None;
             match view {
                 Some(ListViewKind::Board) => {
                     if page.views.board.is_none() {
@@ -1172,17 +1246,21 @@ async fn load_screen(
                     if page.views.calendar.is_none() {
                         return Ok(Err(ScreenProblem::NoCalendar));
                     }
-                    let month = match month {
-                        Some(month) => month.clone(),
-                        None => workspace
-                            .date
-                            .as_deref()
-                            .and_then(|date| date.get(..7))
-                            .unwrap_or("1970-01")
-                            .to_string(),
+                    let (first, last) = match week {
+                        Some(day) => week_span(day).context("read the calendar week for a look")?,
+                        None => {
+                            let month = match month {
+                                Some(month) => month.clone(),
+                                None => workspace
+                                    .date
+                                    .as_deref()
+                                    .and_then(|date| date.get(..7))
+                                    .unwrap_or("1970-01")
+                                    .to_string(),
+                            };
+                            month_span(&month).context("read the calendar month for a look")?
+                        }
                     };
-                    let (first, last) =
-                        month_span(&month).context("read the calendar month for a look")?;
                     let narrow = crate::views::ListNarrow {
                         list: list.clone(),
                         scope: None,
@@ -1193,6 +1271,20 @@ async fn load_screen(
                         crate::views::read_calendar(&mut *conn, &narrow, first, last).await?,
                     ));
                 }
+                Some(ListViewKind::Timeline) => {
+                    if page.views.timeline.is_none() {
+                        return Ok(Err(ScreenProblem::NoTimeline));
+                    }
+                    let narrow = crate::views::ListNarrow {
+                        list: list.clone(),
+                        scope: None,
+                        search: None,
+                        filters: Vec::new(),
+                    };
+                    timeline = Some(Box::new(
+                        crate::views::read_timeline(&mut *conn, &narrow, None, None, 0).await?,
+                    ));
+                }
                 _ => {}
             }
             ScreenView::List {
@@ -1200,7 +1292,7 @@ async fn load_screen(
                 page,
                 board,
                 calendar,
-                timeline: None,
+                timeline,
             }
         }
         Screen::Sheet { kind, key } => {
