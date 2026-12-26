@@ -214,6 +214,12 @@ impl PageView {
                 _event: event,
             });
         }
+        self.chosen_periods.retain(|index, name| {
+            page.rows.iter().flatten().nth(*index).is_some_and(|block| {
+                matches!(block, Block::Chart { periods, .. }
+                    if periods.iter().any(|period| &period.name == name))
+            })
+        });
     }
 
     /// The period shown on the chart block at `index`, when it has two or more.
