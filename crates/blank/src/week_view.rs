@@ -18,6 +18,7 @@ const GUTTER_WIDTH: f32 = 56.0;
 const SCROLLBAR_ROOM: f32 = 10.0;
 /// The height of one bar in the all-day line.
 const ALL_DAY_BAR_HEIGHT: f32 = 22.0;
+const ALL_DAY_GAP: f32 = 2.0;
 const HOUR_HEIGHT: f32 = 48.0;
 const HOURS: usize = 24;
 const INITIAL_HOUR: u16 = 7;
@@ -151,6 +152,131 @@ fn side_by_side(intervals: &[(u16, u16)]) -> Vec<(usize, usize)> {
         }
     }
     placed
+}
+
+/// One bar in the all-day line, across the days it falls on in this week.
+struct AllDayBar {
+    index: usize,
+    start_col: usize,
+    end_col: usize,
+    rounded_start: bool,
+    rounded_end: bool,
+    lane: usize,
+}
+
+/// The all-day bars of the shown week, each in its lane.
+fn all_day_bars(items: &[WeekItem], monday: Day) -> Vec<AllDayBar> {
+    let week_end = add_days(monday, 6);
+    let monday_number = days_from_civil(monday);
+    let mut bars = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let Some(day) = parse_day(&item.day) else {
+            continue;
+        };
+        let end_day = item.end_day.as_deref().and_then(parse_day);
+        let multi_day = end_day.is_some_and(|end| end > day);
+        if item.minute.is_some() && !multi_day {
+            continue;
+        }
+        let last = if multi_day {
+            end_day.unwrap_or(day)
+        } else {
+            day
+        };
+        if last < monday || day > week_end {
+            continue;
+        }
+        let first_in_week = day.max(monday);
+        let last_in_week = last.min(week_end);
+        bars.push(AllDayBar {
+            index,
+            start_col: (days_from_civil(first_in_week) - monday_number) as usize,
+            end_col: (days_from_civil(last_in_week) - monday_number) as usize,
+            rounded_start: day >= monday,
+            rounded_end: last <= week_end,
+            lane: 0,
+        });
+    }
+    let mut lane_ends: Vec<usize> = Vec::new();
+    for bar in &mut bars {
+        match lane_ends.iter().position(|&last| last < bar.start_col) {
+            Some(lane) => {
+                lane_ends[lane] = bar.end_col;
+                bar.lane = lane;
+            }
+            None => {
+                lane_ends.push(bar.end_col);
+                bar.lane = lane_ends.len() - 1;
+            }
+        }
+    }
+    bars
+}
+
+/// One bar in the all-day line.
+fn all_day_bar(
+    bar: &AllDayBar,
+    item: &WeekItem,
+    colors: ThemeColors,
+    cx: &mut Context<WeekView>,
+) -> gpui::Div {
+    let radius = px(4.0);
+    let left_radius = if bar.rounded_start { radius } else { px(0.0) };
+    let right_radius = if bar.rounded_end { radius } else { px(0.0) };
+    let left = bar.start_col as f32 / 7.0;
+    let width = (bar.end_col - bar.start_col + 1) as f32 / 7.0;
+    let mut face = div()
+        .id(("week-all-day", bar.index))
+        .size_full()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .overflow_hidden()
+        .px(px(6.0))
+        .border_1()
+        .border_color(colors.fill)
+        .bg(colors.fill)
+        .rounded_tl(left_radius)
+        .rounded_bl(left_radius)
+        .rounded_tr(right_radius)
+        .rounded_br(right_radius)
+        .hover(move |style| style.border_color(colors.edge_over))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(item.name.clone()),
+        )
+        .when(!item.detail.is_empty(), |this| {
+            this.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_meta()
+                    .text_color(colors.soft_on)
+                    .child(item.detail.clone()),
+            )
+        });
+    if let Some(sheet) = &item.opens {
+        let sheet = sheet.clone();
+        face = face
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(WeekEvent::Opened(sheet.clone()));
+            }));
+    }
+    div()
+        .absolute()
+        .top(px(bar.lane as f32 * (ALL_DAY_BAR_HEIGHT + ALL_DAY_GAP)))
+        .left(relative(left))
+        .w(relative(width))
+        .h(px(ALL_DAY_BAR_HEIGHT))
+        .px(px(1.0))
+        .child(face)
 }
 
 /// The timed items of the shown week, with the minute each starts and ends on.
@@ -474,12 +600,20 @@ impl WeekView {
     }
 
     /// The all-day line under the day heads.
-    fn all_day_line(&self, colors: ThemeColors) -> gpui::Div {
+    fn all_day_line(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
+        let bars = all_day_bars(&self.items, self.monday);
+        let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0);
+        let rows = lanes.max(1);
+        let height = rows as f32 * ALL_DAY_BAR_HEIGHT + (rows - 1) as f32 * ALL_DAY_GAP;
+        let mut content = div().relative().flex_1().min_w_0().h_full();
+        for bar in &bars {
+            content = content.child(all_day_bar(bar, &self.items[bar.index], colors, cx));
+        }
         div()
             .flex_none()
-            .h(px(ALL_DAY_BAR_HEIGHT))
+            .h(px(height))
             .flex()
-            .items_center()
+            .items_start()
             .border_b_1()
             .border_color(colors.line)
             .pr(px(SCROLLBAR_ROOM))
@@ -488,11 +622,12 @@ impl WeekView {
                     .flex_none()
                     .w(px(GUTTER_WIDTH))
                     .px(px(6.0))
+                    .pt(px(3.0))
                     .text_meta()
                     .text_color(colors.soft)
                     .child("All day"),
             )
-            .child(div().flex_1())
+            .child(content)
     }
 
     /// The grid of 24 hours across the seven days, with the hours in the gutter.
@@ -653,7 +788,7 @@ impl Render for WeekView {
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
         let heads = self.day_heads(colors);
-        let all_day = self.all_day_line(colors);
+        let all_day = self.all_day_line(colors, cx);
         let hours = self.hours_view(colors, cx);
         div()
             .id("week-view")
