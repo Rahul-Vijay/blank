@@ -8,7 +8,7 @@ use gpui::{
 use crate::charts::{
     ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, DrawContext, FigureFormat, PlotArea,
     axis_labels, build_scale, draw_chart_box, draw_grid, draw_header, draw_no_data, draw_x_labels,
-    figure_text, fitting_labels, on_label_click, series_color, tap, track_pointer,
+    figure_text, on_label_click, series_color, tap, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -166,22 +166,24 @@ fn draw_bar_chart(
     let max_group_width = width / slots;
     let fit_bar =
         (max_group_width - pair_gap * series_count.saturating_sub(1) as f32) / series_count as f32;
-    let (bar_width, visible) = if fit_bar >= 1.0 {
-        (fit_bar.min(24.0), 0..count)
+    let (bar_width, gap_in_group, group_width, group_step) = if fit_bar >= 2.0 {
+        let bar = fit_bar.min(24.0);
+        let group = group_width_for(bar);
+        (bar, pair_gap, group, group * 1.5)
     } else {
-        let visible = fitting_labels(count, width, 1.5 * group_width_for(1.0));
-        (1.0_f32, visible)
+        let bar = 2.0_f32;
+        let step = width / count.max(1) as f32;
+        let gap = if series_count > 1 && group_width_for(bar) <= step {
+            pair_gap
+        } else {
+            0.0_f32
+        };
+        let group = bar * series_count as f32 + gap * series_count.saturating_sub(1) as f32;
+        (bar, gap, group, step)
     };
-    let visible_count = visible.len();
-    if visible_count == 0 {
-        return;
-    }
-    let group_width = group_width_for(bar_width);
-    let group_step = group_width * 1.5;
-    let total_width = group_width + group_step * (visible_count as f32 - 1.0);
+    let total_width = group_width + group_step * (count as f32 - 1.0);
     let start_x = plot.left + px((width - total_width) * 0.5);
     let zero_y = plot.y_for(0.0, &scale);
-    let first = visible.start;
     let locate_plot = plot;
     let locate = move |position: Point<Pixels>| {
         if position.x < locate_plot.left
@@ -191,13 +193,13 @@ fn draw_bar_chart(
         {
             return None;
         }
-        let margin = (group_step - group_width) * 0.5;
-        for local in 0..visible_count {
+        let margin = ((group_step - group_width) * 0.5).max(0.0);
+        for local in 0..count {
             let group_x = start_x + px(local as f32 * group_step);
             let left = (group_x - px(margin)).max(locate_plot.left);
             let right = (group_x + px(group_width + margin)).min(locate_plot.right);
             if position.x >= left && position.x <= right {
-                return Some(first + local);
+                return Some(local);
             }
         }
         None
@@ -212,12 +214,9 @@ fn draw_bar_chart(
     if clickable && hovered.is_some() && hitbox.is_hovered(window) {
         window.set_cursor_style(CursorStyle::PointingHand, hitbox);
     }
-    let hovered_local = hovered
-        .and_then(|index| index.checked_sub(visible.start))
-        .filter(|index| *index < visible_count);
-    if let Some(local) = hovered_local {
-        let group_x = start_x + px(local as f32 * group_step);
-        let margin = px((group_step - group_width) * 0.5);
+    if let Some(index) = hovered {
+        let group_x = start_x + px(index as f32 * group_step);
+        let margin = px(((group_step - group_width) * 0.5).max(0.0));
         let left = (group_x - margin).max(plot.left);
         let right = (group_x + px(group_width) + margin).min(plot.right);
         let bottom = if zero_y > plot.top {
@@ -234,9 +233,9 @@ fn draw_bar_chart(
         );
         window.paint_quad(fill(wash, ctx.colors.hover));
     }
-    let mut centers = Vec::with_capacity(visible_count);
-    for (local_index, original_index) in visible.clone().enumerate() {
-        let group_x = start_x + px(local_index as f32 * group_step);
+    let mut centers = Vec::with_capacity(count);
+    for original_index in 0..count {
+        let group_x = start_x + px(original_index as f32 * group_step);
         centers.push(group_x + px(group_width * 0.5));
         for (series_index, item) in series.iter().enumerate() {
             let Some(value) = item.values.get(original_index).copied() else {
@@ -255,7 +254,11 @@ fn draw_bar_chart(
             if height <= px(0.0) {
                 continue;
             }
-            let radius = px(4.0_f32.min(f32::from(height) * 0.5));
+            let radius = px(if bar_width < 8.0 {
+                0.0
+            } else {
+                4.0_f32.min(f32::from(height) * 0.5)
+            });
             let corners = if value > 0.0 {
                 Corners {
                     top_left: radius,
@@ -273,7 +276,7 @@ fn draw_bar_chart(
             };
             let bar = Bounds::new(
                 point(
-                    group_x + px(series_index as f32 * (bar_width + pair_gap)),
+                    group_x + px(series_index as f32 * (bar_width + gap_in_group)),
                     top,
                 ),
                 size(px(bar_width), height),
@@ -283,8 +286,7 @@ fn draw_bar_chart(
             );
         }
     }
-    if let (Some(pointer), Some(local)) = (pointer, hovered_local) {
-        let index = visible.start + local;
+    if let (Some(pointer), Some(index)) = (pointer, hovered) {
         let rows: Vec<ChartBoxRow> = series
             .iter()
             .enumerate()
@@ -308,7 +310,7 @@ fn draw_bar_chart(
     draw_x_labels(
         window,
         cx,
-        &labels[visible],
+        labels,
         &centers,
         plot,
         plot.bottom + px(6.0),
