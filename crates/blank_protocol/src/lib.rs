@@ -20,7 +20,8 @@ mod types;
 
 pub use call::Method;
 pub use find::{
-    Act, BoardColumnMore, BoardColumnShowing, BoardOf, CalendarOf, TimelineOf, Values, ValuesOf,
+    Act, BoardColumnMore, BoardColumnShowing, BoardOf, CalendarDayMore, CalendarDayShowing,
+    CalendarOf, TimelineOf, Values, ValuesOf,
 };
 pub use frame::{Failure, Frame, Message, code};
 pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};

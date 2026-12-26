@@ -105,6 +105,35 @@ pub struct CalendarOf {
     /// The conditions every matching row must hold.
     #[serde(default)]
     pub filters: Vec<Filter>,
+    /// How many items to read for each day; a day not named reads 8.
+    #[serde(default)]
+    pub showing: Vec<CalendarDayShowing>,
+    /// Row keys to keep among their day's items even beyond its first ones.
+    #[serde(default)]
+    pub include: Vec<Json>,
+    /// When set, read one day's items after the ones already shown.
+    #[serde(default)]
+    pub more: Option<CalendarDayMore>,
+}
+
+/// How many items to read for one day of a list's calendar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarDayShowing {
+    /// The day as `YYYY-MM-DD`.
+    pub day: String,
+    /// How many items of the day to read.
+    pub count: u32,
+}
+
+/// One day's items to read after the ones already shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarDayMore {
+    /// The day as `YYYY-MM-DD`.
+    pub day: String,
+    /// How many items of the day are already shown.
+    pub offset: u32,
+    /// How many items to read after them.
+    pub limit: u32,
 }
 
 /// Asks for the different values of one shown column of a list, or its scope column, with

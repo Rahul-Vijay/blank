@@ -1377,6 +1377,9 @@ impl Store {
             scope: scope.map(str::to_string),
             search: search.map(str::to_string),
             filters,
+            showing: Vec::new(),
+            include: Vec::new(),
+            more: None,
         };
         let page = self.open_link()?.call::<call::Calendar>(asked);
         Some(cx.background_spawn(page))
