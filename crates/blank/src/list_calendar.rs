@@ -145,3 +145,77 @@ pub(super) fn move_change(
     change.insert("set".to_string(), Json::Object(set));
     Some(Json::Object(change))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blank_core::SpanColumn;
+
+    fn item() -> CalendarItemRow {
+        CalendarItemRow {
+            day: "2026-12-21".to_string(),
+            time: Some("11:30 pm".to_string()),
+            minute: Some(1410),
+            end_day: Some("2026-12-22".to_string()),
+            end_time: Some("12:30 am".to_string()),
+            end_minute: Some(30),
+            name: "Job".to_string(),
+            detail: String::new(),
+            row_key: Some(Json::String("7".to_string())),
+            opens: None,
+        }
+    }
+
+    fn move_day() -> DayMove {
+        DayMove {
+            table: "jobs".to_string(),
+            column: "starts_at".to_string(),
+            time: true,
+            end: Some(SpanColumn {
+                column: "ends_at".to_string(),
+                time: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_calendar_move_keeps_each_time_and_moves_the_end_with_the_start() {
+        let moved = move_change(&move_day(), &item(), "2026-12-22", Some(30)).expect("a change");
+        assert_eq!(
+            moved["set"]["starts_at"],
+            Json::String("2026-12-22 12:30 am".to_string())
+        );
+        assert_eq!(
+            moved["set"]["ends_at"],
+            Json::String("2026-12-22 1:30 am".to_string())
+        );
+        let whole_days = move_change(&move_day(), &item(), "2026-12-23", None).expect("a change");
+        assert_eq!(
+            whole_days["set"]["starts_at"],
+            Json::String("2026-12-23 11:30 pm".to_string())
+        );
+        assert_eq!(
+            whole_days["set"]["ends_at"],
+            Json::String("2026-12-24 12:30 am".to_string())
+        );
+        let stretched = stretch_change(&move_day(), &item(), "2026-12-21", 630).expect("a change");
+        assert_eq!(
+            stretched["set"]["ends_at"],
+            Json::String("2026-12-21 10:30 am".to_string())
+        );
+        assert_eq!(stretched["set"].as_object().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn moving_needs_the_end_when_the_calendar_declares_one() {
+        let mut calendar = CalendarPage::default();
+        let mut move_day = move_day();
+        assert!(!can_move(&calendar, false));
+        calendar.move_day = Some(move_day.clone());
+        assert!(can_move(&calendar, false));
+        move_day.end = None;
+        calendar.move_day = Some(move_day);
+        assert!(!can_move(&calendar, true));
+        assert!(can_move(&calendar, false));
+    }
+}
