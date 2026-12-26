@@ -13879,6 +13879,13 @@ mod macos {
                 to: (722.4, 258.0),
             },
             DragScene {
+                name: "window-list-views-timeline-drag-move",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline,
+                from: (484.0, 185.0),
+                to: (520.0, 185.0),
+            },
+            DragScene {
                 name: "timeline-drag-stretch",
                 size: (1440.0, 900.0),
                 build: timeline_edit_scene,
