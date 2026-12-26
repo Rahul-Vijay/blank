@@ -29,8 +29,9 @@ mod macos {
         DayMove, Fact, FailedSetup, FieldKind, FieldSpec, GroupAdd, ItemState, Json, ListColumn,
         ListEdit, ListPage, ListScope, ListSummary, ListViewKind, ListViews, Memory, Place, Proof,
         ProofLine, QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
-        SheetField, SheetGroup, SheetRef, SheetRow, TodayItem, TurnNewest, TurnPreview, TurnTab,
-        Workspace, parse_json,
+        SheetField, SheetGroup, SheetRef, SheetRow, SpanColumn, SpanMove, TimelinePage,
+        TimelineRow as ListTimelineRow, TimelineView as ListTimelineView, TodayItem, TurnNewest,
+        TurnPreview, TurnTab, Workspace, parse_json,
     };
     use blank_editor_wire::FileKind;
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
@@ -2179,6 +2180,107 @@ mod macos {
         calendar_list_window(
             jobs_with_calendar(ListViewKind::Calendar, true),
             sample_jobs_calendar(Some(1240)),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    /// The sample jobs as a list that declares a timeline.
+    fn jobs_with_timeline(view: ListViewKind, with_end: bool, with_others: bool) -> ListPage {
+        let mut page = sample_jobs();
+        page.look.view = view;
+        page.views = Box::new(ListViews {
+            board: with_others.then(|| BoardView {
+                by: "Owner".to_string(),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+                amount: Some("Price".to_string()),
+            }),
+            calendar: with_others.then(|| ListCalendarView {
+                day: "Starts".to_string(),
+                end: None,
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+            }),
+            timeline: Some(ListTimelineView {
+                start: "Starts".to_string(),
+                end: with_end.then(|| "Ends".to_string()),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+                after: None,
+            }),
+        });
+        page
+    }
+
+    /// A list's timeline rows for the sample jobs, from the timeline picture bars.
+    fn sample_jobs_timeline(total: Option<u64>, moving: bool) -> TimelinePage {
+        let rows = timeline_sample_bars()
+            .into_iter()
+            .map(|bar| ListTimelineRow {
+                id: bar.id,
+                start: bar.start,
+                start_time: None,
+                end: bar.end,
+                end_time: None,
+                name: bar.name,
+                detail: bar.detail,
+                after: bar.after,
+                row_key: bar.row,
+                opens: bar.opens,
+            })
+            .collect();
+        TimelinePage {
+            rows,
+            move_span: moving.then(|| SpanMove {
+                table: "jobs".to_string(),
+                start: Some(SpanColumn {
+                    column: "starts_on".to_string(),
+                    time: false,
+                }),
+                end: Some(SpanColumn {
+                    column: "ends_on".to_string(),
+                    time: false,
+                }),
+            }),
+            link: None,
+            total,
+        }
+    }
+
+    /// A window on the jobs list showing its timeline, opening on `today` and at `scale`
+    /// when given.
+    fn timeline_list_window(
+        page: ListPage,
+        timeline: TimelinePage,
+        scale: Option<&str>,
+        today: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("jobs".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_today_for_scene(today);
+                list.show(page, cx);
+                list.show_timeline(timeline, cx);
+                if let Some(scale) = scale {
+                    list.show_timeline_scale_for_picture(scale, cx);
+                }
+            });
+        });
+        view
+    }
+
+    fn blank_window_list_views_timeline(window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_list_window(
+            jobs_with_timeline(ListViewKind::Timeline, true, true),
+            sample_jobs_timeline(None, true),
+            Some("weeks"),
             "2026-12-20",
             window,
             cx,
@@ -11374,6 +11476,12 @@ mod macos {
                 name: "window-list-views-calendar-900",
                 size: (900.0, 900.0),
                 build: blank_window_list_views_calendar,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-timeline",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline,
                 hover: None,
             },
             Scene {
