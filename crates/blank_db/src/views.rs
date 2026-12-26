@@ -547,10 +547,8 @@ pub(crate) async fn read_calendar(
     }
     Ok(CalendarPage {
         days,
-        items: Vec::new(),
         move_day,
         add,
-        total: None,
     })
 }
 

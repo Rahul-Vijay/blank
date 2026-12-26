@@ -1055,10 +1055,7 @@ impl ListView {
                 self.include_calendar_row(row);
                 let change = self.views.calendar.as_ref().and_then(|calendar| {
                     let move_day = calendar.move_day.as_ref()?;
-                    let item = calendar
-                        .items
-                        .iter()
-                        .find(|item| item.row_key.as_ref() == Some(row))?;
+                    let item = calendar_row(calendar, row)?;
                     list_calendar::move_change(move_day, item, day, *minute)
                 });
                 if let Some(change) = change {
@@ -1073,10 +1070,7 @@ impl ListView {
                 self.include_calendar_row(row);
                 let change = self.views.calendar.as_ref().and_then(|calendar| {
                     let move_day = calendar.move_day.as_ref()?;
-                    let item = calendar
-                        .items
-                        .iter()
-                        .find(|item| item.row_key.as_ref() == Some(row))?;
+                    let item = calendar_row(calendar, row)?;
                     list_calendar::stretch_change(move_day, item, end_day, *end_minute)
                 });
                 if let Some(change) = change {
@@ -1291,11 +1285,7 @@ impl ListView {
                     let Some(move_day) = calendar.move_day.as_ref() else {
                         return;
                     };
-                    let Some(item) = calendar
-                        .items
-                        .iter()
-                        .find(|item| item.row_key.as_ref() == Some(row))
-                    else {
+                    let Some(item) = calendar_row(calendar, row) else {
                         return;
                     };
                     list_calendar::move_change(move_day, item, day, None)
@@ -1911,6 +1901,14 @@ fn calendar_mode_key(mode: CalendarMode) -> &'static str {
     } else {
         "month"
     }
+}
+
+/// One row of a calendar by its row key, among its days' items.
+fn calendar_row<'a>(page: &'a CalendarPage, row: &Json) -> Option<&'a CalendarItemRow> {
+    page.days
+        .iter()
+        .flat_map(|day| day.items.iter())
+        .find(|item| item.row_key.as_ref() == Some(row))
 }
 
 /// One list calendar row as a calendar item draws it.

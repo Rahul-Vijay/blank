@@ -639,18 +639,12 @@ pub struct CalendarPage {
     /// The days that hold rows, each with its count and first items.
     #[serde(default)]
     pub days: Vec<CalendarDayPage>,
-    /// One entry per row whose day falls in the span, at most 500.
-    #[serde(default)]
-    pub items: Vec<CalendarItemRow>,
     /// How to move an item to another day, when a person may.
     #[serde(default)]
     pub move_day: Option<DayMove>,
     /// The new-row form's day field, when a row may be added from a day.
     #[serde(default)]
     pub add: Option<CalendarAdd>,
-    /// How many rows fall in the span in all, when more than `items` holds.
-    #[serde(default)]
-    pub total: Option<u64>,
 }
 
 /// One day of a list's calendar, read on its own: how many rows cover the day and its

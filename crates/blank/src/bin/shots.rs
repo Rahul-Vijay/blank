@@ -2074,11 +2074,10 @@ mod macos {
         page
     }
 
-    /// Gives a test calendar its days from its rows, each day with its true count and
-    /// the rows that cover it.
-    fn filled_calendar_days(mut page: CalendarPage) -> CalendarPage {
-        let numbers: Vec<i64> = page
-            .items
+    /// Gives test calendar rows their days, each with its true count and the rows that
+    /// cover it.
+    fn filled_calendar_days(rows: &[CalendarItemRow]) -> Vec<CalendarDayPage> {
+        let numbers: Vec<i64> = rows
             .iter()
             .flat_map(|row| {
                 let Some(start) = calendar_day_number(&row.day) else {
@@ -2095,13 +2094,12 @@ mod macos {
             .collect();
         let (Some(min), Some(max)) = (numbers.iter().min().copied(), numbers.iter().max().copied())
         else {
-            return page;
+            return Vec::new();
         };
-        page.days = (min..=max)
+        (min..=max)
             .filter_map(|number| {
                 let day = calendar_day_text(number);
-                let items: Vec<CalendarItemRow> = page
-                    .items
+                let items: Vec<CalendarItemRow> = rows
                     .iter()
                     .filter(|row| {
                         let Some(start) = calendar_day_number(&row.day) else {
@@ -2123,12 +2121,11 @@ mod macos {
                     items,
                 })
             })
-            .collect();
-        page
+            .collect()
     }
 
-    /// A list's calendar rows for the sample jobs, with times and row keys.
-    fn sample_jobs_calendar(total: Option<u64>) -> CalendarPage {
+    /// The sample jobs calendar's rows.
+    fn sample_job_rows() -> Vec<CalendarItemRow> {
         let rows: [(&str, Option<&str>, &str, &str); 8] = [
             ("2026-12-14", None, "Roof inspection", "Marlow Bakery"),
             (
@@ -2164,27 +2161,31 @@ mod macos {
                 "Ironwood Storage",
             ),
         ];
-        filled_calendar_days(CalendarPage {
-            days: Vec::new(),
-            items: rows
-                .into_iter()
-                .enumerate()
-                .map(|(index, (day, time, name, detail))| CalendarItemRow {
-                    day: day.to_string(),
-                    time: time.map(str::to_string),
-                    minute: None,
-                    end_day: None,
-                    end_time: None,
-                    end_minute: None,
-                    name: name.to_string(),
-                    detail: detail.to_string(),
-                    row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
-                    opens: Some(SheetRef {
-                        kind: "job".to_string(),
-                        key: (index + 1).to_string(),
-                    }),
-                })
-                .collect(),
+        rows.into_iter()
+            .enumerate()
+            .map(|(index, (day, time, name, detail))| CalendarItemRow {
+                day: day.to_string(),
+                time: time.map(str::to_string),
+                minute: None,
+                end_day: None,
+                end_time: None,
+                end_minute: None,
+                name: name.to_string(),
+                detail: detail.to_string(),
+                row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
+                opens: Some(SheetRef {
+                    kind: "job".to_string(),
+                    key: (index + 1).to_string(),
+                }),
+            })
+            .collect()
+    }
+
+    /// A list's calendar rows for the sample jobs, with times and row keys.
+    fn sample_jobs_calendar(_total: Option<u64>) -> CalendarPage {
+        let rows = sample_job_rows();
+        CalendarPage {
+            days: filled_calendar_days(&rows),
             move_day: Some(DayMove {
                 table: "jobs".to_string(),
                 column: "starts_on".to_string(),
@@ -2197,8 +2198,7 @@ mod macos {
                 time: false,
                 end: None,
             }),
-            total,
-        })
+        }
     }
 
     /// A window on the jobs list showing its calendar, which opens on `today`.
@@ -11498,6 +11498,7 @@ mod macos {
     /// The Jobs list's calendar rows for December, with timed rows and two long items.
     fn jobs_time_calendar() -> CalendarPage {
         let mut calendar = sample_jobs_calendar(None);
+        let mut items = sample_job_rows();
         calendar.move_day = Some(DayMove {
             table: "jobs".to_string(),
             column: "starts_at".to_string(),
@@ -11527,7 +11528,7 @@ mod macos {
             None,
             Some(945),
         ];
-        for (item, minute) in calendar.items.iter_mut().zip(minutes) {
+        for (item, minute) in items.iter_mut().zip(minutes) {
             item.minute = minute;
             if item.name == "Leak repair" {
                 item.end_day = Some("2026-12-23".to_string());
@@ -11548,7 +11549,7 @@ mod macos {
                          end_time: Option<&str>,
                          name: &str,
                          detail: &str| {
-            calendar.items.push(CalendarItemRow {
+            items.push(CalendarItemRow {
                 day: day.to_string(),
                 time: Some(time.to_string()),
                 minute: Some(minute),
@@ -11594,7 +11595,8 @@ mod macos {
             "Redwood Solar",
             "Panel mounts",
         );
-        filled_calendar_days(calendar)
+        calendar.days = filled_calendar_days(&items);
+        calendar
     }
 
     fn jobs_week_window(form: bool, window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
@@ -16420,10 +16422,7 @@ mod macos {
                         && toast.action.as_deref() == Some(blank::attention::UNDO)
                 });
                 let moved = list_view.read(cx).calendar_page().is_some_and(|page| {
-                    page.items
-                        .iter()
-                        .find(|item| item.row_key.as_ref() == Some(&source_key))
-                        .is_some_and(|item| item.day == target_day)
+                    calendar_row(page, &source_key).is_some_and(|item| item.day == target_day)
                 });
                 told && moved
             })?;
@@ -16439,10 +16438,7 @@ mod macos {
                             && toast.action.is_none()
                     });
                     let back = list_view.read(cx).calendar_page().is_some_and(|page| {
-                        page.items
-                            .iter()
-                            .find(|item| item.row_key.as_ref() == Some(&source_key))
-                            .is_some_and(|item| item.day == source.day)
+                        calendar_row(page, &source_key).is_some_and(|item| item.day == source.day)
                     });
                     told && back
                 },
