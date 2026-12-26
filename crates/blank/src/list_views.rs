@@ -293,6 +293,21 @@ impl ListView {
             .collect()
     }
 
+    /// Scrolls one column of the board down to a card, for a picture.
+    pub(crate) fn scroll_board_column_for_scene(
+        &mut self,
+        column_index: usize,
+        card_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.views.board_view.as_ref() {
+            entry.view.update(cx, |view, cx| {
+                view.scroll_column_for_scene(column_index, card_index, cx)
+            });
+        }
+        cx.notify();
+    }
+
     /// Row keys the board keeps among their column's cards even when beyond its first.
     pub fn board_include(&self) -> Vec<Json> {
         self.views.board_include.clone()

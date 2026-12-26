@@ -525,6 +525,19 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Scrolls a column down to the card at `card_index`, for a picture.
+    pub fn scroll_column_for_scene(
+        &mut self,
+        column_index: usize,
+        card_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handle) = self.column_scrolls.get_mut(column_index) {
+            handle.scroll_to_top_of_item(card_index);
+        }
+        cx.notify();
+    }
+
     /// Stops dimming a column's Show more button after its read failed.
     pub fn cancel_more(&mut self, value: &str, cx: &mut Context<Self>) {
         let before = self.loading_more.len();
