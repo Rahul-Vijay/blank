@@ -146,6 +146,12 @@ const VIEW_CHOICES: &[ViewChoice] = &[
         label: "Calendar",
         icon: icons::CALENDAR,
     },
+    ViewChoice {
+        view: ListViewKind::Timeline,
+        key: "timeline",
+        label: "Timeline",
+        icon: icons::CHART_GANTT,
+    },
 ];
 
 /// The choices the switch offers for a list with these views.
@@ -174,11 +180,13 @@ fn key_of_view(view: ListViewKind) -> Option<&'static str> {
 }
 
 impl ListView {
-    /// Whether the list declares a board or a calendar.
+    /// Whether the list declares a board, a calendar or a timeline.
     fn has_views(&self) -> bool {
-        self.page
-            .as_ref()
-            .is_some_and(|page| page.views.board.is_some() || page.views.calendar.is_some())
+        self.page.as_ref().is_some_and(|page| {
+            page.views.board.is_some()
+                || page.views.calendar.is_some()
+                || page.views.timeline.is_some()
+        })
     }
 
     /// The view shown: the one clicked or saved, with any view not drawn treated as list.
@@ -190,6 +198,7 @@ impl ListView {
             ListViewKind::List => ListViewKind::List,
             ListViewKind::Board if page.views.board.is_some() => ListViewKind::Board,
             ListViewKind::Calendar if page.views.calendar.is_some() => ListViewKind::Calendar,
+            ListViewKind::Timeline if page.views.timeline.is_some() => ListViewKind::Timeline,
             _ => ListViewKind::List,
         }
     }
@@ -202,6 +211,11 @@ impl ListView {
     /// Whether the list is showing its calendar in place of its rows.
     pub fn shows_calendar(&self) -> bool {
         self.shown_view() == ListViewKind::Calendar
+    }
+
+    /// Whether the list is showing its timeline in place of its rows.
+    pub fn shows_timeline(&self) -> bool {
+        self.shown_view() == ListViewKind::Timeline
     }
 
     /// The view the page read last has saved for this list.
@@ -272,7 +286,7 @@ impl ListView {
             ListViewKind::List => true,
             ListViewKind::Board => page.views.board.is_some(),
             ListViewKind::Calendar => page.views.calendar.is_some(),
-            ListViewKind::Timeline => false,
+            ListViewKind::Timeline => page.views.timeline.is_some(),
         };
         if page.look.view == target || !drawable {
             self.views.view_override = None;
