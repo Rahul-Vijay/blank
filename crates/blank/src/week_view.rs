@@ -5,7 +5,7 @@ use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
     AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, ScrollHandle,
-    Window, div, point, prelude::*, px,
+    Window, div, point, prelude::*, px, relative,
 };
 
 use crate::days::{
@@ -98,12 +98,59 @@ fn time_text(minute: u16) -> String {
     format!("{shown}:{:02} {suffix}", minute % 60)
 }
 
+/// The height in the hours of a minute after midnight.
+fn minute_to_y(minute: u16) -> f32 {
+    f32::from(minute) * PX_PER_MINUTE
+}
+
 /// One timed item in its day's column.
 struct TimedBlock {
     index: usize,
     day_index: usize,
     start: u16,
     end: u16,
+    lane: usize,
+    lanes: usize,
+}
+
+/// Puts overlapping intervals side by side: the lane and lane count of each.
+fn side_by_side(intervals: &[(u16, u16)]) -> Vec<(usize, usize)> {
+    let mut order: Vec<usize> = (0..intervals.len()).collect();
+    order.sort_by_key(|&index| (intervals[index].0, intervals[index].1, index));
+    let mut placed = vec![(0, 1); intervals.len()];
+    let mut cluster: Vec<usize> = Vec::new();
+    let mut lane_ends: Vec<u16> = Vec::new();
+    let mut cluster_end = 0;
+    for &index in &order {
+        let (start, end) = intervals[index];
+        if !cluster.is_empty() && start >= cluster_end {
+            let lanes = lane_ends.len();
+            for &member in &cluster {
+                placed[member].1 = lanes;
+            }
+            cluster.clear();
+            lane_ends.clear();
+            cluster_end = 0;
+        }
+        let lane = match lane_ends.iter().position(|&lane_end| lane_end <= start) {
+            Some(lane) => lane,
+            None => {
+                lane_ends.push(0);
+                lane_ends.len() - 1
+            }
+        };
+        lane_ends[lane] = end;
+        placed[index].0 = lane;
+        cluster.push(index);
+        cluster_end = cluster_end.max(end);
+    }
+    if !cluster.is_empty() {
+        let lanes = lane_ends.len();
+        for &member in &cluster {
+            placed[member].1 = lanes;
+        }
+    }
+    placed
 }
 
 /// The timed items of the shown week, with the minute each starts and ends on.
@@ -138,7 +185,17 @@ fn timed_blocks(items: &[WeekItem], monday: Day) -> Vec<TimedBlock> {
             day_index: offset as usize,
             start,
             end,
+            lane: 0,
+            lanes: 1,
         });
+    }
+    let intervals: Vec<(u16, u16)> = blocks
+        .iter()
+        .map(|block| (block.start, block.end))
+        .collect();
+    for (block, (lane, lanes)) in blocks.iter_mut().zip(side_by_side(&intervals)) {
+        block.lane = lane;
+        block.lanes = lanes;
     }
     blocks
 }
@@ -150,8 +207,10 @@ fn timed_block(
     block: &TimedBlock,
     colors: ThemeColors,
     cx: &mut Context<WeekView>,
-) -> gpui::Stateful<gpui::Div> {
-    let height = (f32::from(block.end - block.start) * PX_PER_MINUTE).max(MIN_BLOCK_HEIGHT);
+) -> gpui::Div {
+    let height = minute_to_y(block.end - block.start).max(MIN_BLOCK_HEIGHT);
+    let left = block.lane as f32 / block.lanes as f32;
+    let width = 1.0 / block.lanes as f32;
     let time = item.time.clone().unwrap_or_else(|| time_text(block.start));
     let detail = if item.detail.is_empty() {
         time
@@ -160,11 +219,7 @@ fn timed_block(
     };
     let mut element = div()
         .id(inner_id)
-        .absolute()
-        .top(px(f32::from(block.start) * PX_PER_MINUTE))
-        .left(px(1.0))
-        .right(px(1.0))
-        .h(px(height))
+        .size_full()
         .flex()
         .flex_col()
         .justify_center()
@@ -204,7 +259,14 @@ fn timed_block(
                 cx.emit(WeekEvent::Opened(sheet.clone()));
             }));
     }
-    element
+    div()
+        .absolute()
+        .top(px(minute_to_y(block.start)))
+        .left(relative(left))
+        .w(relative(width))
+        .h(px(height))
+        .px(px(1.0))
+        .child(element)
 }
 
 /// The hour the hours open at: 7, or the week's earliest timed item when earlier.
@@ -605,5 +667,30 @@ impl Render for WeekView {
             .child(heads)
             .child(all_day)
             .child(hours)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(text: &str) -> Day {
+        parse_day(text).expect("a real day")
+    }
+
+    #[test]
+    fn the_week_arithmetic_holds() {
+        assert_eq!(week_words(day("2026-12-21")), "Dec 21 to 27, 2026");
+        assert_eq!(week_words(day("2026-11-30")), "Nov 30 to Dec 6, 2026");
+        assert_eq!(week_words(day("2026-12-28")), "Dec 28, 2026 to Jan 3, 2027");
+        assert_eq!(
+            side_by_side(&[(540, 600), (540, 600), (540, 600)]),
+            [(0, 3), (1, 3), (2, 3)]
+        );
+        assert_eq!(
+            side_by_side(&[(540, 600), (570, 630), (600, 660)]),
+            [(0, 2), (1, 2), (0, 2)]
+        );
+        assert_eq!(side_by_side(&[(540, 600), (600, 660)]), [(0, 1), (0, 1)]);
     }
 }
