@@ -162,6 +162,14 @@ struct DragState {
     edge_grab: f32,
 }
 
+/// A link drag in progress, from a bar's dot.
+struct LinkDrag {
+    from: usize,
+    press: Point<Pixels>,
+    pointer: Point<Pixels>,
+    moved: bool,
+}
+
 fn entry_from(bar: TimelineBar) -> Entry {
     let start = bar
         .start
@@ -636,6 +644,8 @@ pub struct TimelineView {
     pressed_arrow: Option<(usize, ArrowSide, Point<Pixels>)>,
     /// The bar being dragged, if one is.
     drag: Option<DragState>,
+    /// The link being dragged from a bar's dot, if one is.
+    link_drag: Option<LinkDrag>,
     /// Keeps the view following a dragged bar at its side.
     edge_scroll: Option<Task<()>>,
     /// The cursor the part asks for at the pointer.
@@ -698,6 +708,7 @@ impl TimelineView {
             pressed_row: None,
             pressed_arrow: None,
             drag: None,
+            link_drag: None,
             edge_scroll: None,
             cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
@@ -1120,6 +1131,65 @@ impl TimelineView {
         Some((entry.start?, entry.end?))
     }
 
+    /// The dot's middle on the window for `row`, when its bar has a row and an id.
+    fn link_dot_center(
+        &self,
+        bounds: Bounds<Pixels>,
+        row: usize,
+        metrics: &Metrics,
+        left: f64,
+    ) -> Option<Point<Pixels>> {
+        let entry = self.entries.get(row)?;
+        if entry.bar.row.is_none() || entry.bar.id.is_none() {
+            return None;
+        }
+        let (start, end) = self.effective_days(row)?;
+        let (x, width) = bar_rect(start, end, left, self.scale.day_width());
+        let days_left = bounds.left() + px(metrics.name_width);
+        let x = days_left + px(x + width) + px(LINK_DOT_OFFSET);
+        let y = bounds.top()
+            + self.rows_scroll.offset().y
+            + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5);
+        Some(point(x, y))
+    }
+
+    /// Whether `position` is on the dot of `row`.
+    fn link_dot_hit(
+        &self,
+        bounds: Bounds<Pixels>,
+        row: usize,
+        metrics: &Metrics,
+        left: f64,
+        position: Point<Pixels>,
+    ) -> bool {
+        if !self.link_enabled {
+            return false;
+        }
+        let Some(center) = self.link_dot_center(bounds, row, metrics, left) else {
+            return false;
+        };
+        let radius = LINK_DOT * 0.5 + LINK_DOT_RING;
+        let dx = f32::from(position.x - center.x);
+        let dy = f32::from(position.y - center.y);
+        dx * dx + dy * dy <= radius * radius
+    }
+
+    /// Notes where the pointer moved while a link is dragged.
+    fn link_moved(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.link_drag.as_mut() else {
+            return;
+        };
+        drag.pointer = position;
+        if !drag.moved {
+            let far = (position.x - drag.press.x).abs() > px(3.0)
+                || (position.y - drag.press.y).abs() > px(3.0);
+            if far {
+                drag.moved = true;
+            }
+        }
+        cx.notify();
+    }
+
     /// A bar's left edge, width and days where a pointer at `x_days` and `y_row` touches it.
     fn bar_hit(
         &self,
@@ -1278,6 +1348,20 @@ impl TimelineView {
         let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
             - row as f32 * ROW_HEIGHT;
         let left = self.shown_left(&metrics);
+        if self.link_dot_hit(bounds, row, &metrics, left, position) {
+            if self.opening {
+                self.left_day = left;
+                self.opening = false;
+            }
+            self.link_drag = Some(LinkDrag {
+                from: row,
+                press: position,
+                pointer: position,
+                moved: false,
+            });
+            cx.notify();
+            return;
+        }
         if let Some(side) = self.arrow_hit(row, &metrics, left, x_days, y_row) {
             self.pressed_arrow = Some((row, side, position));
             return;
@@ -1473,6 +1557,11 @@ impl TimelineView {
 
     /// Lets the button go: a press and release in place on a name or bar opens its sheet.
     fn pointer_up(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.link_drag.take().is_some() {
+            self.edge_scroll = None;
+            cx.notify();
+            return;
+        }
         if self.drag.is_some() {
             self.finish_drag(cx);
             return;
@@ -1582,13 +1671,23 @@ impl TimelineView {
         self.go_today(window, cx);
     }
 
-    /// Escape stops a drag in progress and puts the bar back.
+    /// Escape stops a drag in progress and puts the bar or link back.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.drag.is_none() || event.keystroke.key != "escape" {
+        if event.keystroke.key != "escape" {
             return;
         }
-        self.drag = None;
-        self.edge_scroll = None;
+        let mut handled = false;
+        if self.link_drag.take().is_some() {
+            self.edge_scroll = None;
+            handled = true;
+        }
+        if self.drag.take().is_some() {
+            self.edge_scroll = None;
+            handled = true;
+        }
+        if !handled {
+            return;
+        }
         self.cursor = CursorStyle::Arrow;
         cx.notify();
         cx.stop_propagation();
@@ -2009,6 +2108,12 @@ impl Render for TimelineView {
         .top_0()
         .left_0()
         .size_full();
+        let link_line = self.link_drag.as_ref().and_then(|link| {
+            let (start, end) = self.effective_days(link.from)?;
+            Some((start, end, link.from, link.pointer))
+        });
+        let line_scroll = self.rows_scroll.clone();
+        let day_width = scale.day_width();
         let body_bounds = self.body_bounds.clone();
         let hover_entity = cx.entity().downgrade();
         let hover_read = body_bounds.clone();
@@ -2022,7 +2127,18 @@ impl Render for TimelineView {
             move |bounds, _, _| {
                 body_bounds.set(Some(bounds));
             },
-            move |_, _, window, _| {
+            move |bounds, _, window, _| {
+                if let Some((start, end, row, pointer)) = link_line {
+                    let (x, width) = bar_rect(start, end, left, day_width);
+                    let days_left = bounds.left() + px(metrics.name_width);
+                    let from = point(
+                        days_left + px(x + width) + px(LINK_DOT_OFFSET),
+                        bounds.top()
+                            + line_scroll.offset().y
+                            + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5),
+                    );
+                    paint_line(window, from, pointer, colors.main);
+                }
                 let entity = hover_entity.clone();
                 let bounds_cell = hover_read.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
@@ -2034,6 +2150,9 @@ impl Render for TimelineView {
                         .update(cx, |this, cx| {
                             if this.drag.is_some() {
                                 this.drag_moved(event.position, cx);
+                            }
+                            if this.link_drag.is_some() {
+                                this.link_moved(event.position, cx);
                             }
                             let row = bounds.and_then(|bounds| this.row_at(bounds, event.position));
                             let bar = bounds
