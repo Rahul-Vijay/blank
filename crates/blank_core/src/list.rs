@@ -535,6 +535,26 @@ pub struct BoardPage {
     /// How many rows match in all, when more than `cards` holds.
     #[serde(default)]
     pub total: Option<u64>,
+    /// The board's columns read on their own, each with its true count and its first
+    /// cards.
+    #[serde(default)]
+    pub paged: Vec<BoardColumnPage>,
+}
+
+/// One column of a list's board, read on its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardColumnPage {
+    /// The value of the board's `by` column for rows in this column; `None` for rows with
+    /// no value.
+    #[serde(default)]
+    pub value: Option<String>,
+    /// How many rows of the list fall in this column under the process, search and
+    /// filters.
+    #[serde(default)]
+    pub count: u64,
+    /// The cards read for this column, in the list's order.
+    #[serde(default)]
+    pub cards: Vec<BoardCardRow>,
 }
 
 /// One card of a list's board, from one row of its list.

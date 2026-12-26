@@ -143,6 +143,7 @@ pub(crate) async fn read_board(
         cards,
         move_to,
         total,
+        paged: Vec::new(),
     })
 }
 

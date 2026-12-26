@@ -1656,6 +1656,7 @@ mod macos {
                 column: "process".to_string(),
             }),
             total: None,
+            paged: Vec::new(),
         }
     }
 
