@@ -1,12 +1,14 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce,
-    SharedString, TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, CursorStyle, ElementId, Entity, FontWeight, Hitbox, HitboxBehavior, Hsla,
+    IntoElement, PathBuilder, Pixels, Point, RenderOnce, SharedString, TextAlign, Window, canvas,
+    div, fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
-    BODY, ChartColor, ChartSeries, ChartText, FigureFormat, META, draw_title, ellipsize,
-    figure_text, format_figure_with, shape_line, text_width,
+    BODY, ChartBox, ChartBoxRow, ChartColor, ChartMemory, ChartSeries, ChartTap, ChartText,
+    FigureFormat, META, draw_chart_box, draw_title, ellipsize, figure_text, format_figure_with,
+    on_label_click, shape_line, tap, text_width, track_pointer,
 };
 use crate::share_chart::{share_color, whole_percents};
 
@@ -28,25 +30,35 @@ const TOTAL_TEXT: ChartText = ChartText {
 /// A ring showing how a whole splits into parts, from the first series.
 #[derive(IntoElement)]
 pub struct RingChart {
+    id: Option<ElementId>,
     title: SharedString,
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
     format: FigureFormat,
     colors: Vec<Option<ChartColor>>,
     total: Option<SharedString>,
+    on_click: Option<ChartTap>,
 }
 
 impl RingChart {
     /// Creates a ring chart with a title.
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
+            id: None,
             title: title.into(),
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
             colors: Vec::new(),
             total: None,
+            on_click: None,
         }
+    }
+
+    /// Gives the chart its identity, so it can remember the part under the pointer.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
     }
 
     /// Sets the label of each part.
@@ -79,19 +91,29 @@ impl RingChart {
         self.total = Some(total.into());
         self
     }
+
+    /// Calls `handler` with a label's index when its part is clicked.
+    pub fn on_click(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(tap(handler));
+        self
+    }
 }
 
 impl RenderOnce for RingChart {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let RingChart {
+            id,
             title,
             labels,
             series,
             format,
             colors: chosen,
             total,
+            on_click,
         } = self;
+        let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
+        let state = window.use_keyed_state(key, cx, |_, _| ChartMemory::default());
         div()
             .relative()
             .w_full()
@@ -101,8 +123,8 @@ impl RenderOnce for RingChart {
             .overflow_hidden()
             .child(
                 canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                    move |bounds, _hitbox, window, cx| {
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
                         draw_ring_chart(
                             &colors,
                             bounds,
@@ -112,6 +134,9 @@ impl RenderOnce for RingChart {
                             &format,
                             &chosen,
                             total.as_deref(),
+                            &state,
+                            &hitbox,
+                            on_click,
                             window,
                             cx,
                         );
@@ -131,6 +156,7 @@ struct RingPart {
     label: SharedString,
     value: f64,
     percent: u32,
+    index: usize,
     shown: SharedString,
     color: Hsla,
     start: f32,
@@ -148,6 +174,9 @@ fn draw_ring_chart(
     format: &FigureFormat,
     chosen: &[Option<ChartColor>],
     ready_total: Option<&str>,
+    state: &Entity<ChartMemory>,
+    hitbox: &Hitbox,
+    on_click: Option<ChartTap>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -160,6 +189,7 @@ fn draw_ring_chart(
                     label: label.clone(),
                     value,
                     percent: 0,
+                    index,
                     shown: figure_text(first, index, value, format),
                     color: share_color(colors, chosen, parts.len(), index),
                     start: 0.0,
@@ -228,28 +258,15 @@ fn draw_ring_chart(
         0.0
     };
     let usable = (std::f32::consts::TAU - gap * count).max(0.0);
+    let mut spans: Vec<(usize, f32, f32)> = Vec::with_capacity(parts.len());
     let mut cursor = gap * 0.5;
     for part in &mut parts {
         let span = (part.value / total) as f32 * usable;
         part.start = cursor;
         part.span = span;
+        spans.push((part.index, cursor, cursor + span));
         cursor += span + gap;
     }
-    for part in &parts {
-        if part.span > 0.0
-            && let Some(path) = ring_part_path(
-                center_x,
-                center_y,
-                radius,
-                band,
-                part.start,
-                part.start + part.span,
-            )
-        {
-            window.paint_path(path, part.color);
-        }
-    }
-
     let pct_texts: Vec<SharedString> = parts
         .iter()
         .map(|part| format!("{}%", part.percent).into())
@@ -298,8 +315,80 @@ fn draw_ring_chart(
     } else {
         px(group_top + (group_height - key_height) * 0.5)
     };
+    let key_rows: Vec<(usize, Pixels, Pixels, Pixels)> = parts
+        .iter()
+        .enumerate()
+        .map(|(ordinal, part)| {
+            (
+                part.index,
+                key_left - px(6.0),
+                key_top + px(ordinal as f32 * KEY_ROW),
+                block_width + px(12.0),
+            )
+        })
+        .collect();
+    let locate = move |position: Point<Pixels>| -> Option<usize> {
+        let x = f32::from(position.x);
+        let y = f32::from(position.y);
+        for &(index, left, top, width) in &key_rows {
+            let (left, top, width) = (f32::from(left), f32::from(top), f32::from(width));
+            if x >= left && x <= left + width && y >= top && y <= top + KEY_ROW {
+                return Some(index);
+            }
+        }
+        let (dx, dy) = (x - center_x, y - center_y);
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance < radius - band * 0.5 - 0.5 || distance > radius + band * 0.5 + 2.5 {
+            return None;
+        }
+        let angle = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU);
+        spans
+            .iter()
+            .find(|(_, start, end)| angle >= *start && angle <= *end)
+            .map(|(index, _, _)| *index)
+    };
+    let clickable = on_click.is_some();
+    track_pointer(window, state, locate.clone());
+    on_label_click(window, on_click.as_ref(), locate);
+    let (hovered, pointer) = {
+        let memory = state.read(cx);
+        (memory.hovered, memory.pointer)
+    };
+    if clickable && hovered.is_some() && hitbox.is_hovered(window) {
+        window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+    }
+    let hovered_ordinal =
+        hovered.and_then(|index| parts.iter().position(|part| part.index == index));
+    for (ordinal, part) in parts.iter().enumerate() {
+        if part.span <= 0.0 {
+            continue;
+        }
+        let (part_radius, part_band) = if hovered_ordinal == Some(ordinal) {
+            (radius + 1.0, band + 2.0)
+        } else {
+            (radius, band)
+        };
+        if let Some(path) = ring_part_path(
+            center_x,
+            center_y,
+            part_radius,
+            part_band,
+            part.start,
+            part.start + part.span,
+        ) {
+            window.paint_path(path, part.color);
+        }
+    }
+
     for (ordinal, part) in parts.iter().enumerate() {
         let y = key_top + px(ordinal as f32 * KEY_ROW);
+        if hovered_ordinal == Some(ordinal) {
+            let wash = Bounds::new(
+                point(key_left - px(6.0), y - px(2.0)),
+                size(block_width + px(12.0), px(KEY_ROW + 4.0)),
+            );
+            window.paint_quad(fill(wash, colors.hover).corner_radii(px(4.0)));
+        }
         let square_top = y + px(((KEY_ROW - KEY_SQUARE) * 0.5).max(0.0));
         window.paint_quad(
             fill(
@@ -385,6 +474,18 @@ fn draw_ring_chart(
             window,
             cx,
         );
+    }
+    if let (Some(pointer), Some(ordinal)) = (pointer, hovered_ordinal) {
+        let part = &parts[ordinal];
+        let note: SharedString = format!("{}%", part.percent).into();
+        let rows: Vec<ChartBoxRow> = vec![(
+            Some(part.color),
+            part.label.clone(),
+            part.shown.clone(),
+            Some(note),
+        )];
+        let content = ChartBox { label: None, rows };
+        draw_chart_box(window, cx, bounds, pointer, &content, colors);
     }
 }
 
