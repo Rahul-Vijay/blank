@@ -23,7 +23,9 @@ CREATE TABLE org.jobs (
     title       text NOT NULL,
     owner       text,
     price       numeric(12,2),
-    starts_on   date,
+    starts_on   timestamptz,
+    ends_on     timestamptz,
+    after_job_id bigint REFERENCES org.jobs (id) ON DELETE SET NULL,
     finished_on date,
     promised    text[] NOT NULL DEFAULT '{}'
 );
@@ -69,15 +71,19 @@ COMMENT ON VIEW org.lead_list IS
 
 CREATE VIEW org.job_list AS
 SELECT j.title AS "Job", c.name AS "Customer", j.owner AS "Owner", j.starts_on AS "Starts",
-       j.finished_on AS "Finished", j.price AS "Price", j.id AS job_id, j.customer_id AS customer_id
+       j.ends_on AS "Ends", j.finished_on AS "Finished", j.price AS "Price",
+       j.after_job_id AS after_job_id,
+       j.id AS job_id, j.customer_id AS customer_id
   FROM org.jobs j JOIN org.customers c ON c.id = j.customer_id
- ORDER BY coalesce(j.finished_on, j.starts_on) DESC NULLS LAST, j.id DESC;
+ ORDER BY coalesce(j.finished_on, j.starts_on::date) DESC NULLS LAST, j.id DESC;
 COMMENT ON VIEW org.job_list IS
     '{"list": {"name": "Jobs", "order": 2, "formats": {"Price": "FM$999,999,990"},
                "show_as": {"board": {"by": "Owner", "name": "Job", "detail": "Customer",
                                      "amount": "Price"},
-                           "calendar": {"day": "Starts", "name": "Job",
-                                        "detail": "Customer"}},
+                           "calendar": {"day": "Starts", "end": "Ends", "name": "Job",
+                                        "detail": "Customer"},
+                           "timeline": {"start": "Starts", "end": "Ends", "name": "Job",
+                                        "detail": "Customer", "after": "after_job_id"}},
                "links": {"Job": {"sheet": "job", "key": "job_id"},
                          "Customer": {"sheet": "customer", "key": "customer_id"}},
                "rows": {"table": "jobs", "key": {"id": "job_id"}},
@@ -85,8 +91,10 @@ COMMENT ON VIEW org.job_list IS
                         "Customer": {"column": "customer_id", "label": "name"},
                         "Owner": {"column": "owner", "choices": ["Sarah", "Dev"]},
                         "Starts": "starts_on",
+                        "Ends": "ends_on",
                         "Finished": "finished_on",
-                        "Price": {"column": "price", "as": "money"}},
+                        "Price": {"column": "price", "as": "money"},
+                        "after_job_id": "after_job_id"},
                "add": true, "delete": true}}';
 
 CREATE VIEW org.invoice_list AS
@@ -364,10 +372,10 @@ BEGIN
     SELECT jsonb_agg(org.sheet_row(
                          j.title,
                          CASE WHEN j.finished_on IS NOT NULL THEN 'Finished ' || org.day(j.finished_on)
-                              WHEN j.starts_on IS NOT NULL THEN 'Starts ' || org.day(j.starts_on)
+                              WHEN j.starts_on IS NOT NULL THEN 'Starts ' || org.day(j.starts_on::date)
                               ELSE 'Not scheduled' END || coalesce(', ' || j.owner, ''),
                          org.money(j.price), 'job', j.id::text)
-                     ORDER BY coalesce(j.finished_on, j.starts_on) DESC NULLS LAST, j.id DESC)
+                     ORDER BY coalesce(j.finished_on, j.starts_on::date) DESC NULLS LAST, j.id DESC)
       INTO jobs FROM org.jobs j WHERE j.customer_id = c.id;
     SELECT jsonb_agg(org.sheet_row(
                          i.number::text,
@@ -421,7 +429,7 @@ BEGIN
     RETURN jsonb_build_object(
         'title', j.title,
         'sub', CASE WHEN j.finished_on IS NOT NULL THEN 'Job, finished ' || org.day(j.finished_on)
-                    WHEN j.starts_on IS NOT NULL THEN 'Job, starts ' || org.day(j.starts_on)
+                    WHEN j.starts_on IS NOT NULL THEN 'Job, starts ' || org.day(j.starts_on::date)
                     ELSE 'Job, not scheduled' END,
         'row', jsonb_build_object('table', 'jobs', 'key', jsonb_build_object('id', j.id)),
         'fields', jsonb_build_array(
@@ -435,11 +443,12 @@ BEGIN
                         FROM (VALUES (1, 'Owner', j.owner,
                                       jsonb_build_object('column', 'owner',
                                                          'choices', jsonb_build_array('Sarah', 'Dev'))),
-                                     (2, 'Starts', org.day(j.starts_on), to_jsonb('starts_on'::text)),
-                                     (3, 'Finished', org.day(j.finished_on), to_jsonb('finished_on'::text)),
-                                     (4, 'Price', org.money(j.price),
+                                     (2, 'Starts', org.day(j.starts_on::date), to_jsonb('starts_on'::text)),
+                                     (3, 'Ends', org.day(j.ends_on::date), to_jsonb('ends_on'::text)),
+                                     (4, 'Finished', org.day(j.finished_on), to_jsonb('finished_on'::text)),
+                                     (5, 'Price', org.money(j.price),
                                       jsonb_build_object('column', 'price', 'as', 'money')),
-                                     (5, 'Promised', nullif(array_to_string(j.promised, ', '), ''),
+                                     (6, 'Promised', nullif(array_to_string(j.promised, ', '), ''),
                                       null::jsonb)
                              ) AS f(place, label, value, edit)
                        WHERE f.value IS NOT NULL),

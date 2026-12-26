@@ -21,8 +21,9 @@ SELECT c.id, v.process::org.process, v.stage, v.next_step, current_date - v.days
 
 -- Earlier work that is already invoiced.
 WITH done AS (
-    INSERT INTO org.jobs (customer_id, title, owner, price, starts_on, finished_on)
-    SELECT c.id, v.title, v.owner, v.price, current_date - v.started, current_date - v.finished
+    INSERT INTO org.jobs (customer_id, title, owner, price, starts_on, ends_on, finished_on)
+    SELECT c.id, v.title, v.owner, v.price, current_date - v.started + time '8:00',
+           current_date - v.finished + time '16:00', current_date - v.finished
       FROM (VALUES
             ('Northstar Co.',   'November retainer',   'Sarah', 8400, 60, 32),
             ('Summit HVAC',     'Duct seal',           'Dev',   2150, 40, 36),
@@ -52,8 +53,9 @@ SELECT 1040, c.id, 2000, current_date + 3 FROM org.customers c WHERE c.name = 'H
 SELECT setval('org.invoice_numbers', 1041);
 
 -- Finished jobs that have not been invoiced yet.
-INSERT INTO org.jobs (customer_id, title, owner, price, starts_on, finished_on)
-SELECT c.id, v.title, v.owner, v.price, current_date - v.finished - 2, current_date - v.finished
+INSERT INTO org.jobs (customer_id, title, owner, price, starts_on, ends_on, finished_on)
+SELECT c.id, v.title, v.owner, v.price, current_date - v.finished - 2 + time '8:30',
+       current_date - v.finished + time '15:00', current_date - v.finished
   FROM (VALUES
         ('Alder & Finch Dental',  'Gutter repair',         'Dev',   1450,  3),
         ('Marlow Bakery',         'Roof inspection',       'Sarah',  380,  3),
@@ -72,6 +74,54 @@ SELECT c.id, v.title, v.owner, v.price, current_date - v.finished - 2, current_d
        ) AS v(customer, title, owner, price, finished)
   JOIN org.customers c ON c.name = v.customer
  ORDER BY v.finished, v.price DESC;
+
+-- Planned work: some over several days, some a few hours of one day, over last
+-- month, this month and the next two, with overlaps in a week.
+INSERT INTO org.jobs (customer_id, title, owner, price, starts_on, ends_on)
+SELECT c.id, v.title, v.owner, v.price,
+       (date_trunc('month', current_date) + make_interval(months => v.sm))::date + v.sd + v.st,
+       (date_trunc('month', current_date) + make_interval(months => v.em))::date + v.ed + v.et
+  FROM (VALUES
+        ('Ironwood Storage',      'Skylight survey',            'Dev',    450.00, -1,  6, time '9:00',  -1,  6, time '10:30'),
+        ('Kestrel Foods',         'Roof replacement',           'Sarah', 12800.00, -1, 12, time '8:00',  -1, 15, time '16:00'),
+        ('Summit HVAC',           'Vent boot check',            'Dev',    380.00, -1, 22, time '13:00', -1, 22, time '14:30'),
+        ('Vanguard Cold Storage', 'Cold room roof',             'Sarah', 15600.00,  0,  8, time '8:00',   0, 11, time '16:00'),
+        ('Vanguard Cold Storage', 'Flashing visit',             'Dev',    620.00,  0, 12, time '9:00',   0, 12, time '10:30'),
+        ('Vanguard Cold Storage', 'Roof membrane patch',        'Sarah', 3400.00,  0, 13, time '8:00',   0, 14, time '15:00'),
+        ('Bayside Freight',       'Dock gutter visit',          'Dev',    540.00,  0, 13, time '9:00',   0, 13, time '10:30'),
+        ('Redwood Solar',         'Panel mount flashing',       'Dev',   2900.00,  0, 14, time '8:00',   0, 16, time '16:00'),
+        ('Vanguard Cold Storage', 'Roof walk-through',          'Sarah',   310.00,  0, 16, time '8:00',   0, 17, time '16:00'),
+        ('Northstar Co.',         'Roof strip',                 'Sarah', 9800.00,  1,  4, time '8:00',   1,  7, time '16:00'),
+        ('Northstar Co.',         'Ridge caps',                 'Sarah', 2400.00,  1,  7, time '9:00',   1,  8, time '12:00'),
+        ('Summit HVAC',           'Curb flashing visit',        'Dev',    520.00,  1, 12, time '9:00',   1, 12, time '10:30'),
+        ('Northstar Co.',         'Valley flashing',            'Sarah', 3150.00,  1,  9, time '8:00',   1, 10, time '15:00'),
+        ('Northstar Co.',         'Gutter run',                 'Dev',   1800.00,  1, 12, time '8:00',   1, 13, time '16:00'),
+        ('Alder & Finch Dental',  'Gutter repair visit',       'Dev',   1450.00,  2,  3, time '8:00',   2,  5, time '16:00'),
+        ('Marlow Bakery',         'Bakery roof survey',        'Sarah',   380.00,  2, 18, time '9:00',   2, 18, time '10:30'),
+        ('Harbor Plumbing',       'Pipe boot visit',            'Dev',    290.00,  2, 20, time '8:00',   2, 20, time '11:00'),
+        ('Crestline Roof',        'Chimney flashing',           'Sarah', 2200.00,  2, 24, time '8:00',   2, 26, time '16:00')
+       ) AS v(customer, title, owner, price, sm, sd, st, em, ed, et)
+  JOIN org.customers c ON c.name = v.customer;
+
+-- Two chains of jobs that follow one another; the second starts before the first ends.
+UPDATE org.jobs b SET after_job_id = a.id FROM org.jobs a
+ WHERE (b.title, a.title) IN (
+       VALUES ('Ridge caps', 'Roof strip'),
+              ('Valley flashing', 'Ridge caps'),
+              ('Gutter run', 'Valley flashing'),
+              ('Flashing visit', 'Cold room roof'),
+              ('Roof membrane patch', 'Flashing visit'),
+              ('Roof walk-through', 'Roof membrane patch'));
+
+-- A few jobs have no start yet.
+INSERT INTO org.jobs (customer_id, title, owner, price)
+SELECT c.id, v.title, v.owner, v.price
+  FROM (VALUES
+        ('Redwood Solar', 'Chimney flashing quote',   'Dev',    740.00),
+        ('Summit HVAC',   'Warehouse vent quote',     'Sarah', 1650.00),
+        ('Marlow Bakery', 'Skylight quote',           'Dev',    930.00)
+       ) AS v(customer, title, owner, price)
+  JOIN org.customers c ON c.name = v.customer;
 
 -- The price book: twelve materials, each in ten colours and ten lines.
 INSERT INTO org.materials (name, supplier, unit, in_stock, price)
