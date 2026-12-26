@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     mem::MaybeUninit,
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -13,7 +14,7 @@ use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     KeyBinding, Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, actions, canvas,
-    div, point, prelude::*, px, relative,
+    div, point, prelude::*, px, relative, size,
 };
 
 use crate::days::{
@@ -340,6 +341,7 @@ fn all_day_bar(
     movable: bool,
     faint: bool,
     colors: ThemeColors,
+    scene: Rc<RefCell<WeekScene>>,
     cx: &mut Context<WeekView>,
 ) -> gpui::Div {
     let radius = px(4.0);
@@ -410,14 +412,24 @@ fn all_day_bar(
     face = face.on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| {
         this.drop_move(drag, cx);
     }));
-    div()
+    let slot = div()
         .absolute()
         .top(px(bar.lane as f32 * (ALL_DAY_BAR_HEIGHT + ALL_DAY_GAP)))
         .left(relative(left))
         .w(relative(width))
         .h(px(ALL_DAY_BAR_HEIGHT))
         .px(px(1.0))
-        .child(face)
+        .child(face);
+    if let Some(row) = item.row.as_ref() {
+        let key = row.to_string();
+        slot.on_children_prepainted(move |children, _, _| {
+            if let Some(bounds) = children.first() {
+                scene.borrow_mut().items.insert(key.clone(), *bounds);
+            }
+        })
+    } else {
+        slot
+    }
 }
 
 /// The timed items of the shown week, with the minute each starts and ends on.
@@ -613,6 +625,15 @@ fn timed_block(
         }
         frame = frame.child(handle);
     }
+    if let Some(row) = item.row.as_ref() {
+        let key = row.to_string();
+        let scene = view.scene.clone();
+        frame = frame.on_children_prepainted(move |children, _, _| {
+            if let Some(bounds) = children.first() {
+                scene.borrow_mut().items.insert(key.clone(), *bounds);
+            }
+        });
+    }
     frame
 }
 
@@ -683,6 +704,13 @@ fn week_words(monday: Day) -> String {
     }
 }
 
+/// Where the week drew its items and buttons, kept for the walk-through and the pictures.
+#[derive(Default)]
+struct WeekScene {
+    /// Each drawn item, by its row key as text.
+    items: HashMap<String, Bounds<Pixels>>,
+}
+
 /// A week drawn with its days across and its hours down.
 pub struct WeekView {
     /// The keyboard's handle on the week.
@@ -718,6 +746,8 @@ pub struct WeekView {
     edge_scroll: Option<Task<()>>,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
+    /// Where the week drew its items and buttons, for scenes.
+    scene: Rc<RefCell<WeekScene>>,
 }
 
 impl WeekView {
@@ -756,6 +786,7 @@ impl WeekView {
             stretch_enabled: false,
             edge_scroll: None,
             heading_switch: None,
+            scene: Rc::new(RefCell::new(WeekScene::default())),
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -814,6 +845,50 @@ impl WeekView {
             self.now_minute = minute;
             cx.notify();
         }
+    }
+
+    /// Where item `row` was drawn, for the walk-through.
+    pub fn item_bounds_for_scene(&self, row: &Json) -> Option<Bounds<Pixels>> {
+        self.scene.borrow().items.get(&row.to_string()).copied()
+    }
+
+    /// Where the half hour starting at `minute` of `day` sits in the hours, for the
+    /// walk-through.
+    pub fn time_bounds_for_scene(&self, day: &str, minute: u16) -> Option<Bounds<Pixels>> {
+        let bounds = (*self.hours_bounds.borrow())?;
+        let index = self.day_index(day)?;
+        let width = f32::from(bounds.size.width) - SCROLLBAR_ROOM - GUTTER_WIDTH;
+        if width <= 0.0 {
+            return None;
+        }
+        let day_width = width / 7.0;
+        let left = f32::from(bounds.left()) + GUTTER_WIDTH + index as f32 * day_width;
+        let top = f32::from(bounds.top()) + f32::from(self.scroll.offset().y) + minute_to_y(minute);
+        Some(Bounds {
+            origin: point(px(left), px(top)),
+            size: size(px(day_width), px(minute_to_y(30))),
+        })
+    }
+
+    /// The middle of `day`'s cell in the all-day line, for the walk-through.
+    pub fn all_day_point_for_scene(&self, day: &str) -> Option<Point<Pixels>> {
+        let bounds = (*self.all_day_bounds.borrow())?;
+        let index = self.day_index(day)?;
+        let width = f32::from(bounds.size.width) - SCROLLBAR_ROOM - GUTTER_WIDTH;
+        if width <= 0.0 {
+            return None;
+        }
+        let day_width = width / 7.0;
+        let x = f32::from(bounds.left()) + GUTTER_WIDTH + (index as f32 + 0.5) * day_width;
+        let y = f32::from(bounds.top()) + f32::from(bounds.size.height) / 2.0;
+        Some(point(px(x), px(y)))
+    }
+
+    /// The index of `day` in the shown week, Monday being 0.
+    fn day_index(&self, day: &str) -> Option<usize> {
+        let day = parse_day(day)?;
+        let offset = days_from_civil(day) - days_from_civil(self.monday);
+        (0..7).contains(&offset).then_some(offset as usize)
     }
 
     /// Puts a small view left of `Today` in the heading, or takes it away.
@@ -1387,7 +1462,15 @@ impl WeekView {
                 .move_state
                 .as_ref()
                 .is_some_and(|state| !state.drag.timed && state.drag.index == bar.index);
-            content = content.child(all_day_bar(bar, item, movable, faint, colors, cx));
+            content = content.child(all_day_bar(
+                bar,
+                item,
+                movable,
+                faint,
+                colors,
+                self.scene.clone(),
+                cx,
+            ));
         }
         if let Some(state) = self.move_state.as_ref()
             && !state.drag.timed
@@ -1746,6 +1829,10 @@ impl Render for WeekView {
             self.move_state = None;
             self.stretch_state = None;
             self.edge_scroll = None;
+        }
+        {
+            let mut scene = self.scene.borrow_mut();
+            scene.items.clear();
         }
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
