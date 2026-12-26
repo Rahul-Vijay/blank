@@ -520,9 +520,9 @@ fn draw_sideways_bars(
     labels: &[SharedString],
     series: &[ChartSeries],
     scale: &Scale,
-    _state: &Entity<ChartMemory>,
-    _on_click: Option<ChartTap>,
-    _hitbox: &Hitbox,
+    state: &Entity<ChartMemory>,
+    on_click: Option<ChartTap>,
+    hitbox: &Hitbox,
     drawing_top: Pixels,
     window: &mut Window,
     cx: &mut App,
@@ -547,8 +547,48 @@ fn draw_sideways_bars(
     }
     draw_side_grid(window, cx, ctx, plot, scale);
     let count = labels.len();
-    let series_count = series.len();
     let row_height = f32::from(plot.bottom - plot.top) / count.max(1) as f32;
+    let locate_plot = plot;
+    let locate_left = ctx.bounds.left();
+    let locate = move |position: Point<Pixels>| {
+        if position.x < locate_left
+            || position.x > locate_plot.right
+            || position.y < locate_plot.top
+            || position.y > locate_plot.bottom
+            || row_height <= 0.0
+        {
+            return None;
+        }
+        let row = (f32::from(position.y - locate_plot.top) / row_height).floor() as usize;
+        Some(row.min(count.saturating_sub(1)))
+    };
+    let clickable = on_click.is_some();
+    track_pointer(window, state, locate);
+    on_label_click(window, on_click.as_ref(), locate);
+    let (hovered, pointer) = {
+        let memory = state.read(cx);
+        (memory.hovered, memory.pointer)
+    };
+    if clickable && hovered.is_some() && hitbox.is_hovered(window) {
+        window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+    }
+    if let Some(index) = hovered {
+        let top = plot.top + px(row_height * index as f32);
+        let bottom = if index + 1 == count {
+            plot.bottom
+        } else {
+            plot.top + px(row_height * (index + 1) as f32)
+        };
+        let wash = Bounds::new(
+            point(ctx.bounds.left(), top),
+            size(
+                (plot.right - ctx.bounds.left()).max(px(0.0)),
+                (bottom - top).max(px(0.0)),
+            ),
+        );
+        window.paint_quad(fill(wash, ctx.colors.hover));
+    }
+    let series_count = series.len();
     let gap = if series_count > 1 { 2.0 } else { 0.0 };
     let thickness = ((row_height - gap * series_count.saturating_sub(1) as f32)
         / series_count as f32)
@@ -617,6 +657,22 @@ fn draw_sideways_bars(
             point(ctx.bounds.left(), row_center - px(META.line_height * 0.5)),
             px(META.line_height),
             TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+    if let (Some(pointer), Some(index)) = (pointer, hovered) {
+        draw_bar_box(
+            ctx,
+            labels,
+            series,
+            index,
+            pointer,
+            false,
+            &[],
+            &[],
+            scale,
             None,
             window,
             cx,
