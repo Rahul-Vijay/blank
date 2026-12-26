@@ -16766,27 +16766,28 @@ mod macos {
                     .and_then(|move_day| move_day.end.as_ref())
                     .is_some_and(|end| end.time)
             });
-            if can_stretch {
-                let page = stretch_page
-                    .ok_or_else(|| anyhow::anyhow!("the list's week rows were not there"))?;
-                let first_number = calendar_day_number(&week_span.0)
-                    .ok_or_else(|| anyhow::anyhow!("the week does not start on a day"))?;
-                let source = page
-                    .items
-                    .iter()
-                    .find(|item| {
-                        item.row_key.is_some()
-                            && calendar_day_number(&item.day).is_some_and(|number| {
-                                (first_number..first_number + 7).contains(&number)
-                            })
-                            && item.minute.is_some()
-                            && item.end_day == Some(item.day.clone())
-                            && item
-                                .end_minute
-                                .is_some_and(|end| end > item.minute.unwrap_or(0))
-                    })
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("the week has no block end to stretch"))?;
+            let stretch_source = if can_stretch {
+                stretch_page.as_ref().and_then(|page| {
+                    let first_number = calendar_day_number(&week_span.0)?;
+                    page.items
+                        .iter()
+                        .find(|item| {
+                            item.row_key.is_some()
+                                && calendar_day_number(&item.day).is_some_and(|number| {
+                                    (first_number..first_number + 7).contains(&number)
+                                })
+                                && item.minute.is_some()
+                                && item.end_day == Some(item.day.clone())
+                                && item
+                                    .end_minute
+                                    .is_some_and(|end| end > item.minute.unwrap_or(0))
+                        })
+                        .cloned()
+                })
+            } else {
+                None
+            };
+            if let Some(source) = stretch_source {
                 let source_key = source
                     .row_key
                     .clone()
