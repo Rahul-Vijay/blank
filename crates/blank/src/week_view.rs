@@ -4,11 +4,18 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles, icons};
 use gpui::{
-    AnyView, App, Context, EventEmitter, FocusHandle, Focusable, Render, Window, div, prelude::*,
-    px,
+    AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, Window, div,
+    prelude::*, px,
 };
 
-use crate::days::{Day, MONTH_NAMES, add_days, day_text, parse_day, weekday};
+use crate::days::{Day, MONTH_NAMES, WEEKDAY_SHORT, add_days, day_text, parse_day, weekday};
+
+/// The width of the hours gutter at the left of the week.
+const GUTTER_WIDTH: f32 = 56.0;
+/// The room kept at the right for the thin scrollbar.
+const SCROLLBAR_ROOM: f32 = 10.0;
+/// The height of one bar in the all-day line.
+const ALL_DAY_BAR_HEIGHT: f32 = 22.0;
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +197,69 @@ impl WeekView {
         }
     }
 
+    /// The day heads: each weekday's short name and the day's number.
+    fn day_heads(&self, colors: ThemeColors) -> gpui::Div {
+        let mut heads = div()
+            .flex_none()
+            .h(px(26.0))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(colors.edge)
+            .pr(px(SCROLLBAR_ROOM))
+            .child(div().flex_none().w(px(GUTTER_WIDTH)));
+        for (index, short) in WEEKDAY_SHORT.iter().enumerate() {
+            let day = add_days(self.monday, index as i64);
+            let is_today = self.today == Some(day);
+            heads = heads.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(6.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(*short)
+                    .child(
+                        div()
+                            .when(is_today, |this| {
+                                this.px(px(4.0))
+                                    .rounded(px(4.0))
+                                    .bg(colors.now)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(colors.on)
+                            })
+                            .child(day.day.to_string()),
+                    ),
+            );
+        }
+        heads
+    }
+
+    /// The all-day line under the day heads.
+    fn all_day_line(&self, colors: ThemeColors) -> gpui::Div {
+        div()
+            .flex_none()
+            .h(px(ALL_DAY_BAR_HEIGHT))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(colors.line)
+            .pr(px(SCROLLBAR_ROOM))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(GUTTER_WIDTH))
+                    .px(px(6.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child("All day"),
+            )
+            .child(div().flex_1())
+    }
+
     /// The heading line: the week in words, and Today with the two arrows.
     fn heading_line(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
         let today_button = Button::new("week-today", "Today")
@@ -246,6 +316,8 @@ impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
+        let heads = self.day_heads(colors);
+        let all_day = self.all_day_line(colors);
         let _ = &self.items;
         div()
             .id("week-view")
@@ -256,5 +328,7 @@ impl Render for WeekView {
             .min_h_0()
             .min_w_0()
             .child(heading)
+            .child(heads)
+            .child(all_day)
     }
 }
