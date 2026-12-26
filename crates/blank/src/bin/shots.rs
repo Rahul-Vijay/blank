@@ -10850,6 +10850,46 @@ mod macos {
         )
     }
 
+    fn blank_window_list_pages_seven(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(
+            long_list_page(7, 50, 4_120),
+            4_120,
+            7,
+            "",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_pages_last(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(
+            long_list_page(83, 50, 4_120),
+            4_120,
+            83,
+            "",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_pages_pick(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(long_list_page(1, 50, 4_120), 4_120, 1, "", true, window, cx)
+    }
+
+    fn blank_window_list_pages_search(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(
+            long_list_page(1, 50, 312),
+            4_120,
+            1,
+            "Customer",
+            false,
+            window,
+            cx,
+        )
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -12896,6 +12936,30 @@ mod macos {
                 name: "window-list-pages-one",
                 size: (1440.0, 900.0),
                 build: blank_window_list_pages_one,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-seven",
+                size: (1440.0, 900.0),
+                build: blank_window_list_pages_seven,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-last",
+                size: (1440.0, 900.0),
+                build: blank_window_list_pages_last,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-pick",
+                size: (1440.0, 900.0),
+                build: blank_window_list_pages_pick,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-search",
+                size: (1440.0, 900.0),
+                build: blank_window_list_pages_search,
                 hover: None,
             },
         ]
