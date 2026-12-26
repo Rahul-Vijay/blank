@@ -11421,9 +11421,11 @@ mod macos {
             keys.truncate(4);
         }
         page.columns.truncate(4);
+        page.columns[2].width = Some(240.0);
         page.columns[3].name = "Ends".to_string();
         page.columns[3].label = "Ends".to_string();
         page.columns[3].kind = ColumnKind::Date;
+        page.columns[3].width = Some(240.0);
         page.edit = Some(ListEdit {
             table: "jobs".to_string(),
             fields: vec![
