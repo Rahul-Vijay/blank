@@ -587,7 +587,7 @@ mod tests {
     use super::{PageMark, page_count, page_marks, page_of_row, page_words};
 
     #[test]
-    fn page_numbers_show_the_first_the_last_and_the_neighbours() {
+    fn pages_show_their_numbers_and_keep_a_row() {
         let numbers: Vec<PageMark> = (1..=7).map(PageMark::Number).collect();
         assert_eq!(page_marks(1, 7), numbers);
         assert_eq!(
@@ -632,10 +632,7 @@ mod tests {
                 PageMark::Number(83),
             ]
         );
-    }
 
-    #[test]
-    fn a_row_stays_on_the_page_that_holds_it_when_the_size_changes() {
         let first_row = 100;
         assert_eq!(page_of_row(first_row, 25), 5);
         assert_eq!(page_of_row(first_row, 50), 3);
