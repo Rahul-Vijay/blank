@@ -650,6 +650,22 @@ impl TimelineView {
         cx.notify();
     }
 
+    /// Gives the view new bars without moving the days or scale shown.
+    pub fn set_bars(&mut self, bars: &[TimelineBar], cx: &mut Context<Self>) {
+        if self.opening
+            && let Some((width, _)) = self.measured
+        {
+            self.left_day = self.opening_left(&Metrics::new(width));
+            self.opening = false;
+        }
+        self.entries = bars.iter().cloned().map(entry_from).collect();
+        self.selected = self.selected.filter(|index| *index < self.entries.len());
+        self.hovered_row = self.hovered_row.filter(|index| *index < self.entries.len());
+        self.hovered_bar = self.hovered_bar.filter(|index| *index < self.entries.len());
+        self.announce_shown(cx);
+        cx.notify();
+    }
+
     /// The first and last days shown, as `YYYY-MM-DD`, once the part has been measured.
     pub fn shown_span(&self) -> Option<(String, String)> {
         let (first, last) = self.current_shown()?;
