@@ -248,8 +248,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "look",
         description: "Shows you a picture of a screen as the person sees it: Today, a list, a \
-                      list as its board or its calendar, a list with its new-row form open, a \
-                      sheet or a page. Use it when the \
+                      list as its board, its calendar or its timeline, a list with its \
+                      new-row form open, a sheet or a page. Use it when the \
                       person talks about how something looks or where something is, and \
                       after a change that adds or changes a screen has passed try_change, \
                       before you propose it. Give tried, the number try_change answered \

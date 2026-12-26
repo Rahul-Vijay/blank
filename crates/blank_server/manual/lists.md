@@ -155,8 +155,10 @@ What a person can do there follows from the list's `"rows"` and `"edit"` (the gu
   set by hand: the view still shows, and that part of it cannot be dragged.
 
 The search field, the filters and the list's tabs narrow all three as they narrow the
-table. A board and a timeline show up to 500 rows, a calendar up to 500 for the month or
-the week shown.
+table. None of them cuts a large list short: a board column shows its true count and
+its first 50 cards, a calendar day its true count and its first items, a timeline the
+rows of the days in view, and each offers the rest. A table shows its rows a page at a
+time.
 
 Give a board to a list whose rows move through steps, such as a stage or a status. Give a
 calendar to a list whose rows have a day people plan by, such as a visit or a due date.
