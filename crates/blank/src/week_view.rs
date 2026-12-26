@@ -191,6 +191,7 @@ struct StretchState {
     index: usize,
     start: u16,
     end: u16,
+    pointer: Point<Pixels>,
 }
 
 /// A move in progress: what is dragged, how it was grabbed, and where it will land.
@@ -946,14 +947,16 @@ impl WeekView {
         }));
     }
 
-    /// One tick of the hours following a dragged block near their top or bottom.
+    /// One tick of the hours following a dragged item near their top or bottom.
     fn edge_scroll_step(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(state) = self.move_state.as_ref() else {
+        let (pointer, timed) = if let Some(state) = self.move_state.as_ref() {
+            (state.pointer, state.drag.timed)
+        } else if let Some(state) = self.stretch_state.as_ref() {
+            (state.pointer, true)
+        } else {
             return false;
         };
-        let pointer = state.pointer;
-        let timed = state.drag.timed;
-        let grab_y = state.grab_y;
+        let grab_y = self.move_state.as_ref().map_or(0.0, |state| state.grab_y);
         let dir = if timed {
             self.edge_scroll_dir(pointer)
         } else {
@@ -969,16 +972,26 @@ impl WeekView {
                 changed = true;
             }
         }
-        let target = if timed {
-            self.move_target(grab_y, pointer)
-        } else {
-            self.bar_target(pointer)
-        };
-        if let Some(state) = self.move_state.as_mut()
-            && state.target != target
-        {
-            state.target = target;
-            changed = true;
+        if self.move_state.is_some() {
+            let target = if timed {
+                self.move_target(grab_y, pointer)
+            } else {
+                self.bar_target(pointer)
+            };
+            if let Some(state) = self.move_state.as_mut()
+                && state.target != target
+            {
+                state.target = target;
+                changed = true;
+            }
+        } else if let Some(start) = self.stretch_state.as_ref().map(|state| state.start) {
+            let end = self.stretch_end_at(pointer, start);
+            if let Some(state) = self.stretch_state.as_mut()
+                && state.end != end
+            {
+                state.end = end;
+                changed = true;
+            }
         }
         if changed {
             cx.notify();
@@ -1067,30 +1080,50 @@ impl WeekView {
         cx.notify();
     }
 
+    /// The minute a stretch at `pointer` reaches for a block starting at `start`.
+    fn stretch_end_at(&self, pointer: Point<Pixels>, start: u16) -> u16 {
+        let Some(bounds) = *self.hours_bounds.borrow() else {
+            return start + 15;
+        };
+        let top = f32::from(bounds.top());
+        let content_y = f32::from(pointer.y) - top - f32::from(self.scroll.offset().y);
+        let steps = (content_y / PX_PER_MINUTE / 15.0).round();
+        let end = (steps * 15.0).clamp(0.0, 1440.0) as u16;
+        end.max(start + 15).min(1440)
+    }
+
     /// Notes that a timed block's end has started being stretched.
     fn begin_stretch(&mut self, drag: &StretchDrag, window: &mut Window, cx: &mut Context<Self>) {
+        let pointer = window.mouse_position();
         self.stretch_state = Some(StretchState {
             index: drag.index,
             start: drag.start,
             end: drag.end,
+            pointer,
         });
+        self.edge_scroll = None;
+        self.start_edge_scroll(cx);
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
     /// Notes where the pointer stretches a timed block's end to.
     fn stretch_pointer(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(bounds) = *self.hours_bounds.borrow() else {
+        let Some(start) = self.stretch_state.as_ref().map(|state| state.start) else {
             return;
         };
-        let top = f32::from(bounds.top());
-        let content_y = f32::from(pointer.y) - top - f32::from(self.scroll.offset().y);
-        let steps = (content_y / PX_PER_MINUTE / 15.0).round();
-        let end = (steps * 15.0).clamp(0.0, 1440.0) as u16;
+        let end = self.stretch_end_at(pointer, start);
         if let Some(state) = self.stretch_state.as_mut() {
-            let end = end.max(state.start + 15).min(1440);
+            let mut changed = false;
+            if state.pointer != pointer {
+                state.pointer = pointer;
+                changed = true;
+            }
             if state.end != end {
                 state.end = end;
+                changed = true;
+            }
+            if changed {
                 cx.notify();
             }
         }
@@ -1639,11 +1672,10 @@ pub fn bind_week_keys(cx: &mut App) {
 
 impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !cx.has_active_drag() {
-            if self.move_state.take().is_some() {
-                self.edge_scroll = None;
-            }
+        if !cx.has_active_drag() && (self.move_state.is_some() || self.stretch_state.is_some()) {
+            self.move_state = None;
             self.stretch_state = None;
+            self.edge_scroll = None;
         }
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
