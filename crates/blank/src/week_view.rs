@@ -447,14 +447,17 @@ fn timed_blocks(items: &[WeekItem], monday: Day) -> Vec<TimedBlock> {
 
 /// One timed item as drawn in its column.
 fn timed_block(
-    inner_id: (&'static str, usize),
+    view: &WeekView,
     item: &WeekItem,
     block: &TimedBlock,
-    movable: bool,
-    faint: bool,
     colors: ThemeColors,
     cx: &mut Context<WeekView>,
 ) -> gpui::Div {
+    let movable = view.move_enabled && item.row.is_some();
+    let faint = view
+        .move_state
+        .as_ref()
+        .is_some_and(|state| state.drag.index == block.index);
     let height = minute_to_y(block.end - block.start).max(MIN_BLOCK_HEIGHT);
     let left = block.lane as f32 / block.lanes as f32;
     let width = 1.0 / block.lanes as f32;
@@ -465,7 +468,7 @@ fn timed_block(
         format!("{time}, {}", item.detail)
     };
     let mut element = div()
-        .id(inner_id)
+        .id(("week-item", block.index))
         .occlude()
         .size_full()
         .flex()
@@ -1330,20 +1333,7 @@ impl WeekView {
             }
             for block in blocks.iter().filter(|block| block.day_index == index) {
                 let item = &self.items[block.index];
-                let movable = self.move_enabled && item.row.is_some();
-                let faint = self
-                    .move_state
-                    .as_ref()
-                    .is_some_and(|state| state.drag.index == block.index);
-                column = column.child(timed_block(
-                    ("week-item", block.index),
-                    item,
-                    block,
-                    movable,
-                    faint,
-                    colors,
-                    cx,
-                ));
+                column = column.child(timed_block(self, item, block, colors, cx));
             }
             if let Some(state) = &self.move_state
                 && state.drag.timed
