@@ -165,6 +165,48 @@ impl ListView {
             .drag_points_for_scene(row, shift_days, stretch_end)
     }
 
+    /// Where to press and let go to draw a link from one bar to another, for the
+    /// walk-through.
+    pub fn timeline_link_points_for_scene(
+        &self,
+        from: usize,
+        to: usize,
+        cx: &App,
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        self.views
+            .timeline
+            .view
+            .as_ref()?
+            .view
+            .read(cx)
+            .link_points_for_scene(from, to)
+    }
+
+    /// Whether one bar may take a link from another, for the walk-through.
+    pub fn timeline_can_link_for_scene(&self, from: usize, to: usize, cx: &App) -> bool {
+        self.views
+            .timeline
+            .view
+            .as_ref()
+            .is_some_and(|entry| entry.view.read(cx).can_link_for_scene(from, to))
+    }
+
+    /// Where to click an arrow's line to mark it, for the walk-through.
+    pub fn timeline_arrow_click_for_scene(
+        &self,
+        later: usize,
+        earlier_id: &str,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        self.views
+            .timeline
+            .view
+            .as_ref()?
+            .view
+            .read(cx)
+            .arrow_click_point_for_scene(later, earlier_id)
+    }
+
     /// Whether the list's page declares a timeline.
     pub fn has_timeline(&self) -> bool {
         self.page

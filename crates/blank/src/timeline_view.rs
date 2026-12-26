@@ -881,6 +881,78 @@ impl TimelineView {
         Some((press, release))
     }
 
+    /// Where to press and let go to draw a link from `from`'s dot to `to`'s bar, for the
+    /// walk-through.
+    pub fn link_points_for_scene(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        if !self.link_enabled {
+            return None;
+        }
+        let bounds = self.body_bounds.get()?;
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let left = self.shown_left(&metrics);
+        let press = self.link_dot_center(bounds, from, &metrics, left)?;
+        let (start, end) = self.effective_days(to)?;
+        let (x, width) = bar_rect(start, end, left, self.scale.day_width());
+        let days_left = bounds.left() + px(metrics.name_width);
+        let release = point(
+            days_left + px(x + width * 0.5),
+            bounds.top()
+                + self.rows_scroll.offset().y
+                + px(to as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5),
+        );
+        (bounds.contains(&press) && bounds.contains(&release)).then_some((press, release))
+    }
+
+    /// Whether the bar at `to` may take a link from the bar at `from`, for scenes.
+    pub fn can_link_for_scene(&self, from: usize, to: usize) -> bool {
+        self.link_enabled && can_take_arrow(&self.entries, from, to)
+    }
+
+    /// A point on the line of the arrow from `earlier_id` to the bar at `later`, for
+    /// clicking it in a scene.
+    pub fn arrow_click_point_for_scene(
+        &self,
+        later: usize,
+        earlier_id: &str,
+    ) -> Option<Point<Pixels>> {
+        if !self.link_enabled {
+            return None;
+        }
+        let bounds = self.body_bounds.get()?;
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let left = self.shown_left(&metrics);
+        let scroll_y = f32::from(self.rows_scroll.offset().y);
+        let bars = self.arrow_bars();
+        let shapes = arrow_shapes(
+            bounds,
+            metrics,
+            left,
+            self.scale.day_width(),
+            scroll_y,
+            &bars,
+        );
+        let days_left = bounds.left() + px(metrics.name_width);
+        let days_right = days_left + px(metrics.days_width);
+        for shape in shapes {
+            if shape.earlier_id != earlier_id
+                || bars.get(shape.later).map(|bar| bar.row) != Some(later)
+            {
+                continue;
+            }
+            for (from, to) in shape.segments {
+                let mid = point((from.x + to.x) * 0.5, (from.y + to.y) * 0.5);
+                if mid.x >= days_left && mid.x <= days_right && bounds.contains(&mid) {
+                    return Some(mid);
+                }
+            }
+        }
+        None
+    }
+
     /// Scrolls the rows down to a row, for a picture.
     pub fn scroll_rows_for_scene(&mut self, row: usize, cx: &mut Context<Self>) {
         self.rows_scroll.scroll_to_top_of_item(row);
