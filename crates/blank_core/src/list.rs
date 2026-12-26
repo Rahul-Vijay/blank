@@ -522,27 +522,17 @@ pub struct ListPage {
 /// click reads.
 pub const BOARD_CARDS: u32 = 50;
 
-/// A board's rows, as the window draws it: the board's columns in order, its cards, and
-/// how a card may be moved.
+/// A board's rows, as the window draws it: the board's columns in order, each with its
+/// true count and its first cards, and how a card may be moved.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardPage {
-    /// The values the board's columns take, in order. Values include the ones no row
-    /// holds.
+    /// The board's columns in order. Values include the ones no row holds, and the
+    /// column of rows with no value comes first when it has rows.
     #[serde(default)]
-    pub columns: Vec<String>,
-    /// One entry per row the call reads, at most 500.
-    #[serde(default)]
-    pub cards: Vec<BoardCardRow>,
+    pub columns: Vec<BoardColumnPage>,
     /// How to move a card, when a person may. `None` when a card may not be moved.
     #[serde(default)]
     pub move_to: Option<BoardMove>,
-    /// How many rows match in all, when more than `cards` holds.
-    #[serde(default)]
-    pub total: Option<u64>,
-    /// The board's columns read on their own, each with its true count and its first
-    /// cards.
-    #[serde(default)]
-    pub paged: Vec<BoardColumnPage>,
 }
 
 /// One column of a list's board, read on its own.

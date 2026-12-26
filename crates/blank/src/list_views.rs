@@ -319,8 +319,8 @@ impl ListView {
     /// Shows the board rows read for this list.
     pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
         let block = board_block(&board);
-        let counts = board.paged.iter().map(|column| column.count).collect();
-        for column in &board.paged {
+        let counts = board.columns.iter().map(|column| column.count).collect();
+        for column in &board.columns {
             self.views
                 .board_shown
                 .entry(column.value.clone())
@@ -642,7 +642,7 @@ impl ListView {
             .as_ref()
             .and_then(|board| {
                 board
-                    .paged
+                    .columns
                     .iter()
                     .find(|column| column.value == column_value)
             })
@@ -734,7 +734,7 @@ impl ListView {
             self.cancel_more(dimmed, cx);
             return;
         };
-        let Some(incoming) = page.paged.first() else {
+        let Some(incoming) = page.columns.first() else {
             self.cancel_more(dimmed, cx);
             return;
         };
@@ -745,14 +745,14 @@ impl ListView {
             return;
         };
         let Some(column_index) = board
-            .paged
+            .columns
             .iter()
             .position(|column| column.value == column_value)
         else {
             self.cancel_more(dimmed, cx);
             return;
         };
-        let column = &mut board.paged[column_index];
+        let column = &mut board.columns[column_index];
         let mut added = Vec::new();
         for card in &incoming_cards {
             let duplicate = card.row_key.as_ref().is_some_and(|key| {
@@ -780,7 +780,7 @@ impl ListView {
             return;
         };
         let block = board_block(board);
-        let count = board.paged[column_index].count;
+        let count = board.columns[column_index].count;
         self.views.board_block = Some(block.clone());
         let cards = match &block {
             Block::Board { columns, .. } => columns
@@ -1226,7 +1226,7 @@ fn empty_board_block() -> Block {
 /// the board read gave, with `Not set` for the column of rows with no value.
 fn board_block(page: &BoardPage) -> Block {
     let columns = page
-        .paged
+        .columns
         .iter()
         .map(|column| BoardColumn {
             name: column

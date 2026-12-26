@@ -1617,7 +1617,7 @@ mod macos {
     /// Every card of a board, across its columns.
     fn board_card<'a>(board: &'a BoardPage, key: &Json) -> Option<&'a BoardCardRow> {
         board
-            .paged
+            .columns
             .iter()
             .flat_map(|column| column.cards.iter())
             .find(|card| card.row_key.as_ref() == Some(key))
@@ -1675,7 +1675,7 @@ mod macos {
             }
         }
         BoardPage {
-            paged: columns,
+            columns,
             move_to: Some(blank_core::BoardMove {
                 table: "leads".to_string(),
                 column: "process".to_string(),
@@ -1742,7 +1742,7 @@ mod macos {
 
     fn leads_board_named(names: &[&str], total: Option<u64>) -> BoardPage {
         let mut board = sample_leads_board();
-        for column in &mut board.paged {
+        for column in &mut board.columns {
             column
                 .cards
                 .retain(|card| names.contains(&card.name.as_str()));
@@ -1750,7 +1750,7 @@ mod macos {
         }
         if let Some(total) = total
             && let Some(column) = board
-                .paged
+                .columns
                 .iter_mut()
                 .find(|column| !column.cards.is_empty())
         {
@@ -1776,14 +1776,14 @@ mod macos {
     fn blank_window_list_views_board_not_set(window: &mut Window, cx: &mut App) -> AnyView {
         let mut board = sample_leads_board();
         if let Some(source) = board
-            .paged
+            .columns
             .iter_mut()
             .find(|column| !column.cards.is_empty())
         {
             let mut card = source.cards.remove(0);
             card.column = None;
             source.count = source.cards.len() as u64;
-            board.paged.insert(
+            board.columns.insert(
                 0,
                 blank_core::BoardColumnPage {
                     value: None,
@@ -1820,14 +1820,14 @@ mod macos {
         let scopes = ["Commercial", "Repairs", "Renewals"];
         let mut board = sample_leads_board();
         let cards: Vec<BoardCardRow> = board
-            .paged
+            .columns
             .iter_mut()
             .flat_map(|column| {
                 column.cards.iter_mut().for_each(|card| card.column = None);
                 std::mem::take(&mut column.cards)
             })
             .collect();
-        board.paged = scopes
+        board.columns = scopes
             .iter()
             .enumerate()
             .map(|(index, name)| blank_core::BoardColumnPage {
@@ -1839,7 +1839,7 @@ mod macos {
         for (index, mut card) in cards.into_iter().enumerate() {
             card.column = Some(scopes[index % scopes.len()].to_string());
             if let Some(column) = board
-                .paged
+                .columns
                 .iter_mut()
                 .find(|column| column.value == card.column)
             {
@@ -13719,7 +13719,7 @@ mod macos {
                 list.shows_board()
                     && list.saved_view() == Some(ListViewKind::Board)
                     && list.board_page().is_some_and(|board| {
-                        board.paged.iter().any(|column| !column.cards.is_empty())
+                        board.columns.iter().any(|column| !column.cards.is_empty())
                     })
             })?;
             settle(cx);
@@ -13727,18 +13727,18 @@ mod macos {
                 .read(|cx| list_view.read(cx).board_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the list's board rows were not there"))?;
             let cards: usize = board_before
-                .paged
+                .columns
                 .iter()
                 .map(|column| column.cards.len())
                 .sum();
             board.opened = Some(format!("clicked Board on \"{name}\", {cards} cards"));
             if board_before.move_to.is_some() {
                 let has_unset = board_before
-                    .paged
+                    .columns
                     .iter()
                     .any(|column| column.value.is_none() && !column.cards.is_empty());
                 let cursor_card = board_before
-                    .paged
+                    .columns
                     .iter()
                     .flat_map(|column| column.cards.iter())
                     .find(|card| !has_unset || card.column.is_none());
@@ -13752,7 +13752,7 @@ mod macos {
                         targets.push(None);
                     }
                     for value in board_before
-                        .paged
+                        .columns
                         .iter()
                         .filter_map(|column| column.value.as_ref())
                     {
@@ -13822,7 +13822,7 @@ mod macos {
             }
             if board_before.move_to.is_some() {
                 let columns: Vec<(Option<String>, String)> = board_before
-                    .paged
+                    .columns
                     .iter()
                     .map(|column| match &column.value {
                         Some(value) => (Some(value.clone()), value.clone()),
@@ -13831,7 +13831,7 @@ mod macos {
                     .collect();
                 let source = columns.iter().enumerate().find_map(|(index, (value, _))| {
                     board_before
-                        .paged
+                        .columns
                         .iter()
                         .find(|column| &column.value == value)
                         .and_then(|column| column.cards.first())

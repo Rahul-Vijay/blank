@@ -294,12 +294,11 @@ pub(crate) async fn read_board(
         .await?;
         return Ok(BoardPage {
             move_to: None,
-            paged: vec![blank_core::BoardColumnPage {
+            columns: vec![blank_core::BoardColumnPage {
                 value: more.column.clone(),
                 count,
                 cards,
             }],
-            ..Default::default()
         });
     }
     let mut columns = Vec::new();
@@ -350,11 +349,7 @@ pub(crate) async fn read_board(
                 column: column.table_column.clone(),
             })
     });
-    Ok(BoardPage {
-        move_to,
-        paged: columns,
-        ..Default::default()
-    })
+    Ok(BoardPage { move_to, columns })
 }
 
 type CalendarRow = (
