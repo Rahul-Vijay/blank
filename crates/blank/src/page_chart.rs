@@ -6,8 +6,8 @@ use blank_core::{
 };
 use blank_theme::ThemeColors;
 use blank_ui::{
-    BarChart, ChartColor, ChartSeries, ChartTarget, FigureFormat, LineChart, Segmented, ShareChart,
-    TextStyles,
+    BarChart, ChartColor, ChartSeries, ChartTarget, FigureFormat, LineChart, RingChart, Segmented,
+    ShareChart, TextStyles,
 };
 use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*, px};
 
@@ -205,8 +205,20 @@ pub(crate) fn chart_block(
             }
             chart.into_any_element()
         }
-        ChartShape::Share | ChartShape::Ring => {
+        ChartShape::Share => {
             let mut chart = ShareChart::new(part_title)
+                .id(("chart", index))
+                .labels(labels)
+                .series(series)
+                .format(figure_format)
+                .colors(colors);
+            if clickable {
+                chart = chart.on_click(open_label(clicks.clone(), cx));
+            }
+            chart.into_any_element()
+        }
+        ChartShape::Ring => {
+            let mut chart = RingChart::new(part_title)
                 .id(("chart", index))
                 .labels(labels)
                 .series(series)
