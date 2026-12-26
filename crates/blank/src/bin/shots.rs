@@ -15466,7 +15466,116 @@ mod macos {
                 "clicked List on \"{name}\", the list shows its {rows_before} rows again"
             ));
         }
-        cx.update_window(window, |_, window, _| window.remove_window())?;
+        // Steps on a list with more than one page of rows.
+        let mut pages = Vec::new();
+        if let Some(list) = lists.iter().find(|list| {
+            list.count
+                .is_some_and(|count| count > u64::from(blank_core::ListLook::PAGE_ROWS))
+        }) {
+            let id = list.id.clone();
+            let name = list.name.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading the long list's first page", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            let first_words = cx
+                .read(|cx| list_view.read(cx).page_words())
+                .ok_or_else(|| anyhow::anyhow!("\"{name}\" did not show its pages"))?;
+            let first_rows = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
+            pages.push(format!(
+                "opened \"{name}\": {first_words}, {first_rows} rows"
+            ));
+
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.turn_page(true, cx));
+            });
+            wait_until(cx, "the next page of the long list", |cx| {
+                let list = list_view.read(cx);
+                !view.read(cx).is_reading_list() && list.page_number() == Some(2)
+            })?;
+            settle(cx);
+            let second_words = cx
+                .read(|cx| list_view.read(cx).page_words())
+                .unwrap_or_default();
+            let first_name = cx
+                .read(|cx| list_view.read(cx).first_row_name())
+                .unwrap_or_default();
+            pages.push(format!(
+                "turned to page 2: {second_words}, first row \"{first_name}\""
+            ));
+
+            let last = cx
+                .read(|cx| list_view.read(cx).last_page())
+                .ok_or_else(|| anyhow::anyhow!("\"{name}\" did not say its last page"))?;
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.go_to_page(last, cx));
+            });
+            wait_until(cx, "the last page of the long list", |cx| {
+                let list = list_view.read(cx);
+                !view.read(cx).is_reading_list() && list.page_number() == Some(last)
+            })?;
+            settle(cx);
+            let last_words = cx
+                .read(|cx| list_view.read(cx).page_words())
+                .unwrap_or_default();
+            pages.push(format!("clicked page {last}: {last_words}"));
+
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.choose_page_size(25, cx));
+            });
+            wait_until(cx, "25 rows a page on the long list", |cx| {
+                let list = list_view.read(cx);
+                !view.read(cx).is_reading_list() && list.page_size() == Some(25)
+            })?;
+            settle(cx);
+            let small_words = cx
+                .read(|cx| list_view.read(cx).page_words())
+                .unwrap_or_default();
+            pages.push(format!("chose 25 per page: {small_words}"));
+
+            cx.update_window(window, |_, window, _| window.remove_window())?;
+            let (again_window, again_view) = open_live_window(cx, store)?;
+            cx.update(|cx| {
+                again_view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading the long list again", |cx| {
+                !again_view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let again_list = cx.read(|cx| again_view.read(cx).list().clone());
+            let again_size = cx.read(|cx| again_list.read(cx).page_size());
+            let again_words = cx
+                .read(|cx| again_list.read(cx).page_words())
+                .unwrap_or_default();
+            if again_size != Some(25) {
+                anyhow::bail!(
+                    "the list opened again with {again_size:?} rows a page, not 25: {again_words}"
+                );
+            }
+            pages.push(format!(
+                "opened the list again: {again_words}, 25 per page still chosen"
+            ));
+
+            cx.update(|cx| {
+                again_list.update(cx, |list, cx| list.choose_page_size(50, cx));
+            });
+            wait_until(cx, "the long list back at 50 rows a page", |cx| {
+                let list = again_list.read(cx);
+                !again_view.read(cx).is_reading_list() && list.page_size() == Some(50)
+            })?;
+            settle(cx);
+            let back_words = cx
+                .read(|cx| again_list.read(cx).page_words())
+                .unwrap_or_default();
+            pages.push(format!("chose 50 per page: {back_words}"));
+            cx.update_window(again_window, |_, window, _| window.remove_window())?;
+        } else {
+            cx.update_window(window, |_, window, _| window.remove_window())?;
+        }
 
         let open_filters = live_open_with_filters(cx, store)?;
         let page_charts = live_page_charts(cx, store)?;
@@ -15477,7 +15586,7 @@ mod macos {
             sheets,
             process,
             keys,
-            Vec::new(),
+            pages,
             asides,
             BarOutcome {
                 answered,
