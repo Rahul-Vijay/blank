@@ -100,6 +100,14 @@ enum ArrowSide {
     Right,
 }
 
+/// What a drag does to a bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragMode {
+    Move,
+    StretchStart,
+    StretchEnd,
+}
+
 /// A bar drag in progress.
 struct DragState {
     row: usize,
@@ -467,8 +475,10 @@ pub struct TimelineView {
     today: Option<i64>,
     /// The bars shown, in the order of their rows.
     entries: Vec<Entry>,
-    /// Whether bars with a row may be dragged to another day.
+    /// Whether bars with a row may be dragged, stretched at the start, or at the end.
     move_enabled: bool,
+    start_stretch_enabled: bool,
+    end_stretch_enabled: bool,
     /// Where the rows are scrolled to upwards and downwards.
     rows_scroll: ScrollHandle,
     /// The row under the pointer and the bar under it, if any.
@@ -528,6 +538,8 @@ impl TimelineView {
             today: parse_day(today).map(days_from_civil),
             entries: Vec::new(),
             move_enabled: false,
+            start_stretch_enabled: false,
+            end_stretch_enabled: false,
             rows_scroll: ScrollHandle::new(),
             hovered_row: None,
             hovered_bar: None,
@@ -563,6 +575,22 @@ impl TimelineView {
     pub fn set_move_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.move_enabled != enabled {
             self.move_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Turns stretching a bar's first day on or off.
+    pub fn set_start_stretch_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.start_stretch_enabled != enabled {
+            self.start_stretch_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Turns stretching a bar's last day on or off.
+    pub fn set_end_stretch_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.end_stretch_enabled != enabled {
+            self.end_stretch_enabled = enabled;
             cx.notify();
         }
     }
@@ -825,6 +853,50 @@ impl TimelineView {
         (x_days >= x && x_days < x + width).then_some((x, width, start, end))
     }
 
+    /// The drag a pointer at `x_days` and `y_row` starts on a bar, and whether it is on
+    /// the bar itself. The last 8 px at an end stretch it; a bar too narrow for both zones
+    /// and a middle stretches only 4 px outside it.
+    fn drag_zone(
+        &self,
+        row: usize,
+        left: f64,
+        x_days: f32,
+        y_row: f32,
+    ) -> Option<(DragMode, bool)> {
+        let bar_top = (ROW_HEIGHT - BAR_HEIGHT) * 0.5;
+        if y_row < bar_top || y_row > bar_top + BAR_HEIGHT {
+            return None;
+        }
+        let (start, end) = self.effective_days(row)?;
+        let (x, width) = bar_rect(start, end, left, self.scale.day_width());
+        let on_bar = x_days >= x && x_days < x + width;
+        let draggable = self
+            .entries
+            .get(row)
+            .is_some_and(|entry| entry.bar.row.is_some());
+        if !draggable {
+            return None;
+        }
+        let narrow = width <= 8.0;
+        if self.start_stretch_enabled {
+            let zone_end = if narrow { x } else { x + 4.0 };
+            if x_days >= x - 4.0 && x_days < zone_end {
+                return Some((DragMode::StretchStart, on_bar));
+            }
+        }
+        if self.end_stretch_enabled {
+            let right = x + width;
+            let zone_start = if narrow { right } else { right - 4.0 };
+            if x_days >= zone_start && x_days < right + 4.0 {
+                return Some((DragMode::StretchEnd, on_bar));
+            }
+        }
+        if on_bar && self.move_enabled {
+            return Some((DragMode::Move, true));
+        }
+        None
+    }
+
     /// Which edge of its row a bar wholly outside the days shown puts its arrow on.
     fn edge_arrow(&self, row: usize, metrics: &Metrics, left: f64) -> Option<ArrowSide> {
         let (start, end) = self.effective_days(row)?;
@@ -887,13 +959,14 @@ impl TimelineView {
         if self.arrow_hit(row, &metrics, left, x_days, y_row).is_some() {
             return CursorStyle::PointingHand;
         }
-        if self.bar_hit(row, left, x_days, y_row).is_some() {
-            if self.move_enabled && entry.bar.row.is_some() {
-                return CursorStyle::OpenHand;
-            }
-            if entry.bar.opens.is_some() {
-                return CursorStyle::PointingHand;
-            }
+        if let Some((mode, _)) = self.drag_zone(row, left, x_days, y_row) {
+            return match mode {
+                DragMode::Move => CursorStyle::OpenHand,
+                DragMode::StretchStart | DragMode::StretchEnd => CursorStyle::ResizeLeftRight,
+            };
+        }
+        if self.bar_hit(row, left, x_days, y_row).is_some() && entry.bar.opens.is_some() {
+            return CursorStyle::PointingHand;
         }
         CursorStyle::Arrow
     }
