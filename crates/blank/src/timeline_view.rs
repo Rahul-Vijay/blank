@@ -3,11 +3,14 @@
 use std::{cell::Cell, rc::Rc};
 
 use blank_core::{Json, SheetRef};
-use blank_theme::ActiveTheme;
+use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles, icons};
-use gpui::{Context, Entity, Render, Subscription, Window, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, Render, Subscription, Window, canvas, div, prelude::*,
+    px,
+};
 
-use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day};
+use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
 
 /// One job of a timeline: its row, its days and the bars that come before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -274,6 +277,49 @@ impl TimelineView {
         labels
     }
 
+    /// One number in the second line over the days, marked as today when it is today's.
+    fn day_label(
+        &self,
+        day_number: i64,
+        text: String,
+        left: f32,
+        width: f32,
+        colors: ThemeColors,
+    ) -> AnyElement {
+        let marked = self.today == Some(day_number);
+        let number: AnyElement = if marked {
+            div()
+                .h(px(17.0))
+                .px(px(5.0))
+                .rounded(px(4.0))
+                .bg(colors.now)
+                .text_color(colors.on)
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex()
+                .items_center()
+                .text_meta()
+                .child(text)
+                .into_any_element()
+        } else {
+            div()
+                .text_meta()
+                .text_color(colors.soft)
+                .child(text)
+                .into_any_element()
+        };
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(LINE_ONE))
+            .h(px(LINE_TWO))
+            .w(px(width))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(number)
+            .into_any_element()
+    }
+
     /// Turns the view by `direction` times three quarters of what is shown.
     fn turn(&mut self, direction: f64, window: &Window, cx: &mut Context<Self>) {
         let metrics = self.metrics(window);
@@ -312,6 +358,77 @@ impl Render for TimelineView {
             .plain()
             .icon_only(icons::CHEVRON_RIGHT)
             .on_click(cx.listener(|this, _, window, cx| this.turn(1.0, window, cx)));
+        let (first, last) = self.shown_days(&metrics, left);
+        let dw = self.scale.day_width();
+        let mut line_two = Vec::new();
+        match self.scale {
+            Scale::Days | Scale::Weeks => {
+                for number in first..=last {
+                    let day = day_from_days(number);
+                    if self.scale == Scale::Weeks && weekday(day) != 0 {
+                        continue;
+                    }
+                    let x = ((number as f64 - left) * f64::from(dw)) as f32;
+                    let (x, width) = if self.scale == Scale::Days {
+                        (x, dw)
+                    } else {
+                        (x + dw / 2.0 - 12.0, 24.0)
+                    };
+                    line_two.push(self.day_label(number, day.day.to_string(), x, width, colors));
+                }
+            }
+            Scale::Months => {
+                let first_day = day_from_days(first);
+                let mut anchor = days_from_civil(Day {
+                    year: first_day.year,
+                    month: first_day.month,
+                    day: 1,
+                });
+                while anchor <= last {
+                    let day = day_from_days(anchor);
+                    let x = ((anchor as f64 - left) * f64::from(dw)) as f32 + 4.0;
+                    if x < metrics.days_width {
+                        line_two.push(
+                            div()
+                                .absolute()
+                                .left(px(x))
+                                .top(px(LINE_ONE))
+                                .h(px(LINE_TWO))
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .whitespace_nowrap()
+                                        .text_meta()
+                                        .text_color(colors.soft)
+                                        .child(short_month(day.month)),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    anchor = if day.month == 12 {
+                        days_from_civil(Day {
+                            year: day.year + 1,
+                            month: 1,
+                            day: 1,
+                        })
+                    } else {
+                        days_from_civil(Day {
+                            year: day.year,
+                            month: day.month + 1,
+                            day: 1,
+                        })
+                    };
+                }
+            }
+        }
+        let line_two = div()
+            .relative()
+            .flex_none()
+            .h(px(LINE_TWO))
+            .w_full()
+            .overflow_hidden()
+            .children(line_two);
         let labels = self.period_labels(&metrics, left);
         let line_one = div()
             .relative()
@@ -367,12 +484,15 @@ impl Render for TimelineView {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .relative()
                     .flex_none()
                     .w(px(metrics.days_width))
                     .h_full()
                     .overflow_hidden()
-                    .child(line_one),
+                    .child(line_one)
+                    .child(line_two),
             );
         let view = cx.entity().downgrade();
         let size_state = self.size_state.clone();
