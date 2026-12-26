@@ -518,7 +518,7 @@ fn draw_bar_box(
 fn draw_sideways_bars(
     ctx: &DrawContext<'_>,
     labels: &[SharedString],
-    _series: &[ChartSeries],
+    series: &[ChartSeries],
     scale: &Scale,
     _state: &Entity<ChartMemory>,
     _on_click: Option<ChartTap>,
@@ -547,7 +547,69 @@ fn draw_sideways_bars(
     }
     draw_side_grid(window, cx, ctx, plot, scale);
     let count = labels.len();
+    let series_count = series.len();
     let row_height = f32::from(plot.bottom - plot.top) / count.max(1) as f32;
+    let gap = if series_count > 1 { 2.0 } else { 0.0 };
+    let thickness = ((row_height - gap * series_count.saturating_sub(1) as f32)
+        / series_count as f32)
+        .clamp(0.0, 24.0);
+    let zero_x = plot.x_for(0.0, scale);
+    if thickness > 0.0 {
+        let rounded = thickness >= 8.0;
+        let group_height =
+            thickness * series_count as f32 + gap * series_count.saturating_sub(1) as f32;
+        for index in 0..count {
+            let row_center = plot.top + px(row_height * (index as f32 + 0.5));
+            let group_top = row_center - px(group_height * 0.5);
+            for (series_index, item) in series.iter().enumerate() {
+                let Some(value) = item.values.get(index).copied() else {
+                    continue;
+                };
+                if !value.is_finite() || value == 0.0 {
+                    continue;
+                }
+                let value_x = plot.x_for(value, scale);
+                let (left, width) = if value > 0.0 {
+                    (zero_x, value_x - zero_x)
+                } else {
+                    (value_x, zero_x - value_x)
+                };
+                if width <= px(0.0) {
+                    continue;
+                }
+                let radius = if rounded {
+                    px(4.0_f32.min(thickness * 0.5).min(f32::from(width) * 0.5))
+                } else {
+                    px(0.0)
+                };
+                let corners = if value > 0.0 {
+                    Corners {
+                        top_left: px(0.0),
+                        top_right: radius,
+                        bottom_right: radius,
+                        bottom_left: px(0.0),
+                    }
+                } else {
+                    Corners {
+                        top_left: radius,
+                        top_right: px(0.0),
+                        bottom_right: px(0.0),
+                        bottom_left: radius,
+                    }
+                };
+                let bar = Bounds::new(
+                    point(
+                        left,
+                        group_top + px(series_index as f32 * (thickness + gap)),
+                    ),
+                    size(width, px(thickness)),
+                );
+                window.paint_quad(
+                    fill(bar, series_color(ctx.colors, item, series_index)).corner_radii(corners),
+                );
+            }
+        }
+    }
     for (index, label) in label_texts.iter().enumerate() {
         let row_center = plot.top + px(row_height * (index as f32 + 0.5));
         let line = shape_line(window, label, META, ctx.colors.soft);
