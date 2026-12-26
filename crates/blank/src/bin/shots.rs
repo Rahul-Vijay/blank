@@ -16713,6 +16713,113 @@ mod macos {
                 source.name
             ));
 
+            let stretch_page = cx.read(|cx| list_view.read(cx).calendar_page().cloned());
+            let can_stretch = stretch_page.as_ref().is_some_and(|page| {
+                page.move_day
+                    .as_ref()
+                    .and_then(|move_day| move_day.end.as_ref())
+                    .is_some_and(|end| end.time)
+            });
+            if can_stretch {
+                let page = stretch_page
+                    .ok_or_else(|| anyhow::anyhow!("the list's week rows were not there"))?;
+                let first_number = calendar_day_number(&week_span.0)
+                    .ok_or_else(|| anyhow::anyhow!("the week does not start on a day"))?;
+                let source = page
+                    .items
+                    .iter()
+                    .find(|item| {
+                        item.row_key.is_some()
+                            && calendar_day_number(&item.day).is_some_and(|number| {
+                                (first_number..first_number + 7).contains(&number)
+                            })
+                            && item.minute.is_some()
+                            && item.end_day == Some(item.day.clone())
+                            && item
+                                .end_minute
+                                .is_some_and(|end| end > item.minute.unwrap_or(0))
+                    })
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("the week has no block end to stretch"))?;
+                let source_key = source
+                    .row_key
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("the week block to stretch has no row key"))?;
+                let day_index = (calendar_day_number(&source.day).unwrap_or(first_number)
+                    - first_number)
+                    .clamp(0, 6) as usize;
+                let start = source.minute.unwrap_or(0);
+                let end = source.end_minute.unwrap_or(start + 60);
+                let top = live_week_minute_y(start);
+                let height = ((end - start) as f32 * 0.8).max(22.0);
+                let x = live_week_day_x(day_index);
+                let from = point(px(x), px(top + height - 3.0));
+                let to = point(px(x), px(top + height + 21.0));
+                cx.simulate_mouse_down(window, from, MouseButton::Left, Modifiers::default());
+                cx.simulate_mouse_move(
+                    window,
+                    point(from.x, from.y + px(2.0)),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_move(window, to, Some(MouseButton::Left), Modifiers::default());
+                cx.simulate_mouse_up(window, to, MouseButton::Left, Modifiers::default());
+                let new_end = end + 30;
+                wait_until(cx, "the stretched week block end to save", |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Saved."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.as_deref() == Some(blank::attention::UNDO)
+                    });
+                    let stretched = list_view.read(cx).calendar_page().is_some_and(|page| {
+                        page.items
+                            .iter()
+                            .find(|item| item.row_key.as_ref() == Some(&source_key))
+                            .is_some_and(|item| item.end_minute == Some(new_end))
+                    });
+                    told && stretched
+                })?;
+                settle(cx);
+                let end_words = cx
+                    .read(|cx| {
+                        list_view.read(cx).calendar_page().and_then(|page| {
+                            page.items
+                                .iter()
+                                .find(|item| item.row_key.as_ref() == Some(&source_key))
+                                .map(|item| {
+                                    item.end_time
+                                        .clone()
+                                        .unwrap_or_else(|| clock_words(new_end))
+                                })
+                        })
+                    })
+                    .unwrap_or_else(|| clock_words(new_end));
+                cx.simulate_keystrokes(window, "cmd-z");
+                wait_until(
+                    cx,
+                    "taking the stretched week block end back with Cmd+Z",
+                    |cx| {
+                        let told = view.read(cx).last_toast().is_some_and(|toast| {
+                            toast.words == "Taken back."
+                                && toast.tone == blank_ui::ToastTone::Good
+                                && toast.action.is_none()
+                        });
+                        let back = list_view.read(cx).calendar_page().is_some_and(|page| {
+                            page.items
+                                .iter()
+                                .find(|item| item.row_key.as_ref() == Some(&source_key))
+                                .is_some_and(|item| item.end_minute == Some(end))
+                        });
+                        told && back
+                    },
+                )?;
+                settle(cx);
+                calendar.week_stretched = Some(format!(
+                    "stretched \"{}\" to end at {end_words}, \"Saved.\" with Undo; took it back with Cmd+Z",
+                    source.name
+                ));
+            }
+
             cx.simulate_click(
                 window,
                 point(px(list_click.0), px(list_click.1)),
