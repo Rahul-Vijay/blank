@@ -11720,6 +11720,82 @@ mod macos {
         view.into()
     }
 
+    /// A week with a day of 180 rows showing its first 50, and 130 more under its bars.
+    fn counted_week_calendar() -> CalendarPage {
+        let mut calendar = jobs_time_calendar();
+        let bar = CalendarItemRow {
+            day: "2026-12-21".to_string(),
+            time: None,
+            minute: None,
+            end_day: Some("2026-12-23".to_string()),
+            end_time: None,
+            end_minute: None,
+            name: "Winter stock check".to_string(),
+            detail: "All depots".to_string(),
+            row_key: Some(stored(r#"{"id": 900}"#)),
+            opens: Some(SheetRef {
+                kind: "job".to_string(),
+                key: "900".to_string(),
+            }),
+        };
+        let mut day_items = vec![bar.clone()];
+        for index in 0..49u16 {
+            let minute = 360 + index * 20;
+            let id = 901 + index;
+            day_items.push(CalendarItemRow {
+                day: "2026-12-23".to_string(),
+                time: Some(clock_words(minute)),
+                minute: Some(minute),
+                end_day: None,
+                end_time: None,
+                end_minute: None,
+                name: format!("Crew job {}", index + 1),
+                detail: "On site".to_string(),
+                row_key: Some(stored(&format!(r#"{{"id": {id}}}"#))),
+                opens: Some(SheetRef {
+                    kind: "job".to_string(),
+                    key: id.to_string(),
+                }),
+            });
+        }
+        calendar.days = vec![
+            CalendarDayPage {
+                day: "2026-12-21".to_string(),
+                count: 1,
+                items: vec![bar.clone()],
+            },
+            CalendarDayPage {
+                day: "2026-12-22".to_string(),
+                count: 1,
+                items: vec![bar],
+            },
+            CalendarDayPage {
+                day: "2026-12-23".to_string(),
+                count: 180,
+                items: day_items,
+            },
+        ];
+        calendar
+    }
+
+    fn blank_window_list_views_calendar_week_more(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = calendar_list_window(
+            jobs_time_page(),
+            counted_week_calendar(),
+            "2026-12-23",
+            window,
+            cx,
+        );
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.show_calendar_week_for_picture("2026-12-23", window, cx);
+                list.set_calendar_now_for_picture(630, cx);
+            });
+        });
+        view.into()
+    }
+
     fn sample_calendar_only_page() -> blank_core::Page {
         blank_core::Page {
             rows: vec![vec![calendar_block(
@@ -13984,6 +14060,12 @@ mod macos {
                 name: "list-calendar-counts-open",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_calendar_counts_open,
+                hover: None,
+            },
+            Scene {
+                name: "list-calendar-week-more",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_week_more,
                 hover: None,
             },
         ]
