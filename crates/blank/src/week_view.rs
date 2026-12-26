@@ -2,10 +2,10 @@
 
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, TextStyles, icons};
+use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
-    AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, Window, div,
-    prelude::*, px,
+    AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, ScrollHandle,
+    Window, div, point, prelude::*, px,
 };
 
 use crate::days::{Day, MONTH_NAMES, WEEKDAY_SHORT, add_days, day_text, parse_day, weekday};
@@ -16,6 +16,9 @@ const GUTTER_WIDTH: f32 = 56.0;
 const SCROLLBAR_ROOM: f32 = 10.0;
 /// The height of one bar in the all-day line.
 const ALL_DAY_BAR_HEIGHT: f32 = 22.0;
+const HOUR_HEIGHT: f32 = 48.0;
+const HOURS: usize = 24;
+const INITIAL_HOUR: u16 = 7;
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +73,43 @@ fn month_short(month: u8) -> &'static str {
     &MONTH_NAMES[usize::from(month - 1)][..3]
 }
 
+fn hour_words(hour: u8) -> String {
+    let suffix = if hour < 12 { "am" } else { "pm" };
+    let shown = match hour % 12 {
+        0 => 12,
+        other => other,
+    };
+    format!("{shown} {suffix}")
+}
+
+/// The hour the hours open at: 7, or the week's earliest timed item when earlier.
+fn initial_hour(items: &[WeekItem], monday: Day) -> u16 {
+    let sunday = add_days(monday, 6);
+    let mut earliest = None;
+    for item in items {
+        let Some(day) = parse_day(&item.day) else {
+            continue;
+        };
+        if day < monday || day > sunday {
+            continue;
+        }
+        let Some(minute) = item.minute else {
+            continue;
+        };
+        if item
+            .end_day
+            .as_deref()
+            .and_then(parse_day)
+            .is_some_and(|end| end > day)
+        {
+            continue;
+        }
+        let minute = minute.min(1439);
+        earliest = Some(earliest.map_or(minute, |earlier: u16| earlier.min(minute)));
+    }
+    earliest.map_or(INITIAL_HOUR, |minute| (minute / 60).min(INITIAL_HOUR))
+}
+
 /// The shown week in words, such as `Dec 21 to 27, 2026`.
 fn week_words(monday: Day) -> String {
     let sunday = add_days(monday, 6);
@@ -114,6 +154,7 @@ pub struct WeekView {
     monday: Day,
     /// The items the week draws.
     items: Vec<WeekItem>,
+    scroll: ScrollHandle,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
 }
@@ -130,11 +171,18 @@ impl WeekView {
                 month: 1,
                 day: 1,
             });
+        let monday = monday_of(anchor);
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(
+            px(0.0),
+            px(-(initial_hour(&items, monday) as f32 * HOUR_HEIGHT)),
+        ));
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
             today,
-            monday: monday_of(anchor),
+            monday,
             items,
+            scroll,
             heading_switch: None,
         }
     }
@@ -260,6 +308,96 @@ impl WeekView {
             .child(div().flex_1())
     }
 
+    /// The grid of 24 hours across the seven days, with the hours in the gutter.
+    fn hours_view(&self, colors: ThemeColors) -> gpui::Div {
+        let height = HOURS as f32 * HOUR_HEIGHT;
+        let mut gutter = div().relative().flex_none().w(px(GUTTER_WIDTH)).h_full();
+        for hour in 1..HOURS as u8 {
+            gutter = gutter.child(
+                div()
+                    .absolute()
+                    .top(px(f32::from(hour) * HOUR_HEIGHT + 3.0))
+                    .right(px(6.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(hour_words(hour)),
+            );
+        }
+        for hour in 0..HOURS as u8 {
+            gutter = gutter.child(
+                div()
+                    .absolute()
+                    .top(px(f32::from(hour) * HOUR_HEIGHT))
+                    .left_0()
+                    .right_0()
+                    .h(px(1.0))
+                    .bg(colors.line),
+            );
+        }
+        let mut grid = div()
+            .relative()
+            .flex()
+            .h(px(height))
+            .w_full()
+            .pr(px(SCROLLBAR_ROOM))
+            .child(gutter);
+        for (index, _) in WEEKDAY_SHORT.iter().enumerate() {
+            let day = add_days(self.monday, index as i64);
+            let is_today = self.today == Some(day);
+            let mut column = div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .when(is_today, |this| this.bg(colors.pick));
+            if index > 0 {
+                column = column.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(px(1.0))
+                        .bg(colors.line),
+                );
+            }
+            for hour in 0..HOURS as u8 {
+                column = column.child(
+                    div()
+                        .absolute()
+                        .top(px(f32::from(hour) * HOUR_HEIGHT))
+                        .left_0()
+                        .right_0()
+                        .h(px(1.0))
+                        .bg(colors.line),
+                );
+            }
+            grid = grid.child(column);
+        }
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .id("week-hours")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(grid),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(SCROLLBAR_ROOM))
+                    .child(Scrollbar::vertical("week-hours-scrollbar", &self.scroll)),
+            )
+    }
+
     /// The heading line: the week in words, and Today with the two arrows.
     fn heading_line(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
         let today_button = Button::new("week-today", "Today")
@@ -318,7 +456,7 @@ impl Render for WeekView {
         let heading = self.heading_line(colors, cx);
         let heads = self.day_heads(colors);
         let all_day = self.all_day_line(colors);
-        let _ = &self.items;
+        let hours = self.hours_view(colors);
         div()
             .id("week-view")
             .track_focus(&self.focus_handle)
@@ -330,5 +468,6 @@ impl Render for WeekView {
             .child(heading)
             .child(heads)
             .child(all_day)
+            .child(hours)
     }
 }
