@@ -493,6 +493,47 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Adds cards under the cards already shown in one column, keeping what is on screen
+    /// where it is.
+    pub fn append_column(
+        &mut self,
+        column_index: usize,
+        cards: Vec<BoardCard>,
+        count: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(column) = self.columns.get(column_index) else {
+            return;
+        };
+        let value = column.value.clone();
+        let old_columns = self.columns.clone();
+        let old_menus = std::mem::take(&mut self.menus);
+        let old_subscriptions = std::mem::take(&mut self._menu_subscriptions);
+        let old_move_to = self.move_to.clone();
+        self.columns[column_index].cards.extend(cards);
+        self.loading_more.retain(|loading| loading != &value);
+        if let Some(slot) = self.counts.get_mut(column_index) {
+            *slot = count;
+        }
+        self.build_menus(
+            &old_columns,
+            &old_menus,
+            old_move_to.as_ref(),
+            old_subscriptions,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Stops dimming a column's Show more button after its read failed.
+    pub fn cancel_more(&mut self, value: &str, cx: &mut Context<Self>) {
+        let before = self.loading_more.len();
+        self.loading_more.retain(|loading| loading != value);
+        if self.loading_more.len() != before {
+            cx.notify();
+        }
+    }
+
     /// The other columns a card in the column at `column_index` can be moved to, with their
     /// names and values, in the board's order. A column with an empty value cannot be moved
     /// to and is left out.
