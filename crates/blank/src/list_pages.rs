@@ -379,6 +379,13 @@ impl ListView {
         cx.notify();
     }
 
+    /// Puts the next page shown at `page`, for pictures.
+    pub fn set_page_for_scene(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.pages.page = page.max(1);
+        self.pages.shown = 0;
+        cx.notify();
+    }
+
     /// The pick for how many rows a page holds, made the first time the line is drawn.
     fn ensure_page_pick(
         &mut self,

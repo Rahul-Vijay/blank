@@ -10766,6 +10766,90 @@ mod macos {
         timeline_view_scene(timeline_sample_bars(), Some("weeks"), true, true, cx)
     }
 
+    /// One page of the long leads list: `total` matching rows, `per_page` a page.
+    fn long_list_page(page_no: usize, per_page: u32, total: u64) -> ListPage {
+        let cell = |value: &str| Some(value.to_string());
+        let size = u64::from(per_page);
+        let pages = total.div_ceil(size.max(1)).max(1);
+        let page_no = (page_no as u64).clamp(1, pages);
+        let first = (page_no - 1) * size + 1;
+        let last = (page_no * size).min(total);
+        let rows = (first..=last)
+            .map(|number| {
+                vec![
+                    Some(format!("Customer {number}")),
+                    cell("Talking"),
+                    cell("Send the updated quote"),
+                    cell("Dec 18"),
+                    cell("false"),
+                    cell("$1,000"),
+                ]
+            })
+            .collect();
+        ListPage {
+            columns: leads_columns(),
+            rows,
+            keys: Vec::new(),
+            edit: None,
+            row_keys: Vec::new(),
+            matching: Some(total),
+            look: blank_core::ListLook {
+                per_page,
+                ..Default::default()
+            },
+            views: Default::default(),
+        }
+    }
+
+    /// The sample workspace with the leads list holding `count` rows.
+    fn long_leads_workspace(count: u64) -> Workspace {
+        let mut workspace = sample_workspace();
+        workspace.lists[0].count = Some(count);
+        workspace
+    }
+
+    /// A window on the leads list showing one page of a long list.
+    fn paged_leads_window(
+        page: ListPage,
+        count: u64,
+        page_no: usize,
+        search: &str,
+        open_pick: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view =
+            cx.new(|cx| BlankWindow::new(long_leads_workspace(count), sample_today(), window, cx));
+        let search = search.to_string();
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("leads".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.set_page_for_scene(page_no, cx);
+                list.show(page, cx);
+                if !search.is_empty() {
+                    list.set_find_for_scene(None, &search, Vec::new(), None, false, cx);
+                }
+                if open_pick {
+                    list.open_page_size_for_scene(cx);
+                }
+            });
+        });
+        view.into()
+    }
+
+    fn blank_window_list_pages_one(window: &mut Window, cx: &mut App) -> AnyView {
+        paged_leads_window(
+            long_list_page(1, 50, 4_120),
+            4_120,
+            1,
+            "",
+            false,
+            window,
+            cx,
+        )
+    }
+
     fn scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -12806,6 +12890,12 @@ mod macos {
                 name: "timeline-empty",
                 size: (1440.0, 900.0),
                 build: timeline_empty_scene,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-pages-one",
+                size: (1440.0, 900.0),
+                build: blank_window_list_pages_one,
                 hover: None,
             },
         ]
