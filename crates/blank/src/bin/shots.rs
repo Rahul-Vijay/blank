@@ -19,7 +19,7 @@ mod macos {
     };
     use blank::sheet::SheetView;
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
-    use blank::store::{FirstRunStep, LIST_ROWS, Phase, Store};
+    use blank::store::{FirstRunStep, Phase, Store};
     use blank::today::Today;
     use blank::tour::{Spot, TourCard, own_cards};
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
@@ -13759,7 +13759,7 @@ mod macos {
         Vec<String>,
         Option<String>,
         Option<String>,
-        Option<String>,
+        Vec<String>,
         Vec<String>,
         BarOutcome,
         String,
@@ -13938,54 +13938,6 @@ mod macos {
             } else {
                 keys = Some("the row under the keyboard opens nothing".to_string());
             }
-        }
-        // A long list is read on when the rows on screen come near the last one read.
-        let mut more = None;
-        if let Some(list) = lists
-            .iter()
-            .find(|list| list.count.is_some_and(|count| count > u64::from(LIST_ROWS)))
-        {
-            let id = list.id.clone();
-            cx.update(|cx| {
-                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
-            });
-            wait_until(cx, "reading the list", |cx| {
-                !view.read(cx).is_reading_list()
-            })?;
-            settle(cx);
-            let list_view = cx.read(|cx| view.read(cx).list().clone());
-            let first = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
-            if first != LIST_ROWS as usize {
-                anyhow::bail!(
-                    "\"{}\" showed {first} rows at first, not {LIST_ROWS}",
-                    list.name
-                );
-            }
-            // The keyboard goes to the last row that has been read.
-            cx.update(|cx| {
-                list_view.update(cx, |list, cx| {
-                    list.move_cursor(1, cx);
-                    list.move_cursor(isize::MAX, cx);
-                });
-            });
-            wait_until(cx, "reading the rows after the first ones", |cx| {
-                list_view
-                    .read(cx)
-                    .row_count()
-                    .is_some_and(|rows| rows > first)
-            })?;
-            // A few rows further, so that the picture shows rows that were not there at first.
-            cx.simulate_keystrokes(window.into(), "down down down down down");
-            settle(cx);
-            let then = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
-            let image = cx.capture_screenshot(window.into())?;
-            let path = output_dir.join("live-list-more-light.png");
-            image.save(&path)?;
-            saved.push((path, image.width(), image.height()));
-            more = Some(format!(
-                "{}, {first} at first, {then} after the keyboard went to the last of them",
-                list.name
-            ));
         }
         cx.update(|cx| {
             view.update(cx, |view, cx| view.go_to(Place::Today, cx));
@@ -15525,7 +15477,7 @@ mod macos {
             sheets,
             process,
             keys,
-            more,
+            Vec::new(),
             asides,
             BarOutcome {
                 answered,
@@ -16382,7 +16334,7 @@ mod macos {
             sheets,
             process,
             keys,
-            more,
+            pages,
             asides,
             bar,
             ai,
@@ -16474,9 +16426,6 @@ mod macos {
         if let Some(keys) = keys {
             println!("keys: {keys}");
         }
-        if let Some(more) = more {
-            println!("more rows: {more}");
-        }
         if !asides.is_empty() {
             println!("beside the titles: {}", asides.join(", "));
         }
@@ -16547,6 +16496,9 @@ mod macos {
         }
         for line in page_charts {
             println!("page chart: {line}");
+        }
+        for line in pages {
+            println!("list pages: {line}");
         }
 
         Ok(())
