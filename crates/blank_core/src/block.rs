@@ -217,6 +217,19 @@ pub struct ChartSeries {
     pub color: Option<ChartColor>,
 }
 
+/// A line across a bar or line chart at one value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartTarget {
+    /// The value the line crosses at.
+    pub value: Number,
+    /// The line's name, when it gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The value written ready to read, as the chart writes figures.
+    #[serde(default)]
+    pub shown: String,
+}
+
 /// One entry of what an action button asks for first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskField {
@@ -395,6 +408,15 @@ pub enum Block {
         /// A `to_char` pattern for the figures, when the chart gives one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<String>,
+        /// Whether a bar chart stacks the series of one label on top of each other.
+        #[serde(default, skip_serializing_if = "is_false")]
+        stacked: bool,
+        /// Whether a bar chart runs its bars from left to right.
+        #[serde(default, skip_serializing_if = "is_false")]
+        sideways: bool,
+        /// A line across a bar or line chart at one value, when it has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<ChartTarget>,
         /// The colour of each part of a share or ring, empty or one for each label.
         #[serde(default, skip_serializing_if = "colors_say_nothing")]
         colors: Vec<Option<ChartColor>>,
@@ -659,6 +681,29 @@ fn colors_say_nothing(colors: &[Option<ChartColor>]) -> bool {
     colors.iter().all(Option::is_none)
 }
 
+/// Whether a setting is off and is left out of a block's JSON.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Reads a chart's target line. A target without a number is ignored.
+fn chart_target(value: Option<&Value>, format: Option<&str>) -> Option<ChartTarget> {
+    let object = value?.as_object()?;
+    let value = match object.get("value") {
+        Some(Value::Number(number)) if number.as_f64().is_some_and(f64::is_finite) => {
+            number.clone()
+        }
+        _ => return None,
+    };
+    let label = text(object.get("label"));
+    let shown = format_figure(&value, format);
+    Some(ChartTarget {
+        value,
+        label,
+        shown,
+    })
+}
+
 /// Reads a chart block, leaving out a series that has the wrong count of values or a
 /// value that is not a number.
 fn chart_block(object: &Map<String, Value>) -> Option<Block> {
@@ -737,6 +782,9 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
             .map(|value| format_figure(value, format.as_deref()))
             .collect();
     }
+    let target = chart_target(object.get("target"), format.as_deref());
+    let stacked = matches!(object.get("stacked"), Some(Value::Bool(true)));
+    let sideways = matches!(object.get("sideways"), Some(Value::Bool(true)));
     let colors = chart_colors(object.get("colors"), labels.len());
     Some(Block::Chart {
         shape,
@@ -744,6 +792,9 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         labels,
         series,
         format,
+        stacked,
+        sideways,
+        target,
         colors,
     })
 }
