@@ -501,6 +501,18 @@ impl PageView {
         true
     }
 
+    /// The name of the period the chart block at `index` shows, for the picture tool.
+    pub fn chosen_period_for_scene(&self, index: usize) -> Option<String> {
+        let State::Shown(page) = &self.state else {
+            return None;
+        };
+        let Block::Chart { periods, .. } = page.rows.iter().flatten().nth(index)? else {
+            return None;
+        };
+        self.chosen_period(index, periods)
+            .map(|(_, period)| period.name.clone())
+    }
+
     /// Starts the action block at `index` when it asks nothing, for the picture tool.
     /// Returns whether the action was started.
     pub fn run_action_for_scene(&mut self, index: usize, cx: &mut Context<Self>) -> bool {

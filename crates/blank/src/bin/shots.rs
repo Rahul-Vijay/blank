@@ -13530,6 +13530,7 @@ mod macos {
         BoardOutcome,
         CalendarOutcome,
         Option<String>,
+        Vec<String>,
     );
 
     fn live_session(
@@ -15276,6 +15277,7 @@ mod macos {
         cx.update_window(window, |_, window, _| window.remove_window())?;
 
         let open_filters = live_open_with_filters(cx, store)?;
+        let page_charts = live_page_charts(cx, store)?;
 
         Ok((
             saved,
@@ -15306,6 +15308,7 @@ mod macos {
             board,
             calendar,
             open_filters,
+            page_charts,
         ))
     }
 
@@ -15539,6 +15542,64 @@ mod macos {
                 "the chips"
             }
         )))
+    }
+
+    /// Clicks the second period of a chart on a page that has periods. Empty when the
+    /// workspace has no such chart.
+    fn live_page_charts(
+        cx: &mut VisualTestAppContext,
+        store: &Entity<Store>,
+    ) -> Result<Vec<String>> {
+        let (window, view) = open_live_window(cx, store)?;
+        let mut lines = Vec::new();
+        let summaries = cx.read(|cx| store.read(cx).page_summaries().to_vec());
+        for summary in summaries {
+            let place = Place::Page(summary.id.clone());
+            cx.update(|cx| view.update(cx, |view, cx| view.go_to(place.clone(), cx)));
+            wait_until(cx, "reading a page for its charts", |cx| {
+                view.read(cx).page().read(cx).shown_page().is_some()
+            })?;
+            settle(cx);
+            let page = cx
+                .read(|cx| view.read(cx).page().read(cx).shown_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the page was not shown"))?;
+            let Some(first_row) = page.rows.first() else {
+                continue;
+            };
+            let blocks: Vec<&blank_core::Block> = page.rows.iter().flatten().collect();
+            let periods_at = blocks.iter().position(|block| {
+                matches!(block, blank_core::Block::Chart { periods, .. } if periods.len() >= 2)
+            });
+            let cell = |index: usize| -> Option<(f32, f32)> {
+                if index >= first_row.len() {
+                    return None;
+                }
+                let width = 1440.0 / first_row.len() as f32;
+                Some((
+                    index as f32 * width + 26.0,
+                    (index as f32 + 1.0) * width - 26.0,
+                ))
+            };
+            if let Some(index) = periods_at
+                && let Some((_, right)) = cell(index)
+                && let blank_core::Block::Chart { title, periods, .. } = blocks[index]
+                && let Some(second) = periods.get(1).map(|period| period.name.clone())
+            {
+                cx.simulate_click(
+                    window,
+                    point(px(right - 42.0), px(124.0)),
+                    Modifiers::default(),
+                );
+                wait_until(cx, "the chart's second period to be chosen", |cx| {
+                    view.read(cx).page().read(cx).chosen_period_for_scene(index)
+                        == Some(second.clone())
+                })?;
+                settle(cx);
+                lines.push(format!("clicked \"{second}\" on \"{title}\""));
+            }
+        }
+        cx.update_window(window, |_, window, _| window.remove_window())?;
+        Ok(lines)
     }
 
     /// What one of the set-up sessions saved and how the AI stood at its end.
@@ -16000,6 +16061,7 @@ mod macos {
             board,
             calendar,
             open_filters,
+            page_charts,
         ) = result?;
 
         let phase = cx.read(|cx| store.read(cx).phase().clone());
@@ -16150,6 +16212,9 @@ mod macos {
         }
         if let Some(line) = open_filters {
             println!("open filters: {line}");
+        }
+        for line in page_charts {
+            println!("page chart: {line}");
         }
 
         Ok(())
