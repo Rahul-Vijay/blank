@@ -6,10 +6,10 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, Tooltip, UI_FONT, icons,
-    ui_font_features,
+    sizes, ui_font_features,
 };
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Context, CursorStyle, DispatchPhase, Entity,
     EventEmitter, FocusHandle, Focusable, Font, FontWeight, Hsla, KeyBinding, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
     Point, Render, ScrollEvent, ScrollHandle, Subscription, Task, TextRun, Window, actions, canvas,
@@ -56,6 +56,19 @@ pub enum TimelineEvent {
         first_day: String, // the first day shown, written YYYY-MM-DD
         last_day: String,  // the last day shown, written YYYY-MM-DD
     },
+    /// The quiet button under the last row was clicked.
+    ShowMore,
+}
+
+/// The quiet button and count under a timeline's last row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimelineMore {
+    /// What the button says.
+    pub label: String,
+    /// How many rows are shown of how many.
+    pub count: String,
+    /// Whether a click does nothing while the next rows are read.
+    pub dimmed: bool,
 }
 
 /// How wide each day is drawn.
@@ -267,6 +280,59 @@ fn bar_rect(start: i64, end: i64, left: f64, day_width: f32) -> (f32, f32) {
     let x = pixel_of_day(start, left, day_width);
     let natural = ((end - start + 1) as f64 * f64::from(day_width)) as f32;
     (x, natural.max(BAR_LEAST_WIDTH))
+}
+
+/// One row under the last bar: a quiet button across the name column and its count.
+fn render_more(
+    more: TimelineMore,
+    metrics: Metrics,
+    colors: ThemeColors,
+    cx: &mut Context<TimelineView>,
+) -> AnyElement {
+    let loading = more.dimmed;
+    let mut button = div()
+        .id("timeline-more")
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(sizes::CONTROL_HEIGHT))
+        .px(px(12.0))
+        .rounded(px(sizes::CORNER_CONTROL))
+        .text_button()
+        .text_color(if loading { colors.off } else { colors.ink })
+        .child(more.label);
+    if !loading {
+        button = button
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.fill))
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| {
+                cx.emit(TimelineEvent::ShowMore);
+            }));
+    }
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .w(px(metrics.name_width))
+                .px(px(6.0))
+                .child(button),
+        )
+        .child(
+            div()
+                .pl(px(12.0))
+                .text_meta()
+                .text_color(colors.soft)
+                .child(more.count),
+        )
+        .into_any_element()
 }
 
 /// One bar as the arrows between bars need it: its row, days, id and the bars before it.
@@ -582,6 +648,8 @@ pub struct TimelineView {
     size_state: Rc<Cell<Option<(f32, f32)>>>,
     /// The days shown, last told to the owner.
     shown: Option<(i64, i64)>,
+    /// The button and count under the last row, when there are rows to show.
+    more: Option<TimelineMore>,
     /// The `Days`, `Weeks`, `Months` switch.
     segmented: Entity<Segmented>,
     /// Keeps the switch's picked events connected.
@@ -632,8 +700,17 @@ impl TimelineView {
             measured: None,
             size_state: Rc::new(Cell::new(None)),
             shown: None,
+            more: None,
             segmented,
             _segmented_events: events,
+        }
+    }
+
+    /// Puts a quiet button and count under the last row, or takes them away.
+    pub fn set_more(&mut self, more: Option<TimelineMore>, cx: &mut Context<Self>) {
+        if self.more != more {
+            self.more = more;
+            cx.notify();
         }
     }
 
@@ -1989,6 +2066,25 @@ impl Render for TimelineView {
         .top_0()
         .left_0()
         .size_full();
+        let more = self.more.clone();
+        let rows = div()
+            .id(("timeline-rows", cx.entity_id()))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.rows_scroll)
+            .children(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| self.render_row(index, entry, metrics, left, colors)),
+            )
+            .when_some(more, |rows, more| {
+                rows.child(render_more(more, metrics, colors, cx))
+            });
         div()
             .id(("timeline-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
@@ -2046,20 +2142,7 @@ impl Render for TimelineView {
                     .min_w_0()
                     .child(grid)
                     .child(dependencies)
-                    .child(
-                        div()
-                            .id(("timeline-rows", cx.entity_id()))
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.rows_scroll)
-                            .children(self.entries.iter().enumerate().map(|(index, entry)| {
-                                self.render_row(index, entry, metrics, left, colors)
-                            })),
-                    )
+                    .child(rows)
                     .child(
                         div()
                             .absolute()
