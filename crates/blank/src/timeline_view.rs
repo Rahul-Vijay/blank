@@ -247,7 +247,11 @@ fn paint_dependencies(
                 let b_left = days_left + px(bx);
                 let ya = center_y(earlier.row);
                 let yb = center_y(later.row);
-                let color = colors.off_ink;
+                let color = if later.start <= earlier.end {
+                    colors.bad
+                } else {
+                    colors.off_ink
+                };
                 let x1 = a_right + px(8.0);
                 paint_line(window, point(a_right, ya), point(x1, ya), color);
                 if b_left > x1 {
