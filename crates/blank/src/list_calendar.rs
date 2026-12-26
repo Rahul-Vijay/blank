@@ -2,7 +2,7 @@
 
 use blank_core::{CalendarItemRow, CalendarPage, DayMove, Json, JsonMap};
 
-use crate::days::{add_days, day_text, days_from_civil, parse_day};
+use crate::days::{add_days, day_text, days_from_civil, parse_day, weekday};
 
 /// Whether items of `calendar` may be moved, when the list's calendar declares an end.
 pub(super) fn can_move(calendar: &CalendarPage, end_declared: bool) -> bool {
@@ -10,6 +10,13 @@ pub(super) fn can_move(calendar: &CalendarPage, end_declared: bool) -> bool {
         return false;
     };
     !end_declared || move_day.end.is_some()
+}
+
+/// The Monday and Sunday of the week that `day` falls in, as `YYYY-MM-DD`.
+pub(super) fn week_span(day: &str) -> Option<(String, String)> {
+    let day = parse_day(day)?;
+    let monday = add_days(day, -(weekday(day) as i64));
+    Some((day_text(monday), day_text(add_days(monday, 6))))
 }
 
 /// The time a minute after midnight is written, such as `9:12 am` or `12:00 pm`.

@@ -105,6 +105,7 @@ pub(super) struct ListViewState {
     /// What a list keeps for its timeline.
     pub(super) timeline: super::list_timeline::TimelineState,
     week_view: Option<Entity<WeekView>>,
+    week_changes: Option<Subscription>,
     calendar_mode: CalendarMode,
     calendar_switch: Option<Entity<Segmented>>,
     calendar_switch_events: Option<Subscription>,
@@ -134,6 +135,7 @@ impl ListViewState {
         self.calendar_span = None;
         self.timeline.clear();
         self.week_view = None;
+        self.week_changes = None;
         self.calendar_mode = CalendarMode::Month;
         self.calendar_switch = None;
         self.calendar_switch_events = None;
@@ -421,8 +423,15 @@ impl ListView {
             .is_some_and(|calendar| calendar.end.is_some())
     }
 
-    /// The first and last days the shown calendar month covers, as `YYYY-MM-DD`.
+    /// The first and last days the shown calendar part covers, as `YYYY-MM-DD`.
     pub fn calendar_span(&self, cx: &App) -> Option<(String, String)> {
+        if self.views.calendar_mode == CalendarMode::Week {
+            if let Some(view) = self.views.week_view.as_ref() {
+                return Some(view.read(cx).shown_span());
+            }
+            let today = self.calendar_today(cx)?;
+            return list_calendar::week_span(&today);
+        }
         if let Some(entry) = self.views.calendar_view.as_ref() {
             return Some(entry.view.read(cx).shown_span());
         }
@@ -459,7 +468,11 @@ impl ListView {
         self.views.calendar_problem = Some(reason.into());
         self.views.calendar = None;
         self.views.calendar_block = None;
-        if let Some(entry) = self.views.calendar_view.as_ref() {
+        if self.views.calendar_mode == CalendarMode::Week {
+            if let Some(view) = self.views.week_view.as_ref() {
+                view.update(cx, |view, cx| view.set_items(Vec::new(), cx));
+            }
+        } else if let Some(entry) = self.views.calendar_view.as_ref() {
             entry
                 .view
                 .update(cx, |view, cx| view.set_block(&empty_calendar_block(), cx));
@@ -467,12 +480,11 @@ impl ListView {
         cx.notify();
     }
 
-    /// Reads the month the calendar turned to, when it changed.
-    fn calendar_month_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.views.calendar_view.as_ref() else {
+    /// Reads the month or week the calendar turned to, when it changed.
+    fn calendar_span_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(span) = self.calendar_span(cx) else {
             return;
         };
-        let span = entry.view.read(cx).shown_span();
         if self.views.calendar_span.as_ref() != Some(&span) {
             self.reload_calendar(cx);
         }
@@ -572,7 +584,7 @@ impl ListView {
             },
         );
         let months = cx.observe(&view, |this: &mut ListView, _, cx| {
-            this.calendar_month_changed(cx);
+            this.calendar_span_changed(cx);
         });
         self.views.calendar_view = Some(CalendarEntry {
             view: view.clone(),
@@ -595,6 +607,9 @@ impl ListView {
             .unwrap_or_default();
         let view = cx.new(|cx| WeekView::new(&today, items, cx));
         self.views.week_view = Some(view.clone());
+        self.views.week_changes = Some(cx.observe(&view, |this: &mut ListView, _, cx| {
+            this.calendar_span_changed(cx);
+        }));
         view
     }
 
@@ -659,6 +674,7 @@ impl ListView {
             }
             CalendarMode::Month => self.views.calendar_mode = CalendarMode::Month,
         }
+        self.reload_calendar(cx);
         cx.notify();
     }
 
