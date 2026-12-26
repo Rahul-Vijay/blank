@@ -21,7 +21,7 @@ const PAGE_DOTS_WIDTH: f32 = 18.0;
 /// How wide a page number is at least.
 const PAGE_NUMBER_MIN: f32 = 26.0;
 /// How wide the pick for how many rows a page holds is.
-const PAGE_SIZE_WIDTH: f32 = 124.0;
+const PAGE_SIZE_WIDTH: f32 = 150.0;
 /// How wide the room for one digit of a page number is.
 const PAGE_DIGIT_WIDTH: f32 = 7.0;
 /// The least width one letter of the words takes.
