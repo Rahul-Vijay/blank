@@ -953,7 +953,7 @@ impl ListView {
     }
 
     /// The `New row` line under the board, when the list lets a person add a row.
-    fn board_new_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn board_new_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let focus = self.new_row_focus.clone().unwrap_or_else(|| {
             let handle = cx.focus_handle().tab_stop(true);
@@ -1157,7 +1157,7 @@ impl ListView {
 }
 
 /// What the board or the calendar shows in its place when its rows could not be read.
-fn read_failure(problem: String, cx: &mut Context<ListView>) -> AnyElement {
+pub(super) fn read_failure(problem: String, cx: &mut Context<ListView>) -> AnyElement {
     let colors = cx.theme().colors;
     div()
         .flex()
