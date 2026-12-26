@@ -14900,6 +14900,23 @@ mod macos {
             "live-page-light.png",
             &mut saved,
         )?;
+        cx.update_window(window.into(), |_, window, cx| {
+            Theme::set_mode(cx, ThemeMode::Dark);
+            window.refresh();
+        })?;
+        settle(cx);
+        save_live_picture(
+            cx,
+            window.into(),
+            output_dir,
+            "live-page-dark.png",
+            &mut saved,
+        )?;
+        cx.update_window(window.into(), |_, window, cx| {
+            Theme::set_mode(cx, ThemeMode::Light);
+            window.refresh();
+        })?;
+        settle(cx);
         let (columns, _move_to) = board.expect("the board block was found");
         let old_column = columns
             .iter()
