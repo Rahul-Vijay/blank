@@ -1174,8 +1174,8 @@ fn week_span(day: &str) -> Option<(String, String)> {
     if year < 1 || !(1..=12).contains(&mon) || date == 0 || date > month_length(year, mon) {
         return None;
     }
-    let offset = i64::from(weekday(year, mon, date));
     let number = day_number(year, mon, date);
+    let offset = (number + 3).rem_euclid(7);
     let text = |(y, m, d): (i32, u32, u32)| format!("{y:04}-{m:02}-{d:02}");
     Some((
         text(day_of(number - offset)),
