@@ -157,7 +157,8 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
     settings jsonb; timeline jsonb; start_col text; end_col text; after_col text;
-    col_oid oid; col_type text; col_cat text; key_map jsonb; key_col text;
+    col_oid oid; col_type text; col_cat text; start_kind text; end_kind text;
+    key_map jsonb; key_col text;
     name_col text; click_sheet text; click_key text;
     id_expr text; start_expr text; start_time_expr text; end_day_expr text; end_time_expr text;
     after_expr text; name_expr text; detail_expr text; open_expr text; key_expr text;
@@ -179,6 +180,7 @@ BEGIN
     IF col_oid IS NULL OR col_type NOT IN ('date', 'timestamp', 'timestamptz') THEN
         RETURN;
     END IF;
+    start_kind := col_type;
 
     end_col := nullif(timeline->>'end', '');
     IF end_col IS NOT NULL THEN
@@ -187,6 +189,8 @@ BEGIN
          WHERE s.name = end_col;
         IF col_oid IS NULL OR col_type NOT IN ('date', 'timestamp', 'timestamptz') THEN
             end_col := NULL;
+        ELSE
+            end_kind := col_type;
         END IF;
     END IF;
 
@@ -201,15 +205,14 @@ BEGIN
     END IF;
 
     start_expr := format('to_char(t.%I::date, ''YYYY-MM-DD'')', start_col);
-    start_time_expr := CASE WHEN col_type = 'date' THEN 'NULL::text'
+    start_time_expr := CASE WHEN start_kind = 'date' THEN 'NULL::text'
                             ELSE format('to_char(t.%I, ''FMHH12:MI am'')', start_col) END;
-    -- `col_type` now holds the end column's type, when there is an end column.
     IF end_col IS NULL THEN
         end_day_expr := 'NULL::text';
         end_time_expr := 'NULL::text';
     ELSE
         end_day_expr := format('to_char(t.%I::date, ''YYYY-MM-DD'')', end_col);
-        end_time_expr := CASE WHEN col_type = 'date' THEN 'NULL::text'
+        end_time_expr := CASE WHEN end_kind = 'date' THEN 'NULL::text'
                               ELSE format('to_char(t.%I, ''FMHH12:MI am'')', end_col) END;
     END IF;
 
