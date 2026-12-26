@@ -570,6 +570,15 @@ billed AS (
             jsonb_build_object('kind', 'number', 'label', 'Open invoices',
                                'value', (SELECT count(*)::text FROM org.invoices WHERE status = 'Sent'),
                                'note', 'waiting for payment'),
+            jsonb_build_object('kind', 'rows', 'title', 'Due soon', 'rows',
+                coalesce((SELECT jsonb_agg(jsonb_build_object(
+                                 'name', 'Invoice ' || i.number, 'detail', c.name,
+                                 'amount', org.money(i.amount), 'sheet', 'invoice',
+                                 'key', i.id::text) ORDER BY i.due, i.number)
+                            FROM (SELECT * FROM org.invoices
+                                   WHERE status = 'Sent' AND due IS NOT NULL
+                                   ORDER BY due, number LIMIT 4) i
+                            JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb)),
             jsonb_build_object('kind', 'chart', 'shape', 'ring',
                                'title', 'Invoices by status',
                                'labels', jsonb_build_array('Paid', 'Sent'),
@@ -586,55 +595,10 @@ billed AS (
                                    jsonb_build_object('list', 'invoice_list', 'filters',
                                        jsonb_build_array(jsonb_build_object(
                                            'column', 'Status', 'keep', jsonb_build_array('Sent'))))),
-                               'height', 220)),
+                               'height', 160)),
         jsonb_build_array(
-            jsonb_build_object('kind', 'chart', 'shape', 'bar',
-                'title', 'Jobs started by month', 'format', 'FM999,990',
-                'stacked', true, 'height', 240,
-                'periods', (SELECT jsonb_agg(jsonb_build_object(
-                    'name', name, 'labels', labels,
-                    'series', jsonb_build_array(
-                        jsonb_build_object('name', 'Paid', 'values', paid,
-                                           'color', 'green'),
-                        jsonb_build_object('name', 'Invoiced, unpaid', 'values', unpaid,
-                                           'color', 'amber'),
-                        jsonb_build_object('name', 'Not invoiced', 'values', not_invoiced,
-                                           'color', 'grey')),
-                    'opens_each', opens_each) ORDER BY period) FROM periods)),
-            jsonb_build_object('kind', 'chart', 'shape', 'line',
-                'title', 'Money due by month', 'format', 'FM$999,999,990',
-                'labels', (SELECT jsonb_agg(to_char(month, 'Mon') ORDER BY month)
-                             FROM due_by_month),
-                'series', jsonb_build_array(jsonb_build_object(
-                    'name', 'Due',
-                    'values', (SELECT jsonb_agg(due ORDER BY month) FROM due_by_month))),
-                'target', jsonb_build_object('value', 20000, 'label', 'Goal'),
-                'height', 240)),
-        jsonb_build_array(
-            jsonb_build_object('kind', 'chart', 'shape', 'bar',
-                'title', 'Largest customers by amount billed',
-                'format', 'FM$999,999,990', 'sideways', true,
-                'height', (SELECT count(*) * 28 FROM billed),
-                'labels', (SELECT jsonb_agg(name ORDER BY total DESC, name) FROM billed),
-                'series', jsonb_build_array(jsonb_build_object(
-                    'name', 'Billed',
-                    'values', (SELECT jsonb_agg(total ORDER BY total DESC, name) FROM billed))),
-                'opens_each', (SELECT jsonb_agg(jsonb_build_object(
-                    'list', 'invoice_list',
-                    'filters', jsonb_build_array(jsonb_build_object(
-                        'column', 'Customer', 'keep', jsonb_build_array(name))))
-                    ORDER BY total DESC, name) FROM billed)),
-            jsonb_build_object('kind', 'rows', 'title', 'Due soon', 'rows',
-                coalesce((SELECT jsonb_agg(jsonb_build_object(
-                                 'name', 'Invoice ' || i.number, 'detail', c.name,
-                                 'amount', org.money(i.amount), 'sheet', 'invoice',
-                                 'key', i.id::text) ORDER BY i.due, i.number)
-                            FROM (SELECT * FROM org.invoices
-                                   WHERE status = 'Sent' AND due IS NOT NULL
-                                   ORDER BY due, number LIMIT 4) i
-                            JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb))),
-        jsonb_build_array(
-            jsonb_build_object('kind', 'board', 'title', 'Invoices by status', 'grow', 2,
+            jsonb_build_object('kind', 'board', 'title', 'Invoices by status',
+                'height', 340,
                 'columns', jsonb_build_array(
                     jsonb_build_object('name', 'Sent', 'value', 'Sent', 'cards',
                         coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -655,6 +619,42 @@ billed AS (
                                            WHERE status = 'Paid' ORDER BY number LIMIT 4) i
                                     JOIN org.customers c ON c.id = i.customer_id), '[]'::jsonb))),
                 'move', jsonb_build_object('table', 'invoices', 'column', 'status')),
+            jsonb_build_object('kind', 'chart', 'shape', 'bar',
+                'title', 'Jobs started by month', 'format', 'FM999,990',
+                'stacked', true, 'height', 160,
+                'periods', (SELECT jsonb_agg(jsonb_build_object(
+                    'name', name, 'labels', labels,
+                    'series', jsonb_build_array(
+                        jsonb_build_object('name', 'Paid', 'values', paid,
+                                           'color', 'green'),
+                        jsonb_build_object('name', 'Invoiced, unpaid', 'values', unpaid,
+                                           'color', 'amber'),
+                        jsonb_build_object('name', 'Not invoiced', 'values', not_invoiced,
+                                           'color', 'grey')),
+                    'opens_each', opens_each) ORDER BY period) FROM periods))),
+        jsonb_build_array(
+            jsonb_build_object('kind', 'chart', 'shape', 'line',
+                'title', 'Money due by month', 'format', 'FM$999,999,990',
+                'labels', (SELECT jsonb_agg(to_char(month, 'Mon') ORDER BY month)
+                             FROM due_by_month),
+                'series', jsonb_build_array(jsonb_build_object(
+                    'name', 'Due',
+                    'values', (SELECT jsonb_agg(due ORDER BY month) FROM due_by_month))),
+                'target', jsonb_build_object('value', 20000, 'label', 'Goal'),
+                'height', 160),
+            jsonb_build_object('kind', 'chart', 'shape', 'bar',
+                'title', 'Largest customers by amount billed',
+                'format', 'FM$999,999,990', 'sideways', true,
+                'height', (SELECT count(*) * 28 FROM billed),
+                'labels', (SELECT jsonb_agg(name ORDER BY total DESC, name) FROM billed),
+                'series', jsonb_build_array(jsonb_build_object(
+                    'name', 'Billed',
+                    'values', (SELECT jsonb_agg(total ORDER BY total DESC, name) FROM billed))),
+                'opens_each', (SELECT jsonb_agg(jsonb_build_object(
+                    'list', 'invoice_list',
+                    'filters', jsonb_build_array(jsonb_build_object(
+                        'column', 'Customer', 'keep', jsonb_build_array(name))))
+                    ORDER BY total DESC, name) FROM billed)),
             jsonb_build_object('kind', 'calendar', 'title', 'Due dates', 'items',
                 coalesce((SELECT jsonb_agg(jsonb_build_object(
                                  'day', i.due::text, 'name', 'Invoice ' || i.number,
