@@ -1877,14 +1877,14 @@ mod macos {
         )
     }
 
-    /// A workspace holding only a Jobs list, for the board count pictures.
-    fn board_counts_workspace() -> Workspace {
+    /// A workspace holding only a Jobs list with `count` rows, for the board count pictures.
+    fn board_counts_workspace(count: u64) -> Workspace {
         Workspace {
             pages: Vec::new(),
             lists: vec![ListSummary {
                 id: "jobs".to_string(),
                 name: "Jobs".to_string(),
-                count: Some(1240),
+                count: Some(count),
                 aside: None,
                 scopes: Vec::new(),
                 tiles: Vec::new(),
@@ -1938,8 +1938,9 @@ mod macos {
         cx: &mut App,
     ) -> AnyView {
         let page = leads_with_board(ListViewKind::Board);
-        let view =
-            cx.new(|cx| BlankWindow::new(board_counts_workspace(), sample_today(), window, cx));
+        let count: u64 = board.columns.iter().map(|column| column.count).sum();
+        let view = cx
+            .new(|cx| BlankWindow::new(board_counts_workspace(count), sample_today(), window, cx));
         view.update(cx, |view, cx| {
             view.go_to(Place::List("jobs".to_string()), cx);
             let list = view.list().clone();
