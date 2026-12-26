@@ -35,6 +35,8 @@ const PX_PER_MINUTE: f32 = HOUR_HEIGHT / 60.0;
 const MIN_BLOCK_HEIGHT: f32 = 22.0;
 const TWO_LINE_HEIGHT: f32 = 34.0;
 const NOW_DOT: f32 = 6.0;
+const EDGE_ZONE: f32 = 24.0;
+const EDGE_STEP: f32 = 8.0;
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +179,7 @@ struct MoveDrag {
 struct MoveState {
     drag: MoveDrag,
     grab_y: f32,
+    pointer: Point<Pixels>,
     target: Option<(usize, Option<u16>)>,
 }
 
@@ -619,6 +622,8 @@ pub struct WeekView {
     all_day_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The item being dragged, when one is.
     move_state: Option<MoveState>,
+    /// Keeps the hours following a dragged item near their top or bottom.
+    edge_scroll: Option<Task<()>>,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
 }
@@ -655,6 +660,7 @@ impl WeekView {
             hours_bounds: Rc::new(RefCell::new(None)),
             all_day_bounds: Rc::new(RefCell::new(None)),
             move_state: None,
+            edge_scroll: None,
             heading_switch: None,
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
@@ -803,10 +809,101 @@ impl WeekView {
         self.move_state = Some(MoveState {
             drag: drag.clone(),
             grab_y,
+            pointer,
             target,
         });
+        self.edge_scroll = None;
+        if drag.timed {
+            self.start_edge_scroll(cx);
+        }
         window.focus(&self.focus_handle, cx);
         cx.notify();
+    }
+
+    /// Which way a dragged timed block at `pointer` scrolls the hours: -1 up, 1 down.
+    fn edge_scroll_dir(&self, pointer: Point<Pixels>) -> i8 {
+        let Some(bounds) = *self.hours_bounds.borrow() else {
+            return 0;
+        };
+        let x = f32::from(pointer.x);
+        let y = f32::from(pointer.y);
+        let left = f32::from(bounds.left());
+        let right = left + f32::from(bounds.size.width);
+        let top = f32::from(bounds.top());
+        let bottom = top + f32::from(bounds.size.height);
+        if x < left || x > right || y < top || y > bottom {
+            return 0;
+        }
+        let offset = self.scroll.offset().y;
+        let max = self.scroll.max_offset().y;
+        let from_top = y - top;
+        let from_bottom = bottom - y;
+        let to_top = from_top <= EDGE_ZONE && offset < px(-0.5);
+        let to_bottom = from_bottom <= EDGE_ZONE && offset > -max + px(0.5);
+        if to_top && (!to_bottom || from_top <= from_bottom) {
+            -1
+        } else if to_bottom {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Keeps the hours scrolling while a dragged block stands near their edge.
+    fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
+        self.edge_scroll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| this.edge_scroll_step(cx))
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// One tick of the hours following a dragged block near their top or bottom.
+    fn edge_scroll_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(state) = self.move_state.as_ref() else {
+            return false;
+        };
+        let pointer = state.pointer;
+        let timed = state.drag.timed;
+        let grab_y = state.grab_y;
+        let dir = if timed {
+            self.edge_scroll_dir(pointer)
+        } else {
+            0
+        };
+        let mut changed = false;
+        if dir != 0 {
+            let offset = self.scroll.offset();
+            let max = self.scroll.max_offset().y;
+            let next_y = (offset.y - px(EDGE_STEP * f32::from(dir))).clamp(-max, px(0.0));
+            if next_y != offset.y {
+                self.scroll.set_offset(point(offset.x, next_y));
+                changed = true;
+            }
+        }
+        let target = if timed {
+            self.move_target(grab_y, pointer)
+        } else {
+            self.bar_target(pointer)
+        };
+        if let Some(state) = self.move_state.as_mut()
+            && state.target != target
+        {
+            state.target = target;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+        true
     }
 
     /// Lets a dragged item go where its preview stands, telling the owner.
@@ -895,6 +992,7 @@ impl WeekView {
         if self.move_state.is_some() && event.keystroke.key == "escape" {
             cx.stop_active_drag(window);
             self.move_state = None;
+            self.edge_scroll = None;
             cx.notify();
             cx.stop_propagation();
             window.prevent_default();
@@ -912,11 +1010,15 @@ impl WeekView {
         } else {
             self.bar_target(pointer)
         };
-        if let Some(state) = self.move_state.as_mut()
-            && state.target != target
-        {
-            state.target = target;
-            cx.notify();
+        if let Some(state) = self.move_state.as_mut() {
+            if state.pointer != pointer {
+                state.pointer = pointer;
+                cx.notify();
+            }
+            if state.target != target {
+                state.target = target;
+                cx.notify();
+            }
         }
     }
 
@@ -1372,6 +1474,7 @@ impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.move_state.is_some() && !cx.has_active_drag() {
             self.move_state = None;
+            self.edge_scroll = None;
         }
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
