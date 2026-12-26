@@ -6076,6 +6076,57 @@ mod macos {
         .into()
     }
 
+    /// A bar chart of sixty labels with one series.
+    fn chart_cb_bar_sixty_one(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels: Vec<String> = (1..=60).map(|day| format!("Day {day}")).collect();
+                let values: Vec<f64> = (1..=60).map(|day| (20 + (day * 37) % 50) as f64).collect();
+                BarChart::new("Visits by day")
+                    .labels(labels)
+                    .series(vec![ChartSeries::new("Visits", values)])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A bar chart of fifty-two labels with two series.
+    fn chart_cb_bar_fifty_two(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels: Vec<String> = (1..=52).map(|week| format!("W{week}")).collect();
+                let first: Vec<f64> = (1..=52)
+                    .map(|week| (30 + (week * 13) % 25) as f64)
+                    .collect();
+                let second: Vec<f64> = (1..=52).map(|week| (22 + (week * 7) % 19) as f64).collect();
+                BarChart::new("Jobs by week")
+                    .labels(labels)
+                    .series(vec![
+                        ChartSeries::new("In", first),
+                        ChartSeries::new("Out", second),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A line chart with sixty points.
+    fn chart_cb_line_sixty(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels: Vec<String> = (1..=60).map(|day| format!("Day {day}")).collect();
+                let values: Vec<f64> = (1..=60).map(|day| (40 + (day * 17) % 35) as f64).collect();
+                LineChart::new("Visits by day")
+                    .labels(labels)
+                    .series(vec![ChartSeries::new("Visits", values)])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
     /// The model and effort lists Claude Code offers in the Settings pictures, with the
     /// chosen model and effort, when there are any.
     fn settings_ai_choices(
@@ -10911,6 +10962,24 @@ mod macos {
                 name: "chart-cb-sideways-target",
                 size: (700.0, 300.0),
                 build: chart_cb_sideways_target,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-bar-sixty-one",
+                size: (700.0, 300.0),
+                build: chart_cb_bar_sixty_one,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-bar-fifty-two",
+                size: (700.0, 300.0),
+                build: chart_cb_bar_fifty_two,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-line-sixty",
+                size: (700.0, 300.0),
+                build: chart_cb_line_sixty,
                 hover: None,
             },
             Scene {
