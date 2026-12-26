@@ -1156,6 +1156,23 @@ fn day_of(number: i64) -> (i32, u32, u32) {
 
 /// The first and last days, as `YYYY-MM-DD`, of the Monday-to-Sunday week that holds
 /// `day`, written `YYYY-MM-DD`.
+/// The seven days of the week that starts on `monday`, each as `YYYY-MM-DD`.
+fn week_days(monday: &str) -> Vec<String> {
+    let year = monday.get(0..4).and_then(|text| text.parse::<i32>().ok());
+    let mon = monday.get(5..7).and_then(|text| text.parse::<u32>().ok());
+    let date = monday.get(8..10).and_then(|text| text.parse::<u32>().ok());
+    let (Some(year), Some(mon), Some(date)) = (year, mon, date) else {
+        return Vec::new();
+    };
+    let number = day_number(year, mon, date);
+    (0..7)
+        .map(|step| {
+            let (y, m, d) = day_of(number + step);
+            format!("{y:04}-{m:02}-{d:02}")
+        })
+        .collect()
+}
+
 fn week_span(day: &str) -> Option<(String, String)> {
     let bytes = day.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
@@ -1261,12 +1278,23 @@ async fn load_screen(
                             month_span(&month).context("read the calendar month for a look")?
                         }
                     };
+                    // A week shows more of each day than a month does.
+                    let showing = match week {
+                        Some(_) => week_days(&first)
+                            .into_iter()
+                            .map(|day| crate::views::CalendarDayAsk {
+                                day,
+                                count: blank_core::CALENDAR_MORE_ITEMS,
+                            })
+                            .collect(),
+                        None => Vec::new(),
+                    };
                     let narrow = crate::views::CalendarNarrow {
                         list: list.clone(),
                         scope: None,
                         search: None,
                         filters: Vec::new(),
-                        showing: Vec::new(),
+                        showing,
                         include: Vec::new(),
                         more: None,
                     };
