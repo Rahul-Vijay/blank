@@ -9,13 +9,23 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyBinding, MouseButton,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
     Render, ScrollEvent, ScrollHandle, Subscription, Task, Window, actions, canvas, div, fill,
     point, prelude::*, px, size,
 };
 
-actions!(timeline, [TimelineUp, TimelineDown, TimelineEnter]);
+actions!(
+    timeline,
+    [
+        TimelineUp,
+        TimelineDown,
+        TimelineLeft,
+        TimelineRight,
+        TimelineHome,
+        TimelineEnter
+    ]
+);
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, day_text, days_from_civil, parse_day, weekday};
 
@@ -1286,6 +1296,41 @@ impl TimelineView {
         cx.emit(TimelineEvent::Opened(opens));
     }
 
+    /// Moves the view by a quarter of what is shown, left when `direction` is -1.
+    fn pan_quarter(&mut self, direction: f64, window: &Window, cx: &mut Context<Self>) {
+        let metrics = self.metrics(window);
+        let left = self.shown_left(&metrics);
+        let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+        self.left_day = left + direction * 0.25 * shown;
+        self.opening = false;
+        cx.notify();
+    }
+
+    fn on_left(&mut self, _: &TimelineLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.pan_quarter(-1.0, window, cx);
+    }
+
+    fn on_right(&mut self, _: &TimelineRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.pan_quarter(1.0, window, cx);
+    }
+
+    fn on_home(&mut self, _: &TimelineHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_today(window, cx);
+    }
+
+    /// Escape stops a drag in progress and puts the bar back.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_none() || event.keystroke.key != "escape" {
+            return;
+        }
+        self.drag = None;
+        self.edge_scroll = None;
+        self.cursor = CursorStyle::Arrow;
+        cx.notify();
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     /// One row: its name and detail at the left, its bar at its days.
     fn render_row(
         &self,
@@ -1410,6 +1455,9 @@ pub fn bind_timeline_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", TimelineUp, Some("Timeline")),
         KeyBinding::new("down", TimelineDown, Some("Timeline")),
+        KeyBinding::new("left", TimelineLeft, Some("Timeline")),
+        KeyBinding::new("right", TimelineRight, Some("Timeline")),
+        KeyBinding::new("home", TimelineHome, Some("Timeline")),
         KeyBinding::new("enter", TimelineEnter, Some("Timeline")),
     ]);
 }
@@ -1801,8 +1849,12 @@ impl Render for TimelineView {
             .id(("timeline-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
             .key_context("Timeline")
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_left))
+            .on_action(cx.listener(Self::on_right))
+            .on_action(cx.listener(Self::on_home))
             .on_action(cx.listener(Self::on_enter))
             .relative()
             .cursor(self.cursor)
