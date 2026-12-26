@@ -2227,6 +2227,10 @@ impl BlankWindow {
                         this.load_list(cx);
                         cx.notify();
                     }
+                    ListNotice::PageChanged => {
+                        this.load_list(cx);
+                        cx.notify();
+                    }
                     ListNotice::ViewChanged => cx.notify(),
                 },
             ));

@@ -2,10 +2,11 @@
 //! stand under the table and how many rows the page shows.
 
 use blank_core::{ListLook, ListPage};
+use gpui::Context;
 
 use crate::list_choices::grouped;
 
-use super::ListView;
+use super::{ListNotice, ListView};
 
 /// Where a list is in its pages: the page asked for, the page shown, and the page size
 /// the window last learned from the list.
@@ -91,6 +92,38 @@ impl ListView {
     /// Moves the page asked for to `last`, for when it no longer exists.
     pub fn clamp_page(&mut self, last: usize) {
         self.pages.clamp(last);
+    }
+
+    /// Shows `page` of the open list, if it is not already the page asked for.
+    pub fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        let Some(list) = self.page.as_ref() else {
+            return;
+        };
+        let total = list.matching.unwrap_or(list.rows.len() as u64);
+        let last = page_count(total, list.look.per_page);
+        let page = page.clamp(1, last);
+        if page == self.pages.page.max(1) {
+            return;
+        }
+        self.pages.page = page;
+        cx.emit(ListNotice::PageChanged);
+        cx.notify();
+    }
+
+    /// Turns one page back or on from the page on screen.
+    pub fn turn_page(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(list) = self.page.as_ref() else {
+            return;
+        };
+        let total = list.matching.unwrap_or(list.rows.len() as u64);
+        let last = page_count(total, list.look.per_page);
+        let shown = self.pages.shown.clamp(1, last);
+        let page = if forward {
+            (shown + 1).min(last)
+        } else {
+            shown.saturating_sub(1).max(1)
+        };
+        self.go_to_page(page, cx);
     }
 }
 

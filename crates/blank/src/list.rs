@@ -74,6 +74,8 @@ pub enum ListNotice {
     FindChanged { clear_selection: bool },
     /// The person clicked the switch between the list and its board.
     ViewChanged,
+    /// The person asked for another page of the list.
+    PageChanged,
 }
 
 impl EventEmitter<ListNotice> for ListView {}
