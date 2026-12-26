@@ -2,14 +2,15 @@ use std::cmp::Ordering;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, ElementId, Entity, FontWeight, Hsla, IntoElement, Pixels, RenderOnce,
-    SharedString, TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, CursorStyle, ElementId, Entity, FontWeight, Hitbox, HitboxBehavior, Hsla,
+    IntoElement, Pixels, Point, RenderOnce, SharedString, TextAlign, Window, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 
 use crate::charts::{
-    BODY, ChartBox, ChartBoxRow, ChartColor, ChartMemory, ChartSeries, ChartText, DrawContext,
-    FigureFormat, META, draw_chart_box, draw_title, ellipsize, figure_text, shape_line, text_on,
-    text_width, track_pointer,
+    BODY, ChartBox, ChartBoxRow, ChartColor, ChartMemory, ChartSeries, ChartTap, ChartText,
+    DrawContext, FigureFormat, META, draw_chart_box, draw_title, ellipsize, figure_text,
+    on_label_click, shape_line, tap, text_on, text_width, track_pointer,
 };
 
 /// A flat bar showing how a whole splits into parts, from the first series.
@@ -21,6 +22,7 @@ pub struct ShareChart {
     series: Vec<ChartSeries>,
     format: FigureFormat,
     colors: Vec<Option<ChartColor>>,
+    on_click: Option<ChartTap>,
 }
 
 impl ShareChart {
@@ -33,6 +35,7 @@ impl ShareChart {
             series: Vec::new(),
             format: FigureFormat::default(),
             colors: Vec::new(),
+            on_click: None,
         }
     }
 
@@ -60,6 +63,12 @@ impl ShareChart {
         self.colors = colors.into_iter().collect();
         self
     }
+
+    /// Calls `handler` with a label's index when its part is clicked.
+    pub fn on_click(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(tap(handler));
+        self
+    }
 }
 
 impl RenderOnce for ShareChart {
@@ -72,6 +81,7 @@ impl RenderOnce for ShareChart {
             series,
             format,
             colors: chosen,
+            on_click,
         } = self;
         let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
         let state = window.use_keyed_state(key, cx, |_, _| ChartMemory::default());
@@ -84,15 +94,16 @@ impl RenderOnce for ShareChart {
             .overflow_hidden()
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
                         let ctx = DrawContext {
                             bounds,
                             colors: &colors,
                             format: &format,
                         };
                         draw_share_chart(
-                            &ctx, &title, &labels, &series, &chosen, &state, window, cx,
+                            &ctx, &title, &labels, &series, &chosen, &state, &hitbox, on_click,
+                            window, cx,
                         );
                     },
                 )
@@ -200,6 +211,8 @@ fn draw_share_chart(
     series: &[ChartSeries],
     chosen: &[Option<ChartColor>],
     state: &Entity<ChartMemory>,
+    hitbox: &Hitbox,
+    on_click: Option<ChartTap>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -259,7 +272,7 @@ fn draw_share_chart(
         }
         scan += width + px(PART_GAP);
     }
-    track_pointer(window, state, move |position| {
+    let locate = move |position: Point<Pixels>| {
         if position.y < bar_top || position.y > bar_bottom {
             return None;
         }
@@ -267,7 +280,10 @@ fn draw_share_chart(
             .iter()
             .find(|(_, left, right)| position.x >= *left && position.x <= *right)
             .map(|(index, _, _)| *index)
-    });
+    };
+    let clickable = on_click.is_some();
+    track_pointer(window, state, locate.clone());
+    on_label_click(window, on_click.as_ref(), locate);
     let mut left = ctx.bounds.left();
     for (index, part) in parts.iter().enumerate() {
         let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
@@ -331,6 +347,9 @@ fn draw_share_chart(
         let memory = state.read(cx);
         (memory.hovered, memory.pointer)
     };
+    if clickable && hovered.is_some() && hitbox.is_hovered(window) {
+        window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+    }
     if let (Some(pointer), Some(hovered)) = (pointer, hovered)
         && let Some((ordinal, part)) = parts.iter().enumerate().find(|(_, p)| p.index == hovered)
     {
