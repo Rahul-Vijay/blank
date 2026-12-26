@@ -661,18 +661,40 @@ impl ListView {
     fn choose_calendar_mode(
         &mut self,
         mode: CalendarMode,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.views.calendar_mode == mode {
             return;
         }
+        let today = self.calendar_today(cx);
         match mode {
             CalendarMode::Week => {
+                let anchor = if let Some(entry) = self.views.calendar_view.as_ref() {
+                    entry.view.read(cx).week_anchor_day(today.as_deref())
+                } else {
+                    today.unwrap_or_default()
+                };
                 self.views.calendar_mode = CalendarMode::Week;
-                let _ = self.ensure_week_view(cx);
+                let view = self.ensure_week_view(cx);
+                let (first, last) = view.read(cx).shown_span();
+                if list_calendar::week_span(&anchor).is_some_and(|span| span != (first, last)) {
+                    view.update(cx, |view, cx| view.show_week(&anchor, cx));
+                }
             }
-            CalendarMode::Month => self.views.calendar_mode = CalendarMode::Month,
+            CalendarMode::Month => {
+                let first_day = self
+                    .views
+                    .week_view
+                    .as_ref()
+                    .map(|view| view.read(cx).shown_span().0);
+                self.views.calendar_mode = CalendarMode::Month;
+                let view = self.ensure_calendar_view(window, cx);
+                if let Some(first_day) = first_day {
+                    let month = first_day[..7].to_string();
+                    view.update(cx, |view, cx| view.show_month(&month, cx));
+                }
+            }
         }
         self.reload_calendar(cx);
         cx.notify();

@@ -689,6 +689,25 @@ impl CalendarView {
         grid_span(year, month, weeks)
     }
 
+    /// The day whose week the month hands over to: the opened day, today when the month
+    /// shown holds it, or the month's first day.
+    pub fn week_anchor_day(&self, today: Option<&str>) -> String {
+        if let Some(opened) = self.opened {
+            return day_text(opened);
+        }
+        if let Some(today) = today.and_then(parse_day)
+            && today.year == self.selected.year
+            && today.month == self.selected.month
+        {
+            return day_text(today);
+        }
+        day_text(Day {
+            year: self.selected.year,
+            month: self.selected.month,
+            day: 1,
+        })
+    }
+
     /// Turns to the month `delta` months away, keeping the keys on the same day number or
     /// on the month's last day when it has fewer. Turning closes an opened day.
     fn turn_month(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
