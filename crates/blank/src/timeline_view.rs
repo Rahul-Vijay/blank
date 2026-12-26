@@ -1748,14 +1748,12 @@ impl TimelineView {
             self.pressed_arrow = Some((row, side, position));
             return;
         }
-        if let Some(mark) = self.arrow_mark_at(bounds, position, &metrics) {
-            self.marked = Some(mark);
-            cx.notify();
-            return;
-        }
         let Some((mode, on_bar)) = self.drag_zone(row, left, x_days, y_row) else {
             if self.bar_hit(row, left, x_days, y_row).is_some() {
                 self.pressed_row = Some((row, position));
+            } else if let Some(mark) = self.arrow_mark_at(bounds, position, &metrics) {
+                self.marked = Some(mark);
+                cx.notify();
             }
             return;
         };
