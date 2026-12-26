@@ -1861,6 +1861,124 @@ mod macos {
         )
     }
 
+    /// A workspace holding only a Jobs list, for the board count pictures.
+    fn board_counts_workspace() -> Workspace {
+        Workspace {
+            pages: Vec::new(),
+            lists: vec![ListSummary {
+                id: "jobs".to_string(),
+                name: "Jobs".to_string(),
+                count: Some(1240),
+                aside: None,
+                scopes: Vec::new(),
+                tiles: Vec::new(),
+                views: Vec::new(),
+            }],
+            day: None,
+        }
+    }
+
+    /// One job-like card of a column of the board count pictures.
+    fn board_count_card(number: u64, column: &str) -> BoardCardRow {
+        BoardCardRow {
+            column: Some(column.to_string()),
+            name: format!("Job {number}"),
+            detail: "North slope replacement".to_string(),
+            amount: format!("${}", 1200 + number),
+            row_key: Some(stored(&format!(r#"{{"id": {number}}}"#))),
+            opens: None,
+        }
+    }
+
+    /// A board page whose columns hold `(value, count, shown cards)`.
+    fn board_with_counts(columns: &[(&str, u64, usize)]) -> BoardPage {
+        let mut number = 0u64;
+        let columns = columns
+            .iter()
+            .map(|(value, count, shown)| {
+                let cards = (0..*shown)
+                    .map(|_| {
+                        number += 1;
+                        board_count_card(number, value)
+                    })
+                    .collect();
+                blank_core::BoardColumnPage {
+                    value: Some((*value).to_string()),
+                    count: *count,
+                    cards,
+                }
+            })
+            .collect();
+        BoardPage {
+            columns,
+            move_to: Some(blank_core::BoardMove {
+                table: "jobs".to_string(),
+                column: "stage".to_string(),
+            }),
+        }
+    }
+
+    /// The Jobs list showing `board`, with one column scrolled to a card when asked.
+    fn jobs_board_window(
+        board: BoardPage,
+        scroll: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let page = leads_with_board(ListViewKind::Board);
+        let view =
+            cx.new(|cx| BlankWindow::new(board_counts_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::List("jobs".to_string()), cx);
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.show(page, cx);
+                list.show_board(board, cx);
+                if let Some((column, card)) = scroll {
+                    list.scroll_board_column_for_scene(column, card, cx);
+                }
+            });
+        });
+        view.into()
+    }
+
+    fn blank_window_list_board_counts(window: &mut Window, cx: &mut App) -> AnyView {
+        jobs_board_window(
+            board_with_counts(&[
+                ("Quoted", 640, 50),
+                ("Scheduled", 31, 31),
+                ("Waiting", 0, 0),
+                ("Done", 1204, 50),
+            ]),
+            None,
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_board_next(window: &mut Window, cx: &mut App) -> AnyView {
+        jobs_board_window(
+            board_with_counts(&[
+                ("Quoted", 640, 100),
+                ("Scheduled", 31, 31),
+                ("Waiting", 0, 0),
+                ("Done", 1204, 50),
+            ]),
+            Some((0, 50)),
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_list_board_twelve(window: &mut Window, cx: &mut App) -> AnyView {
+        jobs_board_window(
+            board_with_counts(&[("Quoted", 62, 50), ("Scheduled", 31, 31)]),
+            Some((0, 40)),
+            window,
+            cx,
+        )
+    }
+
     fn blank_window_list_no_views(window: &mut Window, cx: &mut App) -> AnyView {
         views_list_window(sample_workspace(), sample_leads(), None, "", window, cx)
     }
