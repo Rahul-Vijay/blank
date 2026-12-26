@@ -12,8 +12,8 @@ use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, canvas, div, point,
-    prelude::*, px, relative,
+    KeyDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, canvas, div,
+    point, prelude::*, px, relative,
 };
 
 use crate::days::{
@@ -169,6 +169,7 @@ fn minute_from_y(y: f32) -> u16 {
 #[derive(Clone)]
 struct MoveDrag {
     index: usize,
+    duration: u16,
 }
 
 /// A move in progress: what is dragged, how it was grabbed, and where it will land.
@@ -488,7 +489,10 @@ fn timed_block(
     }
     if movable {
         let entity = cx.entity().downgrade();
-        let drag = MoveDrag { index: block.index };
+        let drag = MoveDrag {
+            index: block.index,
+            duration: block.end - block.start,
+        };
         element =
             element
                 .cursor_grab()
@@ -758,6 +762,62 @@ impl WeekView {
         });
         window.focus(&self.focus_handle, cx);
         cx.notify();
+    }
+
+    /// Lets a dragged timed block go where its preview stands, telling the owner.
+    fn drop_move(&mut self, drag: &MoveDrag, cx: &mut Context<Self>) {
+        let Some((day_index, minute)) = self.move_state.as_ref().and_then(|state| state.target)
+        else {
+            self.move_state = None;
+            cx.notify();
+            return;
+        };
+        let Some(item) = self.items.get(drag.index) else {
+            self.move_state = None;
+            cx.notify();
+            return;
+        };
+        let day = add_days(self.monday, day_index as i64);
+        let from_day = parse_day(&item.day);
+        let from_minute = item.minute.unwrap_or(0).min(1439);
+        let same_place = from_day == Some(day) && minute == minute_from_y(minute_to_y(from_minute));
+        let row = item.row.clone();
+        if !same_place && let Some(row) = row {
+            let day_text_value = day_text(day);
+            let old_day = parse_day(&item.day);
+            let moves_end = old_day.is_some()
+                && item.end_day.as_deref().and_then(parse_day) == old_day
+                && item
+                    .end_minute
+                    .is_some_and(|end| end > item.minute.unwrap_or(0));
+            if let Some(item) = self.items.get_mut(drag.index) {
+                item.day = day_text_value.clone();
+                item.minute = Some(minute);
+                item.time = Some(time_text(minute));
+                if moves_end {
+                    item.end_day = Some(day_text_value.clone());
+                    item.end_minute = Some(minute.saturating_add(drag.duration));
+                }
+            }
+            cx.emit(WeekEvent::Moved {
+                row,
+                day: day_text_value,
+                minute: Some(minute),
+            });
+        }
+        self.move_state = None;
+        cx.notify();
+    }
+
+    /// Escape puts a dragged item back where it was.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.move_state.is_some() && event.keystroke.key == "escape" {
+            cx.stop_active_drag(window);
+            self.move_state = None;
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
+        }
     }
 
     /// Notes where the pointer is while a timed block is dragged.
@@ -1089,6 +1149,31 @@ impl WeekView {
                     cx,
                 ));
             }
+            if let Some(state) = &self.move_state
+                && let Some((day_index, minute)) = state.target
+                && day_index == index
+            {
+                let height = minute_to_y(state.drag.duration).max(MIN_BLOCK_HEIGHT);
+                column = column.child(
+                    div()
+                        .absolute()
+                        .top(px(minute_to_y(minute)))
+                        .left(px(1.0))
+                        .right(px(1.0))
+                        .h(px(height))
+                        .overflow_hidden()
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(colors.edge)
+                        .bg(colors.fill)
+                        .opacity(0.55)
+                        .px(px(6.0))
+                        .pt(px(2.0))
+                        .text_meta()
+                        .text_color(colors.soft_on)
+                        .child(time_text(minute)),
+                );
+            }
             if is_today {
                 column = column.child(
                     div()
@@ -1202,6 +1287,8 @@ impl Render for WeekView {
         div()
             .id("week-view")
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| this.drop_move(drag, cx)))
             .on_drag_move::<MoveDrag>(move |event: &gpui::DragMoveEvent<MoveDrag>, _, cx| {
                 let pointer = event.event.position;
                 drag_moves
@@ -1242,5 +1329,12 @@ mod tests {
             [(0, 2), (1, 2), (0, 2)]
         );
         assert_eq!(side_by_side(&[(540, 600), (600, 660)]), [(0, 1), (0, 1)]);
+        for minute in (0..=1425).step_by(15) {
+            assert_eq!(minute_from_y(minute_to_y(minute as u16)), minute as u16);
+        }
+        assert_eq!(minute_from_y(minute_to_y(540) + PX_PER_MINUTE * 7.4), 540);
+        assert_eq!(minute_from_y(minute_to_y(540) + PX_PER_MINUTE * 7.6), 555);
+        assert_eq!(minute_from_y(0.0), 0);
+        assert_eq!(minute_from_y(10000.0), 1425);
     }
 }
