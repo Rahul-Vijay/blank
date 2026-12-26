@@ -482,6 +482,7 @@ impl ListView {
                 self.timeline_check_stretch(cx);
             }
             TimelineEvent::ShowMore => self.timeline_more(cx),
+            TimelineEvent::Linked { .. } => {}
         }
     }
 

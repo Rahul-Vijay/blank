@@ -58,6 +58,11 @@ pub enum TimelineEvent {
     },
     /// The quiet button under the last row was clicked.
     ShowMore,
+    /// A bar's dot was let go on another bar: the later row and the earlier bar's id.
+    Linked {
+        row: Json,
+        after: String,
+    },
 }
 
 /// The quiet button and count under a timeline's last row.
@@ -168,6 +173,7 @@ struct LinkDrag {
     press: Point<Pixels>,
     pointer: Point<Pixels>,
     moved: bool,
+    bounds: Bounds<Pixels>,
 }
 
 fn entry_from(bar: TimelineBar) -> Entry {
@@ -354,6 +360,51 @@ struct ArrowBar {
     end: i64,
     id: Option<String>,
     after: Vec<String>,
+}
+
+/// Whether the bar at `to` may take a link from the bar at `from`: it cannot be itself,
+/// one it already comes after, or one that already comes after it through a chain.
+fn can_take_arrow(entries: &[Entry], from: usize, to: usize) -> bool {
+    if from == to {
+        return false;
+    }
+    let (Some(source), Some(target)) = (entries.get(from), entries.get(to)) else {
+        return false;
+    };
+    if source.bar.row.is_none()
+        || target.bar.row.is_none()
+        || source.start.is_none()
+        || target.start.is_none()
+    {
+        return false;
+    }
+    let (Some(source_id), Some(target_id)) = (source.bar.id.as_deref(), target.bar.id.as_deref())
+    else {
+        return false;
+    };
+    if target.bar.after.iter().any(|id| id == source_id) {
+        return false;
+    }
+    let mut by_id: HashMap<&str, &Entry> = HashMap::new();
+    for entry in entries {
+        if let Some(id) = entry.bar.id.as_deref() {
+            by_id.entry(id).or_insert(entry);
+        }
+    }
+    let mut seen: HashMap<&str, ()> = HashMap::new();
+    let mut stack: Vec<&str> = source.bar.after.iter().map(String::as_str).collect();
+    while let Some(id) = stack.pop() {
+        if id == target_id {
+            return false;
+        }
+        if seen.insert(id, ()).is_some() {
+            continue;
+        }
+        if let Some(entry) = by_id.get(id) {
+            stack.extend(entry.bar.after.iter().map(String::as_str));
+        }
+    }
+    true
 }
 
 /// Paints a horizontal or vertical line from one point to another.
@@ -646,6 +697,8 @@ pub struct TimelineView {
     drag: Option<DragState>,
     /// The link being dragged from a bar's dot, if one is.
     link_drag: Option<LinkDrag>,
+    /// The bar under the pointer that may take the dragged link.
+    link_target: Option<usize>,
     /// Keeps the view following a dragged bar at its side.
     edge_scroll: Option<Task<()>>,
     /// The cursor the part asks for at the pointer.
@@ -709,6 +762,7 @@ impl TimelineView {
             pressed_arrow: None,
             drag: None,
             link_drag: None,
+            link_target: None,
             edge_scroll: None,
             cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
@@ -1187,6 +1241,46 @@ impl TimelineView {
                 drag.moved = true;
             }
         }
+        let (bounds, from, pointer) = (drag.bounds, drag.from, drag.pointer);
+        self.link_target = self.link_target_at(bounds, pointer, from);
+        cx.notify();
+    }
+
+    /// The bar at `position` that may take a link from the bar at `from`.
+    fn link_target_at(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        from: usize,
+    ) -> Option<usize> {
+        if !self.link_enabled {
+            return None;
+        }
+        let target = self.bar_under_pointer(bounds, position)?;
+        can_take_arrow(&self.entries, from, target).then_some(target)
+    }
+
+    /// Lets go of a link: it is made when it lands on a bar that may take it.
+    fn finish_link_drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.link_drag.take() else {
+            return;
+        };
+        self.edge_scroll = None;
+        self.link_target = None;
+        if drag.moved
+            && let Some(target) = self.bar_under_pointer(drag.bounds, position)
+            && can_take_arrow(&self.entries, drag.from, target)
+            && let Some(after) = self
+                .entries
+                .get(drag.from)
+                .and_then(|entry| entry.bar.id.clone())
+            && let Some(row) = self
+                .entries
+                .get(target)
+                .and_then(|entry| entry.bar.row.clone())
+        {
+            cx.emit(TimelineEvent::Linked { row, after });
+        }
         cx.notify();
     }
 
@@ -1358,7 +1452,9 @@ impl TimelineView {
                 press: position,
                 pointer: position,
                 moved: false,
+                bounds,
             });
+            self.link_target = None;
             cx.notify();
             return;
         }
@@ -1557,9 +1653,8 @@ impl TimelineView {
 
     /// Lets the button go: a press and release in place on a name or bar opens its sheet.
     fn pointer_up(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.link_drag.take().is_some() {
-            self.edge_scroll = None;
-            cx.notify();
+        if self.link_drag.is_some() {
+            self.finish_link_drag(position, cx);
             return;
         }
         if self.drag.is_some() {
@@ -1679,6 +1774,7 @@ impl TimelineView {
         let mut handled = false;
         if self.link_drag.take().is_some() {
             self.edge_scroll = None;
+            self.link_target = None;
             handled = true;
         }
         if self.drag.take().is_some() {
@@ -1713,6 +1809,11 @@ impl TimelineView {
             .drag
             .as_ref()
             .is_some_and(|drag| drag.row == index && drag.moved);
+        let outlined = if self.link_drag.is_some() {
+            self.link_target == Some(index)
+        } else {
+            self.hovered_bar == Some(index) || dragged
+        };
         if let Some((start, end)) = self.effective_days(index) {
             let (x, width) = bar_rect(start, end, left, self.scale.day_width());
             if x + width > 0.0 && x < metrics.days_width {
@@ -1725,9 +1826,7 @@ impl TimelineView {
                         .h(px(BAR_HEIGHT))
                         .rounded(px(4.0))
                         .bg(colors.wait_line)
-                        .when(self.hovered_bar == Some(index) || dragged, |this| {
-                            this.border_1().border_color(colors.main)
-                        }),
+                        .when(outlined, |this| this.border_1().border_color(colors.main)),
                 );
             }
             let dot_shown = self.link_enabled
@@ -2376,5 +2475,38 @@ mod tests {
         assert_eq!(stretch_end_day(9, 10), 10);
         assert_eq!(stretch_start_day(8, 10), 8);
         assert_eq!(stretch_end_day(14, 10), 14);
+    }
+
+    #[test]
+    fn a_link_cannot_come_from_itself_a_bar_it_follows_or_a_circle() {
+        let bar = |id: &str, after: &[&str]| -> Entry {
+            entry_from(TimelineBar {
+                row: Some(Json::String(id.to_string())),
+                id: Some(id.to_string()),
+                name: id.to_string(),
+                detail: String::new(),
+                start: Some("2026-12-01".to_string()),
+                end: Some("2026-12-02".to_string()),
+                after: after.iter().map(|id| (*id).to_string()).collect(),
+                opens: None,
+            })
+        };
+        // A, then B after A, then C after B.
+        let chain = [bar("a", &[]), bar("b", &["a"]), bar("c", &["b"])];
+        assert!(!can_take_arrow(&chain, 0, 0));
+        assert!(!can_take_arrow(&chain, 0, 1));
+        assert!(!can_take_arrow(&chain, 1, 2));
+        assert!(!can_take_arrow(&chain, 1, 0));
+        assert!(!can_take_arrow(&chain, 2, 0));
+        assert!(can_take_arrow(&chain, 0, 2));
+        let extra = [
+            bar("a", &[]),
+            bar("b", &["a"]),
+            bar("c", &["b"]),
+            bar("d", &[]),
+        ];
+        assert!(can_take_arrow(&extra, 0, 3));
+        assert!(can_take_arrow(&extra, 3, 0));
+        assert!(can_take_arrow(&extra, 2, 3));
     }
 }
