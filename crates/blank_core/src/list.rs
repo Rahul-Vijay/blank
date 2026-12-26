@@ -251,10 +251,10 @@ fn has_day_column(columns: &[(String, bool)], name: &str) -> bool {
     columns.iter().any(|(column, day)| column == name && *day)
 }
 
-/// How a person arranged a list for themselves: its columns and the view they chose.
-/// Empty means the list as it was built. A column is always named by the view's own
-/// column name, never by a label.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// How a person arranged a list for themselves: its columns, the view they chose and how
+/// many rows a page holds. Empty means the list as it was built. A column is always named
+/// by the view's own column name, never by a label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListLook {
     /// The view's own column names in the order to show them.
     #[serde(default)]
@@ -268,6 +268,34 @@ pub struct ListLook {
     /// The view the person last chose for this list. `List` when they chose none.
     #[serde(default)]
     pub view: ListViewKind,
+    /// How many rows a page of the list holds, one of [`ListLook::PAGE_SIZES`].
+    #[serde(
+        default = "default_page_rows",
+        skip_serializing_if = "is_default_page_rows"
+    )]
+    pub per_page: u32,
+}
+
+/// The rows a list page holds when the person chose no other number.
+fn default_page_rows() -> u32 {
+    ListLook::PAGE_ROWS
+}
+
+/// Whether `rows` is the number a page holds unless the person chose otherwise.
+fn is_default_page_rows(rows: &u32) -> bool {
+    *rows == ListLook::PAGE_ROWS
+}
+
+impl Default for ListLook {
+    fn default() -> Self {
+        Self {
+            order: Vec::new(),
+            hidden: Vec::new(),
+            labels: BTreeMap::new(),
+            view: ListViewKind::List,
+            per_page: ListLook::PAGE_ROWS,
+        }
+    }
 }
 
 /// Why a look could not be put in place; one plain sentence for the person.
@@ -298,12 +326,27 @@ impl LookRefusal {
 }
 
 impl ListLook {
+    /// The rows a list page holds when the person chose no other number.
+    pub const PAGE_ROWS: u32 = 50;
+    /// The numbers of rows a page may hold.
+    pub const PAGE_SIZES: [u32; 4] = [25, 50, 100, 200];
+
+    /// `rows` when it is a number a page may hold, or the default number otherwise.
+    pub fn page_rows(rows: u32) -> u32 {
+        if Self::PAGE_SIZES.contains(&rows) {
+            rows
+        } else {
+            Self::PAGE_ROWS
+        }
+    }
+
     /// Whether the person has not arranged this list at all.
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
             && self.hidden.is_empty()
             && self.labels.is_empty()
             && self.view == ListViewKind::List
+            && self.per_page == Self::PAGE_ROWS
     }
 
     /// The name a column stands under, which is the person's own name or its own name.
@@ -345,6 +388,7 @@ impl ListLook {
             hidden,
             labels,
             view: self.view,
+            per_page: Self::page_rows(self.per_page),
         }
     }
 
@@ -410,11 +454,20 @@ impl ListLook {
             Some(Json::String(name)) if name == "timeline" => ListViewKind::Timeline,
             _ => ListViewKind::List,
         };
+        let per_page = match object.get("per_page") {
+            Some(Json::Number(number)) => number
+                .as_u64()
+                .and_then(|rows| u32::try_from(rows).ok())
+                .map(ListLook::page_rows)
+                .unwrap_or(ListLook::PAGE_ROWS),
+            _ => ListLook::PAGE_ROWS,
+        };
         ListLook {
             order: names("order"),
             hidden: names("hidden"),
             labels,
             view,
+            per_page,
         }
     }
 
@@ -936,6 +989,25 @@ mod tests {
         assert_eq!(cleaned.label_of("Owner"), "Assigned to");
         assert_eq!(cleaned.label_of("Stage"), "Stage");
         assert_eq!(cleaned.shown(&columns), vec![1, 0, 3]);
+
+        let odd_page = ListLook {
+            per_page: 30,
+            ..ListLook::default()
+        };
+        assert_eq!(odd_page.clean(&columns).per_page, ListLook::PAGE_ROWS);
+        let chose_page = ListLook {
+            per_page: 25,
+            ..ListLook::default()
+        };
+        assert!(!chose_page.is_empty());
+        assert_eq!(
+            ListLook::from_json(Some(&serde_json::json!({"per_page": 25}))).per_page,
+            25
+        );
+        assert_eq!(
+            ListLook::from_json(Some(&serde_json::json!({"per_page": "many"}))).per_page,
+            ListLook::PAGE_ROWS
+        );
 
         let long = ListLook {
             labels: BTreeMap::from([("Owner".to_string(), "x".repeat(70))]),

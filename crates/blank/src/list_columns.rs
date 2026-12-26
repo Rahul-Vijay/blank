@@ -1021,6 +1021,7 @@ fn moved_look(look: &ListLook, visible: &[String], column: &str, left: bool) -> 
         hidden: look.hidden.clone(),
         labels: look.labels.clone(),
         view: look.view,
+        per_page: look.per_page,
     })
 }
 
@@ -1037,6 +1038,7 @@ fn hidden_look(look: &ListLook, visible: &[String], column: &str) -> ListLook {
         hidden,
         labels: look.labels.clone(),
         view: look.view,
+        per_page: look.per_page,
     }
 }
 
