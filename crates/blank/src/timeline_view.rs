@@ -1,6 +1,6 @@
 //! A list's jobs over time: one row each, a bar from its first day to its last.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -8,8 +8,8 @@ use blank_ui::{Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextSty
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
     FontWeight, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, ScrollEvent, ScrollHandle, Subscription, Window, canvas, div, fill,
-    point, prelude::*, px, size,
+    PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle, Subscription, Window, canvas,
+    div, fill, point, prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
@@ -152,6 +152,112 @@ fn bar_rect(start: i64, end: i64, left: f64, day_width: f32) -> (f32, f32) {
     let x = ((start as f64 - left) * f64::from(day_width)) as f32;
     let natural = ((end - start + 1) as f64 * f64::from(day_width)) as f32;
     (x, natural.max(BAR_LEAST_WIDTH))
+}
+
+/// One bar as the arrows between bars need it: its row, days, id and the bars before it.
+struct ArrowBar {
+    row: usize,
+    start: i64,
+    end: i64,
+    id: Option<String>,
+    after: Vec<String>,
+}
+
+/// Paints a horizontal or vertical line from one point to another.
+fn paint_line(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color: Hsla) {
+    if from.y == to.y {
+        let left = from.x.min(to.x);
+        let right = from.x.max(to.x);
+        paint_rect(
+            window,
+            left,
+            from.y - px(0.5),
+            right,
+            from.y + px(0.5),
+            color,
+        );
+    } else {
+        let top = from.y.min(to.y);
+        let bottom = from.y.max(to.y);
+        paint_rect(
+            window,
+            from.x - px(0.5),
+            top,
+            from.x + px(0.5),
+            bottom,
+            color,
+        );
+    }
+}
+
+/// Paints a small arrowhead with its tip at `tip`, pointing right.
+fn paint_arrowhead(window: &mut Window, tip: Point<Pixels>, color: Hsla) {
+    let mut builder = PathBuilder::fill();
+    builder.add_polygon(
+        &[
+            tip,
+            point(tip.x - px(4.0), tip.y - px(3.0)),
+            point(tip.x - px(4.0), tip.y + px(3.0)),
+        ],
+        true,
+    );
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// Draws the arrows from each bar to the bars that come after it, over the grid.
+#[allow(clippy::too_many_arguments)]
+fn paint_dependencies(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    metrics: Metrics,
+    left: f64,
+    day_width: f32,
+    scroll_y: f32,
+    bars: &[ArrowBar],
+    colors: ThemeColors,
+) {
+    let days_left = bounds.left() + px(metrics.name_width);
+    let days = Bounds::new(
+        point(days_left, bounds.top()),
+        size(px(metrics.days_width), bounds.size.height),
+    );
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for (index, bar) in bars.iter().enumerate() {
+        if let Some(id) = bar.id.as_deref() {
+            by_id.entry(id).or_insert(index);
+        }
+    }
+    let center_y =
+        |row: usize| bounds.top() + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5 + scroll_y);
+    window.with_content_mask(Some(ContentMask { bounds: days }), |window| {
+        for (later_index, later) in bars.iter().enumerate() {
+            for id in &later.after {
+                let Some(earlier_index) = by_id.get(id.as_str()).copied() else {
+                    continue;
+                };
+                if earlier_index == later_index {
+                    continue;
+                }
+                let earlier = &bars[earlier_index];
+                let (ax, aw) = bar_rect(earlier.start, earlier.end, left, day_width);
+                let a_right = days_left + px(ax + aw);
+                let (bx, _) = bar_rect(later.start, later.end, left, day_width);
+                let b_left = days_left + px(bx);
+                let ya = center_y(earlier.row);
+                let yb = center_y(later.row);
+                let color = colors.off_ink;
+                let x1 = a_right + px(8.0);
+                paint_line(window, point(a_right, ya), point(x1, ya), color);
+                if b_left > x1 {
+                    paint_line(window, point(x1, ya), point(x1, yb), color);
+                    paint_line(window, point(x1, yb), point(b_left, yb), color);
+                    paint_arrowhead(window, point(b_left, yb), color);
+                }
+            }
+        }
+    });
 }
 
 /// Paints a solid rectangle between two corners, when it has room.
@@ -971,6 +1077,42 @@ impl Render for TimelineView {
         .top_0()
         .left_0()
         .size_full();
+        let arrow_bars: Vec<ArrowBar> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(row, entry)| {
+                Some(ArrowBar {
+                    row,
+                    start: entry.start?,
+                    end: entry.end?,
+                    id: entry.bar.id.clone(),
+                    after: entry.bar.after.clone(),
+                })
+            })
+            .collect();
+        let arrow_scroll = self.rows_scroll.clone();
+        let arrow_width = scale.day_width();
+        let dependencies = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let scroll_y = f32::from(arrow_scroll.offset().y);
+                paint_dependencies(
+                    bounds,
+                    window,
+                    metrics,
+                    left,
+                    arrow_width,
+                    scroll_y,
+                    &arrow_bars,
+                    colors,
+                );
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let body_bounds = self.body_bounds.clone();
         let hover_entity = cx.entity().downgrade();
         let hover_read = body_bounds.clone();
@@ -1137,6 +1279,7 @@ impl Render for TimelineView {
                     .min_h_0()
                     .min_w_0()
                     .child(grid)
+                    .child(dependencies)
                     .child(
                         div()
                             .id(("timeline-rows", cx.entity_id()))
