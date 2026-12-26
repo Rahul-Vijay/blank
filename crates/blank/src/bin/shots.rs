@@ -1825,6 +1825,7 @@ mod macos {
             }),
             calendar: Some(ListCalendarView {
                 day: "Starts".to_string(),
+                end: None,
                 name: Some("Job".to_string()),
                 detail: Some("Customer".to_string()),
             }),

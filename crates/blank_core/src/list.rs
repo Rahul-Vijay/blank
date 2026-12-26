@@ -59,6 +59,9 @@ pub struct BoardView {
 pub struct CalendarView {
     /// The view column that holds a day or a day and a time.
     pub day: String,
+    /// The view column that holds the day an item ends, when the comment names one.
+    #[serde(default)]
+    pub end: Option<String>,
     /// The line that names an item, when the comment names a column.
     #[serde(default)]
     pub name: Option<String>,
@@ -119,6 +122,7 @@ impl ListViews {
             };
             Some(CalendarView {
                 day: view_text(calendar.get("day"))?,
+                end: view_text(calendar.get("end")),
                 name: view_text(calendar.get("name")),
                 detail: view_text(calendar.get("detail")),
             })
@@ -192,7 +196,17 @@ impl ListViews {
                             .as_deref()
                             .is_none_or(|name| has_column(columns, name))
                 })
-                .cloned(),
+                .cloned()
+                .map(|mut calendar| {
+                    if calendar
+                        .end
+                        .as_deref()
+                        .is_some_and(|end| !has_day_column(columns, end))
+                    {
+                        calendar.end = None;
+                    }
+                    calendar
+                }),
             timeline: self.timeline.as_ref().and_then(|timeline| {
                 if !has_day_column(columns, &timeline.start)
                     || timeline
@@ -1088,6 +1102,7 @@ mod tests {
             views.calendar,
             Some(CalendarView {
                 day: "Starts".to_string(),
+                end: None,
                 name: Some("Job".to_string()),
                 detail: None,
             })
@@ -1122,6 +1137,7 @@ mod tests {
             }),
             calendar: Some(CalendarView {
                 day: "Starts".to_string(),
+                end: None,
                 name: Some("Job".to_string()),
                 detail: Some("Customer".to_string()),
             }),
@@ -1149,6 +1165,7 @@ mod tests {
             board: views.board.clone(),
             calendar: Some(CalendarView {
                 day: "Job".to_string(),
+                end: None,
                 name: Some("Gone".to_string()),
                 detail: None,
             }),
@@ -1159,6 +1176,7 @@ mod tests {
             board: views.board.clone(),
             calendar: Some(CalendarView {
                 day: "Starts".to_string(),
+                end: None,
                 name: Some("Job".to_string()),
                 detail: Some("Gone".to_string()),
             }),
@@ -1167,6 +1185,80 @@ mod tests {
         let kept = wrong_detail.on_columns(&columns);
         assert_eq!(kept.calendar, None);
         assert_eq!(kept.board, views.board);
+    }
+
+    #[test]
+    fn a_timeline_and_calendar_end_are_read_leniently() {
+        let value: Json = serde_json::from_str(
+            r#"{"timeline":{"start":"Starts","end":"Ends","name":"Job","detail":"Customer",
+                           "after":"after_job_id"},
+                "calendar":{"day":"Starts","end":"Ends","name":"Job","detail":"Customer"}}"#,
+        )
+        .unwrap();
+        let views = ListViews::read(Some(&value));
+        assert_eq!(
+            views.timeline,
+            Some(TimelineView {
+                start: "Starts".to_string(),
+                end: Some("Ends".to_string()),
+                name: Some("Job".to_string()),
+                detail: Some("Customer".to_string()),
+                after: Some("after_job_id".to_string()),
+            })
+        );
+        assert_eq!(
+            views
+                .calendar
+                .as_ref()
+                .and_then(|calendar| calendar.end.as_deref()),
+            Some("Ends")
+        );
+        let columns: Vec<(String, bool)> = [
+            ("Job", false),
+            ("Customer", false),
+            ("Starts", true),
+            ("Ends", true),
+            ("after_job_id", false),
+        ]
+        .into_iter()
+        .map(|(name, day)| (name.to_string(), day))
+        .collect();
+        assert_eq!(views.on_columns(&columns), views);
+
+        let bad_start = ListViews {
+            timeline: Some(TimelineView {
+                start: "Job".to_string(),
+                ..views.timeline.clone().unwrap()
+            }),
+            ..views.clone()
+        };
+        assert_eq!(bad_start.on_columns(&columns).timeline, None);
+
+        let bad_end = ListViews {
+            timeline: Some(TimelineView {
+                end: Some("Job".to_string()),
+                after: Some("Gone".to_string()),
+                ..views.timeline.clone().unwrap()
+            }),
+            calendar: Some(CalendarView {
+                end: Some("Job".to_string()),
+                ..views.calendar.clone().unwrap()
+            }),
+            ..views.clone()
+        };
+        let kept = bad_end.on_columns(&columns);
+        let timeline = kept.timeline.unwrap();
+        assert_eq!(timeline.end, None);
+        assert_eq!(timeline.after, None);
+        assert_eq!(kept.calendar.unwrap().end, None);
+
+        let bad_shape = ListViews::read(Some(&serde_json::json!({
+            "timeline": {"start": 7, "end": "Ends"},
+            "calendar": {"day": "Starts", "end": 7}
+        })));
+        assert_eq!(bad_shape.timeline, None);
+        assert!(bad_shape.calendar.is_some());
+        assert_eq!(bad_shape.calendar.unwrap().end, None);
     }
 
     #[test]
