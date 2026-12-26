@@ -719,7 +719,7 @@ impl ListView {
         &mut self,
         list: &str,
         attempt: u64,
-        _column_value: Option<String>,
+        column_value: Option<String>,
         dimmed: &str,
         answer: anyhow::Result<BoardPage>,
         cx: &mut Context<Self>,
@@ -727,8 +727,77 @@ impl ListView {
         if self.list_id.as_deref() != Some(list) || self.views.board_reads != attempt {
             return;
         }
-        let _ = answer;
-        self.cancel_more(dimmed, cx);
+        self.views
+            .board_more_loading
+            .retain(|column| column != &column_value);
+        let Ok(page) = answer else {
+            self.cancel_more(dimmed, cx);
+            return;
+        };
+        let Some(incoming) = page.paged.first() else {
+            self.cancel_more(dimmed, cx);
+            return;
+        };
+        let raw_len = incoming.cards.len() as u32;
+        let incoming_count = incoming.count;
+        let incoming_cards = incoming.cards.clone();
+        let Some(board) = self.views.board.as_mut() else {
+            return;
+        };
+        let Some(column_index) = board
+            .paged
+            .iter()
+            .position(|column| column.value == column_value)
+        else {
+            self.cancel_more(dimmed, cx);
+            return;
+        };
+        let column = &mut board.paged[column_index];
+        let mut added = Vec::new();
+        for card in &incoming_cards {
+            let duplicate = card.row_key.as_ref().is_some_and(|key| {
+                column
+                    .cards
+                    .iter()
+                    .any(|held| held.row_key.as_ref() == Some(key))
+            });
+            if !duplicate {
+                added.push(card.clone());
+            }
+        }
+        column.cards.extend(added.iter().cloned());
+        column.count = incoming_count;
+        let previous = self
+            .views
+            .board_shown
+            .get(&column_value)
+            .copied()
+            .unwrap_or(blank_core::BOARD_CARDS);
+        self.views
+            .board_shown
+            .insert(column_value, previous.saturating_add(raw_len));
+        let Some(board) = self.views.board.as_ref() else {
+            return;
+        };
+        let block = board_block(board);
+        let count = board.paged[column_index].count;
+        self.views.board_block = Some(block.clone());
+        let cards = match &block {
+            Block::Board { columns, .. } => columns
+                .get(column_index)
+                .map(|column| {
+                    let at = column.cards.len().saturating_sub(added.len());
+                    column.cards[at..].to_vec()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if let Some(entry) = self.views.board_view.as_ref() {
+            entry.view.update(cx, |view, cx| {
+                view.append_column(column_index, cards, count, cx)
+            });
+        }
+        cx.notify();
     }
 
     /// The board in place of the rows and the column names.
