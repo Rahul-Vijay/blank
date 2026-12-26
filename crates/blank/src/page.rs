@@ -1,11 +1,12 @@
 //! One page of blocks: its figures, charts, short lists and boards.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use blank_core::{Block, BoardCard, Open, Page, Tone};
+use blank_core::{Block, BoardCard, ChartPeriod, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    Button, EmptyState, NumberTile, ProgressBar, TextStyles, TileTone, WorkingRing, WorkingRingSize,
+    Button, EmptyState, NumberTile, PickChoice, ProgressBar, Segmented, SegmentedEvent, TextStyles,
+    TileTone, WorkingRing, WorkingRingSize,
 };
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
@@ -94,6 +95,14 @@ pub enum PageEvent {
     },
 }
 
+/// The switch that picks one chart block's period, kept across reads of the page.
+struct PeriodSwitch {
+    /// The block's place on the page.
+    index: usize,
+    segmented: Entity<Segmented>,
+    _event: Subscription,
+}
+
 /// One page of a workspace, drawn under its title.
 pub struct PageView {
     state: State,
@@ -112,6 +121,10 @@ pub struct PageView {
     calendar_day: Option<String>,
     /// The action blocks whose action is running right now, by block place.
     running_actions: HashSet<usize>,
+    /// The period chosen on each chart block, by block place.
+    chosen_periods: HashMap<usize, String>,
+    /// The period switches of the charts on the page, in the order of their blocks.
+    period_switches: Vec<PeriodSwitch>,
 }
 
 impl EventEmitter<PageEvent> for PageView {}
@@ -128,6 +141,8 @@ impl PageView {
             _calendar_events: Vec::new(),
             calendar_day: None,
             running_actions: HashSet::new(),
+            chosen_periods: HashMap::new(),
+            period_switches: Vec::new(),
         }
     }
 
@@ -157,8 +172,73 @@ impl PageView {
     pub fn show_on_day(&mut self, page: Page, today: Option<&str>, cx: &mut Context<Self>) {
         self.show_boards(&page, cx);
         self.show_calendars(&page, today, cx);
+        self.show_period_switches(&page, cx);
         self.state = State::Shown(page);
         cx.notify();
+    }
+
+    /// Gives each chart with two or more periods the switch that picks its period.
+    fn show_period_switches(&mut self, page: &Page, cx: &mut Context<Self>) {
+        self.period_switches.clear();
+        for (index, block) in page.rows.iter().flatten().enumerate() {
+            let Block::Chart { periods, .. } = block else {
+                continue;
+            };
+            if periods.len() < 2 {
+                continue;
+            }
+            let names: Vec<String> = periods.iter().map(|period| period.name.clone()).collect();
+            let chosen = self
+                .chosen_periods
+                .get(&index)
+                .filter(|name| names.contains(name))
+                .cloned()
+                .unwrap_or_else(|| names[0].clone());
+            let choices: Vec<PickChoice> = names
+                .iter()
+                .map(|name| PickChoice::new(name.clone(), name.clone()))
+                .collect();
+            let segmented =
+                cx.new(|cx| Segmented::new(cx).with_choices(choices).with_chosen(chosen));
+            let event = cx.subscribe(
+                &segmented,
+                move |this: &mut PageView, _, event: &SegmentedEvent, cx| {
+                    let SegmentedEvent::Picked(name) = event;
+                    this.chosen_periods.insert(index, name.to_string());
+                    cx.notify();
+                },
+            );
+            self.period_switches.push(PeriodSwitch {
+                index,
+                segmented,
+                _event: event,
+            });
+        }
+    }
+
+    /// The period shown on the chart block at `index`, when it has two or more.
+    fn chosen_period<'a>(
+        &self,
+        index: usize,
+        periods: &'a [ChartPeriod],
+    ) -> Option<(usize, &'a ChartPeriod)> {
+        if periods.len() < 2 {
+            return None;
+        }
+        let position = self
+            .chosen_periods
+            .get(&index)
+            .and_then(|name| periods.iter().position(|period| &period.name == name))
+            .unwrap_or(0);
+        periods.get(position).map(|period| (position, period))
+    }
+
+    /// The switch of the chart block at `index`, when it has one.
+    fn period_switch(&self, index: usize) -> Option<Entity<Segmented>> {
+        self.period_switches
+            .iter()
+            .find(|switch| switch.index == index)
+            .map(|switch| switch.segmented.clone())
     }
 
     /// Gives each board block the view that shows it, keeping the views already made and
@@ -341,6 +421,8 @@ impl PageView {
         self._calendar_events.clear();
         self.calendar_day = None;
         self.running_actions.clear();
+        self.chosen_periods.clear();
+        self.period_switches.clear();
         cx.notify();
     }
 
@@ -439,6 +521,10 @@ struct BlockPlace<'a> {
     height: Option<f32>,
     /// The most rows a short list draws, when the block's layout gives one.
     max_rows: Option<usize>,
+    /// Which period a chart block shows, when it has two or more.
+    chart_period: Option<usize>,
+    /// The switch that picks a chart block's period, when it has one.
+    chart_switch: Option<Entity<Segmented>>,
 }
 
 /// One block, as wide as the others of its row and as tall as the tallest of them.
@@ -455,6 +541,8 @@ fn block_cell(
         action_running,
         height,
         max_rows,
+        chart_period,
+        chart_switch,
     } = place;
     match block {
         Block::Number {
@@ -516,16 +604,20 @@ fn block_cell(
             colors: chart_colors,
             opens,
             opens_each,
+            periods,
             ..
         } => chart_block(
             index,
             *shape,
             title.clone(),
-            labels.clone(),
+            labels,
             series,
             chart_colors,
             opens.as_ref(),
             opens_each,
+            periods,
+            chart_period,
+            chart_switch,
             height.unwrap_or(TALL_BLOCK_HEIGHT),
             colors,
             cx,
@@ -833,6 +925,13 @@ impl Render for PageView {
                                 None
                             };
                             let action_running = self.running_actions.contains(&index);
+                            let (chart_period, chart_switch) = match block {
+                                Block::Chart { periods, .. } => (
+                                    self.chosen_period(index, periods).map(|(place, _)| place),
+                                    self.period_switch(index),
+                                ),
+                                _ => (None, None),
+                            };
                             let mut cell = div()
                                 .flex()
                                 .flex_row()
@@ -859,6 +958,8 @@ impl Render for PageView {
                                     action_running,
                                     height: layout.height_px(),
                                     max_rows: layout.max_rows(),
+                                    chart_period,
+                                    chart_switch,
                                 },
                                 colors,
                                 cx,

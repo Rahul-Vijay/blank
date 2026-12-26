@@ -1,9 +1,11 @@
 //! How a chart block on a page is drawn.
 
-use blank_core::{ChartColor as CoreChartColor, ChartSeries as CoreChartSeries, ChartShape, Open};
+use blank_core::{
+    ChartColor as CoreChartColor, ChartPeriod, ChartSeries as CoreChartSeries, ChartShape, Open,
+};
 use blank_theme::ThemeColors;
-use blank_ui::{BarChart, ChartColor, ChartSeries, LineChart, ShareChart, TextStyles};
-use gpui::{AnyElement, Context, IntoElement, Window, div, prelude::*, px};
+use blank_ui::{BarChart, ChartColor, ChartSeries, LineChart, Segmented, ShareChart, TextStyles};
+use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*, px};
 
 use crate::{
     actions::OpenRow,
@@ -29,6 +31,7 @@ fn title_line(
     index: usize,
     title: String,
     opens: Option<&Open>,
+    switch: Option<Entity<Segmented>>,
     colors: ThemeColors,
     cx: &mut Context<PageView>,
 ) -> AnyElement {
@@ -57,7 +60,7 @@ fn title_line(
                         cx.emit(PageEvent::Opened(enter_open.clone()))
                     }))
             });
-    div()
+    let mut line = div()
         .w_full()
         .min_w_0()
         .flex()
@@ -66,8 +69,11 @@ fn title_line(
         .items_start()
         .justify_between()
         .gap(px(8.0))
-        .child(title)
-        .into_any_element()
+        .child(title);
+    if let Some(switch) = switch {
+        line = line.child(div().flex_none().child(switch));
+    }
+    line.into_any_element()
 }
 
 /// Calls the page's event for the label `index` when its entry opens something.
@@ -88,15 +94,28 @@ pub(crate) fn chart_block(
     index: usize,
     shape: ChartShape,
     title: String,
-    labels: Vec<String>,
+    labels: &[String],
     core_series: &[CoreChartSeries],
     core_colors: &[Option<CoreChartColor>],
     opens: Option<&Open>,
     opens_each: &[Option<Open>],
+    periods: &[ChartPeriod],
+    chosen_period: Option<usize>,
+    switch: Option<Entity<Segmented>>,
     height: f32,
     theme: ThemeColors,
     cx: &mut Context<PageView>,
 ) -> AnyElement {
+    let has_periods = periods.len() >= 2;
+    let (labels, core_series, opens_each): (&[String], &[CoreChartSeries], &[Option<Open>]) =
+        if has_periods {
+            let period = periods
+                .get(chosen_period.unwrap_or(0))
+                .unwrap_or(&periods[0]);
+            (&period.labels, &period.series, &period.opens_each)
+        } else {
+            (labels, core_series, opens_each)
+        };
     let series: Vec<ChartSeries> = core_series
         .iter()
         .map(|series| {
@@ -120,12 +139,13 @@ pub(crate) fn chart_block(
         .iter()
         .map(|color| color.map(chart_color))
         .collect();
-    let page_title = opens.is_some();
+    let page_title = has_periods || opens.is_some();
     let part_title = if page_title {
         String::new()
     } else {
         title.clone()
     };
+    let labels = labels.to_vec();
     let clicks = opens_each.to_vec();
     let clickable = clicks.iter().any(Option::is_some);
     let chart: AnyElement = match shape {
@@ -179,7 +199,7 @@ pub(crate) fn chart_block(
         .min_w_0()
         .w_full()
         .h(px(height))
-        .child(title_line(index, title, opens, theme, cx))
+        .child(title_line(index, title, opens, switch, theme, cx))
         .child(
             div()
                 .flex()
