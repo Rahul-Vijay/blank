@@ -42,6 +42,8 @@ const MIN_BLOCK_HEIGHT: f32 = 22.0;
 const TWO_LINE_HEIGHT: f32 = 34.0;
 const NOW_DOT: f32 = 6.0;
 const EDGE_ZONE: f32 = 24.0;
+/// The height of a day's quiet `more` line under the all-day bars.
+const MORE_LINE_HEIGHT: f32 = 17.0;
 const EDGE_STEP: f32 = 8.0;
 
 /// One item of a week.
@@ -84,6 +86,9 @@ pub enum WeekEvent {
     Shown {
         first_day: String,
         last_day: String,
+    },
+    MoreOn {
+        day: String,
     },
 }
 
@@ -751,6 +756,8 @@ pub struct WeekView {
     heading_switch: Option<AnyView>,
     /// Where the week drew its items and buttons, for scenes.
     scene: Rc<RefCell<WeekScene>>,
+    /// How many more items each day holds than it shows, by its `YYYY-MM-DD`.
+    day_more: HashMap<String, u64>,
 }
 
 impl WeekView {
@@ -790,6 +797,7 @@ impl WeekView {
             edge_scroll: None,
             heading_switch: None,
             scene: Rc::new(RefCell::new(WeekScene::default())),
+            day_more: HashMap::new(),
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -932,6 +940,14 @@ impl WeekView {
         self.scroll
             .set_offset(point(px(0.0), px(-(f32::from(minute) * PX_PER_MINUTE))));
         cx.notify();
+    }
+
+    /// Gives each day how many more items it holds than it shows.
+    pub fn set_day_more(&mut self, more: HashMap<String, u64>, cx: &mut Context<Self>) {
+        if self.day_more != more {
+            self.day_more = more;
+            cx.notify();
+        }
     }
 
     /// Gives the view the items it shows next, and forgets where a moved item was put.
@@ -1422,7 +1438,12 @@ impl WeekView {
         } else {
             lanes.max(1)
         };
-        let height = rows as f32 * ALL_DAY_BAR_HEIGHT + (rows - 1) as f32 * ALL_DAY_GAP;
+        let bar_height = rows as f32 * ALL_DAY_BAR_HEIGHT + (rows - 1) as f32 * ALL_DAY_GAP;
+        let has_more = (0..7).any(|index| {
+            let day = day_text(add_days(self.monday, index as i64));
+            self.day_more.get(&day).is_some_and(|more| *more > 0)
+        });
+        let height = bar_height + if has_more { MORE_LINE_HEIGHT } else { 0.0 };
         let mut content = div().relative().flex_1().min_w_0().h_full();
         if self.add_enabled {
             let week_id = cx.entity_id().as_non_zero_u64().get();
@@ -1536,6 +1557,39 @@ impl WeekView {
                             .bg(colors.fill)
                             .opacity(0.55),
                     ),
+            );
+        }
+        for index in 0..7usize {
+            let day = day_text(add_days(self.monday, index as i64));
+            let Some(more) = self.day_more.get(&day).copied().filter(|more| *more > 0) else {
+                continue;
+            };
+            let day_name = day.clone();
+            content = content.child(
+                div()
+                    .id(("week-day-more", index))
+                    .absolute()
+                    .top(px(bar_height + 1.0))
+                    .left(relative(index as f32 / 7.0))
+                    .w(relative(1.0 / 7.0))
+                    .h(px(MORE_LINE_HEIGHT))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .cursor_pointer()
+                    .hover(move |style| style.text_color(colors.ink))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(WeekEvent::MoreOn {
+                            day: day_name.clone(),
+                        });
+                    }))
+                    .child(format!(
+                        "{} more",
+                        crate::calendar_view::grouped_number(more)
+                    )),
             );
         }
         if overflow {

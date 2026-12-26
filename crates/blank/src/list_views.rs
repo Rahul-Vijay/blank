@@ -841,7 +841,7 @@ impl ListView {
                     self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
                 }
             }
-            WeekEvent::Shown { .. } => {}
+            WeekEvent::Shown { .. } | WeekEvent::MoreOn { .. } => {}
         }
     }
 
