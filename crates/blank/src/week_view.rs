@@ -407,6 +407,9 @@ fn all_day_bar(
                 cx.new(|_| WeekDragGhost)
             });
     }
+    face = face.on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| {
+        this.drop_move(drag, cx);
+    }));
     div()
         .absolute()
         .top(px(bar.lane as f32 * (ALL_DAY_BAR_HEIGHT + ALL_DAY_GAP)))
@@ -560,6 +563,13 @@ fn timed_block(
                     cx.new(|_| WeekDragGhost)
                 });
     }
+    element = element
+        .on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| {
+            this.drop_move(drag, cx);
+        }))
+        .on_drop(cx.listener(|this, drag: &StretchDrag, _, cx| {
+            this.drop_stretch(drag, cx);
+        }));
     let mut frame = div()
         .absolute()
         .top(px(minute_to_y(block.start)))
@@ -587,7 +597,13 @@ fn timed_block(
             .on_drag(drag, move |drag: &StretchDrag, _, window, cx| {
                 let _ = entity.update(cx, |this, cx| this.begin_stretch(drag, window, cx));
                 cx.new(|_| WeekDragGhost)
-            });
+            })
+            .on_drop(cx.listener(|this, drag: &StretchDrag, _, cx| {
+                this.drop_stretch(drag, cx);
+            }))
+            .on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| {
+                this.drop_move(drag, cx);
+            }));
         if let Some(sheet) = &item.opens {
             let sheet = sheet.clone();
             handle = handle.on_click(cx.listener(move |_, _, _, cx| {

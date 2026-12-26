@@ -16758,12 +16758,22 @@ mod macos {
                 cx.simulate_mouse_down(window, from, MouseButton::Left, Modifiers::default());
                 cx.simulate_mouse_move(
                     window,
-                    point(from.x, from.y + px(2.0)),
+                    point(from.x + px(4.0), from.y),
                     Some(MouseButton::Left),
                     Modifiers::default(),
                 );
-                cx.simulate_mouse_move(window, to, Some(MouseButton::Left), Modifiers::default());
-                cx.simulate_mouse_up(window, to, MouseButton::Left, Modifiers::default());
+                cx.simulate_mouse_move(
+                    window,
+                    point(to.x + px(4.0), to.y),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_up(
+                    window,
+                    point(to.x + px(4.0), to.y),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
                 let new_end = end + 30;
                 wait_until(cx, "the stretched week block end to save", |cx| {
                     let told = view.read(cx).last_toast().is_some_and(|toast| {
