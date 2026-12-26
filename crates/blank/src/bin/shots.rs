@@ -14235,6 +14235,20 @@ mod macos {
                 from: (490.4, 128.0),
                 to: (490.4, 128.0),
             },
+            DragScene {
+                name: "list-calendar-week-drag",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_week,
+                from: (500.0, 300.0),
+                to: (740.0, 350.0),
+            },
+            DragScene {
+                name: "week-drag-all-day",
+                size: (1440.0, 900.0),
+                build: week_move,
+                from: (350.0, 118.0),
+                to: (930.0, 118.0),
+            },
         ]
     }
 
