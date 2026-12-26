@@ -10,7 +10,7 @@ use crate::charts::{
     FigureFormat, META, PlotArea, Scale, axis_labels, build_scale, draw_chart_box, draw_grid,
     draw_header, draw_no_data, draw_side_grid, draw_target_label, draw_target_line, draw_x_labels,
     ellipsize, even_spaced_indices, figure_text, format_figure_with, on_label_click, series_color,
-    shape_line, tap, target_row, text_width, track_pointer,
+    shape_line, tap, target_row, text_on, text_width, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -713,6 +713,59 @@ fn draw_sideways_bars(
     } else {
         (0..count).collect()
     };
+    if thickness > 0.0 && series.len() == 1 {
+        let item = &series[0];
+        let color = series_color(ctx.colors, item, 0);
+        let gap = px(6.0);
+        for index in 0..count {
+            let Some(value) = item
+                .values
+                .get(index)
+                .copied()
+                .filter(|value| value.is_finite() && *value != 0.0)
+            else {
+                continue;
+            };
+            let value_x = plot.x_for(value, scale);
+            let (bar_start, bar_end) = if value > 0.0 {
+                (zero_x, value_x)
+            } else {
+                (value_x, zero_x)
+            };
+            if bar_end <= bar_start {
+                continue;
+            }
+            let text = figure_text(item, index, value, ctx.format);
+            let width = text_width(window, &text, META, ctx.colors.ink);
+            let outside = if value > 0.0 {
+                bar_end + gap
+            } else {
+                bar_end - gap - width
+            };
+            let fits = if value > 0.0 {
+                outside + width <= plot.right
+            } else {
+                outside >= plot.left
+            };
+            let (text_x, ink) = if fits {
+                (outside, ctx.colors.ink)
+            } else if value > 0.0 {
+                ((bar_end - gap - width).max(bar_start), text_on(color))
+            } else {
+                ((bar_start + gap).min(bar_end - width), text_on(color))
+            };
+            let row_center = plot.top + px(row_height * (index as f32 + 0.5));
+            let line = shape_line(window, &text, META, ink);
+            let _ = line.paint(
+                point(text_x, row_center - px(META.line_height * 0.5)),
+                px(META.line_height),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+    }
     for index in label_indices {
         let row_center = plot.top + px(row_height * (index as f32 + 0.5));
         let line = shape_line(window, &label_texts[index], META, ctx.colors.soft);
