@@ -12,7 +12,7 @@ use gpui::{
     div, fill, point, prelude::*, px, size,
 };
 
-use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
+use crate::days::{Day, MONTH_NAMES, day_from_days, day_text, days_from_civil, parse_day, weekday};
 
 /// One job of a timeline: its row, its days and the bars that come before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +106,7 @@ struct DragState {
     start: i64,
     end: i64,
     moved: bool,
+    press_on_bar: bool,
 }
 
 fn entry_from(bar: TimelineBar) -> Entry {
@@ -916,6 +917,7 @@ impl TimelineView {
                 start,
                 end,
                 moved: false,
+                press_on_bar: true,
             });
         } else {
             self.pressed_row = Some((row, position));
@@ -961,10 +963,39 @@ impl TimelineView {
         }
     }
 
+    /// Lets go of a dragged bar: it stays where it was put, or goes back when it did not
+    /// move; a press without a drag opens its sheet instead.
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if drag.moved {
+            if (drag.start != drag.original_start || drag.end != drag.original_end)
+                && let Some(entry) = self.entries.get_mut(drag.row)
+            {
+                entry.start = Some(drag.start);
+                entry.end = Some(drag.end);
+                if let Some(row) = entry.bar.row.clone() {
+                    cx.emit(TimelineEvent::Moved {
+                        row,
+                        start: day_text(day_from_days(drag.start)),
+                        end: day_text(day_from_days(drag.end)),
+                    });
+                }
+            }
+        } else if drag.press_on_bar
+            && let Some(entry) = self.entries.get(drag.row)
+            && let Some(opens) = entry.bar.opens.clone()
+        {
+            cx.emit(TimelineEvent::Opened(opens));
+        }
+        cx.notify();
+    }
+
     /// Lets the button go: a press and release in place on a name or bar opens its sheet.
     fn pointer_up(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
-            cx.notify();
+        if self.drag.is_some() {
+            self.finish_drag(cx);
             return;
         }
         if let Some((row, _, press)) = self.pressed_arrow.take() {
@@ -1027,6 +1058,10 @@ impl TimelineView {
             .min_w_0()
             .h_full()
             .overflow_hidden();
+        let dragged = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.row == index && drag.moved);
         if let Some((start, end)) = self.effective_days(index) {
             let (x, width) = bar_rect(start, end, left, self.scale.day_width());
             if x + width > 0.0 && x < metrics.days_width {
@@ -1039,7 +1074,7 @@ impl TimelineView {
                         .h(px(BAR_HEIGHT))
                         .rounded(px(4.0))
                         .bg(colors.wait_line)
-                        .when(self.hovered_bar == Some(index), |this| {
+                        .when(self.hovered_bar == Some(index) || dragged, |this| {
                             this.border_1().border_color(colors.main)
                         }),
                 );
