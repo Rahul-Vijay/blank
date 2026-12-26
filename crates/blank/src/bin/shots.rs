@@ -1829,8 +1829,7 @@ mod macos {
             .collect();
         board.columns = scopes
             .iter()
-            .enumerate()
-            .map(|(index, name)| blank_core::BoardColumnPage {
+            .map(|name| blank_core::BoardColumnPage {
                 value: Some((*name).to_string()),
                 count: 0,
                 cards: Vec::new(),

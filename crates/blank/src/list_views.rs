@@ -294,7 +294,7 @@ impl ListView {
     }
 
     /// Scrolls one column of the board down to a card, for a picture.
-    pub(crate) fn scroll_board_column_for_scene(
+    pub fn scroll_board_column_for_scene(
         &mut self,
         column_index: usize,
         card_index: usize,
