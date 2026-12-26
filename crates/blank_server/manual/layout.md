@@ -31,7 +31,7 @@ and the keys its items have, are in that screen's chapter (`lists`, `editing`,
 - `"align"` is `"left"`, `"right"` or `"center"`, where a part has content to
   align: a list column, a number.
 - `"height": <number>` gives a part that has no natural height its height in
-  pixels: a chart, a board, a calendar.
+  pixels: a chart, a board, a calendar, a timeline.
 - `"lines": <number>` gives a text field of several lines its number of lines.
 - When the fixed widths of a row do not fit the window, its items wrap onto the
   next line in order. A list's columns are the exception: they do not wrap, and

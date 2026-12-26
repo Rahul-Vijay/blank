@@ -5,10 +5,10 @@ Today and before the lists. It is for seeing how things stand at a glance. Blank
 fixed set of blocks. You choose blocks, give each its values and place them. You cannot
 draw anything else.
 
-Make a page when the person asks for an overview, a dashboard, a chart, a board or a
-calendar. In a first build, add one page named Overview when the business has figures
-worth seeing at a glance: what is open, what is owed, what is due. Keep a page small:
-two or three rows of blocks. A workspace with nothing to count needs no page.
+Make a page when the person asks for an overview, a dashboard, a chart, a board, a
+calendar or a timeline. In a first build, add one page named Overview when the business
+has figures worth seeing at a glance: what is open, what is owed, what is due. Keep a
+page small: two or three rows of blocks. A workspace with nothing to count needs no page.
 
 ## A page
 
@@ -251,6 +251,25 @@ shown as one bar across them.
 A calendar on a page only shows. When the person wants to plan the rows of one list by
 day, to move them and to add from a day, give that list `"show_as"` (the guide on
 `lists`).
+
+A timeline: things as bars from their first day to their last, one under another.
+
+```json
+{"kind": "timeline", "title": "Jobs under way",
+ "bars": [{"name": "Roof strip", "detail": "Crestline Roof", "start": "2026-12-21",
+           "end": "2026-12-24", "id": "31", "sheet": "job", "key": "31"},
+          {"name": "Ridge caps", "detail": "Crestline Roof", "start": "2026-12-28",
+           "end": "2026-12-29", "id": "32", "after": "31", "sheet": "job", "key": "32"}]}
+```
+
+`"start"` and `"end"` are `YYYY-MM-DD`. Without `"end"` a bar is one day long. To draw an
+arrow from one bar to the next, give the first an `"id"` and name it in the second's
+`"after"`: one id, or a list of them. Give up to 200 bars, in the order they should
+stand.
+
+A timeline on a page only shows. When the person wants to plan the rows of one list over
+time, to move them, make them longer and link them, give that list `"show_as"` (the guide
+on `lists`).
 
 Text: a heading, a few words, or both.
 
