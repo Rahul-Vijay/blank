@@ -7867,13 +7867,32 @@ mod macos {
         item
     }
 
+    /// Gives a week item an end on the same day.
+    fn week_until(
+        mut item: blank::week_view::WeekItem,
+        day: &str,
+        minute: u16,
+    ) -> blank::week_view::WeekItem {
+        item.end_day = Some(day.to_string());
+        item.end_minute = Some(minute);
+        item
+    }
+
     /// The items of the week pictures, with overlaps and two all-day bars.
     fn week_main_items() -> Vec<blank::week_view::WeekItem> {
         vec![
             week_item("2026-12-21", 480, "Crestline Roof", "Site visit", "1"),
             week_item("2026-12-21", 840, "Harbor Plumbing", "Inspection", "2"),
-            week_item("2026-12-22", 780, "Marlow Bakery", "Skylight visit", "3"),
-            week_item("2026-12-22", 810, "Bayside Freight", "Gutter repair", "4"),
+            week_until(
+                week_item("2026-12-22", 780, "Marlow Bakery", "Skylight visit", "3"),
+                "2026-12-22",
+                870,
+            ),
+            week_until(
+                week_item("2026-12-22", 810, "Bayside Freight", "Gutter repair", "4"),
+                "2026-12-22",
+                900,
+            ),
             week_item("2026-12-22", 840, "Redwood Solar", "Panel mounts", "5"),
             week_item("2026-12-23", 552, "Kestrel Foods", "Inspection", "6"),
             week_item("2026-12-23", 945, "Ironwood Storage", "Quote call", "7"),
