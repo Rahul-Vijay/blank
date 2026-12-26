@@ -10,7 +10,7 @@ use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
     AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, ScrollHandle,
-    Task, Window, div, point, prelude::*, px, relative,
+    SharedString, Task, Window, div, point, prelude::*, px, relative,
 };
 
 use crate::days::{
@@ -279,6 +279,7 @@ fn all_day_bar(
     let width = (bar.end_col - bar.start_col + 1) as f32 / 7.0;
     let mut face = div()
         .id(("week-all-day", bar.index))
+        .occlude()
         .size_full()
         .flex()
         .items_center()
@@ -397,6 +398,7 @@ fn timed_block(
     };
     let mut element = div()
         .id(inner_id)
+        .occlude()
         .size_full()
         .flex()
         .flex_col()
@@ -526,6 +528,8 @@ pub struct WeekView {
     now_fixed: bool,
     /// Keeps the now line moving as time passes.
     _now_task: Option<Task<()>>,
+    /// Whether a click on an empty place adds something there.
+    add_enabled: bool,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
 }
@@ -557,6 +561,7 @@ impl WeekView {
             now_minute: local_minute(),
             now_fixed: false,
             _now_task: None,
+            add_enabled: false,
             heading_switch: None,
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
@@ -582,6 +587,14 @@ impl WeekView {
             }
         }));
         view
+    }
+
+    /// Turns the plusses that add something on a day or hour on or off.
+    pub fn set_add_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.add_enabled != enabled {
+            self.add_enabled = enabled;
+            cx.notify();
+        }
     }
 
     /// Sets the time of the now line, in minutes after midnight, for a picture scene.
@@ -705,6 +718,60 @@ impl WeekView {
         };
         let height = rows as f32 * ALL_DAY_BAR_HEIGHT + (rows - 1) as f32 * ALL_DAY_GAP;
         let mut content = div().relative().flex_1().min_w_0().h_full();
+        if self.add_enabled {
+            let week_id = cx.entity_id().as_non_zero_u64().get();
+            for index in 0..7 {
+                let occupied: Vec<usize> = bars
+                    .iter()
+                    .filter(|bar| bar.start_col <= index && index <= bar.end_col)
+                    .map(|bar| bar.lane)
+                    .collect();
+                let Some(free_lane) = (0..rows).find(|lane| !occupied.contains(lane)) else {
+                    continue;
+                };
+                let day = day_text(add_days(self.monday, index as i64));
+                let group = SharedString::from(format!("week-all-day-add-{week_id}-{index}"));
+                content = content.child(
+                    div()
+                        .id(("week-all-day-add", index))
+                        .absolute()
+                        .top_0()
+                        .left(relative(index as f32 / 7.0))
+                        .w(relative(1.0 / 7.0))
+                        .h(px(height))
+                        .cursor_pointer()
+                        .group(group.clone())
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(WeekEvent::AddAt {
+                                day: day.clone(),
+                                minute: None,
+                            });
+                        }))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(
+                                    free_lane as f32 * (ALL_DAY_BAR_HEIGHT + ALL_DAY_GAP) + 1.0
+                                ))
+                                .right(px(3.0))
+                                .size(px(18.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.0)
+                                .group_hover(group, |style| style.opacity(1.0))
+                                .child(
+                                    gpui::svg()
+                                        .data(icons::PLUS)
+                                        .id(format!("week-all-day-plus-{week_id}-{index}"))
+                                        .size(px(14.0))
+                                        .text_color(colors.soft),
+                                ),
+                        ),
+                );
+            }
+        }
         for bar in &bars {
             if overflow && bar.lane >= ALL_DAY_MAX_ROWS - 1 {
                 continue;
@@ -756,6 +823,7 @@ impl WeekView {
     fn hours_view(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
         let height = HOURS as f32 * HOUR_HEIGHT;
         let blocks = timed_blocks(&self.items, self.monday);
+        let week_id = cx.entity_id().as_non_zero_u64().get();
         let mut gutter = div().relative().flex_none().w(px(GUTTER_WIDTH)).h_full();
         for hour in 1..HOURS as u8 {
             gutter = gutter.child(
@@ -816,6 +884,67 @@ impl WeekView {
                         .h(px(1.0))
                         .bg(colors.line),
                 );
+            }
+            if self.add_enabled {
+                let day_name = day_text(day);
+                for slot in 0..HOURS * 2 {
+                    let group = SharedString::from(format!("week-add-{week_id}-{index}-{slot}"));
+                    let minute = slot as u16 * 30;
+                    let day_for_slot = day_name.clone();
+                    column = column.child(
+                        div()
+                            .id((
+                                gpui::ElementId::from(("week-add-slot", index)),
+                                slot.to_string(),
+                            ))
+                            .absolute()
+                            .top(px(slot as f32 * HOUR_HEIGHT / 2.0))
+                            .left_0()
+                            .right_0()
+                            .h(px(HOUR_HEIGHT / 2.0))
+                            .cursor_pointer()
+                            .group(group.clone())
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(WeekEvent::AddAt {
+                                    day: day_for_slot.clone(),
+                                    minute: Some(minute),
+                                });
+                            }))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(px(1.0))
+                                    .right(px(1.0))
+                                    .bottom_0()
+                                    .rounded(px(4.0))
+                                    .bg(colors.fill)
+                                    .opacity(0.0)
+                                    .group_hover(group.clone(), |style| style.opacity(0.55)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .opacity(0.0)
+                                    .group_hover(group, |style| style.opacity(1.0))
+                                    .child(
+                                        gpui::svg()
+                                            .data(icons::PLUS)
+                                            .id(format!("week-add-plus-{week_id}-{index}-{slot}"))
+                                            .size(px(14.0))
+                                            .text_color(colors.soft),
+                                    ),
+                            ),
+                    );
+                }
             }
             for block in blocks.iter().filter(|block| block.day_index == index) {
                 let item = &self.items[block.index];
