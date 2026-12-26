@@ -5727,6 +5727,64 @@ mod macos {
         cx.new(|_| ChartsSmallScene).into()
     }
 
+    /// A bar chart with one series, across four labels.
+    fn chart_ca_bar_one(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Jobs by week")
+                    .labels(vec!["Sep", "Oct", "Nov", "Dec"])
+                    .series(vec![ChartSeries::new("Opened", vec![5.0, 8.0, 6.0, 9.0])])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A bar chart with three named series.
+    fn chart_ca_bar_three(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Jobs by week")
+                    .labels(vec!["Sep", "Oct", "Nov", "Dec"])
+                    .series(vec![
+                        ChartSeries::new("Started", vec![6.0, 9.0, 7.0, 11.0])
+                            .color(blank_ui::ChartColor::Blue),
+                        ChartSeries::new("Finished", vec![5.0, 8.0, 8.0, 6.0])
+                            .color(blank_ui::ChartColor::Violet),
+                        ChartSeries::new("Billed", vec![4.0, 6.0, 5.0, 7.0])
+                            .color(blank_ui::ChartColor::Green),
+                    ])
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// A bar chart with six series in the six default colours.
+    fn chart_ca_bar_six(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let names = ["Opened", "Quoted", "Booked", "Started", "Finished", "Paid"];
+                let series: Vec<ChartSeries> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(at, name)| {
+                        let step = at as f64 + 1.0;
+                        ChartSeries::new(
+                            *name,
+                            vec![step * 2.0, step * 3.5, step * 2.5, step * 4.0],
+                        )
+                    })
+                    .collect();
+                BarChart::new("Jobs by stage")
+                    .labels(vec!["Sep", "Oct", "Nov", "Dec"])
+                    .series(series)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
     /// The model and effort lists Claude Code offers in the Settings pictures, with the
     /// chosen model and effort, when there are any.
     fn settings_ai_choices(
@@ -10351,6 +10409,24 @@ mod macos {
                 size: (260.0, 720.0),
                 build: charts_small,
                 hover: None,
+            },
+            Scene {
+                name: "chart-ca-bar-one",
+                size: (720.0, 360.0),
+                build: chart_ca_bar_one,
+                hover: Some((350.0, 200.0)),
+            },
+            Scene {
+                name: "chart-ca-bar-three",
+                size: (720.0, 360.0),
+                build: chart_ca_bar_three,
+                hover: Some((400.0, 200.0)),
+            },
+            Scene {
+                name: "chart-ca-bar-six",
+                size: (720.0, 360.0),
+                build: chart_ca_bar_six,
+                hover: Some((650.0, 200.0)),
             },
             Scene {
                 name: "controls-date",
