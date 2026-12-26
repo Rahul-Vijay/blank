@@ -11401,6 +11401,45 @@ mod macos {
         view.into()
     }
 
+    /// The sample Jobs list with an end column and time fields, for the calendar pictures.
+    fn jobs_time_page() -> ListPage {
+        let mut page = jobs_with_calendar(ListViewKind::Calendar, true);
+        page.views.calendar.as_mut().expect("a calendar").end = Some("Ends".to_string());
+        let field = |column: &str, kind: FieldKind| FieldSpec {
+            column: column.to_string(),
+            kind,
+            required: false,
+            choices: Vec::new(),
+        };
+        page.columns.push(ListColumn {
+            name: "Ends".to_string(),
+            label: "Ends".to_string(),
+            kind: ColumnKind::Date,
+            sheet: None,
+            ..Default::default()
+        });
+        for row in &mut page.rows {
+            row.push(None);
+        }
+        for keys in &mut page.keys {
+            keys.push(None);
+        }
+        page.edit = Some(ListEdit {
+            table: "jobs".to_string(),
+            fields: vec![
+                Some(field("title", FieldKind::Text)),
+                Some(field("customer", FieldKind::Text)),
+                Some(field("owner", FieldKind::Text)),
+                Some(field("starts_at", FieldKind::Moment)),
+                Some(field("price", FieldKind::Money)),
+                Some(field("ends_at", FieldKind::Moment)),
+            ],
+            can_add: true,
+            can_delete: true,
+        });
+        page
+    }
+
     /// The Jobs list's calendar rows for December, with timed rows and two long items.
     fn jobs_time_calendar() -> CalendarPage {
         let mut calendar = sample_jobs_calendar(None);
@@ -11503,9 +11542,9 @@ mod macos {
         calendar
     }
 
-    fn blank_window_list_views_calendar_week(window: &mut Window, cx: &mut App) -> AnyView {
+    fn jobs_week_window(form: bool, window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
         let view = calendar_list_window(
-            jobs_with_calendar(ListViewKind::Calendar, true),
+            jobs_time_page(),
             jobs_time_calendar(),
             "2026-12-23",
             window,
@@ -11515,8 +11554,26 @@ mod macos {
         list.update(cx, |list, cx| {
             list.show_calendar_week_for_picture("2026-12-23", window, cx);
             list.set_calendar_now_for_picture(630, cx);
+            if form {
+                list.open_new_row_with_values(
+                    &[
+                        ("Starts", "2026-12-23 9:30 am"),
+                        ("Ends", "2026-12-23 10:30 am"),
+                    ],
+                    window,
+                    cx,
+                );
+            }
         });
-        view.into()
+        view
+    }
+
+    fn blank_window_list_views_calendar_week(window: &mut Window, cx: &mut App) -> AnyView {
+        jobs_week_window(false, window, cx).into()
+    }
+
+    fn blank_window_list_views_calendar_week_form(window: &mut Window, cx: &mut App) -> AnyView {
+        jobs_week_window(true, window, cx).into()
     }
 
     fn scenes() -> Vec<Scene> {
@@ -13726,6 +13783,18 @@ mod macos {
             Scene {
                 name: "window-list-views-calendar-week",
                 size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_week,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar-week-form",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_week_form,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-calendar-week-900",
+                size: (900.0, 900.0),
                 build: blank_window_list_views_calendar_week,
                 hover: None,
             },
