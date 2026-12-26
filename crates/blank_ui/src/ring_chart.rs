@@ -1,10 +1,10 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce, SharedString, Window,
-    canvas, div, point, prelude::*, px,
+    App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce, SharedString,
+    TextAlign, Window, canvas, div, point, prelude::*, px,
 };
 
-use crate::charts::{ChartColor, ChartSeries, draw_title};
+use crate::charts::{BODY, ChartColor, ChartSeries, draw_title, shape_line};
 use crate::share_chart::share_color;
 
 const MAX_DIAMETER: f32 = 200.0;
@@ -110,6 +110,18 @@ fn draw_ring_chart(
         parts.clear();
     }
     let title_bottom = draw_title(window, cx, bounds, title, colors);
+    if parts.is_empty() {
+        let line = shape_line(window, "No data yet.", BODY, colors.soft);
+        let _ = line.paint(
+            point(bounds.left(), title_bottom + px(8.0)),
+            px(BODY.line_height),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+        return;
+    }
     let room_height = f32::from((bounds.bottom() - title_bottom).max(px(0.0)));
     let room_width = f32::from(bounds.size.width.max(px(0.0)));
     let diameter = room_height.min(MAX_DIAMETER).min(room_width).max(0.0);
