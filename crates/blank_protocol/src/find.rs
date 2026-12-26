@@ -82,6 +82,9 @@ pub struct TimelineOf {
     /// The last day of the stretch as `YYYY-MM-DD`, included, when reading one.
     #[serde(default)]
     pub last_day: Option<String>,
+    /// How many rows to skip before reading.
+    #[serde(default)]
+    pub offset: u32,
 }
 
 /// Which rows of a list's calendar to read, for a span of days.

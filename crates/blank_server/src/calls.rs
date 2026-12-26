@@ -167,6 +167,7 @@ pub(crate) async fn answer(
                         },
                         asked.first_day,
                         asked.last_day,
+                        asked.offset,
                     )
                     .await
                     .map_err(find_failed)

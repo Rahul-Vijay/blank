@@ -1330,8 +1330,8 @@ impl Store {
     }
 
     /// Reads a list's timeline rows, narrowed by a process, search words and filters,
-    /// for a stretch of days from `first_day` to `last_day`, both included, when given.
-    /// `None` while the workspace is not open.
+    /// for a stretch of days from `first_day` to `last_day`, both included, when given,
+    /// after `offset` rows. `None` while the workspace is not open.
     #[allow(clippy::too_many_arguments)]
     pub fn timeline(
         &self,
@@ -1341,6 +1341,7 @@ impl Store {
         filters: Vec<blank_core::Filter>,
         first_day: Option<&str>,
         last_day: Option<&str>,
+        offset: u32,
         cx: &App,
     ) -> Option<Task<anyhow::Result<TimelinePage>>> {
         let asked = TimelineOf {
@@ -1350,6 +1351,7 @@ impl Store {
             filters,
             first_day: first_day.map(str::to_string),
             last_day: last_day.map(str::to_string),
+            offset,
         };
         let page = self.open_link()?.call::<call::Timeline>(asked);
         Some(cx.background_spawn(page))
