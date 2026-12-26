@@ -1,14 +1,22 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce, SharedString,
-    TextAlign, Window, canvas, div, point, prelude::*, px,
+    TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
-use crate::charts::{BODY, ChartColor, ChartSeries, draw_title, shape_line};
+use crate::charts::{
+    BODY, ChartColor, ChartSeries, FigureFormat, META, draw_title, ellipsize, figure_text,
+    shape_line, text_width,
+};
 use crate::share_chart::share_color;
 
 const MAX_DIAMETER: f32 = 200.0;
 const MIN_BAND: f32 = 14.0;
+const KEY_GAP: f32 = 20.0;
+const KEY_SQUARE: f32 = 8.0;
+const KEY_SQUARE_GAP: f32 = 6.0;
+const KEY_COLUMN_GAP: f32 = 12.0;
+const KEY_ROW: f32 = META.line_height;
 
 /// A ring showing how a whole splits into parts, from the first series.
 #[derive(IntoElement)]
@@ -16,6 +24,7 @@ pub struct RingChart {
     title: SharedString,
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
+    format: FigureFormat,
     colors: Vec<Option<ChartColor>>,
 }
 
@@ -26,6 +35,7 @@ impl RingChart {
             title: title.into(),
             labels: Vec::new(),
             series: Vec::new(),
+            format: FigureFormat::default(),
             colors: Vec::new(),
         }
     }
@@ -39,6 +49,12 @@ impl RingChart {
     /// Sets the series; the ring chart uses the first one only.
     pub fn series(mut self, series: impl IntoIterator<Item = ChartSeries>) -> Self {
         self.series = series.into_iter().collect();
+        self
+    }
+
+    /// Sets how the chart writes its figures.
+    pub fn format(mut self, format: FigureFormat) -> Self {
+        self.format = format;
         self
     }
 
@@ -57,6 +73,7 @@ impl RenderOnce for RingChart {
             title,
             labels,
             series,
+            format,
             colors: chosen,
         } = self;
         div()
@@ -71,7 +88,7 @@ impl RenderOnce for RingChart {
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
                     move |bounds, _hitbox, window, cx| {
                         draw_ring_chart(
-                            &colors, bounds, &title, &labels, &series, &chosen, window, cx,
+                            &colors, bounds, &title, &labels, &series, &format, &chosen, window, cx,
                         );
                     },
                 )
@@ -84,6 +101,16 @@ impl RenderOnce for RingChart {
     }
 }
 
+/// One part shown in the ring and in its key.
+struct RingPart {
+    label: SharedString,
+    value: f64,
+    shown: SharedString,
+    color: Hsla,
+    start: f32,
+    span: f32,
+}
+
 /// Draws a whole ring chart in `bounds`.
 #[allow(clippy::too_many_arguments)]
 fn draw_ring_chart(
@@ -92,20 +119,28 @@ fn draw_ring_chart(
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
+    format: &FigureFormat,
     chosen: &[Option<ChartColor>],
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mut parts: Vec<(f64, Hsla)> = Vec::new();
+    let mut parts: Vec<RingPart> = Vec::new();
     if let Some(first) = series.first() {
-        for (index, value) in first.values.iter().take(labels.len()).enumerate() {
-            if value.is_finite() && *value > 0.0 {
-                let color = share_color(colors, chosen, parts.len(), index);
-                parts.push((*value, color));
+        for (index, label) in labels.iter().enumerate() {
+            let value = first.values.get(index).copied().unwrap_or(f64::NAN);
+            if value.is_finite() && value > 0.0 {
+                parts.push(RingPart {
+                    label: label.clone(),
+                    value,
+                    shown: figure_text(first, index, value, format),
+                    color: share_color(colors, chosen, parts.len(), index),
+                    start: 0.0,
+                    span: 0.0,
+                });
             }
         }
     }
-    let total: f64 = parts.iter().map(|part| part.0).sum();
+    let total: f64 = parts.iter().map(|part| part.value).sum();
     if !total.is_finite() || total <= 0.0 {
         parts.clear();
     }
@@ -139,15 +174,79 @@ fn draw_ring_chart(
     };
     let usable = (std::f32::consts::TAU - gap * count).max(0.0);
     let mut cursor = gap * 0.5;
-    for (value, color) in &parts {
-        let span = (*value / total) as f32 * usable;
-        if span > 0.0
-            && let Some(path) =
-                ring_part_path(center_x, center_y, radius, band, cursor, cursor + span)
-        {
-            window.paint_path(path, *color);
-        }
+    for part in &mut parts {
+        let span = (part.value / total) as f32 * usable;
+        part.start = cursor;
+        part.span = span;
         cursor += span + gap;
+    }
+    for part in &parts {
+        if part.span > 0.0
+            && let Some(path) = ring_part_path(
+                center_x,
+                center_y,
+                radius,
+                band,
+                part.start,
+                part.start + part.span,
+            )
+        {
+            window.paint_path(path, part.color);
+        }
+    }
+
+    let fig_width = parts
+        .iter()
+        .map(|part| text_width(window, &part.shown, META, colors.ink))
+        .fold(px(0.0), Pixels::max);
+    let text_offset = px(KEY_SQUARE + KEY_SQUARE_GAP);
+    let col_gap = px(KEY_COLUMN_GAP);
+    let key_left = bounds.left() + px(diameter) + px(KEY_GAP);
+    let fixed = text_offset + col_gap + fig_width;
+    let label_max = (bounds.right() - key_left - fixed).max(px(0.0));
+    let names: Vec<SharedString> = parts
+        .iter()
+        .map(|part| ellipsize(window, &part.label, label_max, META, colors.soft))
+        .collect();
+    let name_width = names
+        .iter()
+        .map(|name| text_width(window, name, META, colors.soft))
+        .fold(px(0.0), Pixels::max);
+    let label_left = key_left + text_offset;
+    let fig_left = label_left + name_width + col_gap;
+    let key_height = px(parts.len() as f32 * KEY_ROW);
+    let key_top = px(ring_top) + (px(diameter) - key_height) * 0.5;
+    for (ordinal, part) in parts.iter().enumerate() {
+        let y = key_top + px(ordinal as f32 * KEY_ROW);
+        let square_top = y + px(((KEY_ROW - KEY_SQUARE) * 0.5).max(0.0));
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    point(key_left, square_top),
+                    size(px(KEY_SQUARE), px(KEY_SQUARE)),
+                ),
+                part.color,
+            )
+            .corner_radii(px(2.0)),
+        );
+        let name_line = shape_line(window, &names[ordinal], META, colors.soft);
+        let _ = name_line.paint(
+            point(label_left, y),
+            px(META.line_height),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+        let fig_line = shape_line(window, &part.shown, META, colors.ink);
+        let _ = fig_line.paint(
+            point(fig_left, y),
+            px(META.line_height),
+            TextAlign::Right,
+            Some(fig_width),
+            window,
+            cx,
+        );
     }
 }
 
