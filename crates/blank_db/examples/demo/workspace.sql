@@ -546,7 +546,17 @@ periods AS (
                    'to', (month + interval '1 month' - interval '1 day')::date::text)))
                ORDER BY month) AS opens_each
       FROM monthly
-     GROUP BY period)
+     GROUP BY period),
+due_months AS (
+    SELECT d::date AS month
+      FROM generate_series(date_trunc('month', current_date),
+                           date_trunc('month', current_date) + interval '2 months',
+                           interval '1 month') AS d),
+due_by_month AS (
+    SELECT m.month, coalesce(sum(i.amount), 0) AS due
+      FROM due_months m
+      LEFT JOIN org.invoices i ON date_trunc('month', i.due)::date = m.month
+     GROUP BY m.month)
     SELECT jsonb_build_object('rows', jsonb_build_array(
         jsonb_build_array(
             jsonb_build_object('kind', 'action',
@@ -584,7 +594,16 @@ periods AS (
                                            'color', 'amber'),
                         jsonb_build_object('name', 'Not invoiced', 'values', not_invoiced,
                                            'color', 'grey')),
-                    'opens_each', opens_each) ORDER BY period) FROM periods))),
+                    'opens_each', opens_each) ORDER BY period) FROM periods)),
+            jsonb_build_object('kind', 'chart', 'shape', 'line',
+                'title', 'Money due by month', 'format', 'FM$999,999,990',
+                'labels', (SELECT jsonb_agg(to_char(month, 'Mon') ORDER BY month)
+                             FROM due_by_month),
+                'series', jsonb_build_array(jsonb_build_object(
+                    'name', 'Due',
+                    'values', (SELECT jsonb_agg(due ORDER BY month) FROM due_by_month))),
+                'target', jsonb_build_object('value', 20000, 'label', 'Goal'),
+                'height', 240)),
         jsonb_build_array(
             jsonb_build_object('kind', 'board', 'title', 'Invoices by status',
                 'columns', jsonb_build_array(
