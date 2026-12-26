@@ -8,8 +8,8 @@ use gpui::{
 use crate::charts::{
     ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, ChartTarget, DrawContext,
     FigureFormat, PlotArea, axis_labels, build_scale, draw_chart_box, draw_grid, draw_header,
-    draw_no_data, draw_target_label, draw_target_line, draw_x_labels, figure_text, on_label_click,
-    series_color, tap, target_row, track_pointer,
+    draw_no_data, draw_target_label, draw_target_line, draw_x_labels, figure_text,
+    format_figure_with, on_label_click, series_color, tap, target_row, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -20,6 +20,8 @@ pub struct BarChart {
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
     format: FigureFormat,
+    stacked: bool,
+    totals: Vec<Option<SharedString>>,
     target: Option<ChartTarget>,
     on_click: Option<ChartTap>,
 }
@@ -33,6 +35,8 @@ impl BarChart {
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
+            stacked: false,
+            totals: Vec::new(),
             target: None,
             on_click: None,
         }
@@ -62,6 +66,18 @@ impl BarChart {
         self
     }
 
+    /// Stacks the series of each label in one bar, when no value is below zero.
+    pub fn stacked(mut self, stacked: bool) -> Self {
+        self.stacked = stacked;
+        self
+    }
+
+    /// Gives a ready-to-read total for each label, shown in the box when stacked.
+    pub fn totals(mut self, totals: Vec<Option<SharedString>>) -> Self {
+        self.totals = totals;
+        self
+    }
+
     /// Draws a dashed target line across the plot at the target's value.
     pub fn target(mut self, target: ChartTarget) -> Self {
         self.target = Some(target);
@@ -84,6 +100,8 @@ impl RenderOnce for BarChart {
             labels,
             series,
             format,
+            stacked,
+            totals,
             target,
             on_click,
         } = self;
@@ -110,6 +128,8 @@ impl RenderOnce for BarChart {
                             &title,
                             &labels,
                             &series,
+                            stacked,
+                            &totals,
                             &hitbox,
                             &state,
                             target.as_ref(),
@@ -135,6 +155,8 @@ fn draw_bar_chart(
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
+    stacked: bool,
+    total_texts: &[Option<SharedString>],
     hitbox: &Hitbox,
     state: &Entity<ChartMemory>,
     target: Option<&ChartTarget>,
@@ -157,6 +179,25 @@ fn draw_bar_chart(
     if !has_value || labels.is_empty() || series.is_empty() {
         draw_no_data(window, cx, ctx.bounds, title, ctx.colors);
         return;
+    }
+    let is_stacked = stacked
+        && series.iter().all(|item| {
+            item.values
+                .iter()
+                .take(labels.len())
+                .all(|value| !value.is_finite() || *value >= 0.0)
+        });
+    let totals: Vec<f64> = (0..labels.len())
+        .map(|index| {
+            series
+                .iter()
+                .filter_map(|item| item.values.get(index).copied().filter(|v| v.is_finite()))
+                .sum()
+        })
+        .collect();
+    if is_stacked {
+        minimum = 0.0;
+        maximum = totals.iter().copied().fold(0.0, f64::max);
     }
     if let Some(target) = target
         && target.value.is_finite()
@@ -185,13 +226,14 @@ fn draw_bar_chart(
     let count = labels.len();
     let series_count = series.len();
     let width = f32::from(plot_width);
-    let pair_gap = if series_count > 1 { 2.0_f32 } else { 0.0_f32 };
+    let bar_count = if is_stacked { 1 } else { series_count };
+    let pair_gap = if bar_count > 1 { 2.0_f32 } else { 0.0_f32 };
     let group_width_for =
-        |bar: f32| bar * series_count as f32 + pair_gap * series_count.saturating_sub(1) as f32;
+        |bar: f32| bar * bar_count as f32 + pair_gap * bar_count.saturating_sub(1) as f32;
     let slots = 1.5 * count as f32 - 0.5;
     let max_group_width = width / slots;
     let fit_bar =
-        (max_group_width - pair_gap * series_count.saturating_sub(1) as f32) / series_count as f32;
+        (max_group_width - pair_gap * bar_count.saturating_sub(1) as f32) / bar_count as f32;
     let (bar_width, gap_in_group, group_width, group_step) = if fit_bar >= 2.0 {
         let bar = fit_bar.min(24.0);
         let group = group_width_for(bar);
@@ -199,12 +241,12 @@ fn draw_bar_chart(
     } else {
         let bar = 2.0_f32;
         let step = width / count.max(1) as f32;
-        let gap = if series_count > 1 && group_width_for(bar) <= step {
+        let gap = if bar_count > 1 && group_width_for(bar) <= step {
             pair_gap
         } else {
             0.0_f32
         };
-        let group = bar * series_count as f32 + gap * series_count.saturating_sub(1) as f32;
+        let group = bar * bar_count as f32 + gap * bar_count.saturating_sub(1) as f32;
         (bar, gap, group, step)
     };
     let total_width = group_width + group_step * (count as f32 - 1.0);
@@ -263,6 +305,56 @@ fn draw_bar_chart(
     for original_index in 0..count {
         let group_x = start_x + px(original_index as f32 * group_step);
         centers.push(group_x + px(group_width * 0.5));
+        if is_stacked {
+            let total = totals.get(original_index).copied().unwrap_or(0.0);
+            if total <= 0.0 {
+                continue;
+            }
+            let bar_height = (zero_y - plot.y_for(total, &scale)).max(px(0.0));
+            let pieces: Vec<(usize, f64)> = series
+                .iter()
+                .enumerate()
+                .filter_map(|(series_index, item)| {
+                    let value = item.values.get(original_index).copied()?;
+                    (value.is_finite() && value > 0.0).then_some((series_index, value))
+                })
+                .collect();
+            if pieces.is_empty() || bar_height <= px(0.0) {
+                continue;
+            }
+            let gap = px(if pieces.len() > 1 { 2.0 } else { 0.0 });
+            let total_gaps = gap * pieces.len().saturating_sub(1) as f32;
+            let available = (bar_height - total_gaps).max(px(0.0));
+            let mut bottom = zero_y;
+            for (piece_index, (series_index, value)) in pieces.iter().enumerate() {
+                let height = available * (*value / total) as f32;
+                let top = bottom - height;
+                let is_top = piece_index + 1 == pieces.len();
+                let radius = if is_top && bar_width >= 8.0 {
+                    px(4.0_f32.min(f32::from(height) * 0.5))
+                } else {
+                    px(0.0)
+                };
+                let corners = Corners {
+                    top_left: radius,
+                    top_right: radius,
+                    bottom_right: px(0.0),
+                    bottom_left: px(0.0),
+                };
+                if height > px(0.0) {
+                    let bar = Bounds::new(point(group_x, top), size(px(bar_width), height));
+                    window.paint_quad(
+                        fill(
+                            bar,
+                            series_color(ctx.colors, &series[*series_index], *series_index),
+                        )
+                        .corner_radii(corners),
+                    );
+                }
+                bottom = top - gap;
+            }
+            continue;
+        }
         for (series_index, item) in series.iter().enumerate() {
             let Some(value) = item.values.get(original_index).copied() else {
                 continue;
@@ -331,6 +423,17 @@ fn draw_bar_chart(
                 ))
             })
             .collect();
+        if is_stacked {
+            let total = totals.get(index).copied().unwrap_or(0.0);
+            let figure: SharedString = total_texts
+                .get(index)
+                .and_then(|text| text.clone())
+                .unwrap_or_else(|| {
+                    let decimals = ctx.format.decimal_places().max(scale.step_decimals);
+                    format_figure_with(total, ctx.format, decimals).into()
+                });
+            rows.push((None, "Total".into(), figure, None));
+        }
         if let Some(target) = target {
             rows.push(target_row(target, ctx.format, &scale));
         }
