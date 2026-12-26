@@ -35,6 +35,7 @@ pub mod sheet_edit;
 pub mod sheet_group_add;
 pub mod sign_in;
 pub mod store;
+pub mod timeline_view;
 pub mod today;
 pub mod tour;
 pub mod update;
