@@ -13718,28 +13718,30 @@ mod macos {
                 let list = list_view.read(cx);
                 list.shows_board()
                     && list.saved_view() == Some(ListViewKind::Board)
-                    && list
-                        .board_page()
-                        .is_some_and(|board| !board.cards.is_empty())
+                    && list.board_page().is_some_and(|board| {
+                        board.paged.iter().any(|column| !column.cards.is_empty())
+                    })
             })?;
             settle(cx);
             let board_before = cx
                 .read(|cx| list_view.read(cx).board_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the list's board rows were not there"))?;
-            let cards = board_before.cards.len();
+            let cards: usize = board_before
+                .paged
+                .iter()
+                .map(|column| column.cards.len())
+                .sum();
             board.opened = Some(format!("clicked Board on \"{name}\", {cards} cards"));
             if board_before.move_to.is_some() {
-                let has_unset = board_before.cards.iter().any(|card| card.column.is_none());
-                let cursor_card = if has_unset {
-                    board_before.cards.iter().find(|card| card.column.is_none())
-                } else {
-                    board_before.columns.iter().find_map(|value| {
-                        board_before
-                            .cards
-                            .iter()
-                            .find(|card| card.column.as_deref() == Some(value.as_str()))
-                    })
-                };
+                let has_unset = board_before
+                    .paged
+                    .iter()
+                    .any(|column| column.value.is_none() && !column.cards.is_empty());
+                let cursor_card = board_before
+                    .paged
+                    .iter()
+                    .flat_map(|column| column.cards.iter())
+                    .find(|card| !has_unset || card.column.is_none());
                 if let Some(card) = cursor_card
                     && let Some(moving_key) = card.row_key.clone()
                 {
@@ -13749,7 +13751,11 @@ mod macos {
                     if has_unset && current.is_some() {
                         targets.push(None);
                     }
-                    for value in &board_before.columns {
+                    for value in board_before
+                        .paged
+                        .iter()
+                        .filter_map(|column| column.value.as_ref())
+                    {
                         if !value.is_empty() && current.as_deref() != Some(value.as_str()) {
                             targets.push(Some(value.clone()));
                         }
@@ -13785,12 +13791,7 @@ mod macos {
                             let moved = list_view
                                 .read(cx)
                                 .board_page()
-                                .and_then(|board| {
-                                    board
-                                        .cards
-                                        .iter()
-                                        .find(|card| card.row_key.as_ref() == Some(&moving_key))
-                                })
+                                .and_then(|board| board_card(board, &moving_key))
                                 .is_some_and(|card| card.column == target);
                             told && moved
                         })?;
@@ -13808,12 +13809,7 @@ mod macos {
                             let back = list_view
                                 .read(cx)
                                 .board_page()
-                                .and_then(|board| {
-                                    board
-                                        .cards
-                                        .iter()
-                                        .find(|card| card.row_key.as_ref() == Some(&moving_key))
-                                })
+                                .and_then(|board| board_card(board, &moving_key))
                                 .is_some_and(|card| card.column == current);
                             told && back
                         })?;
@@ -13825,19 +13821,20 @@ mod macos {
                 }
             }
             if board_before.move_to.is_some() {
-                let has_unset = board_before.cards.iter().any(|card| card.column.is_none());
-                let mut columns: Vec<(Option<String>, String)> = Vec::new();
-                if has_unset {
-                    columns.push((None, "Not set".to_string()));
-                }
-                for value in &board_before.columns {
-                    columns.push((Some(value.clone()), value.clone()));
-                }
+                let columns: Vec<(Option<String>, String)> = board_before
+                    .paged
+                    .iter()
+                    .map(|column| match &column.value {
+                        Some(value) => (Some(value.clone()), value.clone()),
+                        None => (None, "Not set".to_string()),
+                    })
+                    .collect();
                 let source = columns.iter().enumerate().find_map(|(index, (value, _))| {
                     board_before
-                        .cards
+                        .paged
                         .iter()
-                        .find(|card| &card.column == value)
+                        .find(|column| &column.value == value)
+                        .and_then(|column| column.cards.first())
                         .map(|card| (index, card.clone()))
                 });
                 if let Some((from_index, drag_card)) = source
@@ -13888,12 +13885,7 @@ mod macos {
                         let moved = list_view
                             .read(cx)
                             .board_page()
-                            .and_then(|board| {
-                                board
-                                    .cards
-                                    .iter()
-                                    .find(|card| card.row_key.as_ref() == Some(&drag_key))
-                            })
+                            .and_then(|board| board_card(board, &drag_key))
                             .is_some_and(|card| &card.column == to_value);
                         told && moved
                     })?;
@@ -13911,12 +13903,7 @@ mod macos {
                             let back = list_view
                                 .read(cx)
                                 .board_page()
-                                .and_then(|board| {
-                                    board
-                                        .cards
-                                        .iter()
-                                        .find(|card| card.row_key.as_ref() == Some(&drag_key))
-                                })
+                                .and_then(|board| board_card(board, &drag_key))
                                 .is_some_and(|card| card.column == drag_card.column);
                             told && back
                         },
