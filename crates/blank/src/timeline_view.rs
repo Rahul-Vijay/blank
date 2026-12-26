@@ -215,9 +215,29 @@ fn drag_box_text(start: i64, end: i64) -> String {
     }
 }
 
+/// The day a pixel `x` px from the left edge of the days falls on.
+fn day_at_pixel(x: f32, left: f64, day_width: f32) -> i64 {
+    (left + f64::from(x) / f64::from(day_width)).floor() as i64
+}
+
+/// The left edge of `day` in pixels from the left edge of the days.
+fn pixel_of_day(day: i64, left: f64, day_width: f32) -> f32 {
+    ((day as f64 - left) * f64::from(day_width)) as f32
+}
+
+/// A start stretched to `wanted`, never past the bar's last day.
+fn stretch_start_day(wanted: i64, end: i64) -> i64 {
+    wanted.min(end)
+}
+
+/// An end stretched to `wanted`, never before the bar's first day.
+fn stretch_end_day(wanted: i64, start: i64) -> i64 {
+    wanted.max(start)
+}
+
 /// A bar's left edge and width in the days, from its first to its last day.
 fn bar_rect(start: i64, end: i64, left: f64, day_width: f32) -> (f32, f32) {
-    let x = ((start as f64 - left) * f64::from(day_width)) as f32;
+    let x = pixel_of_day(start, left, day_width);
     let natural = ((end - start + 1) as f64 * f64::from(day_width)) as f32;
     (x, natural.max(BAR_LEAST_WIDTH))
 }
@@ -1152,22 +1172,27 @@ impl TimelineView {
         if !drag.moved {
             return;
         }
-        let dw = f64::from(drag.day_width);
+        let dw = drag.day_width;
+        let half = dw * 0.5;
         let (start, end) = match drag.mode {
             DragMode::Move => {
-                let dx = f64::from(drag.pointer.x - drag.press.x);
-                let shift = (dx / dw + (self.left_day - drag.press_left_day)).round() as i64;
+                let dx = f32::from(drag.pointer.x - drag.press.x);
+                let shift = day_at_pixel(dx + half, self.left_day - drag.press_left_day, dw);
                 (drag.original_start + shift, drag.original_end + shift)
             }
             DragMode::StretchStart => {
                 let edge = f32::from(drag.pointer.x - drag.days_left) - drag.edge_grab;
-                let wanted = (self.left_day + f64::from(edge) / dw).round() as i64;
-                (wanted.min(drag.original_end), drag.original_end)
+                let wanted = day_at_pixel(edge + half, self.left_day, dw);
+                (
+                    stretch_start_day(wanted, drag.original_end),
+                    drag.original_end,
+                )
             }
             DragMode::StretchEnd => {
                 let edge = f32::from(drag.pointer.x - drag.days_left) - drag.edge_grab;
-                let boundary = (self.left_day + f64::from(edge) / dw).round() as i64;
-                (drag.original_start, (boundary - 1).max(drag.original_start))
+                let boundary = day_at_pixel(edge + half, self.left_day, dw);
+                let end = stretch_end_day(boundary - 1, drag.original_start);
+                (drag.original_start, end)
             }
         };
         if let Some(drag) = self.drag.as_mut()
@@ -1929,5 +1954,29 @@ impl Render for TimelineView {
             )
             .child(measure)
             .when_some(drag_box, |this, drag_box| this.child(drag_box))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_round_trip_at_every_width_and_a_stretch_stops_at_one_day() {
+        for day_width in [32.0_f32, 12.0, 4.0] {
+            let left = 42.25;
+            for day in [0_i64, 100, 20_000, 20_700] {
+                let x = pixel_of_day(day, left, day_width);
+                assert_eq!(day_at_pixel(x + day_width * 0.5, left, day_width), day);
+                assert_eq!(
+                    pixel_of_day(day_at_pixel(x + 0.25, left, day_width), left, day_width),
+                    x
+                );
+            }
+        }
+        assert_eq!(stretch_start_day(12, 10), 10);
+        assert_eq!(stretch_end_day(9, 10), 10);
+        assert_eq!(stretch_start_day(8, 10), 8);
+        assert_eq!(stretch_end_day(14, 10), 14);
     }
 }
