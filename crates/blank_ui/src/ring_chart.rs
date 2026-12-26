@@ -1,12 +1,12 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce, SharedString,
-    TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce,
+    SharedString, TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::charts::{
-    BODY, ChartColor, ChartSeries, FigureFormat, META, draw_title, ellipsize, figure_text,
-    shape_line, text_width,
+    BODY, ChartColor, ChartSeries, ChartText, FigureFormat, META, draw_title, ellipsize,
+    figure_text, format_figure_with, shape_line, text_width,
 };
 use crate::share_chart::{share_color, whole_percents};
 
@@ -19,6 +19,11 @@ const KEY_SQUARE: f32 = 8.0;
 const KEY_SQUARE_GAP: f32 = 6.0;
 const KEY_COLUMN_GAP: f32 = 12.0;
 const KEY_ROW: f32 = META.line_height;
+const TOTAL_TEXT: ChartText = ChartText {
+    size: 20.0,
+    line_height: 26.0,
+    weight: FontWeight::MEDIUM,
+};
 
 /// A ring showing how a whole splits into parts, from the first series.
 #[derive(IntoElement)]
@@ -28,6 +33,7 @@ pub struct RingChart {
     series: Vec<ChartSeries>,
     format: FigureFormat,
     colors: Vec<Option<ChartColor>>,
+    total: Option<SharedString>,
 }
 
 impl RingChart {
@@ -39,6 +45,7 @@ impl RingChart {
             series: Vec::new(),
             format: FigureFormat::default(),
             colors: Vec::new(),
+            total: None,
         }
     }
 
@@ -66,6 +73,12 @@ impl RingChart {
         self.colors = colors.into_iter().collect();
         self
     }
+
+    /// Gives the total shown in the middle, ready to read.
+    pub fn total(mut self, total: impl Into<SharedString>) -> Self {
+        self.total = Some(total.into());
+        self
+    }
 }
 
 impl RenderOnce for RingChart {
@@ -77,6 +90,7 @@ impl RenderOnce for RingChart {
             series,
             format,
             colors: chosen,
+            total,
         } = self;
         div()
             .relative()
@@ -90,7 +104,16 @@ impl RenderOnce for RingChart {
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
                     move |bounds, _hitbox, window, cx| {
                         draw_ring_chart(
-                            &colors, bounds, &title, &labels, &series, &format, &chosen, window, cx,
+                            &colors,
+                            bounds,
+                            &title,
+                            &labels,
+                            &series,
+                            &format,
+                            &chosen,
+                            total.as_deref(),
+                            window,
+                            cx,
                         );
                     },
                 )
@@ -124,6 +147,7 @@ fn draw_ring_chart(
     series: &[ChartSeries],
     format: &FigureFormat,
     chosen: &[Option<ChartColor>],
+    ready_total: Option<&str>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -311,6 +335,53 @@ fn draw_ring_chart(
             px(META.line_height),
             TextAlign::Right,
             Some(pct_width),
+            window,
+            cx,
+        );
+    }
+
+    let total_text: SharedString = match ready_total {
+        Some(text) => text.to_owned().into(),
+        None => format_figure_with(total, format, format.decimal_places()).into(),
+    };
+    let series_name = series.first().map(|item| item.name.as_ref()).unwrap_or("");
+    let inner_radius = (radius - band * 0.5).max(0.0);
+    let name_max = px(inner_radius * 2.0 * 0.86);
+    let name: Option<SharedString> = if series_name.is_empty() {
+        None
+    } else {
+        let cut = ellipsize(window, series_name, name_max, META, colors.soft);
+        (!cut.is_empty()).then_some(cut)
+    };
+    let total_width = text_width(window, &total_text, TOTAL_TEXT, colors.ink);
+    let total_line = px(TOTAL_TEXT.line_height);
+    let name_gap = if name.is_some() { px(2.0) } else { px(0.0) };
+    let name_line = if name.is_some() {
+        px(META.line_height)
+    } else {
+        px(0.0)
+    };
+    let block_top = px(center_y) - (total_line + name_gap + name_line) * 0.5;
+    let shaped_total = shape_line(window, &total_text, TOTAL_TEXT, colors.ink);
+    let _ = shaped_total.paint(
+        point(px(center_x) - total_width * 0.5, block_top),
+        total_line,
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
+    if let Some(name) = name {
+        let name_width = text_width(window, &name, META, colors.soft);
+        let shaped_name = shape_line(window, &name, META, colors.soft);
+        let _ = shaped_name.paint(
+            point(
+                px(center_x) - name_width * 0.5,
+                block_top + total_line + name_gap,
+            ),
+            px(META.line_height),
+            TextAlign::Left,
+            None,
             window,
             cx,
         );
