@@ -20,6 +20,8 @@ pub const ARROW_LEFT: &[u8] = include_bytes!("../assets/icons/arrow-left.svg");
 pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
 /// A calendar page.
 pub const CALENDAR: &[u8] = include_bytes!("../assets/icons/calendar.svg");
+/// A timeline's bars.
+pub const CHART_GANTT: &[u8] = include_bytes!("../assets/icons/chart-gantt.svg");
 /// A tick.
 pub const CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
 /// A chevron pointing down.
@@ -70,6 +72,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "calendar",
         svg: CALENDAR,
+    },
+    Icon {
+        name: "chart-gantt",
+        svg: CHART_GANTT,
     },
     Icon {
         name: "check",
