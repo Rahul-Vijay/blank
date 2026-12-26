@@ -14690,6 +14690,8 @@ mod macos {
         dragged: Option<String>,
         /// Going to the next month and back.
         turned: Option<String>,
+        /// Reading a day's true count beside the items it shows.
+        counted: Option<String>,
         /// Clicking Week and seeing the week's items.
         week: Option<String>,
         /// Adding a row from a half hour of the week.
@@ -16494,6 +16496,20 @@ mod macos {
             })?;
             settle(cx);
             calendar.turned = Some("turned to the next month and back".to_string());
+
+            let counted = cx
+                .read(|cx| {
+                    let page = list_view.read(cx).calendar_page()?;
+                    let day = page.days.iter().max_by_key(|day| day.count)?;
+                    Some(format!(
+                        "day {} holds {} rows, it shows {} items",
+                        day.day,
+                        day.count,
+                        day.items.len()
+                    ))
+                })
+                .ok_or_else(|| anyhow::anyhow!("the calendar holds no day to count"))?;
+            calendar.counted = Some(counted);
 
             let month_page = cx.read(|cx| list_view.read(cx).calendar_page().cloned());
             let week_span = calendar_week_of(&today)
@@ -18788,6 +18804,9 @@ mod macos {
             println!("list calendar: {line}");
         }
         if let Some(line) = calendar.turned {
+            println!("list calendar: {line}");
+        }
+        if let Some(line) = calendar.counted {
             println!("list calendar: {line}");
         }
         if let Some(line) = calendar.week {
