@@ -7853,7 +7853,21 @@ mod macos {
         }
     }
 
-    /// The items of the week pictures, with one overlap.
+    /// One all-day bar of a week picture, from `day` through `end_day`.
+    fn week_bar(
+        day: &str,
+        end_day: &str,
+        name: &str,
+        detail: &str,
+        key: &str,
+    ) -> blank::week_view::WeekItem {
+        let mut item = week_item(day, 0, name, detail, key);
+        item.minute = None;
+        item.end_day = Some(end_day.to_string());
+        item
+    }
+
+    /// The items of the week pictures, with overlaps and two all-day bars.
     fn week_main_items() -> Vec<blank::week_view::WeekItem> {
         vec![
             week_item("2026-12-21", 480, "Crestline Roof", "Site visit", "1"),
@@ -7865,10 +7879,72 @@ mod macos {
             week_item("2026-12-23", 945, "Ironwood Storage", "Quote call", "7"),
             week_item("2026-12-24", 660, "Northstar Co.", "Invoice 1041", "8"),
             week_item("2026-12-25", 570, "Alder & Finch", "Roof check", "9"),
+            week_bar(
+                "2026-12-18",
+                "2026-12-22",
+                "Northgate School",
+                "Gutter clean",
+                "10",
+            ),
+            week_bar(
+                "2026-12-22",
+                "2026-12-24",
+                "Year-end stock check",
+                "All depots",
+                "11",
+            ),
         ]
     }
 
     fn week_main(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: week_main_items(),
+                today: "2026-12-23",
+                now: Some(630),
+                add: false,
+                move_items: false,
+                stretch: false,
+                show: None,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn week_add_hover(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: week_main_items(),
+                today: "2026-12-23",
+                now: Some(630),
+                add: true,
+                move_items: false,
+                stretch: false,
+                show: None,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn week_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        week_scene(
+            WeekSetup {
+                items: Vec::new(),
+                today: "2026-12-23",
+                now: None,
+                add: false,
+                move_items: false,
+                stretch: false,
+                show: Some("2027-01-11"),
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn week_narrow(window: &mut Window, cx: &mut App) -> AnyView {
         week_scene(
             WeekSetup {
                 items: week_main_items(),
@@ -11866,6 +11942,24 @@ mod macos {
                 name: "week-main",
                 size: (1440.0, 900.0),
                 build: week_main,
+                hover: None,
+            },
+            Scene {
+                name: "week-add-hover",
+                size: (1440.0, 900.0),
+                build: week_add_hover,
+                hover: Some((932.0, 316.0)),
+            },
+            Scene {
+                name: "week-empty",
+                size: (1440.0, 900.0),
+                build: week_empty,
+                hover: None,
+            },
+            Scene {
+                name: "week-narrow",
+                size: (900.0, 900.0),
+                build: week_narrow,
                 hover: None,
             },
             Scene {
