@@ -2,7 +2,10 @@
 
 use blank_core::{Json, JsonMap, Origin, TimelinePage};
 use blank_ui::ToastTone;
-use gpui::{AnyElement, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable, Pixels, Point, Subscription, Window, div,
+    prelude::*, px,
+};
 
 use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
 use crate::timeline_view::{TimelineBar, TimelineEvent, TimelineMore, TimelineView};
@@ -109,6 +112,64 @@ impl ListView {
     /// The timeline rows that were read last, when the list declares a timeline.
     pub fn timeline_page(&self) -> Option<&TimelinePage> {
         self.views.timeline.page.as_ref()
+    }
+
+    /// The first and last days, as `YYYY-MM-DD`, of the days the timeline shows.
+    pub fn timeline_span(&self, cx: &App) -> Option<(String, String)> {
+        self.views
+            .timeline
+            .view
+            .as_ref()
+            .and_then(|entry| entry.view.read(cx).shown_span())
+    }
+
+    /// The timeline view entity, once it has been drawn.
+    pub fn timeline_view(&self) -> Option<Entity<TimelineView>> {
+        self.views
+            .timeline
+            .view
+            .as_ref()
+            .map(|entry| entry.view.clone())
+    }
+
+    /// Shows the timeline at `scale`, `days`, `weeks` or `months`, for a picture.
+    pub fn show_timeline_scale_for_picture(&mut self, scale: &str, cx: &mut Context<Self>) {
+        let view = self.ensure_timeline_view(cx);
+        let scale = scale.to_string();
+        view.update(cx, |view, cx| view.show_scale(&scale, cx));
+        cx.notify();
+    }
+
+    /// Scrolls the timeline's rows down to a row, for a picture.
+    pub fn scroll_timeline_rows_for_scene(&mut self, row: usize, cx: &mut Context<Self>) {
+        let view = self.ensure_timeline_view(cx);
+        view.update(cx, |view, cx| view.scroll_rows_for_scene(row, cx));
+        cx.notify();
+    }
+
+    /// Where to press and let go to move a timeline bar or stretch its end, for the
+    /// walk-through.
+    pub fn timeline_drag_points_for_scene(
+        &self,
+        row: usize,
+        shift_days: i32,
+        stretch_end: bool,
+        cx: &App,
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        self.views
+            .timeline
+            .view
+            .as_ref()?
+            .view
+            .read(cx)
+            .drag_points_for_scene(row, shift_days, stretch_end)
+    }
+
+    /// Whether the list's page declares a timeline.
+    pub fn has_timeline(&self) -> bool {
+        self.page
+            .as_ref()
+            .is_some_and(|page| page.views.timeline.is_some())
     }
 
     /// Shows the timeline rows read for this list.
