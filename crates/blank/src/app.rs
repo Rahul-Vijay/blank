@@ -36,7 +36,7 @@ use crate::{
         BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT,
         FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     },
-    list::{ListEvent, ListNotice, ListView},
+    list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
     settings::{
@@ -45,7 +45,7 @@ use crate::{
     },
     sheet::{SheetEvent, SheetView},
     sign_in::{SignInEvent, SignInScreen, SignInView},
-    store::{FirstRunStep, LIST_ROWS, NOT_CONNECTED, Phase, Store, StoreEvent},
+    store::{FirstRunStep, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
     tour::{Tour, TourCard, TourEvent, first_run_cards},
     update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
@@ -155,8 +155,6 @@ pub struct BlankWindow {
     _first_run_events: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
-    /// How many rows of the open list are read when it is read again.
-    list_rows: u32,
     _list_events: Subscription,
     page: Entity<PageView>,
     _page_events: Subscription,
@@ -352,7 +350,6 @@ impl BlankWindow {
             _first_run_events: first_run_events,
             list,
             list_load: None,
-            list_rows: LIST_ROWS,
             _list_events: list_events,
             page,
             _page_events: page_events,
@@ -2207,7 +2204,6 @@ impl BlankWindow {
         if self.place != place {
             self.list.update(cx, |list, cx| list.clear(cx));
             self.page.update(cx, |page, cx| page.clear(cx));
-            self.list_rows = LIST_ROWS;
         }
         self.place = place;
         self.load_list(cx);
@@ -2225,7 +2221,6 @@ impl BlankWindow {
                 |this, _, event: &ListNotice, cx| match event {
                     ListNotice::Opened(open) => this.open_page_target(open.clone(), cx),
                     ListNotice::FindChanged { clear_selection } => {
-                        this.list_rows = LIST_ROWS;
                         let clear_selection = *clear_selection;
                         this.list
                             .update(cx, |list, cx| list.restart(clear_selection, cx));
@@ -2268,7 +2263,7 @@ impl BlankWindow {
         };
         self.list
             .update(cx, |list, cx| list.set_store(store.clone(), cx));
-        let rows = self.list_rows;
+        let (page_no, per_page, page_size_known) = self.list.read(cx).page_request();
         let query = self
             .chosen_finds
             .borrow()
@@ -2277,9 +2272,17 @@ impl BlankWindow {
             .unwrap_or_default();
         let search = query.search.clone();
         let filters = query.filters.clone();
+        let limit = if page_size_known { per_page } else { 0 };
+        let offset = if page_size_known {
+            page_no.saturating_sub(1).saturating_mul(per_page as usize)
+        } else {
+            0
+        };
+        let offset = u32::try_from(offset).unwrap_or(u32::MAX);
+        let probe = !page_size_known;
         let Some(read) = store
             .read(cx)
-            .list_find(&id, scope.as_deref(), rows, 0, query, cx)
+            .list_find(&id, scope.as_deref(), limit, offset, query, cx)
         else {
             return;
         };
@@ -2301,6 +2304,24 @@ impl BlankWindow {
                         return;
                     }
                 };
+                let actual_size = page.look.per_page;
+                if probe || actual_size != per_page {
+                    this.list
+                        .update(cx, |list, _cx| list.learn_page_size(actual_size));
+                    this.load_list(cx);
+                    cx.notify();
+                    return;
+                }
+                let target = this.list.read(cx).page_request().0;
+                if let Some(total) = page.matching {
+                    let last = page_count(total, actual_size);
+                    if target > last {
+                        this.list.update(cx, |list, _cx| list.clamp_page(last));
+                        this.load_list(cx);
+                        cx.notify();
+                        return;
+                    }
+                }
                 let board_declared = page.views.board.is_some();
                 let mut board_showing = Vec::new();
                 let mut board_include = Vec::new();
@@ -2628,7 +2649,6 @@ impl BlankWindow {
                     let choices = book.entry(list.clone()).or_default();
                     choices.search.clear();
                     choices.filters = filters;
-                    self.list_rows = LIST_ROWS;
                 }
                 self.go_to(Place::List(list.clone()), cx);
                 if filters_set {
@@ -2671,7 +2691,6 @@ impl BlankWindow {
                 self.chosen_scopes.remove(&id);
             }
         }
-        self.list_rows = LIST_ROWS;
         self.list.update(cx, |list, cx| list.to_top(cx));
         self.load_list(cx);
         cx.notify();

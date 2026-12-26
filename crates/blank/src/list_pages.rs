@@ -1,9 +1,98 @@
 //! A list shown one page of rows at a time: which page holds a row, which page numbers
 //! stand under the table and how many rows the page shows.
 
-use blank_core::ListLook;
+use blank_core::{ListLook, ListPage};
 
 use crate::list_choices::grouped;
+
+use super::ListView;
+
+/// Where a list is in its pages: the page asked for, the page shown, and the page size
+/// the window last learned from the list.
+pub(super) struct Pages {
+    page: usize,
+    shown: usize,
+    shown_per_page: u32,
+    per_page: Option<u32>,
+}
+
+impl Default for Pages {
+    fn default() -> Self {
+        Self {
+            page: 1,
+            shown: 0,
+            shown_per_page: 0,
+            per_page: None,
+        }
+    }
+}
+
+impl Pages {
+    fn request(&self) -> (usize, u32, bool) {
+        (
+            self.page.max(1),
+            self.per_page.unwrap_or(ListLook::PAGE_ROWS),
+            self.per_page.is_some(),
+        )
+    }
+
+    fn learn(&mut self, per_page: u32) {
+        self.per_page = Some(ListLook::page_rows(per_page));
+    }
+
+    fn clamp(&mut self, last: usize) {
+        self.page = last.max(1);
+    }
+
+    /// Forgets the pages while another list is opened.
+    pub(super) fn reset(&mut self) {
+        self.page = 1;
+        self.shown = 0;
+        self.shown_per_page = 0;
+        self.per_page = None;
+    }
+
+    /// Starts again at the first page, as a new search, sort, filter or saved view does.
+    pub(super) fn restart(&mut self) {
+        self.page = 1;
+    }
+
+    /// Starts again at the first page of the same list, as another process does.
+    pub(super) fn first_page(&mut self) {
+        self.page = 1;
+    }
+
+    /// Notes that the page could not be read and is no longer on screen.
+    pub(super) fn failed(&mut self) {
+        self.shown = 0;
+    }
+
+    /// Notes that `page` is now on screen, and whether the page or its size changed.
+    pub(super) fn take_upon_show(&mut self, page: &ListPage) -> bool {
+        let per_page = page.look.per_page;
+        let changed = self.shown == 0 || self.shown != self.page || self.shown_per_page != per_page;
+        self.shown = self.page;
+        self.shown_per_page = per_page;
+        self.per_page = Some(per_page);
+        changed
+    }
+}
+
+impl ListView {
+    /// The page asked for, the size it holds and whether that size is known yet.
+    pub fn page_request(&self) -> (usize, u32, bool) {
+        self.pages.request()
+    }
+
+    pub fn learn_page_size(&mut self, per_page: u32) {
+        self.pages.learn(per_page);
+    }
+
+    /// Moves the page asked for to `last`, for when it no longer exists.
+    pub fn clamp_page(&mut self, last: usize) {
+        self.pages.clamp(last);
+    }
+}
 
 /// How many pages a list of `total` matching rows has at `per_page` rows a page. Always at
 /// least one.

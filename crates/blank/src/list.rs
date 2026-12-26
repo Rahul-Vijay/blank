@@ -246,6 +246,8 @@ pub struct ListView {
     /// The process whose rows are shown, when only one.
     scope: Option<String>,
     page: Option<ListPage>,
+    /// Where the list is in its pages, and how many rows its pages hold.
+    pages: list_pages::Pages,
     rooms: Vec<ColumnRoom>,
     name_column: Option<usize>,
     /// What the header row keeps for the column menu and the Columns list.
@@ -294,6 +296,7 @@ impl Default for ListView {
             filter_events: None,
             scope: None,
             page: None,
+            pages: list_pages::Pages::default(),
             rooms: Vec::new(),
             name_column: None,
             column_state: Default::default(),
@@ -800,6 +803,7 @@ impl ListView {
     /// read again, keeping the ticked rows and an open new-row form unless `clear_selection`
     /// is true.
     pub fn restart(&mut self, clear_selection: bool, cx: &mut Context<Self>) {
+        self.pages.restart();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         if clear_selection {
@@ -835,10 +839,20 @@ impl ListView {
 
     /// Shows these columns and rows.
     pub fn show(&mut self, page: ListPage, cx: &mut Context<Self>) {
+        let page_changed = self.pages.take_upon_show(&page);
         self.column_state.show();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         self.open_menu_row.set(None);
+        if page_changed {
+            self.selected.clear();
+            self.selection_bar = None;
+            self.selection_events = None;
+            self.cursor = None;
+            self.picked_row = None;
+            self.scroll = UniformListScrollHandle::new();
+            self.form_scroll = ScrollHandle::new();
+        }
         list_select::prune(&mut self.selected, &page.row_keys);
         if self.selected.is_empty() {
             self.selection_bar = None;
@@ -868,6 +882,7 @@ impl ListView {
 
     /// Shows nothing, while another list is being read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.pages.reset();
         self.close_form();
         self.search_debounce = None;
         self.column_state.clear();
@@ -896,6 +911,7 @@ impl ListView {
 
     /// Goes back to the first row.
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
+        self.pages.first_page();
         self.close_form();
         self.column_state.show();
         self.row_menus.borrow_mut().clear();
@@ -1133,6 +1149,7 @@ impl ListView {
 
     /// Says why this list could not be read and drops the page.
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
+        self.pages.failed();
         self.problem = Some(reason.into());
         self.close_form();
         self.column_state.clear();
