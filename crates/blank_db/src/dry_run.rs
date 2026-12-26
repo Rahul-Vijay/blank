@@ -4,7 +4,7 @@ use crate::workspace::{MOST_ROW_CHARS, ReadRows, cut_rows, trimmed_query};
 use anyhow::Context;
 use blank_core::{
     BoardPage, CalendarPage, History, ListPage, ListSummary, ListViewKind, Origin, Page,
-    PageSummary, Sheet, SheetRef, TodayItem,
+    PageSummary, Sheet, SheetRef, TimelinePage, TodayItem,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgDatabaseError;
@@ -15,12 +15,15 @@ use sqlx::{AssertSqlSafe, PgConnection};
 pub enum Screen {
     /// What Today shows.
     Today,
-    /// One list, by its id, shown as its columns unless `view` asks for its board or its
-    /// calendar. `month` is `YYYY-MM` for a calendar; `None` is this month.
+    /// One list, by its id, shown as its columns unless `view` asks for its board, its
+    /// calendar or its timeline. `month` is `YYYY-MM` for a calendar or timeline; `None`
+    /// is this month for a calendar and the days around today for a timeline. `week` is
+    /// any day of the week to show for a calendar; `None` shows the month.
     List {
         list: String,
         view: Option<ListViewKind>,
         month: Option<String>,
+        week: Option<String>,
     },
     /// One sheet, by its kind and key.
     Sheet { kind: String, key: String },
@@ -50,6 +53,7 @@ pub enum ScreenView {
         page: ListPage,
         board: Option<Box<BoardPage>>,
         calendar: Option<Box<CalendarPage>>,
+        timeline: Option<Box<TimelinePage>>,
     },
     Sheet {
         sheet: Sheet,
@@ -1129,7 +1133,12 @@ async fn load_screen(
     };
     let view = match screen {
         Screen::Today => ScreenView::Today(db.today().await?),
-        Screen::List { list, view, month } => {
+        Screen::List {
+            list,
+            view,
+            month,
+            week: _,
+        } => {
             let Some(summary) = workspace
                 .lists
                 .iter()
@@ -1191,6 +1200,7 @@ async fn load_screen(
                 page,
                 board,
                 calendar,
+                timeline: None,
             }
         }
         Screen::Sheet { kind, key } => {

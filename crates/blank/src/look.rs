@@ -37,12 +37,14 @@ pub fn draw(
                 form,
                 view,
                 month,
+                week: _,
             },
             LookView::List {
                 summary: _,
                 page,
                 board,
                 calendar,
+                timeline: _,
             },
         ) => (
             Vec::new(),

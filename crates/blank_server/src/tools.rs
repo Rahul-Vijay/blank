@@ -1197,6 +1197,7 @@ async fn build_preview(
                     list: list.id.clone(),
                     view: None,
                     month: None,
+                    week: None,
                 },
             ));
         }
@@ -1221,6 +1222,7 @@ async fn build_preview(
                         list: id,
                         view: None,
                         month: None,
+                        week: None,
                     },
                 );
                 Some(newest_of(db, up, shown, screen).await?)
@@ -2116,12 +2118,14 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
                 list: list.to_string(),
                 view: as_view,
                 month: month.clone(),
+                week: None,
             },
             LookAt::List {
                 list: list.to_string(),
                 form: asked.form.unwrap_or(false),
                 view: as_view,
                 month,
+                week: None,
             },
         ),
         (_, Some(page), _) => (
@@ -2175,11 +2179,13 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
                 page,
                 board,
                 calendar,
+                timeline,
             } => LookView::List {
                 summary,
                 page,
                 board,
                 calendar,
+                timeline,
             },
             ScreenView::Sheet { sheet, history } => LookView::Sheet { sheet, history },
             ScreenView::Page(page) => LookView::Page { page },

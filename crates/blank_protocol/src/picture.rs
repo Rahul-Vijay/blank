@@ -2,7 +2,7 @@
 
 use blank_core::{
     BoardPage, CalendarPage, History, ListPage, ListSummary, ListViewKind, Page, PageSummary,
-    Sheet, TodayItem,
+    Sheet, TimelinePage, TodayItem,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,8 @@ pub enum LookAt {
     /// What Today shows.
     Today,
     /// One list, by its id. `form` opens its new-row form under the rows. `view` shows
-    /// it as its board or its calendar, with the calendar on `month` when given.
+    /// it as its board, its calendar or its timeline, with the calendar or timeline on
+    /// `month` when given. `week` shows the calendar's week holding that day.
     List {
         list: String,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -22,6 +23,8 @@ pub enum LookAt {
         view: Option<ListViewKind>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         month: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        week: Option<String>,
     },
     /// One sheet, by its kind and key.
     Sheet { kind: String, key: String },
@@ -73,6 +76,9 @@ pub enum LookView {
         /// The list's calendar rows, when the look asked for its calendar.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         calendar: Option<Box<CalendarPage>>,
+        /// The list's timeline rows, when the look asked for its timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<Box<TimelinePage>>,
     },
     Sheet {
         sheet: Sheet,
