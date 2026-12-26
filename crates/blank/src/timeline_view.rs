@@ -115,12 +115,13 @@ fn paint_rect(
     ));
 }
 
-/// Paints the day grid in the body of the timeline: weekend wash and day lines.
+/// Paints the day grid in the body of the timeline: weekend wash, day lines and today.
 fn paint_grid(
     bounds: Bounds<Pixels>,
     window: &mut Window,
     metrics: Metrics,
     scale: Scale,
+    today: Option<i64>,
     left: f64,
     colors: ThemeColors,
 ) {
@@ -209,6 +210,20 @@ fn paint_grid(
                         })
                     };
                 }
+            }
+        }
+        if let Some(today) = today {
+            let x = ((today as f64 - left + 0.5) * f64::from(dw) - 0.5) as f32;
+            if x + 1.0 > 0.0 && x < metrics.days_width {
+                let x = days_left + px(x);
+                paint_rect(
+                    window,
+                    x,
+                    bounds.top(),
+                    x + px(1.0),
+                    bounds.bottom(),
+                    colors.main,
+                );
             }
         }
     });
@@ -633,10 +648,11 @@ impl Render for TimelineView {
         .left_0()
         .size_full();
         let scale = self.scale;
+        let today = self.today;
         let grid = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                paint_grid(bounds, window, metrics, scale, left, colors);
+                paint_grid(bounds, window, metrics, scale, today, left, colors);
             },
         )
         .absolute()
