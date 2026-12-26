@@ -128,7 +128,7 @@ pub(crate) async fn list_views_with(
     settings: Option<&Json>,
 ) -> anyhow::Result<ListViews> {
     let views = ListViews::read(settings.and_then(|settings| settings.get("show_as")));
-    if views.board.is_none() && views.calendar.is_none() {
+    if views.board.is_none() && views.calendar.is_none() && views.timeline.is_none() {
         return Ok(views);
     }
     let shape: Vec<(String, String)> = sqlx::query_as(
@@ -146,7 +146,25 @@ pub(crate) async fn list_views_with(
             (name, day)
         })
         .collect();
-    Ok(views.on_columns(&columns))
+    let mut views = views.on_columns(&columns);
+    if views
+        .timeline
+        .as_ref()
+        .is_some_and(|timeline| timeline.after.is_some())
+    {
+        // `after` only works for a list whose `"rows"` key has one column.
+        let single: bool = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM jsonb_object_keys(blank.list_row_key_map($1))) = 1",
+        )
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await
+        .context("check the list's row key for its timeline")?;
+        if !single && let Some(timeline) = views.timeline.as_mut() {
+            timeline.after = None;
+        }
+    }
+    Ok(views)
 }
 
 /// A positive number the AI wrote, or `None` when the value is not one.
