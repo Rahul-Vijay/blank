@@ -175,6 +175,19 @@ struct MoveDrag {
     timed: bool,
 }
 
+#[derive(Clone)]
+struct StretchDrag {
+    index: usize,
+    start: u16,
+    end: u16,
+}
+
+struct StretchState {
+    index: usize,
+    start: u16,
+    end: u16,
+}
+
 /// A move in progress: what is dragged, how it was grabbed, and where it will land.
 struct MoveState {
     drag: MoveDrag,
@@ -454,11 +467,18 @@ fn timed_block(
     cx: &mut Context<WeekView>,
 ) -> gpui::Div {
     let movable = view.move_enabled && item.row.is_some();
+    let stretchable = view.stretch_enabled && item.row.is_some();
     let faint = view
         .move_state
         .as_ref()
         .is_some_and(|state| state.drag.index == block.index);
-    let height = minute_to_y(block.end - block.start).max(MIN_BLOCK_HEIGHT);
+    let stretch_end = view
+        .stretch_state
+        .as_ref()
+        .filter(|state| state.index == block.index)
+        .map(|state| state.end);
+    let end = stretch_end.unwrap_or(block.end);
+    let height = minute_to_y(end - block.start).max(MIN_BLOCK_HEIGHT);
     let left = block.lane as f32 / block.lanes as f32;
     let width = 1.0 / block.lanes as f32;
     let time = item.time.clone().unwrap_or_else(|| time_text(block.start));
@@ -526,14 +546,44 @@ fn timed_block(
                     cx.new(|_| WeekDragGhost)
                 });
     }
-    div()
+    let mut frame = div()
         .absolute()
         .top(px(minute_to_y(block.start)))
         .left(relative(left))
         .w(relative(width))
         .h(px(height))
         .px(px(1.0))
-        .child(element)
+        .child(element);
+    if stretchable {
+        let entity = cx.entity().downgrade();
+        let drag = StretchDrag {
+            index: block.index,
+            start: block.start,
+            end: block.end,
+        };
+        let mut handle = div()
+            .id(("week-stretch", block.index))
+            .occlude()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(px(6.0))
+            .cursor_ns_resize()
+            .on_drag(drag, move |drag: &StretchDrag, _, window, cx| {
+                let _ = entity.update(cx, |this, cx| this.begin_stretch(drag, window, cx));
+                cx.new(|_| WeekDragGhost)
+            });
+        if let Some(sheet) = &item.opens {
+            let sheet = sheet.clone();
+            handle = handle.on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(WeekEvent::Opened(sheet.clone()));
+            }));
+        }
+        frame = frame.child(handle);
+    }
+    frame
 }
 
 /// The hour the hours open at: 7, or the week's earliest timed item when earlier.
@@ -625,6 +675,10 @@ pub struct WeekView {
     all_day_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The item being dragged, when one is.
     move_state: Option<MoveState>,
+    /// The timed block having its end stretched, when one is.
+    stretch_state: Option<StretchState>,
+    /// Whether the lowest edge of a timed block stretches its end.
+    stretch_enabled: bool,
     /// Keeps the hours following a dragged item near their top or bottom.
     edge_scroll: Option<Task<()>>,
     /// A small view to stand left of `Today` in the heading.
@@ -663,6 +717,8 @@ impl WeekView {
             hours_bounds: Rc::new(RefCell::new(None)),
             all_day_bounds: Rc::new(RefCell::new(None)),
             move_state: None,
+            stretch_state: None,
+            stretch_enabled: false,
             edge_scroll: None,
             heading_switch: None,
         };
@@ -703,6 +759,14 @@ impl WeekView {
     pub fn set_move_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.move_enabled != enabled {
             self.move_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Turns dragging the lowest edge of a timed block to stretch its end on or off.
+    pub fn set_stretch_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.stretch_enabled != enabled {
+            self.stretch_enabled = enabled;
             cx.notify();
         }
     }
@@ -990,11 +1054,70 @@ impl WeekView {
         cx.notify();
     }
 
+    /// Notes that a timed block's end has started being stretched.
+    fn begin_stretch(&mut self, drag: &StretchDrag, window: &mut Window, cx: &mut Context<Self>) {
+        self.stretch_state = Some(StretchState {
+            index: drag.index,
+            start: drag.start,
+            end: drag.end,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Notes where the pointer stretches a timed block's end to.
+    fn stretch_pointer(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(bounds) = *self.hours_bounds.borrow() else {
+            return;
+        };
+        let top = f32::from(bounds.top());
+        let content_y = f32::from(pointer.y) - top - f32::from(self.scroll.offset().y);
+        let steps = (content_y / PX_PER_MINUTE / 15.0).round();
+        let end = (steps * 15.0).clamp(0.0, 1440.0) as u16;
+        if let Some(state) = self.stretch_state.as_mut() {
+            let end = end.max(state.start + 15).min(1440);
+            if state.end != end {
+                state.end = end;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Lets a stretched end go, telling the owner.
+    fn drop_stretch(&mut self, drag: &StretchDrag, cx: &mut Context<Self>) {
+        let Some(state) = self.stretch_state.take() else {
+            return;
+        };
+        let Some(item) = self.items.get(drag.index) else {
+            cx.notify();
+            return;
+        };
+        let row = item.row.clone();
+        if state.end != drag.end
+            && let Some(row) = row
+        {
+            let end_day = item.day.clone();
+            if let Some(item) = self.items.get_mut(drag.index) {
+                item.end_day = Some(end_day.clone());
+                item.end_minute = Some(state.end);
+            }
+            cx.emit(WeekEvent::Stretched {
+                row,
+                end_day,
+                end_minute: state.end,
+            });
+        }
+        cx.notify();
+    }
+
     /// Escape puts a dragged item back where it was.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.move_state.is_some() && event.keystroke.key == "escape" {
+        if (self.move_state.is_some() || self.stretch_state.is_some())
+            && event.keystroke.key == "escape"
+        {
             cx.stop_active_drag(window);
             self.move_state = None;
+            self.stretch_state = None;
             self.edge_scroll = None;
             cx.notify();
             cx.stop_propagation();
@@ -1462,9 +1585,11 @@ impl EventEmitter<WeekEvent> for WeekView {}
 
 impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.move_state.is_some() && !cx.has_active_drag() {
-            self.move_state = None;
-            self.edge_scroll = None;
+        if !cx.has_active_drag() {
+            if self.move_state.take().is_some() {
+                self.edge_scroll = None;
+            }
+            self.stretch_state = None;
         }
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
@@ -1477,11 +1602,21 @@ impl Render for WeekView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
             .on_drop(cx.listener(|this, drag: &MoveDrag, _, cx| this.drop_move(drag, cx)))
+            .on_drop(cx.listener(|this, drag: &StretchDrag, _, cx| this.drop_stretch(drag, cx)))
             .on_drag_move::<MoveDrag>(move |event: &gpui::DragMoveEvent<MoveDrag>, _, cx| {
                 let pointer = event.event.position;
                 drag_moves
                     .update(cx, |this, cx| this.move_pointer(pointer, cx))
                     .ok();
+            })
+            .on_drag_move::<StretchDrag>({
+                let stretch_moves = cx.entity().downgrade();
+                move |event: &gpui::DragMoveEvent<StretchDrag>, _, cx| {
+                    let pointer = event.event.position;
+                    stretch_moves
+                        .update(cx, |this, cx| this.stretch_pointer(pointer, cx))
+                        .ok();
+                }
             })
             .flex()
             .flex_col()
