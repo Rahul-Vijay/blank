@@ -825,6 +825,10 @@ fn block_cell(
                 None => frame(div()).h(px(height)).into_any_element(),
             }
         }
+        Block::Timeline { .. } => {
+            let height = height.unwrap_or(CALENDAR_BLOCK_HEIGHT);
+            frame(div()).h(px(height)).into_any_element()
+        }
         Block::Action { label, act, ask } => {
             if !ask.is_empty() {
                 let button = Button::new(("page-action", index), label.clone()).disabled(true);

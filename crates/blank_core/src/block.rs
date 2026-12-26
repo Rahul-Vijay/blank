@@ -20,6 +20,8 @@ const MOST_COLUMNS: usize = 12;
 const MOST_CARDS: usize = 200;
 /// The most items a calendar keeps.
 const MOST_ITEMS: usize = 1000;
+/// The most bars a timeline keeps.
+const MOST_BARS: usize = 200;
 /// The most characters a text block's body keeps.
 const MOST_BODY: usize = 2000;
 /// The most entries an action's ask keeps.
@@ -170,6 +172,33 @@ pub struct CalendarItem {
     /// be moved to another day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<Value>,
+}
+
+/// One bar of a timeline: one thing from its first day to its last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineBar {
+    /// The bar's name.
+    pub name: String,
+    /// One quiet line under the name.
+    #[serde(default)]
+    pub detail: String,
+    /// The first day as `YYYY-MM-DD`.
+    pub start: String,
+    /// The last day as `YYYY-MM-DD`, when it lasts later than its first day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    /// The id other bars name in `after`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The ids of the bars this one comes after.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
+    /// The kind of sheet the bar opens, if it opens one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    /// The key of the sheet the bar opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// How a chart draws its series.
@@ -484,6 +513,14 @@ pub enum Block {
         #[serde(default)]
         items: Vec<CalendarItem>,
     },
+    /// Things as bars from their first day to their last.
+    Timeline {
+        /// The timeline's title.
+        title: String,
+        /// The bars, in the order given.
+        #[serde(default)]
+        bars: Vec<TimelineBar>,
+    },
     /// A heading, a few words, or both.
     Text {
         /// A heading, when there is one.
@@ -608,6 +645,14 @@ impl Block {
                     }
                 }
             }
+            Block::Timeline { bars, .. } => {
+                for bar in bars {
+                    if bar.sheet.as_deref().is_some_and(|sheet| !known(sheet)) {
+                        bar.sheet = None;
+                        bar.key = None;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -627,6 +672,7 @@ impl Block {
             "rows" => rows_block(object),
             "board" => board_block(object),
             "calendar" => calendar_block(object),
+            "timeline" => timeline_block(object),
             "text" => text_block(object),
             "action" => {
                 let button = ActionButton::from_value(value)?;
@@ -1047,6 +1093,61 @@ fn calendar_block(object: &Map<String, Value>) -> Option<Block> {
         }
     }
     Some(Block::Calendar { title, items })
+}
+
+/// Reads a timeline block, leaving out a bar without a name or a start that is not a real
+/// day written `YYYY-MM-DD`. Its bars may be empty.
+fn timeline_block(object: &Map<String, Value>) -> Option<Block> {
+    let title = text(object.get("title"))?;
+    let raw_bars = object.get("bars")?.as_array()?;
+    let mut bars = Vec::new();
+    for entry in raw_bars {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let Some(name) = text(entry.get("name")) else {
+            continue;
+        };
+        let Some(Value::String(start)) = entry.get("start") else {
+            continue;
+        };
+        if !real_day(start) {
+            continue;
+        }
+        let end = match entry.get("end") {
+            Some(Value::String(end)) if real_day(end) && end.as_str() >= start.as_str() => {
+                Some(end.clone())
+            }
+            _ => None,
+        };
+        let detail = text(entry.get("detail")).unwrap_or_default();
+        let id = text(entry.get("id"));
+        let after = timeline_after(entry.get("after"));
+        let (sheet, key) = sheet_link(entry);
+        bars.push(TimelineBar {
+            name,
+            detail,
+            start: start.clone(),
+            end,
+            id,
+            after,
+            sheet,
+            key,
+        });
+        if bars.len() == MOST_BARS {
+            break;
+        }
+    }
+    Some(Block::Timeline { title, bars })
+}
+
+/// Reads a timeline bar's `after`: one id or a list of ids, read as text.
+fn timeline_after(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(items)) => items.iter().filter_map(|item| text(Some(item))).collect(),
+        Some(item) => text(Some(item)).into_iter().collect(),
+        None => Vec::new(),
+    }
 }
 
 /// Reads a text block. `None` when it has both no heading and no body.
