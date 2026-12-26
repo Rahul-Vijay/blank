@@ -253,8 +253,19 @@ fn paint_dependencies(
                 if b_left > x1 {
                     paint_line(window, point(x1, ya), point(x1, yb), color);
                     paint_line(window, point(x1, yb), point(b_left, yb), color);
-                    paint_arrowhead(window, point(b_left, yb), color);
+                } else {
+                    let channel = if later.row >= earlier.row {
+                        bounds.top() + px((earlier.row + 1) as f32 * ROW_HEIGHT + scroll_y)
+                    } else {
+                        bounds.top() + px(earlier.row as f32 * ROW_HEIGHT + scroll_y)
+                    };
+                    let x2 = b_left - px(8.0);
+                    paint_line(window, point(x1, ya), point(x1, channel), color);
+                    paint_line(window, point(x1, channel), point(x2, channel), color);
+                    paint_line(window, point(x2, channel), point(x2, yb), color);
+                    paint_line(window, point(x2, yb), point(b_left, yb), color);
                 }
+                paint_arrowhead(window, point(b_left, yb), color);
             }
         }
     });
