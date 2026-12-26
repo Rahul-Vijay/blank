@@ -857,7 +857,12 @@ pub(crate) async fn list_declaration(
             || views
                 .calendar
                 .as_ref()
-                .is_some_and(|view| view.day == column)
+                .is_some_and(|view| view.day == column || view.end.as_deref() == Some(column))
+            || views.timeline.as_ref().is_some_and(|view| {
+                view.start == column
+                    || view.end.as_deref() == Some(column)
+                    || view.after.as_deref() == Some(column)
+            })
     };
     let mut columns = Vec::new();
     if let Some(Json::Object(edit)) = settings.get("edit") {
