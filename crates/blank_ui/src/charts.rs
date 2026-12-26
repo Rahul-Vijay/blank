@@ -1,10 +1,59 @@
 use blank_theme::ThemeColors;
 use gpui::{
-    App, Bounds, Font, FontStyle, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextAlign,
-    TextRun, Window, fill, point, px, size,
+    App, Bounds, DispatchPhase, Entity, Font, FontStyle, FontWeight, Hsla, MouseExitEvent,
+    MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun, Window, fill,
+    point, px, size,
 };
 
 use crate::{UI_FONT, ui_font_features};
+
+/// What a part remembers between frames: the label under the pointer and where it is.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ChartMemory {
+    /// The index of the label under the pointer, when there is one.
+    pub hovered: Option<usize>,
+    /// Where the pointer stands, when it is over a label.
+    pub pointer: Option<Point<Pixels>>,
+}
+
+/// Records the label under the pointer and where it is, redrawing when either changes.
+/// `locate` gives the label's index for a pointer, or `None` when it is off the plot.
+pub(crate) fn track_pointer(
+    window: &mut Window,
+    state: &Entity<ChartMemory>,
+    locate: impl Fn(Point<Pixels>) -> Option<usize> + 'static,
+) {
+    let move_state = state.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let hovered = locate(event.position);
+        let pointer = hovered.map(|_| event.position);
+        let (was_hovered, was_pointer) = {
+            let memory = move_state.read(cx);
+            (memory.hovered, memory.pointer)
+        };
+        if was_hovered != hovered || was_pointer != pointer {
+            move_state.update(cx, |memory, _| {
+                memory.hovered = hovered;
+                memory.pointer = pointer;
+            });
+            window.refresh();
+        }
+    });
+    let exit_state = state.clone();
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || exit_state.read(cx).hovered.is_none() {
+            return;
+        }
+        exit_state.update(cx, |memory, _| {
+            memory.hovered = None;
+            memory.pointer = None;
+        });
+        window.refresh();
+    });
+}
 
 /// The painted text styles shared by the charts.
 #[derive(Clone, Copy)]

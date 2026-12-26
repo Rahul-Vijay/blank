@@ -1,17 +1,20 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Bounds, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, RenderOnce,
-    SharedString, StrokeOptions, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, ElementId, Entity, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
+    RenderOnce, SharedString, StrokeOptions, Window, canvas, div, fill, point, prelude::*, px,
+    size,
 };
 
 use crate::charts::{
-    ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale, draw_grid,
-    draw_header, draw_no_data, draw_x_labels, fitting_labels, series_color,
+    ChartMemory, ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale,
+    draw_grid, draw_header, draw_no_data, draw_x_labels, fitting_labels, series_color,
+    track_pointer,
 };
 
 /// A line chart: one line per series through its values in label order.
 #[derive(IntoElement)]
 pub struct LineChart {
+    id: Option<ElementId>,
     title: SharedString,
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
@@ -22,11 +25,18 @@ impl LineChart {
     /// Creates a line chart with a title.
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
+            id: None,
             title: title.into(),
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
         }
+    }
+
+    /// Gives the chart its identity, so it can remember the label under the pointer.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
     }
 
     /// Sets the labels along the bottom.
@@ -49,14 +59,17 @@ impl LineChart {
 }
 
 impl RenderOnce for LineChart {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let LineChart {
+            id,
             title,
             labels,
             series,
             format,
         } = self;
+        let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
+        let state = window.use_keyed_state(key, cx, |_, _| ChartMemory::default());
         div()
             .relative()
             .w_full()
@@ -73,7 +86,7 @@ impl RenderOnce for LineChart {
                             colors: &colors,
                             format: &format,
                         };
-                        draw_line_chart(&ctx, &title, &labels, &series, window, cx);
+                        draw_line_chart(&ctx, &title, &labels, &series, &state, window, cx);
                     },
                 )
                 .absolute()
@@ -91,6 +104,7 @@ fn draw_line_chart(
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
+    state: &Entity<ChartMemory>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -147,6 +161,29 @@ fn draw_line_chart(
             })
             .collect()
     };
+    let locate_xs = xs.clone();
+    let locate_plot = plot;
+    let first = visible.start;
+    track_pointer(window, state, move |position| {
+        if position.x < locate_plot.left
+            || position.x > locate_plot.right
+            || position.y < locate_plot.top
+            || position.y > locate_plot.bottom
+        {
+            return None;
+        }
+        let mut nearest = 0usize;
+        let mut distance = (position.x - locate_xs[0]).abs();
+        for (index, x) in locate_xs.iter().enumerate().skip(1) {
+            let next = (position.x - *x).abs();
+            if next < distance {
+                distance = next;
+                nearest = index;
+            }
+        }
+        Some(first + nearest)
+    });
+    let hovered = state.read(cx).hovered;
     for (series_index, item) in series.iter().enumerate() {
         let color = series_color(ctx.colors, item, series_index);
         let mut builder =
@@ -192,11 +229,40 @@ fn draw_line_chart(
                 };
                 let y = plot.y_for(value, &scale);
                 let outer = Bounds::new(point(x - px(6.0), y - px(6.0)), size(px(12.0), px(12.0)));
-                window.paint_quad(fill(outer, ctx.colors.bg).corner_radii(px(4.0)));
+                window.paint_quad(fill(outer, ctx.colors.bg).corner_radii(px(6.0)));
                 let inner = Bounds::new(point(x - px(4.0), y - px(4.0)), size(px(8.0), px(8.0)));
-                window.paint_quad(fill(inner, color).corner_radii(px(2.0)));
+                window.paint_quad(fill(inner, color).corner_radii(px(4.0)));
                 break;
             }
+        }
+    }
+    if let Some(local) = hovered
+        .and_then(|index| index.checked_sub(visible.start))
+        .filter(|index| *index < visible_count)
+    {
+        let x = xs[local];
+        let hairline = Bounds::new(
+            point(x - px(0.5), plot.top),
+            size(px(1.0), (plot.bottom - plot.top).max(px(0.0))),
+        );
+        window.paint_quad(fill(hairline, ctx.colors.edge));
+        let index = visible.start + local;
+        for (series_index, item) in series.iter().enumerate() {
+            let Some(value) = item
+                .values
+                .get(index)
+                .copied()
+                .filter(|value| value.is_finite())
+            else {
+                continue;
+            };
+            let y = plot.y_for(value, &scale);
+            let outer = Bounds::new(point(x - px(6.0), y - px(6.0)), size(px(12.0), px(12.0)));
+            window.paint_quad(fill(outer, ctx.colors.bg).corner_radii(px(6.0)));
+            let inner = Bounds::new(point(x - px(4.0), y - px(4.0)), size(px(8.0), px(8.0)));
+            window.paint_quad(
+                fill(inner, series_color(ctx.colors, item, series_index)).corner_radii(px(4.0)),
+            );
         }
     }
     draw_x_labels(
