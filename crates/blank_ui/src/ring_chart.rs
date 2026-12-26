@@ -12,6 +12,8 @@ use crate::share_chart::{share_color, whole_percents};
 
 const MAX_DIAMETER: f32 = 200.0;
 const MIN_BAND: f32 = 14.0;
+const STACK_WIDTH: f32 = 360.0;
+const STACK_GAP: f32 = 12.0;
 const KEY_GAP: f32 = 20.0;
 const KEY_SQUARE: f32 = 8.0;
 const KEY_SQUARE_GAP: f32 = 6.0;
@@ -165,9 +167,32 @@ fn draw_ring_chart(
     }
     let room_height = f32::from((bounds.bottom() - title_bottom).max(px(0.0)));
     let room_width = f32::from(bounds.size.width.max(px(0.0)));
-    let diameter = room_height.min(MAX_DIAMETER).min(room_width).max(0.0);
-    let ring_top = f32::from(title_bottom) + ((room_height - diameter) * 0.5).max(0.0);
-    let center_x = f32::from(bounds.left()) + diameter * 0.5;
+    let stacked = room_width < STACK_WIDTH;
+    let key_height = parts.len() as f32 * KEY_ROW;
+    let diameter = if stacked {
+        (room_height - key_height - STACK_GAP)
+            .min(MAX_DIAMETER)
+            .min(room_width)
+            .max(0.0)
+    } else {
+        room_height.min(MAX_DIAMETER).min(room_width).max(0.0)
+    };
+    let group_height = if stacked {
+        diameter + STACK_GAP + key_height
+    } else {
+        diameter.max(key_height)
+    };
+    let group_top = f32::from(title_bottom) + ((room_height - group_height) * 0.5).max(0.0);
+    let ring_top = if stacked {
+        group_top
+    } else {
+        group_top + (group_height - diameter) * 0.5
+    };
+    let center_x = if stacked {
+        f32::from(bounds.left()) + room_width * 0.5
+    } else {
+        f32::from(bounds.left()) + diameter * 0.5
+    };
     let center_y = ring_top + diameter * 0.5;
     let outer = diameter * 0.5;
     let band = (diameter / 6.0).max(MIN_BAND).min(outer);
@@ -215,9 +240,18 @@ fn draw_ring_chart(
         .fold(px(0.0), Pixels::max);
     let text_offset = px(KEY_SQUARE + KEY_SQUARE_GAP);
     let col_gap = px(KEY_COLUMN_GAP);
-    let key_left = bounds.left() + px(diameter) + px(KEY_GAP);
+    let key_at = if stacked {
+        bounds.left()
+    } else {
+        bounds.left() + px(diameter) + px(KEY_GAP)
+    };
+    let available = if stacked {
+        bounds.size.width
+    } else {
+        (bounds.right() - key_at).max(px(0.0))
+    };
     let fixed = text_offset + col_gap + fig_width + col_gap + pct_width;
-    let label_max = (bounds.right() - key_left - fixed).max(px(0.0));
+    let label_max = (available - fixed).max(px(0.0));
     let names: Vec<SharedString> = parts
         .iter()
         .map(|part| ellipsize(window, &part.label, label_max, META, colors.soft))
@@ -226,11 +260,20 @@ fn draw_ring_chart(
         .iter()
         .map(|name| text_width(window, name, META, colors.soft))
         .fold(px(0.0), Pixels::max);
+    let block_width = fixed + name_width;
+    let key_left = if stacked {
+        bounds.left() + ((bounds.size.width - block_width) * 0.5).max(px(0.0))
+    } else {
+        key_at
+    };
     let label_left = key_left + text_offset;
     let fig_left = label_left + name_width + col_gap;
     let pct_left = fig_left + fig_width + col_gap;
-    let key_height = px(parts.len() as f32 * KEY_ROW);
-    let key_top = px(ring_top) + (px(diameter) - key_height) * 0.5;
+    let key_top = if stacked {
+        px(ring_top + diameter + STACK_GAP)
+    } else {
+        px(group_top + (group_height - key_height) * 0.5)
+    };
     for (ordinal, part) in parts.iter().enumerate() {
         let y = key_top + px(ordinal as f32 * KEY_ROW);
         let square_top = y + px(((KEY_ROW - KEY_SQUARE) * 0.5).max(0.0));
