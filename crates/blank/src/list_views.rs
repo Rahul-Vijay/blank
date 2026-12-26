@@ -21,6 +21,9 @@ use crate::calendar_view::{self, CalendarEvent, CalendarView};
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
+#[path = "list_calendar.rs"]
+mod list_calendar;
+
 /// How narrow a window is before the switch shows only its icons.
 const NARROW_VIEW_WIDTH: f32 = 1000.0;
 /// The column's value that marks a card with no value; see `board_block`.
@@ -394,6 +397,14 @@ impl ListView {
             .or_else(|| self.views.scene_today.clone())
     }
 
+    /// Whether the list's calendar declares an end column.
+    fn calendar_end_declared(&self) -> bool {
+        self.page
+            .as_ref()
+            .and_then(|page| page.views.calendar.as_ref())
+            .is_some_and(|calendar| calendar.end.is_some())
+    }
+
     /// The first and last days the shown calendar month covers, as `YYYY-MM-DD`.
     pub fn calendar_span(&self, cx: &App) -> Option<(String, String)> {
         if let Some(entry) = self.views.calendar_view.as_ref() {
@@ -408,7 +419,7 @@ impl ListView {
         calendar_view::order_items_by_time(&mut calendar.items);
         let block = calendar_block(&calendar);
         let add = calendar.add.is_some();
-        let moving = calendar.move_day.is_some();
+        let moving = list_calendar::can_move(&calendar, self.calendar_end_declared());
         if let Some(entry) = self.views.calendar_view.as_ref() {
             entry.view.update(cx, |view, cx| {
                 view.set_block(&block, cx);
@@ -520,11 +531,12 @@ impl ListView {
             .calendar
             .as_ref()
             .is_some_and(|calendar| calendar.add.is_some());
+        let end_declared = self.calendar_end_declared();
         let moving = self
             .views
             .calendar
             .as_ref()
-            .is_some_and(|calendar| calendar.move_day.is_some());
+            .is_some_and(|calendar| list_calendar::can_move(calendar, end_declared));
         let view = cx.new(|cx| {
             let mut view = CalendarView::new(&block, &today, cx);
             view.set_add_enabled(add, cx);
@@ -606,24 +618,11 @@ impl ListView {
                     else {
                         return;
                     };
-                    let value = if move_day.time {
-                        match &item.time {
-                            Some(time) => format!("{day} {time}"),
-                            None => day.clone(),
-                        }
-                    } else {
-                        day.clone()
-                    };
-                    let mut set = JsonMap::new();
-                    set.insert(move_day.column.clone(), Json::String(value));
-                    let mut change = JsonMap::new();
-                    change.insert("op".to_string(), Json::String("update".to_string()));
-                    change.insert("table".to_string(), Json::String(move_day.table.clone()));
-                    change.insert("key".to_string(), row.clone());
-                    change.insert("set".to_string(), Json::Object(set));
-                    Json::Object(change)
+                    list_calendar::move_change(move_day, item, day, None)
                 };
-                self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
+                if let Some(change) = change {
+                    self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
+                }
             }
         }
     }
