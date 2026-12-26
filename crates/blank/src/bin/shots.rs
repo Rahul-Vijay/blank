@@ -8366,6 +8366,111 @@ mod macos {
         view.into()
     }
 
+    fn chart_page_from(
+        built: &str,
+        period: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = overview_window(window, cx);
+        let page = blank_core::Page::from_json(built).expect("the chart picture page reads");
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |shown, cx| {
+                shown.show(page, cx);
+                if let Some(name) = period {
+                    shown.choose_period_for_scene(0, name, cx);
+                }
+            });
+        });
+        view.into()
+    }
+
+    const CG_STACKED_PERIODS: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"bar","title":"Jobs by month","stacked":true,"format":"FM999,990",
+       "periods":[
+        {"name":"This year","labels":["Sep","Oct","Nov","Dec"],
+         "series":[{"name":"Started","values":[6,9,7,11],"color":"blue"},{"name":"Finished","values":[5,8,8,6],"color":"green"}]},
+        {"name":"Last year","labels":["Sep","Oct","Nov","Dec"],
+         "series":[{"name":"Started","values":[4,7,9,8],"color":"blue"},{"name":"Finished","values":[3,6,7,7],"color":"green"}]},
+        {"name":"Two years ago","labels":["Sep","Oct","Nov","Dec"],
+         "series":[{"name":"Started","values":[5,5,8,10],"color":"blue"},{"name":"Finished","values":[4,5,6,9],"color":"green"}]}]}
+    ]]}"#;
+    const CG_SIDEWAYS_ONE: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"bar","title":"Top customers","format":"FM$999,999,990",
+       "sideways":true,"height":360,
+       "labels":["Acme Construction Ltd","Brightside Bakery","Cedar and Pine Interiors",
+                 "Dunmore Plumbing Co","Eastgate Electrical","Fairview Landscapes"],
+       "series":[{"name":"Revenue","values":[59000,36000,29000,24000,21000,18000]}]}
+    ]]}"#;
+    const CG_SIDEWAYS_STACKED: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"bar","title":"Jobs by month","sideways":true,"stacked":true,
+       "height":320,"labels":["Sep","Oct","Nov","Dec","Jan","Feb"],
+       "series":[{"name":"Started","values":[6,9,7,11,8,10],"color":"blue"},
+                 {"name":"Finished","values":[5,8,8,6,9,7],"color":"green"},
+                 {"name":"Billed","values":[4,6,5,7,6,8],"color":"amber"}]}
+    ]]}"#;
+    const CG_LINE_TARGET: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"line","title":"Money due by month","format":"FM$999,999,990",
+       "labels":["Sep","Oct","Nov","Dec"],
+       "series":[{"name":"Due","values":[12000,18000,15000,26000]}],
+       "target":{"value":20000}}
+    ]]}"#;
+    const CG_PERIOD_TARGET: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"bar","title":"Jobs by month","format":"FM999,990",
+       "periods":[
+        {"name":"This year","labels":["Sep","Oct","Nov","Dec"],
+         "series":[{"name":"Started","values":[6,9,7,11]}],"target":{"value":8,"label":"Goal"}},
+        {"name":"Last year","labels":["Sep","Oct","Nov","Dec"],
+         "series":[{"name":"Started","values":[4,7,9,8]}],"target":{"value":10,"label":"Goal"}}]}
+    ]]}"#;
+    const CG_RING_SHARE: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"ring","title":"Where the money comes from","format":"FM$999,990",
+       "labels":["Repairs","Installs","Inspections","Other"],
+       "series":[{"name":"Revenue","values":[42000,31000,18000,9000]}],
+       "colors":["blue","amber","teal","red"]},
+      {"kind":"chart","shape":"share","title":"Where the money comes from","format":"FM$999,990",
+       "labels":["Repairs","Installs","Inspections","Other"],
+       "series":[{"name":"Revenue","values":[42000,31000,18000,9000]}],
+       "colors":["blue","amber","teal","red"],"target":{"value":49000,"label":"Goal"}}
+    ]]}"#;
+    const CG_UNFIT_SHAPES: &str = r#"{"rows":[[
+      {"kind":"chart","shape":"line","title":"Stacked line","stacked":true,"format":"FM999,990",
+       "labels":["Sep","Oct","Nov","Dec"],
+       "series":[{"name":"Started","values":[6,9,7,11]},
+                 {"name":"Finished","values":[5,8,8,6]}]},
+      {"kind":"chart","shape":"ring","title":"Sideways ring","sideways":true,"format":"FM999,990",
+       "labels":["Paid","Sent"],"series":[{"name":"Invoices","values":[12,4]}],
+       "colors":["green","amber"]}
+    ]]}"#;
+
+    fn page_chart_cg_stacked_periods(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_STACKED_PERIODS, None, window, cx)
+    }
+
+    fn page_chart_cg_sideways_one(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_SIDEWAYS_ONE, None, window, cx)
+    }
+
+    fn page_chart_cg_sideways_stacked(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_SIDEWAYS_STACKED, None, window, cx)
+    }
+
+    fn page_chart_cg_line_target(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_LINE_TARGET, None, window, cx)
+    }
+
+    fn page_chart_cg_period_target(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_PERIOD_TARGET, Some("Last year"), window, cx)
+    }
+
+    fn page_chart_cg_ring_share(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_RING_SHARE, None, window, cx)
+    }
+
+    fn page_chart_cg_unfit_shapes(window: &mut Window, cx: &mut App) -> AnyView {
+        chart_page_from(CG_UNFIT_SHAPES, None, window, cx)
+    }
+
     /// A field spec for the editable order sheet's pictures.
     fn edit_field(column: &str, kind: FieldKind, required: bool, choices: &[&str]) -> FieldSpec {
         FieldSpec {
@@ -12516,6 +12621,48 @@ mod macos {
                 name: "page-chart-narrow",
                 size: (640.0, 480.0),
                 build: page_chart_narrow,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-cg-stacked-periods",
+                size: (1440.0, 420.0),
+                build: page_chart_cg_stacked_periods,
+                hover: Some((675.0, 250.0)),
+            },
+            Scene {
+                name: "page-chart-cg-sideways-one",
+                size: (1440.0, 560.0),
+                build: page_chart_cg_sideways_one,
+                hover: Some((620.0, 280.0)),
+            },
+            Scene {
+                name: "page-chart-cg-sideways-stacked",
+                size: (1440.0, 520.0),
+                build: page_chart_cg_sideways_stacked,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-cg-line-target",
+                size: (1440.0, 420.0),
+                build: page_chart_cg_line_target,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-cg-period-target",
+                size: (1440.0, 420.0),
+                build: page_chart_cg_period_target,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-cg-ring-share",
+                size: (1440.0, 460.0),
+                build: page_chart_cg_ring_share,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-cg-unfit-shapes",
+                size: (1440.0, 460.0),
+                build: page_chart_cg_unfit_shapes,
                 hover: None,
             },
             Scene {
