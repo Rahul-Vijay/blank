@@ -430,6 +430,8 @@ pub struct TimelineView {
     today: Option<i64>,
     /// The bars shown, in the order of their rows.
     entries: Vec<Entry>,
+    /// Whether bars with a row may be dragged to another day.
+    move_enabled: bool,
     /// Where the rows are scrolled to upwards and downwards.
     rows_scroll: ScrollHandle,
     /// The row under the pointer and the bar under it, if any.
@@ -484,6 +486,7 @@ impl TimelineView {
         Self {
             today: parse_day(today).map(days_from_civil),
             entries: Vec::new(),
+            move_enabled: false,
             rows_scroll: ScrollHandle::new(),
             hovered_row: None,
             hovered_bar: None,
@@ -511,6 +514,14 @@ impl TimelineView {
             self.left_day = self.opening_left(&Metrics::new(width));
         }
         cx.notify();
+    }
+
+    /// Turns dragging a bar to another day on or off.
+    pub fn set_move_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.move_enabled != enabled {
+            self.move_enabled = enabled;
+            cx.notify();
+        }
     }
 
     /// Changes the scale from the switch, keeping the day at the left edge.
@@ -743,10 +754,32 @@ impl TimelineView {
         (row < self.entries.len()).then_some(row)
     }
 
+    /// The days a bar is drawn over.
+    fn effective_days(&self, row: usize) -> Option<(i64, i64)> {
+        let entry = self.entries.get(row)?;
+        Some((entry.start?, entry.end?))
+    }
+
+    /// A bar's left edge, width and days where a pointer at `x_days` and `y_row` touches it.
+    fn bar_hit(
+        &self,
+        row: usize,
+        left: f64,
+        x_days: f32,
+        y_row: f32,
+    ) -> Option<(f32, f32, i64, i64)> {
+        let bar_top = (ROW_HEIGHT - BAR_HEIGHT) * 0.5;
+        if y_row < bar_top || y_row > bar_top + BAR_HEIGHT || x_days < 0.0 {
+            return None;
+        }
+        let (start, end) = self.effective_days(row)?;
+        let (x, width) = bar_rect(start, end, left, self.scale.day_width());
+        (x_days >= x && x_days < x + width).then_some((x, width, start, end))
+    }
+
     /// Which edge of its row a bar wholly outside the days shown puts its arrow on.
     fn edge_arrow(&self, row: usize, metrics: &Metrics, left: f64) -> Option<ArrowSide> {
-        let entry = self.entries.get(row)?;
-        let (start, end) = (entry.start?, entry.end?);
+        let (start, end) = self.effective_days(row)?;
         let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
         let first = left.floor() as i64;
         let last = (left + shown - 1e-4).floor() as i64;
@@ -781,7 +814,8 @@ impl TimelineView {
         hit.then_some(side)
     }
 
-    /// The cursor at `position`: a hand over a name or bar that opens something.
+    /// The cursor at `position`: a hand over something that opens, an open hand on a bar
+    /// that may be moved.
     fn cursor_at(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> CursorStyle {
         let Some(row) = self.row_at(bounds, position) else {
             return CursorStyle::Arrow;
@@ -789,26 +823,31 @@ impl TimelineView {
         let Some(entry) = self.entries.get(row) else {
             return CursorStyle::Arrow;
         };
-        if entry.bar.opens.is_none() {
-            return CursorStyle::Arrow;
-        }
         let metrics = Metrics::new(f32::from(bounds.size.width));
         let x = f32::from(position.x - bounds.left());
-        if x >= metrics.name_width {
-            let x_days = x - metrics.name_width;
-            let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
-                - row as f32 * ROW_HEIGHT;
-            let left = self.shown_left(&metrics);
-            if self.arrow_hit(row, &metrics, left, x_days, y_row).is_some() {
+        if x < metrics.name_width {
+            return if entry.bar.opens.is_some() {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::Arrow
+            };
+        }
+        let x_days = x - metrics.name_width;
+        let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+            - row as f32 * ROW_HEIGHT;
+        let left = self.shown_left(&metrics);
+        if self.arrow_hit(row, &metrics, left, x_days, y_row).is_some() {
+            return CursorStyle::PointingHand;
+        }
+        if self.bar_hit(row, left, x_days, y_row).is_some() {
+            if self.move_enabled && entry.bar.row.is_some() {
+                return CursorStyle::OpenHand;
+            }
+            if entry.bar.opens.is_some() {
                 return CursorStyle::PointingHand;
             }
         }
-        let name = x < metrics.name_width;
-        if name || self.bar_under_pointer(bounds, position) == Some(row) {
-            CursorStyle::PointingHand
-        } else {
-            CursorStyle::Arrow
-        }
+        CursorStyle::Arrow
     }
 
     /// Notes a press: on a name or a bar that opens something, it may be a click.
@@ -875,23 +914,12 @@ impl TimelineView {
     /// The row whose bar is under `position`, if any.
     fn bar_under_pointer(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
         let row = self.row_at(bounds, position)?;
-        let entry = self.entries.get(row)?;
-        let (start, end) = (entry.start?, entry.end?);
         let metrics = Metrics::new(f32::from(bounds.size.width));
-        let x = f32::from(position.x - bounds.left()) - metrics.name_width;
-        let y = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+        let x_days = f32::from(position.x - bounds.left()) - metrics.name_width;
+        let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
             - row as f32 * ROW_HEIGHT;
-        let bar_top = (ROW_HEIGHT - BAR_HEIGHT) * 0.5;
-        if y < bar_top || y > bar_top + BAR_HEIGHT || x < 0.0 {
-            return None;
-        }
-        let (left, width) = bar_rect(
-            start,
-            end,
-            self.shown_left(&metrics),
-            self.scale.day_width(),
-        );
-        (x >= left && x < left + width).then_some(row)
+        let left = self.shown_left(&metrics);
+        self.bar_hit(row, left, x_days, y_row).map(|_| row)
     }
 
     /// One row: its name and detail at the left, its bar at its days.
@@ -909,7 +937,7 @@ impl TimelineView {
             .min_w_0()
             .h_full()
             .overflow_hidden();
-        if let (Some(start), Some(end)) = (entry.start, entry.end) {
+        if let Some((start, end)) = self.effective_days(index) {
             let (x, width) = bar_rect(start, end, left, self.scale.day_width());
             if x + width > 0.0 && x < metrics.days_width {
                 days = days.child(
@@ -1201,10 +1229,11 @@ impl Render for TimelineView {
             .iter()
             .enumerate()
             .filter_map(|(row, entry)| {
+                let (start, end) = self.effective_days(row)?;
                 Some(ArrowBar {
                     row,
-                    start: entry.start?,
-                    end: entry.end?,
+                    start,
+                    end,
                     id: entry.bar.id.clone(),
                     after: entry.bar.after.clone(),
                 })
