@@ -6,9 +6,10 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, icons};
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, DispatchPhase, Entity, FontWeight, Hsla,
-    MouseExitEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle, Subscription, Window,
-    canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, ScrollHandle, Subscription, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
@@ -71,6 +72,9 @@ const LINE_ONE: f32 = 18.0;
 const LINE_TWO: f32 = 22.0;
 /// The height of both lines over the days.
 const HEADER_HEIGHT: f32 = LINE_ONE + LINE_TWO;
+
+/// How far the pointer may move between press and release and still be a click.
+const CLICK_SLOP: f32 = 4.0;
 
 /// The short name of a month, such as `Jan`.
 fn short_month(month: u8) -> &'static str {
@@ -287,6 +291,10 @@ pub struct TimelineView {
     hovered_bar: Option<usize>,
     /// The body's bounds on the window, last drawn.
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The row pressed on, and where, until the button is let go.
+    pressed_row: Option<(usize, Point<Pixels>)>,
+    /// The cursor the part asks for at the pointer.
+    cursor: CursorStyle,
     /// The words that head the name column.
     name_heading: String,
     /// The days' width.
@@ -332,6 +340,8 @@ impl TimelineView {
             hovered_row: None,
             hovered_bar: None,
             body_bounds: Rc::new(Cell::new(None)),
+            pressed_row: None,
+            cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
             left_day: 0.0,
@@ -553,6 +563,61 @@ impl TimelineView {
         (row < self.entries.len()).then_some(row)
     }
 
+    /// The cursor at `position`: a hand over a name or bar that opens something.
+    fn cursor_at(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> CursorStyle {
+        let Some(row) = self.row_at(bounds, position) else {
+            return CursorStyle::Arrow;
+        };
+        let Some(entry) = self.entries.get(row) else {
+            return CursorStyle::Arrow;
+        };
+        if entry.bar.opens.is_none() {
+            return CursorStyle::Arrow;
+        }
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let name = f32::from(position.x - bounds.left()) < metrics.name_width;
+        if name || self.bar_under_pointer(bounds, position) == Some(row) {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::Arrow
+        }
+    }
+
+    /// Notes a press: on a name or a bar that opens something, it may be a click.
+    fn pointer_down(&mut self, bounds: Bounds<Pixels>, position: Point<Pixels>) {
+        let Some(row) = self.row_at(bounds, position) else {
+            self.pressed_row = None;
+            return;
+        };
+        let metrics = Metrics::new(f32::from(bounds.size.width));
+        let name = f32::from(position.x - bounds.left()) < metrics.name_width;
+        if name || self.bar_under_pointer(bounds, position) == Some(row) {
+            self.pressed_row = Some((row, position));
+        } else {
+            self.pressed_row = None;
+        }
+    }
+
+    /// Lets the button go: a press and release in place on a name or bar opens its sheet.
+    fn pointer_up(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((row, press)) = self.pressed_row.take() else {
+            return;
+        };
+        let still = (position.x - press.x).abs() <= px(CLICK_SLOP)
+            && (position.y - press.y).abs() <= px(CLICK_SLOP);
+        if !still {
+            return;
+        }
+        let Some(opens) = self
+            .entries
+            .get(row)
+            .and_then(|entry| entry.bar.opens.clone())
+        else {
+            return;
+        };
+        cx.emit(TimelineEvent::Opened(opens));
+    }
+
     /// The row whose bar is under `position`, if any.
     fn bar_under_pointer(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
         let row = self.row_at(bounds, position)?;
@@ -659,6 +724,8 @@ impl TimelineView {
             .into_any_element()
     }
 }
+
+impl EventEmitter<TimelineEvent> for TimelineView {}
 
 impl Render for TimelineView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -859,6 +926,9 @@ impl Render for TimelineView {
         let hover_entity = cx.entity().downgrade();
         let hover_read = body_bounds.clone();
         let exit_entity = cx.entity().downgrade();
+        let down_entity = cx.entity().downgrade();
+        let down_read = body_bounds.clone();
+        let up_entity = cx.entity().downgrade();
         let tracker = canvas(
             move |bounds, _, _| {
                 body_bounds.set(Some(bounds));
@@ -876,9 +946,15 @@ impl Render for TimelineView {
                             let row = bounds.and_then(|bounds| this.row_at(bounds, event.position));
                             let bar = bounds
                                 .and_then(|bounds| this.bar_under_pointer(bounds, event.position));
-                            if this.hovered_row != row || this.hovered_bar != bar {
+                            let cursor = bounds
+                                .map_or(CursorStyle::Arrow, |b| this.cursor_at(b, event.position));
+                            if this.hovered_row != row
+                                || this.hovered_bar != bar
+                                || this.cursor != cursor
+                            {
                                 this.hovered_row = row;
                                 this.hovered_bar = bar;
+                                this.cursor = cursor;
                                 cx.notify();
                             }
                         })
@@ -894,9 +970,35 @@ impl Render for TimelineView {
                             if this.hovered_row.take().is_some()
                                 || this.hovered_bar.take().is_some()
                             {
+                                this.cursor = CursorStyle::Arrow;
                                 cx.notify();
                             }
                         })
+                        .ok();
+                });
+                let down_entity = down_entity.clone();
+                let down_read = down_read.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let bounds = down_read.get();
+                    down_entity
+                        .update(cx, |this, cx| {
+                            if let Some(bounds) = bounds {
+                                this.pointer_down(bounds, event.position);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                });
+                let up_entity = up_entity.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                        return;
+                    }
+                    up_entity
+                        .update(cx, |this, cx| this.pointer_up(event.position, cx))
                         .ok();
                 });
             },
@@ -908,6 +1010,7 @@ impl Render for TimelineView {
         div()
             .id(("timeline-view", cx.entity_id()))
             .relative()
+            .cursor(self.cursor)
             .flex()
             .flex_col()
             .flex_1()
