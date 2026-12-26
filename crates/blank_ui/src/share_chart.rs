@@ -39,6 +39,12 @@ impl ShareChart {
         }
     }
 
+    /// Gives the chart its identity, so it can remember the part under the pointer.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
     /// Sets the label of each part.
     pub fn labels(mut self, labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.labels = labels.into_iter().map(Into::into).collect();

@@ -443,6 +443,7 @@ fn chart_color(color: CoreChartColor) -> ChartColor {
 
 /// A chart block, drawn as bars, a line or a share of a whole.
 fn chart_block(
+    index: usize,
     shape: ChartShape,
     title: String,
     labels: Vec<String>,
@@ -475,14 +476,17 @@ fn chart_block(
         .collect();
     let chart: AnyElement = match shape {
         ChartShape::Bar => BarChart::new(title)
+            .id(("chart", index))
             .labels(labels)
             .series(series)
             .into_any_element(),
         ChartShape::Line => LineChart::new(title)
+            .id(("chart", index))
             .labels(labels)
             .series(series)
             .into_any_element(),
         ChartShape::Share | ChartShape::Ring => ShareChart::new(title)
+            .id(("chart", index))
             .labels(labels)
             .series(series)
             .colors(colors)
@@ -587,6 +591,7 @@ fn block_cell(
             colors,
             ..
         } => chart_block(
+            index,
             *shape,
             title.clone(),
             labels.clone(),
