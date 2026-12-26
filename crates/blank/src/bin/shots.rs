@@ -11411,27 +11411,25 @@ mod macos {
             required: false,
             choices: Vec::new(),
         };
-        page.columns.push(ListColumn {
-            name: "Ends".to_string(),
-            label: "Ends".to_string(),
-            kind: ColumnKind::Date,
-            sheet: None,
-            ..Default::default()
-        });
+        page.columns.swap(2, 3);
         for row in &mut page.rows {
-            row.push(None);
+            row.swap(2, 3);
+            row.truncate(4);
         }
         for keys in &mut page.keys {
-            keys.push(None);
+            keys.swap(2, 3);
+            keys.truncate(4);
         }
+        page.columns.truncate(4);
+        page.columns[3].name = "Ends".to_string();
+        page.columns[3].label = "Ends".to_string();
+        page.columns[3].kind = ColumnKind::Date;
         page.edit = Some(ListEdit {
             table: "jobs".to_string(),
             fields: vec![
                 Some(field("title", FieldKind::Text)),
                 Some(field("customer", FieldKind::Text)),
-                Some(field("owner", FieldKind::Text)),
                 Some(field("starts_at", FieldKind::Moment)),
-                Some(field("price", FieldKind::Money)),
                 Some(field("ends_at", FieldKind::Moment)),
             ],
             can_add: true,
