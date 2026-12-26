@@ -14450,6 +14450,11 @@ mod macos {
         format!("{y:04}-{m:02}-{d:02}")
     }
 
+    /// The day `delta` days from `day`, written `YYYY-MM-DD`.
+    fn calendar_day_add(day: &str, delta: i64) -> Option<String> {
+        Some(calendar_day_text(calendar_day_number(day)? + delta))
+    }
+
     /// The Monday and Sunday of the week that `day` falls in.
     fn calendar_week_of(day: &str) -> Option<(String, String)> {
         let number = calendar_day_number(day)?;
@@ -16434,6 +16439,148 @@ mod macos {
                 "clicked Week on \"{name}\", the week of {} to {} shows {week_items} items",
                 week_span.0, week_span.1
             ));
+
+            let target_day = calendar_day_add(&week_span.0, 2)
+                .ok_or_else(|| anyhow::anyhow!("the week does not have a third day"))?;
+            let add_time = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_page()
+                        .and_then(|page| page.add.as_ref())
+                        .map(|add| add.time)
+                })
+                .unwrap_or(false);
+            let half_hour = point(px(554.0), px(330.0));
+            cx.simulate_mouse_move(window, half_hour, None, Modifiers::default());
+            settle(cx);
+            cx.simulate_mouse_down(window, half_hour, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(window, half_hour, MouseButton::Left, Modifiers::default());
+            wait_until(
+                cx,
+                "the new-row form to open from a half hour of the week",
+                |cx| list_view.read(cx).form().is_some(),
+            )?;
+            settle(cx);
+            let week_form = cx
+                .read(|cx| list_view.read(cx).form().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the week's half hour did not open the form"))?;
+            let week_title = "A job added from the week";
+            cx.simulate_input(window, week_title);
+            settle(cx);
+            cx.simulate_keystrokes(window, "tab");
+            settle(cx);
+            cx.simulate_keystrokes(window, "enter");
+            settle(cx);
+            cx.simulate_input(window, "a");
+            std::thread::sleep(Duration::from_millis(400));
+            settle(cx);
+            cx.simulate_keystrokes(window, "enter");
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                week_form.update(cx, |form, cx| form.focus_add_for_scene(window, cx));
+            })?;
+            settle(cx);
+            cx.simulate_keystrokes(window, "enter");
+            wait_until(cx, "the new row to appear in the week", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Added."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                let shown = list_view.read(cx).calendar_page().is_some_and(|page| {
+                    page.items.iter().any(|item| {
+                        item.name == week_title
+                            && item.day == target_day
+                            && item.minute == add_time.then_some(600)
+                    })
+                });
+                told && shown
+            })?;
+            settle(cx);
+            let at_words = if add_time {
+                "at 10:00 am"
+            } else {
+                "in the all-day line"
+            };
+            calendar.week_added = Some(format!(
+                "clicked 10:00 am on {target_day}, the form opened, added \"{week_title}\", it shows {at_words}"
+            ));
+            cx.simulate_click(
+                window,
+                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(
+                cx,
+                "the list's rows again after adding from the week",
+                |cx| {
+                    let list = list_view.read(cx);
+                    !list.shows_calendar()
+                        && list.saved_view() == Some(ListViewKind::List)
+                        && list.row_count() == Some(rows_before + 1)
+                },
+            )?;
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                list_view.update(cx, |list, cx| list.focus_search(window, cx));
+            })?;
+            settle(cx);
+            cx.simulate_input(window, week_title);
+            cx.advance_clock(Duration::from_millis(300));
+            wait_until(cx, "the week's added row to show under the search", |cx| {
+                list_view.read(cx).row_count() == Some(1)
+            })?;
+            settle(cx);
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.move_cursor_to_end(true, cx));
+            });
+            settle(cx);
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.open_row_menu_for_scene(0, cx));
+            });
+            settle(cx);
+            cx.simulate_keystrokes(window, "enter");
+            wait_until(
+                cx,
+                "the week's added row to be deleted from its menu",
+                |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Deleted."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.as_deref() == Some(blank::attention::UNDO)
+                    });
+                    told && list_view.read(cx).row_count() == Some(0)
+                },
+            )?;
+            settle(cx);
+            cx.update(|cx| {
+                list_view.update(cx, |list, cx| list.clear_search_and_filters(cx));
+            });
+            wait_until(
+                cx,
+                "the list's rows to come back after the week's delete",
+                |cx| list_view.read(cx).row_count() == Some(rows_before),
+            )?;
+            settle(cx);
+            calendar.week_deleted = Some(format!(
+                "deleted it from its menu: \"Deleted.\" with Undo, {rows_before} rows again"
+            ));
+            cx.simulate_click(
+                window,
+                point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list's week again after the delete", |cx| {
+                let list = list_view.read(cx);
+                list.shows_calendar()
+                    && list.saved_view() == Some(ListViewKind::Calendar)
+                    && list.calendar_span(cx).as_ref() == Some(&week_span)
+                    && list
+                        .calendar_page()
+                        .is_some_and(|page| !page.items.iter().any(|item| item.name == week_title))
+            })?;
+            settle(cx);
 
             cx.simulate_click(
                 window,
