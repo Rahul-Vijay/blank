@@ -14363,6 +14363,10 @@ mod macos {
         linked: Option<String>,
         /// Taking the drawn arrow back with Cmd+Z.
         linked_back: Option<String>,
+        /// Marking an existing arrow, deleting it and the notice.
+        unlinked: Option<String>,
+        /// Taking the deleted arrow back with Cmd+Z.
+        unlinked_back: Option<String>,
         /// Clicking List and finding the list as it was.
         listed: Option<String>,
     }
@@ -16521,7 +16525,10 @@ mod macos {
                 let target_key = target.row_key.clone();
                 let target_after = |cx: &App| -> Option<Vec<String>> {
                     let page = list_view.read(cx).timeline_page()?;
-                    let row = page.rows.iter().find(|row| row.row_key == target_key)?;
+                    let row = page
+                        .rows
+                        .iter()
+                        .find(|row| row.row_key.as_ref() == target_key.as_ref())?;
                     Some(row.after.clone())
                 };
                 cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
@@ -16572,6 +16579,87 @@ mod macos {
                     "took it back with Cmd+Z: \"Taken back.\", the later row's after is empty again"
                         .to_string(),
                 );
+            }
+
+            let mark_page = cx.read(|cx| list_view.read(cx).timeline_page().cloned());
+            if mark_page.as_ref().is_some_and(|page| page.link.is_some())
+                && let Some(page) = mark_page
+                && let Some((earlier_id, click, later_key, later_name, earlier_name)) = (|| {
+                    for (later, row) in page.rows.iter().enumerate() {
+                        let Some(later_key) = row.row_key.clone() else {
+                            continue;
+                        };
+                        for earlier_id in &row.after {
+                            let Some(earlier) = page
+                                .rows
+                                .iter()
+                                .find(|row| row.id.as_deref() == Some(earlier_id.as_str()))
+                            else {
+                                continue;
+                            };
+                            if let Some(click) = cx.read(|cx| {
+                                list_view
+                                    .read(cx)
+                                    .timeline_arrow_click_for_scene(later, earlier_id, cx)
+                            }) {
+                                return Some((
+                                    earlier_id.clone(),
+                                    click,
+                                    later_key,
+                                    row.name.clone(),
+                                    earlier.name.clone(),
+                                ));
+                            }
+                        }
+                    }
+                    None
+                })(
+                )
+            {
+                let later_after = |cx: &App| -> Option<Vec<String>> {
+                    let page = list_view.read(cx).timeline_page()?;
+                    let row = page
+                        .rows
+                        .iter()
+                        .find(|row| row.row_key.as_ref() == Some(&later_key))?;
+                    Some(row.after.clone())
+                };
+                cx.simulate_click(window, click, Modifiers::default());
+                settle(cx);
+                cx.simulate_keystrokes(window, "delete");
+                wait_until(cx, "the deleted timeline arrow to be saved", |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Saved."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.as_deref() == Some(blank::attention::UNDO)
+                    });
+                    let gone = later_after(cx)
+                        .is_some_and(|after| !after.iter().any(|id| id == &earlier_id));
+                    told && gone
+                })?;
+                settle(cx);
+                timeline.unlinked = Some(format!(
+                    "marked and deleted the arrow from \"{earlier_name}\" to \"{later_name}\": \"Saved.\" with Undo, the later row's after no longer holds {earlier_id}"
+                ));
+                cx.simulate_keystrokes(window, "cmd-z");
+                wait_until(
+                    cx,
+                    "taking the deleted timeline arrow back with Cmd+Z",
+                    |cx| {
+                        let told = view.read(cx).last_toast().is_some_and(|toast| {
+                            toast.words == "Taken back."
+                                && toast.tone == blank_ui::ToastTone::Good
+                                && toast.action.is_none()
+                        });
+                        let back = later_after(cx)
+                            .is_some_and(|after| after.iter().any(|id| id == &earlier_id));
+                        told && back
+                    },
+                )?;
+                settle(cx);
+                timeline.unlinked_back = Some(format!(
+                    "took it back with Cmd+Z: \"Taken back.\", the later row's after holds {earlier_id} again"
+                ));
             }
 
             cx.simulate_click(
@@ -17852,6 +17940,12 @@ mod macos {
             println!("list timeline: {line}");
         }
         if let Some(line) = timeline.linked_back {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.unlinked {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.unlinked_back {
             println!("list timeline: {line}");
         }
         if let Some(line) = timeline.listed {
