@@ -479,6 +479,10 @@ impl ListView {
             cx.stop_propagation();
             return;
         }
+        if self.focus_timeline_first(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(handle) = self.window_focus.clone() {
             window.focus(&handle, cx);
         }
@@ -880,6 +884,7 @@ impl ListView {
         self.problem = None;
         self.sync_views_after_show();
         self.reload_calendar(cx);
+        self.reload_timeline(cx);
         self.refresh_filter_count(cx);
         cx.notify();
     }

@@ -1,7 +1,7 @@
 //! A list's timeline: its rows as bars under the heading of days.
 
 use blank_core::TimelinePage;
-use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 
 use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
 use crate::timeline_view::{TimelineBar, TimelineEvent, TimelineView};
@@ -188,6 +188,28 @@ impl ListView {
         }
     }
 
+    /// Reads the list's timeline rows around the days in view, when it declares one.
+    pub(super) fn reload_timeline(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        if page.views.timeline.is_none() {
+            return;
+        }
+        if let Some(entry) = self.views.timeline.view.as_ref()
+            && let Some(span) = entry.view.read(cx).shown_span()
+        {
+            self.views.timeline.shown = Some(span);
+        }
+        let Some((first_day, last_day)) = self.views.timeline.shown.clone() else {
+            return;
+        };
+        let Some((first, last)) = stretch_around(&first_day, &last_day) else {
+            return;
+        };
+        self.read_timeline_stretch(first, last, cx);
+    }
+
     /// Reads a stretch of days, starting again at the first rows.
     fn read_timeline_stretch(&mut self, first: String, last: String, cx: &mut Context<Self>) {
         let Some(page) = self.page.as_ref() else {
@@ -253,7 +275,49 @@ impl ListView {
         self.views.timeline.stretch = Some((first, last));
         self.views.timeline.problem = None;
         self.apply_timeline_to_view(cx);
+        self.timeline_check_stretch(cx);
         cx.notify();
+    }
+
+    /// Reads a new stretch when the view comes within a third of a screen of what was
+    /// read.
+    fn timeline_check_stretch(&mut self, cx: &mut Context<Self>) {
+        if self.views.timeline.reading {
+            return;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        if page.views.timeline.is_none() {
+            return;
+        }
+        let Some((shown_first, shown_last)) = self.views.timeline.shown.clone() else {
+            return;
+        };
+        let Some((first, last)) = stretch_around(&shown_first, &shown_last) else {
+            return;
+        };
+        let Some((read_first, read_last)) = self.views.timeline.stretch.clone() else {
+            self.read_timeline_stretch(first, last, cx);
+            return;
+        };
+        let (Some(sf), Some(sl), Some(rf), Some(rl)) = (
+            day_number(&shown_first),
+            day_number(&shown_last),
+            day_number(&read_first),
+            day_number(&read_last),
+        ) else {
+            return;
+        };
+        let shown_days = sl - sf + 1;
+        if shown_days <= 0 {
+            return;
+        }
+        let third = shown_days as f64 / 3.0;
+        let near = (sf - rf) as f64 <= third || (rl - sl) as f64 <= third;
+        if near && self.views.timeline.stretch.as_ref() != Some(&(first.clone(), last.clone())) {
+            self.read_timeline_stretch(first, last, cx);
+        }
     }
 
     /// Takes what the timeline tells the list.
@@ -265,11 +329,7 @@ impl ListView {
                 last_day,
             } => {
                 self.views.timeline.shown = Some((first_day.clone(), last_day.clone()));
-                if self.views.timeline.stretch.is_none()
-                    && let Some((first, last)) = stretch_around(first_day, last_day)
-                {
-                    self.read_timeline_stretch(first, last, cx);
-                }
+                self.timeline_check_stretch(cx);
             }
             _ => {}
         }
@@ -311,5 +371,21 @@ impl ListView {
             body = body.child(self.board_new_row(cx));
         }
         body.into_any_element()
+    }
+    /// Puts the keyboard on the timeline, when the list shows its timeline.
+    pub(super) fn focus_timeline_first(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.shows_timeline() {
+            return false;
+        }
+        if let Some(entry) = self.views.timeline.view.as_ref() {
+            let handle = entry.view.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
+            cx.notify();
+        }
+        true
     }
 }
