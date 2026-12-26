@@ -482,7 +482,7 @@ impl ListView {
                 self.timeline_check_stretch(cx);
             }
             TimelineEvent::ShowMore => self.timeline_more(cx),
-            TimelineEvent::Linked { .. } => {}
+            TimelineEvent::Linked { row, after } => self.timeline_linked(row, after, cx),
         }
     }
 
@@ -626,6 +626,24 @@ impl ListView {
         let mut change = JsonMap::new();
         change.insert("op".to_string(), Json::String("update".to_string()));
         change.insert("table".to_string(), Json::String(span.table.clone()));
+        change.insert("key".to_string(), row.clone());
+        change.insert("set".to_string(), Json::Object(set));
+        self.send_timeline_change(Json::Object(change), cx);
+    }
+
+    /// Sends the change that makes a row come after the bar whose id is `after`.
+    fn timeline_linked(&mut self, row: &Json, after: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.views.timeline.page.clone() else {
+            return;
+        };
+        let Some(link) = page.link.clone() else {
+            return;
+        };
+        let mut set = JsonMap::new();
+        set.insert(link.column.clone(), Json::String(after.to_string()));
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("update".to_string()));
+        change.insert("table".to_string(), Json::String(link.table));
         change.insert("key".to_string(), row.clone());
         change.insert("set".to_string(), Json::Object(set));
         self.send_timeline_change(Json::Object(change), cx);
