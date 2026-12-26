@@ -2288,6 +2288,42 @@ mod macos {
         .into()
     }
 
+    fn blank_window_list_views_timeline_days(window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_list_window(
+            jobs_with_timeline(ListViewKind::Timeline, true, true),
+            sample_jobs_timeline(None, true),
+            Some("days"),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    fn blank_window_list_views_timeline_months(window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_list_window(
+            jobs_with_timeline(ListViewKind::Timeline, true, true),
+            sample_jobs_timeline(None, true),
+            Some("months"),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    fn blank_window_list_views_timeline_only(window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_list_window(
+            jobs_with_timeline(ListViewKind::Timeline, false, false),
+            sample_jobs_timeline(None, false),
+            Some("weeks"),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
     fn blank_window_list_links(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
         view.update(cx, |view, cx| {
@@ -11481,6 +11517,30 @@ mod macos {
             Scene {
                 name: "window-list-views-timeline",
                 size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-timeline-days",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline_days,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-timeline-months",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline_months,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-timeline-only",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_timeline_only,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-views-timeline-900",
+                size: (900.0, 900.0),
                 build: blank_window_list_views_timeline,
                 hover: None,
             },
