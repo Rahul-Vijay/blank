@@ -314,10 +314,12 @@ type TimelineDbRow = (
     i64,
 );
 
-/// Reads a list's timeline rows on `conn`.
+/// Reads a list's timeline rows on `conn`, for a stretch of days when both are given.
 pub(crate) async fn read_timeline(
     conn: &mut PgConnection,
     asked: &ListNarrow,
+    first_day: Option<String>,
+    last_day: Option<String>,
 ) -> anyhow::Result<TimelinePage> {
     let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
     let views = crate::lists::list_views_with(&mut *conn, &asked.list, settings.as_ref()).await?;
@@ -329,9 +331,11 @@ pub(crate) async fn read_timeline(
     let rows: Vec<TimelineDbRow> = sqlx::query_as(
         "SELECT row_id, start_day, start_time, end_day, end_time, name, detail, after_ids, \
                 row_key::text, open_kind, open_key, matching \
-           FROM blank.list_timeline_rows($1, $2, $3::text[], $4::jsonb, $5)",
+           FROM blank.list_timeline_rows($1, $2::date, $3::date, $4, $5::text[], $6::jsonb, $7)",
     )
     .bind(&asked.list)
+    .bind(first_day.as_deref())
+    .bind(last_day.as_deref())
     .bind(asked.scope.as_deref())
     .bind(&words)
     .bind(&filters)
@@ -424,16 +428,21 @@ pub(crate) async fn read_timeline(
 pub const BOARD_ROWS: u32 = 500;
 
 impl Database {
-    /// Reads a list's timeline rows, narrowed by a process, search words and filters.
+    /// Reads a list's timeline rows, narrowed by a process, search words and filters,
+    /// for a stretch of days from `first_day` to `last_day`, both included, when given.
     pub fn timeline(
         &self,
         asked: ListNarrow,
+        first_day: Option<String>,
+        last_day: Option<String>,
     ) -> impl Future<Output = anyhow::Result<TimelinePage>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            crate::lists::read_only(&db, async |conn| read_timeline(&mut *conn, &asked).await)
-                .await
-                .context("read the list's timeline")
+            crate::lists::read_only(&db, async |conn| {
+                read_timeline(&mut *conn, &asked, first_day, last_day).await
+            })
+            .await
+            .context("read the list's timeline")
         })
     }
 

@@ -47,6 +47,12 @@ pub struct TimelineOf {
     /// The conditions every matching row must hold.
     #[serde(default)]
     pub filters: Vec<Filter>,
+    /// The first day of the stretch as `YYYY-MM-DD`, included, when reading one.
+    #[serde(default)]
+    pub first_day: Option<String>,
+    /// The last day of the stretch as `YYYY-MM-DD`, included, when reading one.
+    #[serde(default)]
+    pub last_day: Option<String>,
 }
 
 /// Which rows of a list's calendar to read, for a span of days.

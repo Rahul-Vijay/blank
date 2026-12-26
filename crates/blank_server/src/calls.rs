@@ -144,12 +144,16 @@ pub(crate) async fn answer(
         name if name == call::Timeline::NAME => {
             reply::<call::Timeline, _, _>(params, |asked: TimelineOf| async move {
                 open(shared)?
-                    .timeline(blank_db::ListNarrow {
-                        list: asked.list,
-                        scope: asked.scope,
-                        search: asked.search,
-                        filters: asked.filters,
-                    })
+                    .timeline(
+                        blank_db::ListNarrow {
+                            list: asked.list,
+                            scope: asked.scope,
+                            search: asked.search,
+                            filters: asked.filters,
+                        },
+                        asked.first_day,
+                        asked.last_day,
+                    )
                     .await
                     .map_err(find_failed)
             })

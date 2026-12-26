@@ -674,7 +674,8 @@ pub struct TimelinePage {
     /// How to link a row to the one before it, when a person may.
     #[serde(default)]
     pub link: Option<LinkMove>,
-    /// How many rows match in all, when more than `rows` holds.
+    /// How many rows match in all (touching the days read, when a stretch is read),
+    /// when more than `rows` holds.
     #[serde(default)]
     pub total: Option<u64>,
 }
