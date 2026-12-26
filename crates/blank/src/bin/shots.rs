@@ -16521,7 +16521,7 @@ mod macos {
             ));
             cx.simulate_click(
                 window,
-                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                point(px(list_click.0), px(list_click.1)),
                 Modifiers::default(),
             );
             wait_until(
@@ -16581,7 +16581,7 @@ mod macos {
             ));
             cx.simulate_click(
                 window,
-                point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
+                point(px(calendar_click.0), px(calendar_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list's week again after the delete", |cx| {
