@@ -513,7 +513,8 @@ fn block_cell(
             title,
             labels,
             series,
-            colors,
+            colors: chart_colors,
+            opens,
             ..
         } => chart_block(
             index,
@@ -521,8 +522,11 @@ fn block_cell(
             title.clone(),
             labels.clone(),
             series,
-            colors,
+            chart_colors,
+            opens.as_ref(),
             height.unwrap_or(TALL_BLOCK_HEIGHT),
+            colors,
+            cx,
         ),
         Block::Rows { title, rows, opens } => {
             let mut heading = div()
