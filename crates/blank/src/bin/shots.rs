@@ -16600,14 +16600,21 @@ mod macos {
                 .ok_or_else(|| anyhow::anyhow!("the list's week rows were not there"))?;
             let first_number = calendar_day_number(&week_span.0)
                 .ok_or_else(|| anyhow::anyhow!("the week does not start on a day"))?;
-            let source = page
-                .items
-                .iter()
-                .find_map(|item| {
+            let mut source = None;
+            for want_timed in [true, false] {
+                source = page.items.iter().find_map(|item| {
                     let row_key = item.row_key.as_ref()?;
                     if !calendar_day_number(&item.day)
                         .is_some_and(|number| (first_number..first_number + 7).contains(&number))
                     {
+                        return None;
+                    }
+                    let timed = item.minute.is_some()
+                        && !item
+                            .end_day
+                            .as_deref()
+                            .is_some_and(|end| end > item.day.as_str());
+                    if timed != want_timed {
                         return None;
                     }
                     let bounds = cx.read(|cx| {
@@ -16616,9 +16623,18 @@ mod macos {
                             .calendar_week_item_bounds_for_scene(row_key, cx)
                     })?;
                     Some((item.clone(), row_key.clone(), bounds))
-                })
-                .ok_or_else(|| anyhow::anyhow!("the week has no block to drag"))?;
-            let (source, source_key, source_bounds) = source;
+                });
+                if source.is_some() {
+                    break;
+                }
+            }
+            let (source, source_key, source_bounds) =
+                source.ok_or_else(|| anyhow::anyhow!("the week has no block to drag"))?;
+            let timed = source.minute.is_some()
+                && !source
+                    .end_day
+                    .as_deref()
+                    .is_some_and(|end| end > source.day.as_str());
             let source_index = (calendar_day_number(&source.day).unwrap_or(first_number)
                 - first_number)
                 .clamp(0, 6) as usize;
@@ -16628,15 +16644,19 @@ mod macos {
                 source_index - 1
             };
             let target_day = calendar_day_text(first_number + target_index as i64);
-            let target_minute = source.minute.map(|minute| {
-                if minute <= 1320 {
-                    minute + 60
-                } else {
-                    minute - 60
-                }
-            });
-            let (press, drop) = if let Some(minute) = source.minute {
-                let minute = target_minute.unwrap_or(minute);
+            let target_minute = if timed {
+                source.minute.map(|minute| {
+                    if minute <= 1320 {
+                        minute + 60
+                    } else {
+                        minute - 60
+                    }
+                })
+            } else {
+                None
+            };
+            let (press, drop) = if timed && source.minute.is_some() {
+                let minute = target_minute.unwrap_or(source.minute.unwrap_or(0));
                 let slot = cx
                     .read(|cx| {
                         list_view.read(cx).calendar_week_time_bounds_for_scene(
@@ -16675,11 +16695,22 @@ mod macos {
                         && toast.tone == blank_ui::ToastTone::Good
                         && toast.action.as_deref() == Some(blank::attention::UNDO)
                 });
+                let expected_end_day = if timed {
+                    None
+                } else {
+                    source.end_day.as_deref().and_then(|end| {
+                        calendar_day_add(end, (target_index as i64) - (source_index as i64))
+                    })
+                };
                 let moved = list_view.read(cx).calendar_page().is_some_and(|page| {
                     page.items
                         .iter()
                         .find(|item| item.row_key.as_ref() == Some(&source_key))
-                        .is_some_and(|item| item.day == target_day && item.minute == target_minute)
+                        .is_some_and(|item| {
+                            item.day == target_day
+                                && item.minute == if timed { target_minute } else { source.minute }
+                                && (timed || item.end_day == expected_end_day)
+                        })
                 });
                 told && moved
             })?;
@@ -16702,9 +16733,10 @@ mod macos {
                             })
                     })
                 })
-                .unwrap_or_else(|| match source.minute {
-                    Some(minute) => format!("{target_day} {}", clock_words(minute + 60)),
-                    None => target_day.clone(),
+                .unwrap_or_else(|| match (timed, source.minute) {
+                    (true, Some(minute)) => format!("{target_day} {}", clock_words(minute + 60)),
+                    (_, Some(minute)) => format!("{target_day} {}", clock_words(minute)),
+                    _ => target_day.clone(),
                 });
             cx.simulate_keystrokes(window, "cmd-z");
             wait_until(cx, "taking the dragged week block back with Cmd+Z", |cx| {
