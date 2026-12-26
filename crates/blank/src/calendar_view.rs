@@ -112,6 +112,14 @@ fn bar_room(lanes: usize) -> f32 {
     }
 }
 
+/// How many lanes of bars fit in `height`.
+fn lanes_that_fit(height: f32) -> usize {
+    if height < BAR_HEIGHT {
+        return 0;
+    }
+    ((height + ITEM_GAP) / (BAR_HEIGHT + ITEM_GAP)).floor() as usize
+}
+
 /// Gives each bar of one week a lane, with bars that share a day under each other. The
 /// spans are each bar's first and last columns in that week, in the order the bars are
 /// taken. Returns each bar's lane and how many lanes the week needs.
@@ -970,17 +978,19 @@ impl Render for CalendarView {
                 .map(|(_, piece)| (piece.first, piece.last))
                 .collect();
             let (lanes, lane_count) = place_bars(&spans);
-            let week_capacity = if lane_count == 0 {
+            let week_height = list_height(grid_height, weeks);
+            let visible_lanes = lane_count.min(lanes_that_fit(week_height));
+            let week_capacity = if visible_lanes == 0 {
                 row_capacity
             } else {
-                let remaining = list_height(grid_height, weeks) - bar_room(lane_count) - LIST_GAP;
+                let remaining = week_height - bar_room(visible_lanes) - LIST_GAP;
                 rows_in_height(remaining)
             };
             let mut row = div()
                 .flex()
                 .flex_1()
                 .min_h(px(MIN_WEEK_HEIGHT))
-                .when(lane_count > 0, |this| this.relative())
+                .when(visible_lanes > 0, |this| this.relative())
                 .when(week + 1 < weeks, |this| {
                     this.border_b_1().border_color(colors.line)
                 });
@@ -1070,26 +1080,36 @@ impl Render for CalendarView {
                             .group_hover(group, |style| style.opacity(1.0)),
                         );
                     }
-                    if lane_count > 0 {
+                    if visible_lanes > 0 {
                         inner = inner.child(
                             div()
                                 .flex_none()
                                 .mt(px(LIST_GAP))
-                                .h(px(bar_room(lane_count))),
+                                .h(px(bar_room(visible_lanes))),
                         );
                     }
                     let day_entries: Vec<&Entry> = self
                         .entries
                         .iter()
-                        .filter(|entry| entry.day == day)
+                        .filter(|entry| !entry.is_bar() && entry.day == day)
                         .collect();
-                    if week_capacity > 0 && !day_entries.is_empty() {
+                    let hidden_bars = week_pieces
+                        .iter()
+                        .zip(&lanes)
+                        .filter(|((_, piece), lane)| {
+                            **lane >= visible_lanes && piece.first <= column && column <= piece.last
+                        })
+                        .count();
+                    if week_capacity > 0 && (!day_entries.is_empty() || hidden_bars > 0) {
                         let total = day_entries.len();
-                        let shown = if total <= week_capacity {
+                        let shown = if hidden_bars > 0 {
+                            total.min(week_capacity - 1)
+                        } else if total <= week_capacity {
                             total
                         } else {
-                            week_capacity.saturating_sub(1)
+                            week_capacity - 1
                         };
+                        let more = hidden_bars + total - shown;
                         let mut list = div()
                             .mt(px(LIST_GAP))
                             .flex()
@@ -1166,7 +1186,7 @@ impl Render for CalendarView {
                             };
                             list = list.child(element);
                         }
-                        if total > shown {
+                        if more > 0 {
                             list = list.child(
                                 div()
                                     .flex_none()
@@ -1175,7 +1195,7 @@ impl Render for CalendarView {
                                     .items_center()
                                     .text_meta()
                                     .text_color(colors.soft)
-                                    .child(format!("{} more", total - shown)),
+                                    .child(format!("{more} more")),
                             );
                         }
                         inner = inner.child(list);
@@ -1214,14 +1234,17 @@ impl Render for CalendarView {
                 }
                 row = row.child(cell);
             }
-            if lane_count > 0 {
+            if visible_lanes > 0 {
                 let mut overlay = div()
                     .absolute()
                     .top(px(27.0))
                     .left_0()
                     .right_0()
-                    .h(px(bar_room(lane_count)));
+                    .h(px(bar_room(visible_lanes)));
                 for ((entry_index, piece), lane) in week_pieces.iter().zip(lanes) {
+                    if lane >= visible_lanes {
+                        continue;
+                    }
                     let entry = &self.entries[*entry_index];
                     let left = piece.first as f32 / 7.0;
                     let width = (piece.last - piece.first + 1) as f32 / 7.0;
