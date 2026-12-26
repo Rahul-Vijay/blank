@@ -1248,6 +1248,20 @@ impl Render for CalendarView {
                     let entry = &self.entries[*entry_index];
                     let left = piece.first as f32 / 7.0;
                     let width = (piece.last - piece.first + 1) as f32 / 7.0;
+                    let mut face = bar_block(&entry.item.name, &entry.item.detail, piece, colors)
+                        .id((
+                            gpui::ElementId::from(("calendar-bar", *entry_index)),
+                            piece.week.to_string(),
+                        ))
+                        .hover(move |style| style.border_color(colors.edge));
+                    if let Some(sheet) = item_sheet(&entry.item) {
+                        face = face
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(CalendarEvent::Opened(sheet.clone()));
+                            }));
+                    }
                     overlay = overlay.child(
                         div()
                             .absolute()
@@ -1256,12 +1270,7 @@ impl Render for CalendarView {
                             .w(gpui::relative(width))
                             .h(px(BAR_HEIGHT))
                             .px(px(6.0))
-                            .child(bar_block(
-                                &entry.item.name,
-                                &entry.item.detail,
-                                piece,
-                                colors,
-                            )),
+                            .child(face),
                     );
                 }
                 row = row.child(overlay);
