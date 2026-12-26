@@ -14462,6 +14462,28 @@ mod macos {
         Some((calendar_day_text(monday), calendar_day_text(monday + 6)))
     }
 
+    /// A minute after midnight written as the list writes a time, such as `9:12 am`.
+    fn clock_words(minute: u16) -> String {
+        let hour = minute / 60;
+        let suffix = if hour < 12 { "am" } else { "pm" };
+        let shown = match hour % 12 {
+            0 => 12,
+            other => other,
+        };
+        format!("{shown}:{:02} {suffix}", minute % 60)
+    }
+
+    /// The middle across day `index` of a list's week at 1440 × 900.
+    fn live_week_day_x(index: usize) -> f32 {
+        let width = (1440.0 - 52.0 - 10.0 - 56.0) / 7.0;
+        82.0 + (index as f32 + 0.5) * width
+    }
+
+    /// Where a minute sits down a list's week at 1440 × 900, scrolled to 7 am.
+    fn live_week_minute_y(minute: u16) -> f32 {
+        186.0 + (f32::from(minute) - 420.0) * 0.8
+    }
+
     /// Where a day's cell sits in a list's calendar at 1440 × 900: left, top, width, height.
     fn calendar_cell_box(day: &str, span: &(String, String)) -> Option<(f32, f32, f32, f32)> {
         let start = calendar_day_number(&span.0)?;
@@ -16581,6 +16603,115 @@ mod macos {
                         .is_some_and(|page| !page.items.iter().any(|item| item.name == week_title))
             })?;
             settle(cx);
+
+            let page = cx
+                .read(|cx| list_view.read(cx).calendar_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the list's week rows were not there"))?;
+            let first_number = calendar_day_number(&week_span.0)
+                .ok_or_else(|| anyhow::anyhow!("the week does not start on a day"))?;
+            let source = page
+                .items
+                .iter()
+                .find(|item| {
+                    item.row_key.is_some()
+                        && calendar_day_number(&item.day).is_some_and(|number| {
+                            (first_number..first_number + 7).contains(&number)
+                        })
+                })
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("the week has no block to drag"))?;
+            let source_key = source
+                .row_key
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("the week block to drag has no row key"))?;
+            let source_index = (calendar_day_number(&source.day).unwrap_or(first_number)
+                - first_number)
+                .clamp(0, 6) as usize;
+            let target_index = if source_index < 6 {
+                source_index + 1
+            } else {
+                source_index - 1
+            };
+            let target_day = calendar_day_text(first_number + target_index as i64);
+            let target_minute = source.minute.map(|minute| {
+                if minute <= 1320 {
+                    minute + 60
+                } else {
+                    minute - 60
+                }
+            });
+            let press_y = source
+                .minute
+                .map_or(174.0, |minute| live_week_minute_y(minute) + 8.0);
+            let drop_y = target_minute.map_or(press_y, |minute| live_week_minute_y(minute) + 8.0);
+            let press = point(px(live_week_day_x(source_index)), px(press_y));
+            let drop = point(px(live_week_day_x(target_index)), px(drop_y));
+            cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(
+                window,
+                point(press.x + px(4.0), press.y),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(window, drop, Some(MouseButton::Left), Modifiers::default());
+            cx.simulate_mouse_up(window, drop, MouseButton::Left, Modifiers::default());
+            wait_until(cx, "the dragged week block to move", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Saved."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                let moved = list_view.read(cx).calendar_page().is_some_and(|page| {
+                    page.items
+                        .iter()
+                        .find(|item| item.row_key.as_ref() == Some(&source_key))
+                        .is_some_and(|item| item.day == target_day && item.minute == target_minute)
+                });
+                told && moved
+            })?;
+            settle(cx);
+            let moved_start = cx
+                .read(|cx| {
+                    list_view.read(cx).calendar_page().and_then(|page| {
+                        page.items
+                            .iter()
+                            .find(|item| item.row_key.as_ref() == Some(&source_key))
+                            .map(|item| match source.minute {
+                                Some(_) => {
+                                    let time = item
+                                        .time
+                                        .clone()
+                                        .unwrap_or_else(|| clock_words(item.minute.unwrap_or(0)));
+                                    format!("{} {time}", item.day)
+                                }
+                                None => item.day.clone(),
+                            })
+                    })
+                })
+                .unwrap_or_else(|| match source.minute {
+                    Some(minute) => format!("{target_day} {}", clock_words(minute + 60)),
+                    None => target_day.clone(),
+                });
+            cx.simulate_keystrokes(window, "cmd-z");
+            wait_until(cx, "taking the dragged week block back with Cmd+Z", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Taken back."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.is_none()
+                });
+                let back = list_view.read(cx).calendar_page().is_some_and(|page| {
+                    page.items
+                        .iter()
+                        .find(|item| item.row_key.as_ref() == Some(&source_key))
+                        .is_some_and(|item| item.day == source.day && item.minute == source.minute)
+                });
+                told && back
+            })?;
+            settle(cx);
+            calendar.week_moved = Some(format!(
+                "dragged \"{}\" to {moved_start}, read its start, \"Saved.\" with Undo; took it back with Cmd+Z",
+                source.name
+            ));
 
             cx.simulate_click(
                 window,
