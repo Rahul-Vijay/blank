@@ -4,7 +4,9 @@ use blank_core::{
     ChartColor as CoreChartColor, ChartPeriod, ChartSeries as CoreChartSeries, ChartShape, Open,
 };
 use blank_theme::ThemeColors;
-use blank_ui::{BarChart, ChartColor, ChartSeries, LineChart, Segmented, ShareChart, TextStyles};
+use blank_ui::{
+    BarChart, ChartColor, ChartSeries, FigureFormat, LineChart, Segmented, ShareChart, TextStyles,
+};
 use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*, px};
 
 use crate::{
@@ -97,6 +99,7 @@ pub(crate) fn chart_block(
     labels: &[String],
     core_series: &[CoreChartSeries],
     core_colors: &[Option<CoreChartColor>],
+    format: Option<&str>,
     opens: Option<&Open>,
     opens_each: &[Option<Open>],
     periods: &[ChartPeriod],
@@ -139,6 +142,7 @@ pub(crate) fn chart_block(
         .iter()
         .map(|color| color.map(chart_color))
         .collect();
+    let figure_format = format.map(FigureFormat::from_pattern).unwrap_or_default();
     let page_title = has_periods || opens.is_some();
     let part_title = if page_title {
         String::new()
@@ -153,7 +157,8 @@ pub(crate) fn chart_block(
             let mut chart = BarChart::new(part_title)
                 .id(("chart", index))
                 .labels(labels)
-                .series(series);
+                .series(series)
+                .format(figure_format.clone());
             if clickable {
                 chart = chart.on_click(open_label(clicks.clone(), cx));
             }
@@ -163,7 +168,8 @@ pub(crate) fn chart_block(
             let mut chart = LineChart::new(part_title)
                 .id(("chart", index))
                 .labels(labels)
-                .series(series);
+                .series(series)
+                .format(figure_format.clone());
             if clickable {
                 chart = chart.on_click(open_label(clicks.clone(), cx));
             }
@@ -174,6 +180,7 @@ pub(crate) fn chart_block(
                 .id(("chart", index))
                 .labels(labels)
                 .series(series)
+                .format(figure_format)
                 .colors(colors);
             if clickable {
                 chart = chart.on_click(open_label(clicks.clone(), cx));
