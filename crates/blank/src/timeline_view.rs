@@ -52,6 +52,10 @@ pub enum TimelineEvent {
         start: String, // the bar's new first day, written YYYY-MM-DD
         end: String,   // the bar's new last day, written YYYY-MM-DD
     },
+    Shown {
+        first_day: String, // the first day shown, written YYYY-MM-DD
+        last_day: String,  // the last day shown, written YYYY-MM-DD
+    },
 }
 
 /// How wide each day is drawn.
@@ -576,6 +580,8 @@ pub struct TimelineView {
     measured: Option<(f32, f32)>,
     /// The size last sent to be kept.
     size_state: Rc<Cell<Option<(f32, f32)>>>,
+    /// The days shown, last told to the owner.
+    shown: Option<(i64, i64)>,
     /// The `Days`, `Weeks`, `Months` switch.
     segmented: Entity<Segmented>,
     /// Keeps the switch's picked events connected.
@@ -625,6 +631,7 @@ impl TimelineView {
             opening: true,
             measured: None,
             size_state: Rc::new(Cell::new(None)),
+            shown: None,
             segmented,
             _segmented_events: events,
         }
@@ -639,7 +646,38 @@ impl TimelineView {
         {
             self.left_day = self.opening_left(&Metrics::new(width));
         }
+        self.announce_shown(cx);
         cx.notify();
+    }
+
+    /// The first and last days shown, as `YYYY-MM-DD`, once the part has been measured.
+    pub fn shown_span(&self) -> Option<(String, String)> {
+        let (first, last) = self.current_shown()?;
+        Some((
+            day_text(day_from_days(first)),
+            day_text(day_from_days(last)),
+        ))
+    }
+
+    /// The first and last days shown, as day numbers, once the part has been measured.
+    fn current_shown(&self) -> Option<(i64, i64)> {
+        let (width, _) = self.measured?;
+        let metrics = Metrics::new(width);
+        Some(self.shown_days(&metrics, self.shown_left(&metrics)))
+    }
+
+    /// Tells the owner when the days shown have changed.
+    fn announce_shown(&mut self, cx: &mut Context<Self>) {
+        let Some((first, last)) = self.current_shown() else {
+            return;
+        };
+        if self.shown != Some((first, last)) {
+            self.shown = Some((first, last));
+            cx.emit(TimelineEvent::Shown {
+                first_day: day_text(day_from_days(first)),
+                last_day: day_text(day_from_days(last)),
+            });
+        }
     }
 
     /// Turns dragging a bar to another day on or off.
@@ -677,6 +715,7 @@ impl TimelineView {
         if self.scale != scale {
             self.opening = false;
             self.scale = scale;
+            self.announce_shown(cx);
             cx.notify();
         }
     }
@@ -697,6 +736,7 @@ impl TimelineView {
         self.segmented.update(cx, |segmented, cx| {
             segmented.set_chosen(Some(scale.to_string().into()), cx);
         });
+        self.announce_shown(cx);
         cx.notify();
     }
 
@@ -720,6 +760,7 @@ impl TimelineView {
         if self.opening {
             self.left_day = self.opening_left(&Metrics::new(width));
         }
+        self.announce_shown(cx);
         cx.notify();
     }
 
@@ -895,6 +936,7 @@ impl TimelineView {
         let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
         self.left_day = left + direction * 0.75 * shown;
         self.opening = false;
+        self.announce_shown(cx);
         cx.notify();
     }
 
@@ -905,6 +947,7 @@ impl TimelineView {
             let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
             self.left_day = today as f64 - 0.2 * shown;
             self.opening = false;
+            self.announce_shown(cx);
             cx.notify();
         }
     }
@@ -1190,6 +1233,7 @@ impl TimelineView {
         let day_width = drag.day_width;
         if dir != 0 {
             self.left_day += f64::from(EDGE_STEP * f32::from(dir)) / f64::from(day_width);
+            self.announce_shown(cx);
             self.update_drag_days(cx);
             cx.notify();
         }
@@ -1301,6 +1345,7 @@ impl TimelineView {
                 let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
                 self.left_day = start as f64 - 0.2 * shown;
                 self.opening = false;
+                self.announce_shown(cx);
                 cx.notify();
             }
             return;
@@ -1377,6 +1422,7 @@ impl TimelineView {
         let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
         self.left_day = left + direction * 0.25 * shown;
         self.opening = false;
+        self.announce_shown(cx);
         cx.notify();
     }
 
@@ -1912,6 +1958,7 @@ impl Render for TimelineView {
                             let dw = f64::from(this.scale.day_width());
                             this.left_day = left - f64::from(delta) / dw;
                             this.opening = false;
+                            this.announce_shown(cx);
                             cx.notify();
                             true
                         })
