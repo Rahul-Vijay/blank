@@ -18,6 +18,39 @@ const PAGE_GAP: f32 = 6.0;
 const PAGE_DOTS_WIDTH: f32 = 18.0;
 /// How wide a page number is at least.
 const PAGE_NUMBER_MIN: f32 = 26.0;
+/// How wide the room for one digit of a page number is.
+const PAGE_DIGIT_WIDTH: f32 = 7.0;
+/// The least width one letter of the words takes.
+const PAGE_WORD_CHAR_WIDTH: f32 = 6.5;
+
+/// How wide a page number's words are at least.
+fn page_number_width(number: usize) -> f32 {
+    let digits = number.to_string().chars().count() as f32;
+    (digits * PAGE_DIGIT_WIDTH + 16.0).max(PAGE_NUMBER_MIN)
+}
+
+/// How wide the page numbers and their gaps are.
+fn page_marks_width(marks: &[PageMark]) -> f32 {
+    let marks_count = marks.len() as f32;
+    let width: f32 = marks
+        .iter()
+        .map(|mark| match mark {
+            PageMark::Number(number) => page_number_width(*number),
+            PageMark::Gap => PAGE_DOTS_WIDTH,
+        })
+        .sum();
+    width + PAGE_GAP * (marks_count - 1.0).max(0.0)
+}
+
+/// How wide the words where the person is are.
+fn page_words_width(words: &str) -> f32 {
+    words.chars().count() as f32 * PAGE_WORD_CHAR_WIDTH
+}
+
+/// The width of the two arrows, and the gap between them when the numbers are left out.
+fn page_arrows_width() -> f32 {
+    2.0 * sizes::CONTROL_HEIGHT + PAGE_GAP
+}
 
 /// Where a list is in its pages: the page asked for, the page shown, and the page size
 /// the window last learned from the list.
@@ -108,7 +141,7 @@ impl ListView {
     /// The words and page buttons under a list that has more rows than one page holds.
     pub(super) fn page_line(
         &mut self,
-        _list_width: f32,
+        list_width: f32,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -123,6 +156,17 @@ impl ListView {
         let words = page_words(page_no, per_page, total);
         let marks = page_marks(page_no, pages);
         let colors = cx.theme().colors;
+        let edges = 2.0 * ROW_EDGE;
+        let full_width = edges
+            + page_words_width(&words)
+            + PAGE_LINE_GAP
+            + page_arrows_width()
+            + PAGE_GAP
+            + page_marks_width(&marks);
+        let numbers_fit = list_width >= full_width;
+        let words_fit =
+            list_width >= edges + page_words_width(&words) + PAGE_LINE_GAP + page_arrows_width();
+        let show_words = numbers_fit || words_fit;
         let previous = Button::new("list-page-previous", "")
             .plain()
             .icon_only(icons::CHEVRON_LEFT)
@@ -189,7 +233,7 @@ impl ListView {
                     .with_tooltip("Previous page")
                     .child(previous),
             )
-            .child(numbers)
+            .when(numbers_fit, |pager| pager.child(numbers))
             .child(
                 div()
                     .id("list-page-next-tip")
@@ -210,14 +254,16 @@ impl ListView {
                 .border_t_1()
                 .border_color(colors.edge)
                 .bg(colors.bg)
-                .child(
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .child(words),
-                )
+                .when(show_words, |line| {
+                    line.child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(words),
+                    )
+                })
                 .child(pager)
                 .into_any_element(),
         )
