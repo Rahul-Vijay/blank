@@ -2311,10 +2311,14 @@ impl BlankWindow {
                 let board_declared = page.views.board.is_some();
                 // A read that comes back full may have rows after it.
                 let more = page.rows.len() as u64 >= u64::from(rows);
+                let mut board_showing = Vec::new();
+                let mut board_include = Vec::new();
                 this.list.update(cx, |list, cx| {
                     list.set_list(id.clone(), cx);
                     list.show(page, cx);
                     list.set_more(more, cx);
+                    board_showing = list.board_showing();
+                    board_include = list.board_include();
                 });
                 if board_declared {
                     let board_scope = if this.list.read(cx).board_by_scope() {
@@ -2327,6 +2331,8 @@ impl BlankWindow {
                         board_scope.as_deref(),
                         search.as_deref(),
                         filters,
+                        board_showing,
+                        board_include,
                         cx,
                     );
                 }

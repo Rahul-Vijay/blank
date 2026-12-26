@@ -20,8 +20,8 @@ use blank_core::{
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, AiPick, Ask, Asked, BoardColumnMore, BoardOf, CalendarOf, ContextItem,
-    Decided, Decision, Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer,
+    AccountStanding, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing, BoardOf, CalendarOf,
+    ContextItem, Decided, Decision, Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer,
     PictureAsked, RowsOf, SignInCode, SignInRedirect, Status, TimelineOf, TodayRows,
     WorkspacePhase, call, code,
 };
@@ -1271,12 +1271,15 @@ impl Store {
 
     /// Reads a list's board rows, narrowed by a process, search words and filters. `None`
     /// while the workspace is not open.
+    #[allow(clippy::too_many_arguments)]
     pub fn board(
         &self,
         id: &str,
         scope: Option<&str>,
         search: Option<&str>,
         filters: Vec<blank_core::Filter>,
+        showing: Vec<(Option<String>, u32)>,
+        include: Vec<Json>,
         cx: &App,
     ) -> Option<Task<anyhow::Result<BoardPage>>> {
         let asked = BoardOf {
@@ -1284,8 +1287,11 @@ impl Store {
             scope: scope.map(str::to_string),
             search: search.map(str::to_string),
             filters,
-            showing: Vec::new(),
-            include: Vec::new(),
+            showing: showing
+                .into_iter()
+                .map(|(column, count)| BoardColumnShowing { column, count })
+                .collect(),
+            include,
             more: None,
         };
         let page = self.open_link()?.call::<call::Board>(asked);
