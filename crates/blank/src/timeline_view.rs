@@ -108,6 +108,10 @@ const HEADER_HEIGHT: f32 = LINE_ONE + LINE_TWO;
 
 /// How far the pointer may move between press and release and still be a click.
 const CLICK_SLOP: f32 = 4.0;
+/// The link dot's diameter, how far its middle sits past a bar's end, and its ring.
+const LINK_DOT: f32 = 8.0;
+const LINK_DOT_OFFSET: f32 = 8.0;
+const LINK_DOT_RING: f32 = 2.0;
 /// How close to the days' side a dragged bar moves the view along, and how far each tick.
 const EDGE_ZONE: f32 = 48.0;
 const EDGE_STEP: f32 = 9.6;
@@ -617,6 +621,8 @@ pub struct TimelineView {
     move_enabled: bool,
     start_stretch_enabled: bool,
     end_stretch_enabled: bool,
+    /// Whether bars may be linked by hand and arrows marked.
+    link_enabled: bool,
     /// Where the rows are scrolled to upwards and downwards.
     rows_scroll: ScrollHandle,
     /// The row under the pointer and the bar under it, if any.
@@ -684,6 +690,7 @@ impl TimelineView {
             move_enabled: false,
             start_stretch_enabled: false,
             end_stretch_enabled: false,
+            link_enabled: false,
             rows_scroll: ScrollHandle::new(),
             hovered_row: None,
             hovered_bar: None,
@@ -829,6 +836,14 @@ impl TimelineView {
     pub fn set_end_stretch_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.end_stretch_enabled != enabled {
             self.end_stretch_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Turns linking bars by hand on or off.
+    pub fn set_link_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.link_enabled != enabled {
+            self.link_enabled = enabled;
             cx.notify();
         }
     }
@@ -1614,6 +1629,32 @@ impl TimelineView {
                         .when(self.hovered_bar == Some(index) || dragged, |this| {
                             this.border_1().border_color(colors.main)
                         }),
+                );
+            }
+            let dot_shown = self.link_enabled
+                && self.hovered_row == Some(index)
+                && entry.bar.row.is_some()
+                && entry.bar.id.is_some();
+            if dot_shown {
+                let center = x + width + LINK_DOT_OFFSET;
+                let outer = LINK_DOT + LINK_DOT_RING * 2.0;
+                days = days.child(
+                    div()
+                        .absolute()
+                        .left(px(center - outer * 0.5))
+                        .top(px(ROW_HEIGHT * 0.5 - outer * 0.5))
+                        .size(px(outer))
+                        .rounded(px(outer * 0.5))
+                        .bg(colors.bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(LINK_DOT))
+                                .rounded(px(LINK_DOT * 0.5))
+                                .bg(colors.main),
+                        ),
                 );
             }
         }

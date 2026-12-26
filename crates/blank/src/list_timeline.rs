@@ -196,6 +196,7 @@ impl ListView {
                 view.set_move_enabled(false, cx);
                 view.set_start_stretch_enabled(false, cx);
                 view.set_end_stretch_enabled(false, cx);
+                view.set_link_enabled(false, cx);
                 view.set_more(None, cx);
             });
         }
@@ -260,6 +261,7 @@ impl ListView {
         };
         let bars = timeline_bars(&page);
         let (moving, start_stretch, end_stretch) = self.timeline_move_settings(&page);
+        let linking = page.link.is_some();
         let placed = self.views.timeline.placed;
         view.update(cx, |view, cx| {
             if placed {
@@ -270,6 +272,7 @@ impl ListView {
             view.set_move_enabled(moving, cx);
             view.set_start_stretch_enabled(start_stretch, cx);
             view.set_end_stretch_enabled(end_stretch, cx);
+            view.set_link_enabled(linking, cx);
         });
         self.views.timeline.placed = true;
         self.refresh_timeline_more(cx);
