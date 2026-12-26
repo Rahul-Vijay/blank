@@ -458,7 +458,7 @@ fn chart_block(
             .labels(labels)
             .series(series)
             .into_any_element(),
-        ChartShape::Share => ShareChart::new(title)
+        ChartShape::Share | ChartShape::Ring => ShareChart::new(title)
             .labels(labels)
             .series(series)
             .into_any_element(),

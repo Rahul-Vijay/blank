@@ -177,6 +177,28 @@ pub enum ChartShape {
     Line,
     /// How a whole splits into parts; only the first series is used.
     Share,
+    /// The parts of one whole as a ring; only the first series is used.
+    Ring,
+}
+
+/// One of the colours a chart may draw a series or a part in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartColor {
+    /// Blue.
+    Blue,
+    /// Amber.
+    Amber,
+    /// Teal.
+    Teal,
+    /// Red.
+    Red,
+    /// Violet.
+    Violet,
+    /// Green.
+    Green,
+    /// Grey.
+    Grey,
 }
 
 /// One series of a chart.
@@ -190,6 +212,9 @@ pub struct ChartSeries {
     /// Each value written ready to read, one for each value.
     #[serde(default)]
     pub shown: Vec<String>,
+    /// The colour to draw the series in, when it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ChartColor>,
 }
 
 /// One entry of what an action button asks for first.
@@ -370,6 +395,9 @@ pub enum Block {
         /// A `to_char` pattern for the figures, when the chart gives one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<String>,
+        /// The colour of each part of a share or ring, empty or one for each label.
+        #[serde(default, skip_serializing_if = "colors_say_nothing")]
+        colors: Vec<Option<ChartColor>>,
     },
     /// A short list.
     Rows {
@@ -595,6 +623,42 @@ fn progress_block(object: &Map<String, Value>) -> Option<Block> {
     })
 }
 
+/// Reads a chart colour name. A name this version does not know is left out.
+fn chart_color(value: Option<&Value>) -> Option<ChartColor> {
+    match value?.as_str()? {
+        "blue" => Some(ChartColor::Blue),
+        "amber" => Some(ChartColor::Amber),
+        "teal" => Some(ChartColor::Teal),
+        "red" => Some(ChartColor::Red),
+        "violet" => Some(ChartColor::Violet),
+        "green" => Some(ChartColor::Green),
+        "grey" => Some(ChartColor::Grey),
+        _ => None,
+    }
+}
+
+/// Reads the colours a share or ring gives its parts, one for each label.
+fn chart_colors(value: Option<&Value>, labels: usize) -> Vec<Option<ChartColor>> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    if items.len() != labels {
+        return Vec::new();
+    }
+    let colors: Vec<Option<ChartColor>> =
+        items.iter().map(|item| chart_color(Some(item))).collect();
+    if colors.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        colors
+    }
+}
+
+/// Whether a chart's colours say nothing and are left out of its JSON.
+fn colors_say_nothing(colors: &[Option<ChartColor>]) -> bool {
+    colors.iter().all(Option::is_none)
+}
+
 /// Reads a chart block, leaving out a series that has the wrong count of values or a
 /// value that is not a number.
 fn chart_block(object: &Map<String, Value>) -> Option<Block> {
@@ -602,6 +666,7 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         Some("bar") => ChartShape::Bar,
         Some("line") => ChartShape::Line,
         Some("share") => ChartShape::Share,
+        Some("ring") => ChartShape::Ring,
         _ => return None,
     };
     let title = text(object.get("title"))?;
@@ -646,6 +711,7 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
             name,
             values,
             shown: Vec::new(),
+            color: chart_color(entry.get("color")),
         });
         if series.len() == MOST_SERIES {
             break;
@@ -671,12 +737,14 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
             .map(|value| format_figure(value, format.as_deref()))
             .collect();
     }
+    let colors = chart_colors(object.get("colors"), labels.len());
     Some(Block::Chart {
         shape,
         title,
         labels,
         series,
         format,
+        colors,
     })
 }
 
