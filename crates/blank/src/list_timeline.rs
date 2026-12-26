@@ -5,9 +5,12 @@ use blank_ui::ToastTone;
 use gpui::{AnyElement, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 
 use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
-use crate::timeline_view::{TimelineBar, TimelineEvent, TimelineView};
+use crate::timeline_view::{TimelineBar, TimelineEvent, TimelineMore, TimelineView};
 
 use super::{ListEvent, ListView, PAGE_EDGE, ROW_EDGE};
+
+/// How many rows a timeline read gives at most, and how many a click reads more.
+const TIMELINE_ROWS: u64 = 500;
 
 /// The timeline view showing a list's timeline, and the subscription to what it tells
 /// the list.
@@ -33,6 +36,8 @@ pub(super) struct TimelineState {
     shown: Option<(String, String)>,
     /// Whether the view has been given its first bars.
     placed: bool,
+    /// Whether the next rows of the stretch are being read.
+    more_loading: bool,
     /// Whether a read for a stretch is on its way.
     reading: bool,
 }
@@ -47,6 +52,7 @@ impl TimelineState {
         self.stretch = None;
         self.shown = None;
         self.placed = false;
+        self.more_loading = false;
         self.reading = false;
     }
 }
@@ -119,6 +125,7 @@ impl ListView {
     pub fn fail_timeline(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.views.timeline.problem = Some(reason.into());
         self.views.timeline.page = None;
+        self.views.timeline.more_loading = false;
         if let Some(entry) = self.views.timeline.view.as_ref() {
             let view = entry.view.clone();
             view.update(cx, |view, cx| {
@@ -202,6 +209,39 @@ impl ListView {
             view.set_end_stretch_enabled(end_stretch, cx);
         });
         self.views.timeline.placed = true;
+        self.refresh_timeline_more(cx);
+    }
+
+    /// Updates the quiet button and count under the timeline's last row.
+    fn refresh_timeline_more(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self
+            .views
+            .timeline
+            .view
+            .as_ref()
+            .map(|entry| entry.view.clone())
+        else {
+            return;
+        };
+        let more = self.views.timeline.page.as_ref().and_then(|page| {
+            let total = page.total?;
+            let shown = page.rows.len() as u64;
+            let remaining = total.saturating_sub(shown);
+            if remaining == 0 {
+                return None;
+            }
+            let step = remaining.min(TIMELINE_ROWS);
+            Some(TimelineMore {
+                label: format!("Show {} more", super::list_views::grouped(step)),
+                count: format!(
+                    "{} of {}",
+                    super::list_views::grouped(shown),
+                    super::list_views::grouped(total)
+                ),
+                dimmed: self.views.timeline.more_loading || self.views.timeline.reading,
+            })
+        });
+        view.update(cx, |view, cx| view.set_more(more, cx));
     }
 
     /// The name of the column the timeline takes its names from.
@@ -267,7 +307,9 @@ impl ListView {
         self.views.timeline.reads = self.views.timeline.reads.wrapping_add(1);
         let attempt = self.views.timeline.reads;
         self.views.timeline.stretch = Some((first.clone(), last.clone()));
+        self.views.timeline.more_loading = false;
         self.views.timeline.reading = true;
+        self.refresh_timeline_more(cx);
         let asked = store.read(cx).timeline(
             &list,
             scope.as_deref(),
@@ -312,6 +354,7 @@ impl ListView {
         self.views.timeline.page = Some(page);
         self.views.timeline.stretch = Some((first, last));
         self.views.timeline.problem = None;
+        self.views.timeline.more_loading = false;
         self.apply_timeline_to_view(cx);
         self.timeline_check_stretch(cx);
         cx.notify();
@@ -372,8 +415,88 @@ impl ListView {
                 self.views.timeline.shown = Some((first_day.clone(), last_day.clone()));
                 self.timeline_check_stretch(cx);
             }
-            _ => {}
+            TimelineEvent::ShowMore => self.timeline_more(cx),
         }
+    }
+
+    /// Reads the next rows of the stretch shown and adds them under the ones shown.
+    fn timeline_more(&mut self, cx: &mut Context<Self>) {
+        if self.views.timeline.more_loading || self.views.timeline.reading {
+            return;
+        }
+        let Some(page) = self.views.timeline.page.as_ref() else {
+            return;
+        };
+        let Some(total) = page.total else {
+            return;
+        };
+        let shown = page.rows.len() as u64;
+        if total <= shown {
+            return;
+        }
+        let Some((first, last)) = self.views.timeline.stretch.clone() else {
+            return;
+        };
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(list) = self.list_id.clone() else {
+            return;
+        };
+        let query = self.current_choices().query();
+        let scope = self.scope.clone();
+        let attempt = self.views.timeline.reads;
+        let offset = u32::try_from(shown).unwrap_or(u32::MAX);
+        let asked = store.read(cx).timeline(
+            &list,
+            scope.as_deref(),
+            query.search.as_deref(),
+            query.filters,
+            Some(&first),
+            Some(&last),
+            offset,
+            cx,
+        );
+        let Some(asked) = asked else {
+            return;
+        };
+        self.views.timeline.more_loading = true;
+        self.refresh_timeline_more(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            this.update(cx, |this, cx| {
+                if this.list_id.as_deref() != Some(list.as_str())
+                    || this.views.timeline.reads != attempt
+                    || this.views.timeline.stretch.as_ref() != Some(&(first.clone(), last.clone()))
+                {
+                    return;
+                }
+                this.views.timeline.more_loading = false;
+                match answer {
+                    Ok(incoming) => {
+                        let total = incoming.total;
+                        let rows = incoming.rows;
+                        let Some(page) = this.views.timeline.page.as_mut() else {
+                            this.refresh_timeline_more(cx);
+                            return;
+                        };
+                        page.rows.extend(rows);
+                        if let Some(total) = total {
+                            page.total = Some(total);
+                        }
+                        this.apply_timeline_to_view(cx);
+                        cx.notify();
+                    }
+                    Err(_) => {
+                        this.refresh_timeline_more(cx);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Sends the change for a bar let go at new days.

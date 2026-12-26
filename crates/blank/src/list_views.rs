@@ -1196,7 +1196,7 @@ pub(super) fn read_failure(problem: String, cx: &mut Context<ListView>) -> AnyEl
 }
 
 /// A count written the way people write it: 1,284.
-fn grouped(number: u64) -> String {
+pub(super) fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
