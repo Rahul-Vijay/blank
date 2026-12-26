@@ -1680,7 +1680,6 @@ mod macos {
                 table: "leads".to_string(),
                 column: "process".to_string(),
             }),
-            ..Default::default()
         }
     }
 
