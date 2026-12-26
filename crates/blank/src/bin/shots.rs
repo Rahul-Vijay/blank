@@ -15544,14 +15544,22 @@ mod macos {
         )))
     }
 
-    /// Clicks the second period of a chart on a page that has periods. Empty when the
-    /// workspace has no such chart.
+    /// Clicks the second period of a chart and a label that opens a list, on pages that
+    /// have them. Empty when the workspace has no such chart.
     fn live_page_charts(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
     ) -> Result<Vec<String>> {
         let (window, view) = open_live_window(cx, store)?;
         let mut lines = Vec::new();
+        let lists: Vec<(String, String)> = cx.read(|cx| {
+            store
+                .read(cx)
+                .lists()
+                .iter()
+                .map(|list| (list.id.clone(), list.name.clone()))
+                .collect()
+        });
         let summaries = cx.read(|cx| store.read(cx).page_summaries().to_vec());
         for summary in summaries {
             let place = Place::Page(summary.id.clone());
@@ -15569,6 +15577,12 @@ mod macos {
             let blocks: Vec<&blank_core::Block> = page.rows.iter().flatten().collect();
             let periods_at = blocks.iter().position(|block| {
                 matches!(block, blank_core::Block::Chart { periods, .. } if periods.len() >= 2)
+            });
+            let opens_at = blocks.iter().position(|block| {
+                matches!(block, blank_core::Block::Chart { opens_each, .. } if opens_each
+                    .iter()
+                    .flatten()
+                    .any(|open| matches!(open, blank_core::Open::List { list, .. } if lists.iter().any(|(id, _)| id == list))))
             });
             let cell = |index: usize| -> Option<(f32, f32)> {
                 if index >= first_row.len() {
@@ -15596,6 +15610,84 @@ mod macos {
                 })?;
                 settle(cx);
                 lines.push(format!("clicked \"{second}\" on \"{title}\""));
+            }
+            if let Some(index) = opens_at
+                && let Some((left, right)) = cell(index)
+                && let blank_core::Block::Chart {
+                    title,
+                    shape,
+                    labels,
+                    series,
+                    opens_each,
+                    periods,
+                    ..
+                } = blocks[index]
+            {
+                let entries = if periods_at == Some(index) && periods.len() >= 2 {
+                    &periods[1].opens_each
+                } else {
+                    opens_each
+                };
+                let Some(label) = entries.iter().position(Option::is_some) else {
+                    continue;
+                };
+                let Some(open) = entries[label].clone() else {
+                    continue;
+                };
+                let (list_id, list_name) = match &open {
+                    blank_core::Open::List { list, .. } => lists
+                        .iter()
+                        .find(|(id, _)| id == list)
+                        .cloned()
+                        .unwrap_or_else(|| (list.clone(), list.clone())),
+                    _ => continue,
+                };
+                let content_top = 110.0;
+                let header = if periods.len() >= 2 { 28.0 } else { 18.0 };
+                let plot_top = content_top + header + 12.0;
+                let plot_bottom = content_top + 280.0 - 22.0;
+                let count = labels.len().max(1) as f32;
+                let series_count = series.len().max(1) as f32;
+                let axis = 22.0;
+                let plot_left = left + axis;
+                let plot_width = (right - plot_left).max(1.0);
+                let slots = 1.5 * count - 0.5;
+                let pair_gap = if series_count > 1.0 { 2.0 } else { 0.0 };
+                let fit_bar = (plot_width / slots - pair_gap * (series_count - 1.0)) / series_count;
+                let bar_width = if fit_bar >= 1.0 {
+                    fit_bar.min(24.0)
+                } else {
+                    1.0
+                };
+                let group_width = bar_width * series_count + pair_gap * (series_count - 1.0);
+                let step = group_width * 1.5;
+                let total = group_width + step * (count - 1.0);
+                let x = if matches!(shape, blank_core::ChartShape::Bar) {
+                    plot_left + (plot_width - total) / 2.0 + group_width / 2.0 + step * label as f32
+                } else {
+                    (left + right) / 2.0
+                };
+                let label_text = labels.get(label).cloned().unwrap_or_default();
+                cx.simulate_click(
+                    window,
+                    point(px(x), px((plot_top + plot_bottom) / 2.0)),
+                    Modifiers::default(),
+                );
+                wait_until(cx, "the list a chart label opens", |cx| {
+                    let shown = view.read(cx);
+                    let list = shown.list().read(cx);
+                    shown.page().read(cx).shown_page().is_none()
+                        && !shown.is_reading_list()
+                        && list.list_id() == Some(list_id.as_str())
+                        && list.row_count().is_some()
+                })?;
+                settle(cx);
+                let rows = cx
+                    .read(|cx| view.read(cx).list().read(cx).row_count())
+                    .unwrap_or(0);
+                lines.push(format!(
+                    "clicked \"{label_text}\" on \"{title}\": opened \"{list_name}\", {rows} rows"
+                ));
             }
         }
         cx.update_window(window, |_, window, _| window.remove_window())?;
