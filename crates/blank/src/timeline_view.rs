@@ -4,7 +4,9 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, icons};
+use blank_ui::{
+    Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, Tooltip, icons,
+};
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
     FontWeight, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
@@ -165,6 +167,22 @@ fn sideways_delta(delta: Point<Pixels>, shift: bool) -> Option<Pixels> {
         Some(delta.x)
     } else {
         None
+    }
+}
+
+/// A day as the drag box writes it: the short month name and the day's number.
+fn short_day(day: i64) -> String {
+    let day = day_from_days(day);
+    format!("{} {}", short_month(day.month), day.day)
+}
+
+/// The words in the box above a dragged bar: `Jan 5 to Jan 9`, or `Jan 5` for one day.
+fn drag_box_text(start: i64, end: i64) -> String {
+    let first = short_day(start);
+    if start == end {
+        first
+    } else {
+        format!("{first} to {}", short_day(end))
     }
 }
 
@@ -1349,6 +1367,22 @@ impl Render for TimelineView {
         .top_0()
         .left_0()
         .size_full();
+        let drag_box = self.drag.as_ref().filter(|drag| drag.moved).map(|drag| {
+            let text = drag_box_text(drag.start, drag.end);
+            let (bar_x, bar_width) = bar_rect(drag.start, drag.end, left, self.scale.day_width());
+            let box_width = 16.0 + text.chars().count() as f32 * 6.2;
+            let x = (bar_x + bar_width * 0.5 - box_width * 0.5)
+                .clamp(0.0, (metrics.days_width - box_width).max(0.0));
+            let scroll_y = f32::from(self.rows_scroll.offset().y);
+            let top =
+                HEADING_HEIGHT + HEADER_HEIGHT + drag.row as f32 * ROW_HEIGHT + scroll_y - 19.0;
+            div()
+                .absolute()
+                .left(px(metrics.name_width + x))
+                .top(px(top))
+                .child(Tooltip::new(text))
+                .into_any_element()
+        });
         let arrow_bars: Vec<ArrowBar> = self
             .entries
             .iter()
@@ -1587,5 +1621,6 @@ impl Render for TimelineView {
                     .child(tracker),
             )
             .child(measure)
+            .when_some(drag_box, |this, drag_box| this.child(drag_box))
     }
 }
