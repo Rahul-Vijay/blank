@@ -10,6 +10,8 @@ use crate::{FieldKind, Filter, today::text};
 const MOST_LABELS: usize = 60;
 /// The most series a chart keeps.
 const MOST_SERIES: usize = 6;
+/// The most periods a chart keeps.
+const MOST_PERIODS: usize = 5;
 /// The most rows a rows block keeps.
 const MOST_ROWS: usize = 50;
 /// The most columns a board keeps.
@@ -230,6 +232,25 @@ pub struct ChartTarget {
     pub shown: String,
 }
 
+/// One period of a chart: its name, data, target and per-label clicks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartPeriod {
+    /// The period's name, as its switch shows it.
+    pub name: String,
+    /// One text for each group or part.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// The series, each with one value for each label.
+    #[serde(default)]
+    pub series: Vec<ChartSeries>,
+    /// A line across a bar or line chart at one value, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ChartTarget>,
+    /// What a click on each label opens, empty or one for each label.
+    #[serde(default, skip_serializing_if = "opens_say_nothing")]
+    pub opens_each: Vec<Option<Open>>,
+}
+
 /// One entry of what an action button asks for first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskField {
@@ -426,6 +447,9 @@ pub enum Block {
         /// What a click on each label opens, empty or one for each label.
         #[serde(default, skip_serializing_if = "opens_say_nothing")]
         opens_each: Vec<Option<Open>>,
+        /// The periods to switch between, empty when the chart has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        periods: Vec<ChartPeriod>,
     },
     /// A short list.
     Rows {
@@ -732,17 +756,13 @@ fn chart_target(value: Option<&Value>, format: Option<&str>) -> Option<ChartTarg
     })
 }
 
-/// Reads a chart block, leaving out a series that has the wrong count of values or a
-/// value that is not a number.
-fn chart_block(object: &Map<String, Value>) -> Option<Block> {
-    let shape = match object.get("shape").and_then(Value::as_str) {
-        Some("bar") => ChartShape::Bar,
-        Some("line") => ChartShape::Line,
-        Some("share") => ChartShape::Share,
-        Some("ring") => ChartShape::Ring,
-        _ => return None,
-    };
-    let title = text(object.get("title"))?;
+/// Reads a chart's labels and series, leaving out a series with the wrong count of
+/// values or a value that is not a number. Returns the kept labels, the count they had
+/// before cutting, and the series.
+fn read_chart_data(
+    object: &Map<String, Value>,
+    format: Option<&str>,
+) -> Option<(Vec<String>, usize, Vec<ChartSeries>)> {
     let raw_labels = object.get("labels")?.as_array()?;
     let labels: Vec<String> = raw_labels
         .iter()
@@ -751,7 +771,9 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
     if labels.is_empty() {
         return None;
     }
+    let raw_count = labels.len();
     let raw_series = object.get("series")?.as_array()?;
+    let keep = raw_count.min(MOST_LABELS);
     let mut series = Vec::new();
     for entry in raw_series {
         let Some(entry) = entry.as_object() else {
@@ -763,7 +785,7 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         let Some(raw_values) = entry.get("values").and_then(Value::as_array) else {
             continue;
         };
-        if raw_values.len() != labels.len() {
+        if raw_values.len() != raw_count {
             continue;
         }
         let mut values = Vec::with_capacity(raw_values.len());
@@ -780,10 +802,15 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         if !all_numbers {
             continue;
         }
+        values.truncate(keep);
+        let shown = values
+            .iter()
+            .map(|value| format_figure(value, format))
+            .collect();
         series.push(ChartSeries {
             name,
             values,
-            shown: Vec::new(),
+            shown,
             color: chart_color(entry.get("color")),
         });
         if series.len() == MOST_SERIES {
@@ -793,29 +820,82 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
     if series.is_empty() {
         return None;
     }
-    let keep = labels.len().min(MOST_LABELS);
     let mut labels = labels;
     labels.truncate(keep);
-    for series in &mut series {
-        series.values.truncate(keep);
+    Some((labels, raw_count, series))
+}
+
+/// Reads one period of a chart. A period without a name, labels or series is left out.
+fn read_period(object: &Map<String, Value>, format: Option<&str>) -> Option<ChartPeriod> {
+    let name = text(object.get("name"))?;
+    let (labels, raw_count, series) = read_chart_data(object, format)?;
+    let target = chart_target(object.get("target"), format);
+    let mut opens_each = chart_opens_each(object.get("opens_each"), raw_count);
+    opens_each.truncate(labels.len());
+    Some(ChartPeriod {
+        name,
+        labels,
+        series,
+        target,
+        opens_each,
+    })
+}
+
+/// Reads up to five periods of a chart, leaving out any that cannot be read.
+fn read_periods(value: Option<&Value>, format: Option<&str>) -> Vec<ChartPeriod> {
+    let Some(Value::Array(entries)) = value else {
+        return Vec::new();
+    };
+    let mut periods = Vec::new();
+    for entry in entries {
+        let Some(object) = entry.as_object() else {
+            continue;
+        };
+        let Some(period) = read_period(object, format) else {
+            continue;
+        };
+        periods.push(period);
+        if periods.len() == MOST_PERIODS {
+            break;
+        }
     }
+    periods
+}
+
+/// Reads a chart block, leaving out a series that has the wrong count of values or a
+/// value that is not a number.
+fn chart_block(object: &Map<String, Value>) -> Option<Block> {
+    let shape = match object.get("shape").and_then(Value::as_str) {
+        Some("bar") => ChartShape::Bar,
+        Some("line") => ChartShape::Line,
+        Some("share") => ChartShape::Share,
+        Some("ring") => ChartShape::Ring,
+        _ => return None,
+    };
+    let title = text(object.get("title"))?;
     let format = match object.get("format") {
         Some(Value::String(format)) if !format.is_empty() => Some(format.clone()),
         _ => None,
     };
-    for series in &mut series {
-        series.shown = series
-            .values
-            .iter()
-            .map(|value| format_figure(value, format.as_deref()))
-            .collect();
-    }
-    let target = chart_target(object.get("target"), format.as_deref());
+    let periods = read_periods(object.get("periods"), format.as_deref());
+    let (labels, series, target, opens_each) = if let Some(first) = periods.first() {
+        (
+            first.labels.clone(),
+            first.series.clone(),
+            first.target.clone(),
+            first.opens_each.clone(),
+        )
+    } else {
+        let (labels, raw_count, series) = read_chart_data(object, format.as_deref())?;
+        let target = chart_target(object.get("target"), format.as_deref());
+        let mut opens_each = chart_opens_each(object.get("opens_each"), raw_count);
+        opens_each.truncate(labels.len());
+        (labels, series, target, opens_each)
+    };
     let stacked = matches!(object.get("stacked"), Some(Value::Bool(true)));
     let sideways = matches!(object.get("sideways"), Some(Value::Bool(true)));
     let colors = chart_colors(object.get("colors"), labels.len());
     let opens = open_from(object.get("opens"));
-    let opens_each = chart_opens_each(object.get("opens_each"), labels.len());
     Some(Block::Chart {
         shape,
         title,
@@ -828,6 +908,7 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         colors,
         opens,
         opens_each,
+        periods,
     })
 }
 
