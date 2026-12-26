@@ -1,11 +1,16 @@
 //! A week of a calendar drawn with the hours down the side.
 
+use std::{
+    mem::MaybeUninit,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, Scrollbar, TextStyles, icons};
 use gpui::{
     AnyView, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Render, ScrollHandle,
-    Window, div, point, prelude::*, px, relative,
+    Task, Window, div, point, prelude::*, px, relative,
 };
 
 use crate::days::{
@@ -26,6 +31,7 @@ const INITIAL_HOUR: u16 = 7;
 const PX_PER_MINUTE: f32 = HOUR_HEIGHT / 60.0;
 const MIN_BLOCK_HEIGHT: f32 = 22.0;
 const TWO_LINE_HEIGHT: f32 = 34.0;
+const NOW_DOT: f32 = 6.0;
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +104,51 @@ fn time_text(minute: u16) -> String {
         other => other,
     };
     format!("{shown}:{:02} {suffix}", minute % 60)
+}
+
+/// The minute after midnight of the local wall clock now.
+fn local_minute() -> u16 {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    #[cfg(unix)]
+    {
+        use std::ffi::{c_char, c_int, c_long};
+        #[repr(C)]
+        struct Tm {
+            sec: c_int,
+            min: c_int,
+            hour: c_int,
+            mday: c_int,
+            mon: c_int,
+            year: c_int,
+            wday: c_int,
+            yday: c_int,
+            isdst: c_int,
+            gmtoff: c_long,
+            zone: *const c_char,
+        }
+        #[expect(unsafe_code, reason = "reads the local wall clock through libc")]
+        unsafe extern "C" {
+            fn localtime_r(timep: *const c_long, result: *mut Tm) -> *mut Tm;
+        }
+        let time = seconds as c_long;
+        #[expect(unsafe_code, reason = "reads the local wall clock through libc")]
+        let local = unsafe {
+            let mut tm = MaybeUninit::<Tm>::uninit();
+            if localtime_r(&time, tm.as_mut_ptr()).is_null() {
+                None
+            } else {
+                Some(tm.assume_init())
+            }
+        };
+        if let Some(tm) = local {
+            let hour = tm.hour.clamp(0, 23) as u16;
+            let minute = tm.min.clamp(0, 59) as u16;
+            return hour * 60 + minute;
+        }
+    }
+    ((seconds % 86_400) / 60) as u16
 }
 
 /// The height in the hours of a minute after midnight.
@@ -469,6 +520,12 @@ pub struct WeekView {
     /// The items the week draws.
     items: Vec<WeekItem>,
     scroll: ScrollHandle,
+    /// The minute after midnight of the now line.
+    now_minute: u16,
+    /// Whether a picture scene fixed the now line's time.
+    now_fixed: bool,
+    /// Keeps the now line moving as time passes.
+    _now_task: Option<Task<()>>,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
 }
@@ -491,13 +548,49 @@ impl WeekView {
             px(0.0),
             px(-(initial_hour(&items, monday) as f32 * HOUR_HEIGHT)),
         ));
-        Self {
+        let mut view = Self {
             focus_handle: cx.focus_handle().tab_stop(true),
             today,
             monday,
             items,
             scroll,
+            now_minute: local_minute(),
+            now_fixed: false,
+            _now_task: None,
             heading_switch: None,
+        };
+        view._now_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(15))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if !this.now_fixed {
+                            let minute = local_minute();
+                            if minute != this.now_minute {
+                                this.now_minute = minute;
+                                cx.notify();
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        }));
+        view
+    }
+
+    /// Sets the time of the now line, in minutes after midnight, for a picture scene.
+    pub fn set_now(&mut self, minute: u16, cx: &mut Context<Self>) {
+        self.now_fixed = true;
+        let minute = minute.min(1439);
+        if self.now_minute != minute {
+            self.now_minute = minute;
+            cx.notify();
         }
     }
 
@@ -733,6 +826,26 @@ impl WeekView {
                     colors,
                     cx,
                 ));
+            }
+            if is_today {
+                column = column.child(
+                    div()
+                        .absolute()
+                        .top(px(minute_to_y(self.now_minute)))
+                        .left_0()
+                        .right_0()
+                        .h(px(1.0))
+                        .bg(colors.main)
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .top(px(-(NOW_DOT - 1.0) / 2.0))
+                                .size(px(NOW_DOT))
+                                .rounded(px(NOW_DOT / 2.0))
+                                .bg(colors.main),
+                        ),
+                );
             }
             grid = grid.child(column);
         }
