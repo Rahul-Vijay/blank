@@ -3,7 +3,7 @@
 use blank_core::{ChartColor as CoreChartColor, ChartSeries as CoreChartSeries, ChartShape, Open};
 use blank_theme::ThemeColors;
 use blank_ui::{BarChart, ChartColor, ChartSeries, LineChart, ShareChart, TextStyles};
-use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 
 use crate::{
     actions::OpenRow,
@@ -70,6 +70,18 @@ fn title_line(
         .into_any_element()
 }
 
+/// Calls the page's event for the label `index` when its entry opens something.
+fn open_label(
+    entries: Vec<Option<Open>>,
+    cx: &mut Context<PageView>,
+) -> impl Fn(usize, &mut Window, &mut gpui::App) + 'static {
+    cx.processor(move |_: &mut PageView, index: usize, _window, cx| {
+        if let Some(Some(open)) = entries.get(index) {
+            cx.emit(PageEvent::Opened(open.clone()));
+        }
+    })
+}
+
 /// A chart block, drawn as bars, a line or a share of a whole.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn chart_block(
@@ -80,6 +92,7 @@ pub(crate) fn chart_block(
     core_series: &[CoreChartSeries],
     core_colors: &[Option<CoreChartColor>],
     opens: Option<&Open>,
+    opens_each: &[Option<Open>],
     height: f32,
     theme: ThemeColors,
     cx: &mut Context<PageView>,
@@ -113,23 +126,40 @@ pub(crate) fn chart_block(
     } else {
         title.clone()
     };
+    let clicks = opens_each.to_vec();
+    let clickable = clicks.iter().any(Option::is_some);
     let chart: AnyElement = match shape {
-        ChartShape::Bar => BarChart::new(part_title)
-            .id(("chart", index))
-            .labels(labels)
-            .series(series)
-            .into_any_element(),
-        ChartShape::Line => LineChart::new(part_title)
-            .id(("chart", index))
-            .labels(labels)
-            .series(series)
-            .into_any_element(),
-        ChartShape::Share | ChartShape::Ring => ShareChart::new(part_title)
-            .id(("chart", index))
-            .labels(labels)
-            .series(series)
-            .colors(colors)
-            .into_any_element(),
+        ChartShape::Bar => {
+            let mut chart = BarChart::new(part_title)
+                .id(("chart", index))
+                .labels(labels)
+                .series(series);
+            if clickable {
+                chart = chart.on_click(open_label(clicks.clone(), cx));
+            }
+            chart.into_any_element()
+        }
+        ChartShape::Line => {
+            let mut chart = LineChart::new(part_title)
+                .id(("chart", index))
+                .labels(labels)
+                .series(series);
+            if clickable {
+                chart = chart.on_click(open_label(clicks.clone(), cx));
+            }
+            chart.into_any_element()
+        }
+        ChartShape::Share | ChartShape::Ring => {
+            let mut chart = ShareChart::new(part_title)
+                .id(("chart", index))
+                .labels(labels)
+                .series(series)
+                .colors(colors);
+            if clickable {
+                chart = chart.on_click(open_label(clicks.clone(), cx));
+            }
+            chart.into_any_element()
+        }
     };
     if !page_title {
         let room = div()

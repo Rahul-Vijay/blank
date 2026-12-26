@@ -515,6 +515,7 @@ fn block_cell(
             series,
             colors: chart_colors,
             opens,
+            opens_each,
             ..
         } => chart_block(
             index,
@@ -524,6 +525,7 @@ fn block_cell(
             series,
             chart_colors,
             opens.as_ref(),
+            opens_each,
             height.unwrap_or(TALL_BLOCK_HEIGHT),
             colors,
             cx,
