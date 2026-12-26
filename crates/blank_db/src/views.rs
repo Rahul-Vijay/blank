@@ -214,6 +214,161 @@ async fn read_board_row(
     )
 }
 
+/// Reads a list's board on `conn`, each column with its true count and its first cards.
+#[allow(dead_code)]
+async fn read_board_paged(
+    conn: &mut PgConnection,
+    asked: &BoardNarrow,
+) -> anyhow::Result<BoardPage> {
+    let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
+    let views = crate::lists::list_views_with(&mut *conn, &asked.list, settings.as_ref()).await?;
+    let Some(view) = views.board else {
+        return Ok(BoardPage::default());
+    };
+    let by = view.by;
+    let column: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT s.type_id::bigint, t.typname::text, t.typtype::text \
+           FROM blank.list_shape($1) s JOIN pg_type t ON t.oid = s.type_id \
+          WHERE s.name = $2",
+    )
+    .bind(&asked.list)
+    .bind(&by)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("read the board's by column")?;
+    let Some((type_id, type_name, type_kind)) = column else {
+        return Ok(BoardPage::default());
+    };
+    let words = crate::finds::search_words(asked.search.as_deref());
+    let filters = crate::finds::filters_to_json(&asked.filters).to_string();
+    let kinds = crate::sheets::sheet_kinds(&mut *conn).await?;
+    let query = BoardQuery {
+        list: &asked.list,
+        scope: asked.scope.as_deref(),
+        words: &words,
+        filters: &filters,
+        kinds: &kinds,
+    };
+    let mut values: Vec<String> = Vec::new();
+    if type_kind == "e" {
+        values = sqlx::query_scalar::<_, String>(
+            "SELECT enumlabel::text FROM pg_enum \
+              WHERE enumtypid = $1::bigint::oid ORDER BY enumsortorder",
+        )
+        .bind(type_id)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the board column's values")?;
+    } else if matches!(type_name.as_str(), "text" | "varchar") {
+        let edit = settings.as_ref().and_then(|settings| match settings {
+            Json::Object(settings) => match settings.get("edit") {
+                Some(Json::Object(edit)) => edit.get(&by),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some(choices) = EditDecl::read(edit).and_then(|decl| decl.choices) {
+            values = choices;
+        }
+    }
+    if values.is_empty() {
+        values = sqlx::query_scalar::<_, String>(
+            "SELECT value FROM blank.list_board_columns($1, $2, $3::text[], $4::jsonb)",
+        )
+        .bind(&asked.list)
+        .bind(asked.scope.as_deref())
+        .bind(&words)
+        .bind(&filters)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(crate::finds::map_find_error)
+        .context("read the board's column values")?;
+    }
+    let showing: std::collections::HashMap<Option<&str>, u32> = asked
+        .showing
+        .iter()
+        .map(|shown| (shown.column.as_deref(), shown.count))
+        .collect();
+    let limit_for = |value: Option<&str>| {
+        showing
+            .get(&value)
+            .copied()
+            .unwrap_or(blank_core::BOARD_CARDS)
+    };
+    if let Some(more) = &asked.more {
+        let (count, cards) = read_board_column(
+            conn,
+            &query,
+            more.column.as_deref(),
+            more.offset,
+            more.limit,
+        )
+        .await?;
+        return Ok(BoardPage {
+            move_to: None,
+            paged: vec![blank_core::BoardColumnPage {
+                value: more.column.clone(),
+                count,
+                cards,
+            }],
+            ..Default::default()
+        });
+    }
+    let mut columns = Vec::new();
+    let (unset_count, unset_cards) =
+        read_board_column(conn, &query, None, 0, limit_for(None)).await?;
+    if unset_count > 0 || !unset_cards.is_empty() {
+        columns.push(blank_core::BoardColumnPage {
+            value: None,
+            count: unset_count,
+            cards: unset_cards,
+        });
+    }
+    for value in values {
+        let (count, cards) =
+            read_board_column(conn, &query, Some(&value), 0, limit_for(Some(&value))).await?;
+        columns.push(blank_core::BoardColumnPage {
+            value: Some(value),
+            count,
+            cards,
+        });
+    }
+    for key in &asked.include {
+        if columns.iter().any(|column| {
+            column
+                .cards
+                .iter()
+                .any(|card| card.row_key.as_ref() == Some(key))
+        }) {
+            continue;
+        }
+        let Some(card) = read_board_row(conn, &query, key).await? else {
+            continue;
+        };
+        if let Some(column) = columns
+            .iter_mut()
+            .find(|column| column.value == card.column)
+        {
+            column.cards.push(card);
+        }
+    }
+    let declaration = crate::edits::list_declaration(&mut *conn, &asked.list).await?;
+    let move_to = declaration.and_then(|decl| {
+        decl.columns
+            .iter()
+            .find(|column| column.view_column.as_deref() == Some(by.as_str()))
+            .map(|column| BoardMove {
+                table: decl.table.clone(),
+                column: column.table_column.clone(),
+            })
+    });
+    Ok(BoardPage {
+        move_to,
+        paged: columns,
+        ..Default::default()
+    })
+}
+
 /// Reads a list's board rows on `conn`.
 pub(crate) async fn read_board(
     conn: &mut PgConnection,
