@@ -10099,6 +10099,149 @@ mod macos {
         }
     }
 
+    type TimelineRow = (
+        usize,
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+        &'static [&'static str],
+    );
+
+    fn timeline_bars(rows: &[TimelineRow]) -> Vec<blank::timeline_view::TimelineBar> {
+        rows.iter()
+            .map(
+                |(index, id, name, detail, start, end, after)| blank::timeline_view::TimelineBar {
+                    row: Some(parse_json(&format!(r#"{{"id": {index}}}"#)).expect("a row key")),
+                    id: Some((*id).to_string()),
+                    name: (*name).to_string(),
+                    detail: (*detail).to_string(),
+                    start: start.map(str::to_string),
+                    end: end.map(str::to_string),
+                    after: after.iter().map(|id| (*id).to_string()).collect(),
+                    opens: Some(SheetRef {
+                        kind: "job".to_string(),
+                        key: index.to_string(),
+                    }),
+                },
+            )
+            .collect()
+    }
+
+    fn timeline_sample_bars() -> Vec<blank::timeline_view::TimelineBar> {
+        timeline_bars(&[
+            (
+                1,
+                "crestline",
+                "Crestline Roof",
+                "North slope replacement",
+                Some("2026-12-14"),
+                Some("2026-12-23"),
+                &[],
+            ),
+            (
+                2,
+                "kestrel",
+                "Kestrel Foods",
+                "Flat roof coating",
+                Some("2026-12-21"),
+                Some("2026-12-30"),
+                &[],
+            ),
+            (
+                3,
+                "harbor",
+                "Harbor Plumbing",
+                "Yearly inspection",
+                Some("2026-12-22"),
+                Some("2026-12-22"),
+                &[],
+            ),
+            (
+                4,
+                "bayside",
+                "Bayside Freight",
+                "Gutter repair",
+                Some("2026-12-15"),
+                Some("2026-12-18"),
+                &[],
+            ),
+            (
+                5,
+                "marlow",
+                "Marlow Bakery",
+                "Skylight leak",
+                Some("2026-12-28"),
+                Some("2027-01-08"),
+                &[],
+            ),
+            (
+                6,
+                "redwood",
+                "Redwood Solar",
+                "Panel mounts",
+                Some("2026-12-19"),
+                Some("2026-12-21"),
+                &[],
+            ),
+            (
+                7,
+                "northstar",
+                "Northstar Co.",
+                "Second inspection",
+                None,
+                None,
+                &[],
+            ),
+            (8, "summit", "Summit HVAC", "Site visit", None, None, &[]),
+            (
+                9,
+                "ironwood",
+                "Ironwood Storage",
+                "Quote follow up",
+                Some("2026-12-29"),
+                Some("2027-01-05"),
+                &[],
+            ),
+            (
+                10,
+                "vanguard",
+                "Vanguard Cold Storage",
+                "Roof replacement",
+                Some("2027-01-04"),
+                Some("2027-01-15"),
+                &["crestline", "kestrel"],
+            ),
+            (
+                11,
+                "alder",
+                "Alder & Finch Dental",
+                "Yearly plan visit",
+                Some("2026-12-16"),
+                Some("2026-12-29"),
+                &[],
+            ),
+            (
+                12,
+                "northgate",
+                "Northgate School",
+                "Gutter clean",
+                Some("2026-12-10"),
+                Some("2026-12-16"),
+                &[],
+            ),
+        ])
+    }
+
+    fn timeline_scale_scene(scale: &'static str, cx: &mut App) -> AnyView {
+        timeline_view_scene(timeline_sample_bars(), Some(scale), false, false, cx)
+    }
+
+    fn timeline_weeks_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        timeline_scale_scene("weeks", cx)
+    }
+
     fn timeline_view_scene(
         bars: Vec<blank::timeline_view::TimelineBar>,
         scale: Option<&str>,
@@ -12057,6 +12200,12 @@ mod macos {
                 name: "window-list-board-twelve",
                 size: (1440.0, 900.0),
                 build: blank_window_list_board_twelve,
+                hover: None,
+            },
+            Scene {
+                name: "timeline-weeks",
+                size: (1440.0, 900.0),
+                build: timeline_weeks_scene,
                 hover: None,
             },
             Scene {
