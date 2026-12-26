@@ -29,7 +29,8 @@ COMMENT ON VIEW org.job_list IS
 
 - Every column in the view's order, under the column's own name. Name columns in
   sentence case, in double quotes: `"Next step"`.
-- The rows in the order the view gives them, so end the view with `ORDER BY`.
+- The rows in the order the view gives them, so end the view with `ORDER BY`, and give the
+  table an index in that order (the guide on `changes`).
 - Numbers with digit grouping: 12,400. Give money a format of its own, or 1200.50
   shows as 1,200.5.
 - Days as Dec 19, or Dec 19, 2025 in another year. Moments as Dec 19, 9:12 am.

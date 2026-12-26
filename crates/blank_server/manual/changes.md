@@ -44,6 +44,19 @@ into what the change made, so that nothing a person entered is lost.
   nullable so a row can be added without it. The one exception is a file you made yourself
   (the topic `files`).
 - Comment what is not obvious: `COMMENT ON COLUMN org.jobs.price IS 'Before tax.'`.
+- Index what the screens read. A table may come to hold a hundred thousand rows, and
+  without an index every look at its list reads all of them. In the change that makes a
+  table or a list, give the table an index for:
+  - the order of its list's view, column for column and in the same direction:
+    `CREATE INDEX jobs_by_start ON org.jobs (starts_on DESC NULLS LAST, id DESC);` for a
+    view that ends with `ORDER BY j.starts_on DESC NULLS LAST, j.id DESC`;
+  - every column that references another table;
+  - the column behind a list's `"scope"`, a board's `"by"`, a calendar's `"day"` and a
+    timeline's `"start"`;
+  - the columns a page's function filters or sorts by.
+
+  Name each index. An index goes when its table is dropped, so a down script drops only
+  an index that was added to a table that stays: `DROP INDEX org.jobs_by_start;`.
 
 A new kind of thing is usually three pieces: its table, a list that shows it (the guide
 on `lists`) and a sheet that opens from the list (the guide on `sheets`). Put them in
@@ -56,6 +69,7 @@ CREATE TABLE org.suppliers (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,
     phone text);
+CREATE INDEX suppliers_by_name ON org.suppliers (name);
 CREATE VIEW org.supplier_list WITH (security_invoker = true) AS
 SELECT s.name AS "Supplier", s.phone AS "Phone", s.id AS supplier_id
   FROM org.suppliers s

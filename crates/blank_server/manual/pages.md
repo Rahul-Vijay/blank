@@ -56,7 +56,9 @@ COMMENT ON FUNCTION org.page_overview() IS '{"page": {"name": "Overview", "order
 - It returns `{"rows": [...]}`: up to forty rows, each a list of up to twelve blocks.
   Most pages need only a few rows; the limits only guard against a runaway page.
 - Blank calls it inside a read-only transaction, every time the page is shown: it reads
-  anything in `org` and changes nothing. Mark it `STABLE`, and keep it quick.
+  anything in `org` and changes nothing. Mark it `STABLE`, and keep it quick: count
+  several things in one pass with `count(*) FILTER (WHERE …)`, and index the columns it
+  filters and sorts by (the guide on `changes`).
 - Every text is made ready to read, as on a sheet. Format money and days yourself with
   `to_char`.
 - The down script is `DROP FUNCTION org.page_overview();`.
