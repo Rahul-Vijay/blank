@@ -509,13 +509,23 @@ CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
             jsonb_build_object('kind', 'number', 'label', 'Open invoices',
                                'value', (SELECT count(*)::text FROM org.invoices WHERE status = 'Sent'),
                                'note', 'waiting for payment'),
-            jsonb_build_object('kind', 'chart', 'shape', 'bar', 'title', 'Invoices by status',
-                               'labels', jsonb_build_array('Sent', 'Paid'),
+            jsonb_build_object('kind', 'chart', 'shape', 'ring',
+                               'title', 'Invoices by status',
+                               'labels', jsonb_build_array('Paid', 'Sent'),
                                'series', jsonb_build_array(jsonb_build_object(
                                    'name', 'Invoices',
                                    'values', jsonb_build_array(
-                                       (SELECT count(*) FROM org.invoices WHERE status = 'Sent'),
-                                       (SELECT count(*) FROM org.invoices WHERE status = 'Paid')))))),
+                                       (SELECT count(*) FROM org.invoices WHERE status = 'Paid'),
+                                       (SELECT count(*) FROM org.invoices WHERE status = 'Sent')))),
+                               'colors', jsonb_build_array('green', 'amber'),
+                               'opens_each', jsonb_build_array(
+                                   jsonb_build_object('list', 'invoice_list', 'filters',
+                                       jsonb_build_array(jsonb_build_object(
+                                           'column', 'Status', 'keep', jsonb_build_array('Paid')))),
+                                   jsonb_build_object('list', 'invoice_list', 'filters',
+                                       jsonb_build_array(jsonb_build_object(
+                                           'column', 'Status', 'keep', jsonb_build_array('Sent'))))),
+                               'height', 220)),
         jsonb_build_array(
             jsonb_build_object('kind', 'board', 'title', 'Invoices by status',
                 'columns', jsonb_build_array(
