@@ -3,7 +3,7 @@
 
 use blank_core::{ListLook, ListPage};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, TooltipExt, icons, sizes};
+use blank_ui::{Button, TextStyles, ToastTone, TooltipExt, icons, sizes};
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use crate::list_choices::grouped;
@@ -59,6 +59,8 @@ pub(super) struct Pages {
     shown: usize,
     shown_per_page: u32,
     per_page: Option<u32>,
+    /// Counts page size choices so late answers for older choices are ignored.
+    size_saves: u64,
 }
 
 impl Default for Pages {
@@ -68,6 +70,7 @@ impl Default for Pages {
             shown: 0,
             shown_per_page: 0,
             per_page: None,
+            size_saves: 0,
         }
     }
 }
@@ -95,6 +98,7 @@ impl Pages {
         self.shown = 0;
         self.shown_per_page = 0;
         self.per_page = None;
+        self.size_saves = self.size_saves.wrapping_add(1);
     }
 
     /// Starts again at the first page, as a new search, sort, filter or saved view does.
@@ -299,6 +303,99 @@ impl ListView {
             shown.saturating_sub(1).max(1)
         };
         self.go_to_page(page, cx);
+    }
+
+    /// Keeps `per_page` rows a page for this list, and shows the page that holds the first
+    /// row of the page on screen.
+    pub fn choose_page_size(&mut self, per_page: u32, cx: &mut Context<Self>) {
+        if !ListLook::PAGE_SIZES.contains(&per_page) {
+            return;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        let old_size = page.look.per_page;
+        if per_page == old_size {
+            return;
+        }
+        let Some(list) = self.list_id.clone() else {
+            return;
+        };
+        let mut look = page.look.clone();
+        look.per_page = per_page;
+        let first_row = (self.pages.shown.max(1) - 1) as u64 * u64::from(old_size);
+        let page_no = page_of_row(first_row, per_page);
+        let old_page = self.pages.page;
+        let old_cached = self.pages.per_page;
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(asked) = store.read(cx).arrange(&list, look, cx) else {
+            return;
+        };
+        self.pages.per_page = Some(per_page);
+        self.pages.page = page_no;
+        self.pages.size_saves = self.pages.size_saves.wrapping_add(1);
+        let attempt = self.pages.size_saves;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| {
+                this.page_size_finished(&list, attempt, old_page, old_cached, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes how saving a page size went, putting the page and size before back when it
+    /// could not be saved.
+    fn page_size_finished(
+        &mut self,
+        list: &str,
+        attempt: u64,
+        old_page: usize,
+        old_cached: Option<u32>,
+        result: anyhow::Result<blank_protocol::Arranged>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.list_id.as_deref() != Some(list) || self.pages.size_saves != attempt {
+            return;
+        }
+        match result {
+            Ok(arranged) if arranged.done => {
+                tracing::info!(list, "a list's page size was chosen");
+            }
+            Ok(arranged) => {
+                let words = arranged.refusal.unwrap_or_else(|| {
+                    "This could not be saved, and nothing was changed.".to_string()
+                });
+                self.page_size_refused(old_page, old_cached, words, cx);
+            }
+            Err(_) => {
+                tracing::warn!(list, "a list's page size did not go through");
+                self.page_size_refused(
+                    old_page,
+                    old_cached,
+                    "Blank could not save this. Nothing was changed.".to_string(),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Puts the page asked for and the page size back after a size choice failed.
+    fn page_size_refused(
+        &mut self,
+        old_page: usize,
+        old_cached: Option<u32>,
+        words: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.pages.page = old_page.max(1);
+        self.pages.per_page = old_cached;
+        self.tell(words, ToastTone::Bad, None, cx);
+        cx.notify();
     }
 }
 
