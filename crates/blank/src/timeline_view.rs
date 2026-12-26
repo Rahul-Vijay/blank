@@ -658,6 +658,25 @@ impl TimelineView {
         }
     }
 
+    /// Shows the part at `scale`, `days`, `weeks` or `months`, for a picture. Before the
+    /// part is measured it opens at that scale; after, it keeps the day at the left edge.
+    pub fn show_scale(&mut self, scale: &str, cx: &mut Context<Self>) {
+        let next = match scale {
+            "days" => Scale::Days,
+            "weeks" => Scale::Weeks,
+            "months" => Scale::Months,
+            _ => return,
+        };
+        if self.measured.is_some() {
+            self.opening = false;
+        }
+        self.scale = next;
+        self.segmented.update(cx, |segmented, cx| {
+            segmented.set_chosen(Some(scale.to_string().into()), cx);
+        });
+        cx.notify();
+    }
+
     /// The widths of the part, measured when it has been.
     fn metrics(&self, window: &Window) -> Metrics {
         let width = self
