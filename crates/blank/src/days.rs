@@ -33,8 +33,11 @@ pub(crate) const MONTH_NAMES: [&str; 12] = [
 /// A day of the calendar's own arithmetic: a real date in the Gregorian calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Day {
+    /// The year, such as 2026.
     pub(crate) year: i32,
+    /// The month, from 1 for January to 12 for December.
     pub(crate) month: u8,
+    /// The day of the month, from 1.
     pub(crate) day: u8,
 }
 
