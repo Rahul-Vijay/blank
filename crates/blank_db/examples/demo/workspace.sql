@@ -528,17 +528,26 @@ END $f$;
 
 -- The Overview page: what needs doing, as figures, a board, a calendar and an action.
 CREATE FUNCTION org.page_overview() RETURNS jsonb LANGUAGE sql STABLE AS $f$
-WITH job_bill AS (
-    SELECT j.id, j.starts_on,
-           CASE
-               WHEN EXISTS (SELECT 1 FROM org.invoices i
-                             WHERE i.job_id = j.id AND i.status = 'Paid') THEN 'Paid'
-               WHEN EXISTS (SELECT 1 FROM org.invoices i WHERE i.job_id = j.id)
-                   THEN 'Invoiced, unpaid'
-               ELSE 'Not invoiced'
-           END AS state
-      FROM org.jobs j
-     WHERE j.starts_on IS NOT NULL),
+WITH invoice_rollup AS MATERIALIZED (
+    SELECT customer_id,
+           grouping(customer_id) AS all_customers,
+           count(*) FILTER (WHERE status = 'Paid') AS paid,
+           count(*) FILTER (WHERE status = 'Sent') AS sent,
+           sum(amount) AS billed
+      FROM org.invoices
+     GROUP BY GROUPING SETS ((customer_id), ())
+),
+status AS (
+    SELECT paid, sent FROM invoice_rollup WHERE all_customers = 1
+),
+invoice_jobs AS MATERIALIZED (
+    SELECT job_id,
+           bool_or(status = 'Paid') AS paid,
+           true AS invoiced
+      FROM org.invoices
+     WHERE job_id IS NOT NULL
+     GROUP BY job_id
+),
 months AS (
     SELECT 1 AS period, d::date AS month
       FROM generate_series(date_trunc('quarter', current_date),
@@ -549,14 +558,22 @@ months AS (
       FROM generate_series(date_trunc('year', current_date),
                            date_trunc('year', current_date) + interval '11 months',
                            interval '1 month') AS d),
+job_months AS (
+    SELECT date_trunc('month', j.starts_on)::date AS month,
+           count(*) FILTER (WHERE coalesce(ij.paid, false)) AS paid,
+           count(*) FILTER (WHERE NOT coalesce(ij.paid, false) AND coalesce(ij.invoiced, false)) AS unpaid,
+           count(*) FILTER (WHERE NOT coalesce(ij.invoiced, false)) AS not_invoiced
+      FROM org.jobs j
+      LEFT JOIN invoice_jobs ij ON ij.job_id = j.id
+     WHERE j.starts_on IS NOT NULL
+     GROUP BY 1),
 monthly AS (
     SELECT m.period, m.month,
-           count(jb.id) FILTER (WHERE jb.state = 'Paid') AS paid,
-           count(jb.id) FILTER (WHERE jb.state = 'Invoiced, unpaid') AS unpaid,
-           count(jb.id) FILTER (WHERE jb.state = 'Not invoiced') AS not_invoiced
+           coalesce(jm.paid, 0) AS paid,
+           coalesce(jm.unpaid, 0) AS unpaid,
+           coalesce(jm.not_invoiced, 0) AS not_invoiced
       FROM months m
-      LEFT JOIN job_bill jb ON date_trunc('month', jb.starts_on)::date = m.month
-     GROUP BY m.period, m.month),
+      LEFT JOIN job_months jm ON jm.month = m.month),
 periods AS (
     SELECT period,
            CASE period WHEN 1 THEN 'This quarter' ELSE 'This year' END AS name,
@@ -581,20 +598,21 @@ due_months AS (
 due_by_month AS (
     SELECT m.month, coalesce(sum(i.amount), 0) AS due
       FROM due_months m
-      LEFT JOIN org.invoices i ON date_trunc('month', i.due)::date = m.month
+      LEFT JOIN org.invoices i
+        ON i.due >= m.month AND i.due < (m.month + interval '1 month')::date
      GROUP BY m.month),
 billed AS (
-    SELECT c.name, sum(i.amount) AS total
-      FROM org.invoices i JOIN org.customers c ON c.id = i.customer_id
-     GROUP BY c.name
-     ORDER BY sum(i.amount) DESC, c.name
+    SELECT c.name, r.billed AS total
+      FROM invoice_rollup r JOIN org.customers c ON c.id = r.customer_id
+     WHERE r.all_customers = 0
+     ORDER BY r.billed DESC, c.name
      LIMIT 5)
     SELECT jsonb_build_object('rows', jsonb_build_array(
         jsonb_build_array(
             jsonb_build_object('kind', 'action',
                                'label', 'Mark a sent invoice paid', 'act', 'mark_paid'),
             jsonb_build_object('kind', 'number', 'label', 'Open invoices',
-                               'value', (SELECT count(*)::text FROM org.invoices WHERE status = 'Sent'),
+                               'value', (SELECT sent::text FROM status),
                                'note', 'waiting for payment'),
             jsonb_build_object('kind', 'rows', 'title', 'Due soon', 'rows',
                 coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -611,8 +629,8 @@ billed AS (
                                'series', jsonb_build_array(jsonb_build_object(
                                    'name', 'Invoices',
                                    'values', jsonb_build_array(
-                                       (SELECT count(*) FROM org.invoices WHERE status = 'Paid'),
-                                       (SELECT count(*) FROM org.invoices WHERE status = 'Sent')))),
+                                       (SELECT paid FROM status),
+                                       (SELECT sent FROM status)))),
                                'colors', jsonb_build_array('green', 'amber'),
                                'opens_each', jsonb_build_array(
                                    jsonb_build_object('list', 'invoice_list', 'filters',
