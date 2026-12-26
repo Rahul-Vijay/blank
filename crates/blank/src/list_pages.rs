@@ -3,8 +3,10 @@
 
 use blank_core::{ListLook, ListPage};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, ToastTone, TooltipExt, icons, sizes};
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+use blank_ui::{
+    Button, PickChoice, PickList, PickListEvent, TextStyles, ToastTone, TooltipExt, icons, sizes,
+};
+use gpui::{AnyElement, Context, Entity, Subscription, Window, div, prelude::*, px};
 
 use crate::list_choices::grouped;
 
@@ -18,6 +20,8 @@ const PAGE_GAP: f32 = 6.0;
 const PAGE_DOTS_WIDTH: f32 = 18.0;
 /// How wide a page number is at least.
 const PAGE_NUMBER_MIN: f32 = 26.0;
+/// How wide the pick for how many rows a page holds is.
+const PAGE_SIZE_WIDTH: f32 = 124.0;
 /// How wide the room for one digit of a page number is.
 const PAGE_DIGIT_WIDTH: f32 = 7.0;
 /// The least width one letter of the words takes.
@@ -59,6 +63,10 @@ pub(super) struct Pages {
     shown: usize,
     shown_per_page: u32,
     per_page: Option<u32>,
+    /// The pick for how many rows a page holds, once it has been drawn.
+    pick: Option<Entity<PickList>>,
+    /// The subscription to the pick's changes.
+    pick_events: Option<Subscription>,
     /// Counts page size choices so late answers for older choices are ignored.
     size_saves: u64,
 }
@@ -70,6 +78,8 @@ impl Default for Pages {
             shown: 0,
             shown_per_page: 0,
             per_page: None,
+            pick: None,
+            pick_events: None,
             size_saves: 0,
         }
     }
@@ -146,7 +156,7 @@ impl ListView {
     pub(super) fn page_line(
         &mut self,
         list_width: f32,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self.page.as_ref()?;
@@ -166,11 +176,25 @@ impl ListView {
             + PAGE_LINE_GAP
             + page_arrows_width()
             + PAGE_GAP
-            + page_marks_width(&marks);
+            + page_marks_width(&marks)
+            + PAGE_LINE_GAP
+            + PAGE_SIZE_WIDTH;
         let numbers_fit = list_width >= full_width;
-        let words_fit =
-            list_width >= edges + page_words_width(&words) + PAGE_LINE_GAP + page_arrows_width();
+        let words_fit = list_width
+            >= edges
+                + page_words_width(&words)
+                + PAGE_LINE_GAP
+                + page_arrows_width()
+                + PAGE_LINE_GAP
+                + PAGE_SIZE_WIDTH;
         let show_words = numbers_fit || words_fit;
+        let chosen_size = self.pages.per_page.unwrap_or(per_page);
+        let pick = self.ensure_page_pick(window, cx);
+        let chosen: gpui::SharedString = chosen_size.to_string().into();
+        if pick.read(cx).chosen() != Some(chosen.as_str()) {
+            pick.update(cx, |pick, cx| pick.set_chosen(Some(chosen), cx));
+        }
+        let pick_box = div().flex_none().w(px(PAGE_SIZE_WIDTH)).child(pick);
         let previous = Button::new("list-page-previous", "")
             .plain()
             .icon_only(icons::CHEVRON_LEFT)
@@ -269,6 +293,7 @@ impl ListView {
                     )
                 })
                 .child(pager)
+                .child(pick_box)
                 .into_any_element(),
         )
     }
@@ -303,6 +328,40 @@ impl ListView {
             shown.saturating_sub(1).max(1)
         };
         self.go_to_page(page, cx);
+    }
+
+    /// The pick for how many rows a page holds, made the first time the line is drawn.
+    fn ensure_page_pick(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PickList> {
+        if let Some(pick) = self.pages.pick.clone() {
+            return pick;
+        }
+        let choices = ListLook::PAGE_SIZES
+            .iter()
+            .map(|&rows| PickChoice::new(rows.to_string(), format!("{rows} per page")))
+            .collect();
+        let pick = cx.new(|cx| {
+            PickList::new(window, cx)
+                .compact()
+                .with_no_none()
+                .with_choices(choices)
+        });
+        let events = cx.subscribe(
+            &pick,
+            |this: &mut ListView, _, event: &PickListEvent, cx| {
+                if let PickListEvent::Picked(Some(key)) = event
+                    && let Ok(rows) = key.as_str().parse::<u32>()
+                {
+                    this.choose_page_size(rows, cx);
+                }
+            },
+        );
+        self.pages.pick = Some(pick.clone());
+        self.pages.pick_events = Some(events);
+        pick
     }
 
     /// Keeps `per_page` rows a page for this list, and shows the page that holds the first
