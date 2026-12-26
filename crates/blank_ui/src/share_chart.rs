@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::charts::{
-    BODY, ChartSeries, ChartText, DrawContext, FigureFormat, META, draw_title, ellipsize,
-    shape_line, text_width,
+    BODY, ChartColor, ChartSeries, ChartText, DrawContext, FigureFormat, META, draw_title,
+    ellipsize, shape_line, text_on, text_width,
 };
 
 /// A flat bar showing how a whole splits into parts, from the first series.
@@ -18,6 +18,7 @@ pub struct ShareChart {
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
     format: FigureFormat,
+    colors: Vec<Option<ChartColor>>,
 }
 
 impl ShareChart {
@@ -28,6 +29,7 @@ impl ShareChart {
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
+            colors: Vec::new(),
         }
     }
 
@@ -48,6 +50,13 @@ impl ShareChart {
         self.format = format;
         self
     }
+
+    /// Sets the colour of each part, one for each label in the labels' order. A part
+    /// without a named colour takes the next of the six, then grey.
+    pub fn colors(mut self, colors: impl IntoIterator<Item = Option<ChartColor>>) -> Self {
+        self.colors = colors.into_iter().collect();
+        self
+    }
 }
 
 impl RenderOnce for ShareChart {
@@ -58,6 +67,7 @@ impl RenderOnce for ShareChart {
             labels,
             series,
             format,
+            colors: chosen,
         } = self;
         div()
             .relative()
@@ -75,7 +85,7 @@ impl RenderOnce for ShareChart {
                             colors: &colors,
                             format: &format,
                         };
-                        draw_share_chart(&ctx, &title, &labels, &series, window, cx);
+                        draw_share_chart(&ctx, &title, &labels, &series, &chosen, window, cx);
                     },
                 )
                 .absolute()
@@ -92,6 +102,7 @@ struct SharePart {
     label: SharedString,
     value: f64,
     percent: u32,
+    index: usize,
 }
 
 /// Whole percents of the values that add up to 100 exactly.
@@ -150,16 +161,18 @@ const KEY_SQUARE: f32 = 8.0;
 const KEY_TEXT_GAP: f32 = 6.0;
 /// The gap between two key entries.
 const KEY_ENTRY_GAP: f32 = 14.0;
-/// The colour of the part at `index`: now, mid and past first, then the further series.
-fn share_color(colors: &blank_theme::ThemeColors, index: usize) -> Hsla {
-    match index % 6 {
-        0 => colors.now,
-        1 => colors.mid,
-        2 => colors.past,
-        3 => colors.then,
-        4 => colors.wait_mark,
-        _ => colors.wait_line,
+/// The colour of the part at `ordinal`, which stands at `label` in the labels' order:
+/// the colour named for that label, or the next of the six, then grey.
+fn share_color(
+    colors: &blank_theme::ThemeColors,
+    chosen: &[Option<ChartColor>],
+    ordinal: usize,
+    label: usize,
+) -> Hsla {
+    if let Some(Some(color)) = chosen.get(label) {
+        return color.hsla(colors);
     }
+    colors.chart.get(ordinal).copied().unwrap_or(colors.mid)
 }
 
 /// The percent text inside a part of the bar: 13/18 medium.
@@ -175,58 +188,22 @@ fn draw_share_chart(
     title: &str,
     labels: &[SharedString],
     series: &[ChartSeries],
+    chosen: &[Option<ChartColor>],
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mut raw: Vec<(SharedString, f64)> = Vec::new();
+    let mut parts: Vec<SharePart> = Vec::new();
     if let Some(first) = series.first() {
         for (index, label) in labels.iter().enumerate() {
             let value = first.values.get(index).copied().unwrap_or(f64::NAN);
             if value.is_finite() && value > 0.0 {
-                raw.push((label.clone(), value));
-            }
-        }
-    }
-    let mut parts: Vec<SharePart> = Vec::new();
-    if raw.len() > 6 {
-        let mut order: Vec<usize> = (0..raw.len()).collect();
-        order.sort_by(|&a, &b| {
-            raw[b]
-                .1
-                .partial_cmp(&raw[a].1)
-                .unwrap_or(Ordering::Equal)
-                .then(a.cmp(&b))
-        });
-        let mut kept = vec![false; raw.len()];
-        for &index in order.iter().take(5) {
-            kept[index] = true;
-        }
-        let mut other = 0.0;
-        for (index, (label, value)) in raw.into_iter().enumerate() {
-            if kept[index] {
                 parts.push(SharePart {
-                    label,
+                    label: label.clone(),
                     value,
                     percent: 0,
+                    index,
                 });
-            } else {
-                other += value;
             }
-        }
-        if other > 0.0 && other.is_finite() {
-            parts.push(SharePart {
-                label: "Other".into(),
-                value: other,
-                percent: 0,
-            });
-        }
-    } else {
-        for (label, value) in raw {
-            parts.push(SharePart {
-                label,
-                value,
-                percent: 0,
-            });
         }
     }
     let total: f64 = parts.iter().map(|part| part.value).sum();
@@ -264,14 +241,10 @@ fn draw_share_chart(
         let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
         let width = px(f32::from(usable_width) * fraction);
         if width > px(0.0) {
-            let fill_color = share_color(ctx.colors, index);
+            let fill_color = share_color(ctx.colors, chosen, index, part.index);
             let part_bounds = Bounds::new(point(left, bar_top), size(width, px(PART_HEIGHT)));
             window.paint_quad(fill(part_bounds, fill_color).corner_radii(px(PART_CORNER)));
-            let text_color = match index {
-                0 => ctx.colors.on,
-                1 => ctx.colors.on_mid,
-                _ => ctx.colors.ink,
-            };
+            let text_color = text_on(fill_color);
             let label = format!("{}%", part.percent);
             let label_width = text_width(window, &label, PART_TEXT, text_color);
             if label_width + px(12.0) <= width {
@@ -307,7 +280,7 @@ fn draw_share_chart(
         window.paint_quad(
             fill(
                 Bounds::new(point(x, square_top), size(px(KEY_SQUARE), px(KEY_SQUARE))),
-                share_color(ctx.colors, index),
+                share_color(ctx.colors, chosen, index, part.index),
             )
             .corner_radii(px(2.0)),
         );

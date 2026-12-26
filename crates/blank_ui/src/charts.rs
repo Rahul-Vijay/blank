@@ -360,6 +360,32 @@ pub(crate) fn build_scale(min_value: f64, max_value: f64, include_zero: bool) ->
     }
 }
 
+/// Text on a chart mark of `color`: white or dark ink, whichever reads better on it,
+/// in light and dark alike.
+pub(crate) fn text_on(color: Hsla) -> Hsla {
+    fn channel(value: f32) -> f32 {
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    fn luminance(color: Hsla) -> f32 {
+        let rgb = color.to_rgb();
+        0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+    }
+    let dark: Hsla = gpui::rgb(0x222a34).into();
+    let lightness = luminance(color);
+    let dark_lightness = luminance(dark);
+    let white_contrast = 1.05 / (lightness + 0.05);
+    let dark_contrast = (lightness + 0.05) / (dark_lightness + 0.05);
+    if white_contrast >= dark_contrast {
+        gpui::white()
+    } else {
+        dark
+    }
+}
+
 /// The colour of a series: the one it names, or the next of the six chart colours.
 pub(crate) fn series_color(colors: &ThemeColors, series: &ChartSeries, index: usize) -> Hsla {
     match series.color {
