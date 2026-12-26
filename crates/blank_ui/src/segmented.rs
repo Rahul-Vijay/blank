@@ -21,6 +21,7 @@ pub struct Segmented {
     choices: Vec<PickChoice>,
     selected: Option<SharedString>,
     full: bool,
+    small: bool,
     /// The icons in front of choices' words, by choice key.
     icons: Vec<(SharedString, &'static [u8])>,
     /// Whether the choices show only their icons, with their words as tooltips.
@@ -35,6 +36,7 @@ impl Segmented {
             choices: Vec::new(),
             selected: None,
             full: false,
+            small: false,
             icons: Vec::new(),
             icon_only: false,
         }
@@ -55,6 +57,12 @@ impl Segmented {
     /// Builder: fills the width it is given, with the words taking equal shares.
     pub fn full(mut self) -> Self {
         self.full = true;
+        self
+    }
+
+    /// Builder: makes the control smaller, 24 px high with meta text.
+    pub fn small(mut self) -> Self {
+        self.small = true;
         self
     }
 
@@ -152,11 +160,12 @@ impl Render for Segmented {
         let colors = cx.theme().colors;
         let entity = cx.entity_id();
         let focused = self.focus_handle.is_focused(window);
+        let small = self.small;
 
         let track = div()
             .flex()
             .items_center()
-            .h(px(CONTROL_HEIGHT))
+            .h(px(if small { 24.0 } else { CONTROL_HEIGHT }))
             .when(self.full, |this| this.w_full())
             .when(!self.full, |this| this.w_auto())
             .border_1()
@@ -188,7 +197,8 @@ impl Render for Segmented {
                     .when(index > 0, |this| {
                         this.border_l_1().border_color(colors.edge)
                     })
-                    .text_button()
+                    .when(small, |this| this.text_meta())
+                    .when(!small, |this| this.text_button())
                     .text_color(color)
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
