@@ -452,13 +452,21 @@ fn timed_blocks(items: &[WeekItem], monday: Day) -> Vec<TimedBlock> {
             lanes: 1,
         });
     }
-    let intervals: Vec<(u16, u16)> = blocks
-        .iter()
-        .map(|block| (block.start, block.end))
-        .collect();
-    for (block, (lane, lanes)) in blocks.iter_mut().zip(side_by_side(&intervals)) {
-        block.lane = lane;
-        block.lanes = lanes;
+    for day_index in 0..7 {
+        let indices: Vec<usize> = blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.day_index == day_index)
+            .map(|(index, _)| index)
+            .collect();
+        let intervals: Vec<(u16, u16)> = indices
+            .iter()
+            .map(|&index| (blocks[index].start, blocks[index].end))
+            .collect();
+        for (&index, (lane, lanes)) in indices.iter().zip(side_by_side(&intervals)) {
+            blocks[index].lane = lane;
+            blocks[index].lanes = lanes;
+        }
     }
     blocks
 }
