@@ -518,5 +518,8 @@ fn ring_part_path(
         builder.arc_to(radii, px(0.0), false, true, at(start + sweep * 0.5));
     }
     builder.arc_to(radii, px(0.0), false, true, at(end));
+    if sweep >= std::f32::consts::TAU - 1e-4 {
+        builder.close();
+    }
     builder.build().ok()
 }
