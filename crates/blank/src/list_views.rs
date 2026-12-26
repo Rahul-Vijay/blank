@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use blank_core::{
-    Block, BoardCard, BoardColumn, BoardPage, CALENDAR_DAY_ITEMS, CalendarItem, CalendarItemRow,
-    CalendarPage, Filter, Json, JsonMap, ListViewKind, ListViews,
+    Block, BoardCard, BoardColumn, BoardPage, CalendarItem, CalendarItemRow, CalendarPage, Filter,
+    Json, JsonMap, ListViewKind, ListViews,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -1946,11 +1946,10 @@ fn calendar_item(row: &CalendarItemRow, movable: bool) -> CalendarItem {
 }
 
 /// The calendar's rows once each, in the order the days give them.
-fn unique_rows(page: &CalendarPage, limit: Option<usize>) -> Vec<CalendarItemRow> {
+fn unique_rows(page: &CalendarPage) -> Vec<CalendarItemRow> {
     let mut rows: Vec<CalendarItemRow> = Vec::new();
     for day in &page.days {
-        let items = day.items.iter().take(limit.unwrap_or(usize::MAX));
-        for row in items {
+        for row in &day.items {
             let duplicate = match &row.row_key {
                 Some(key) => rows.iter().any(|held| held.row_key.as_ref() == Some(key)),
                 None => rows.contains(row),
@@ -1995,7 +1994,7 @@ fn week_day_more(page: &CalendarPage) -> HashMap<String, u64> {
 
 /// A calendar's items as the week view draws them.
 fn week_items(page: &CalendarPage) -> Vec<WeekItem> {
-    let rows = unique_rows(page, None);
+    let rows = unique_rows(page);
     let movable = page.move_day.is_some();
     rows.iter()
         .map(|row| WeekItem {
@@ -2018,7 +2017,7 @@ fn week_items(page: &CalendarPage) -> Vec<WeekItem> {
 
 /// A calendar's items as the calendar view draws them.
 fn calendar_block(page: &CalendarPage) -> Block {
-    let rows = unique_rows(page, Some(CALENDAR_DAY_ITEMS as usize));
+    let rows = unique_rows(page);
     let movable = page.move_day.is_some();
     let items = rows.iter().map(|row| calendar_item(row, movable)).collect();
     Block::Calendar {
