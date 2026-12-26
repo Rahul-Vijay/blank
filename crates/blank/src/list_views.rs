@@ -1221,8 +1221,10 @@ impl ListView {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
-                        // The calendar part keeps room for a title; a list's calendar has none.
-                        .mt(px(-18.0))
+                        // The month keeps room for a title; the week starts at the same line.
+                        .when(self.views.calendar_mode == CalendarMode::Month, |this| {
+                            this.mt(px(-18.0))
+                        })
                         .child(view),
                 ),
         );
