@@ -73,11 +73,11 @@ What a person arranges for themselves (their own order, hidden columns and names
 still sits on top of your layout. When the window is too narrow for every column,
 trailing columns are left out as they are for any list.
 
-## Showing a list as a board or a calendar
+## Showing a list as a board, a calendar or a timeline
 
 The same rows can be shown in more than one way. Give a list `"show_as"`, and a switch
-beside its search field lets each person turn the table into a board or a calendar and
-back. Blank remembers what each person chose for each list.
+beside its search field lets each person turn the table into a board, a calendar or a
+timeline and back. Blank remembers what each person chose for each list.
 
 ```sql
 COMMENT ON VIEW org.job_list IS
@@ -85,11 +85,13 @@ COMMENT ON VIEW org.job_list IS
                "show_as": {
                    "board": {"by": "Stage", "name": "Job", "detail": "Customer",
                              "amount": "Price"},
-                   "calendar": {"day": "Starts", "name": "Job",
-                                "detail": "Customer"}}}}';
+                   "calendar": {"day": "Starts", "end": "Ends", "name": "Job",
+                                "detail": "Customer"},
+                   "timeline": {"start": "Starts", "end": "Ends", "name": "Job",
+                                "detail": "Customer", "after": "after_job_id"}}}}';
 ```
 
-Every value is the name of one of the view's columns. Give one of the two or both.
+Every value is the name of one of the view's columns. Give one of the three, two or all.
 
 A board shows each row as a card, in one column for each value of `"by"`:
 
@@ -101,33 +103,67 @@ A board shows each row as a card, in one column for each value of `"by"`:
 - `"detail"`: a quiet line under the name.
 - `"amount"`: a short text under that, such as a price or a day.
 
-A calendar shows each row on its day, a month at a time:
+A calendar shows each row on its day, a month or a week at a time:
 
 - `"day"`: needed. A date column, or one that holds a day and a time.
+- `"end"`: a second column of the same kinds, for rows that last: a job from Monday to
+  Thursday, a visit from 9:00 to 10:30. The row then shows on every day from `"day"`
+  through `"end"`.
 - `"name"` and `"detail"`: as on a card.
+
+The week shows the hours down its side. A row with a time of day stands at its hour and
+lasts to its `"end"`, or an hour without one. A row without a time, and a row that ends on
+a later day, stands in a line of its own above the hours. So give the calendar a column
+that holds a time when people plan by the hour, and a plain date when they plan by the day.
+
+A timeline shows each row as a bar from its first day to its last, one row under another,
+with today marked. People know it as a Gantt chart:
+
+- `"start"`: needed. A date column, or one that holds a day and a time.
+- `"end"`: the last day. Without it every row is one day long.
+- `"name"` and `"detail"`: as on a card.
+- `"after"`: a column of the view that carries the key of the row this row comes after.
+  Blank draws an arrow from that row's bar to this one, and draws it red when this row
+  starts before that one ends. The view must carry the column; it need not show it, like
+  a key column of `"links"`. It works for a list whose `"rows"` key is one column.
+
+```sql
+ALTER TABLE org.jobs ADD COLUMN after_id bigint REFERENCES org.jobs (id) ON DELETE SET NULL;
+-- in the view: j.after_id AS after_job_id
+```
 
 What a person can do there follows from the list's `"rows"` and `"edit"` (the guide on
 `editing`):
 
 - When `"edit"` names the `"by"` column, a person can drag a card to another column.
   Blank then sets that column of the row to the value of the column the card lands in.
-- When `"edit"` names the `"day"` column, a person can drag an item to another day; a
-  time of day is kept. When the list also lets rows be added, a click on a day opens
-  the new-row form with that day filled in.
-- Both are changes by hand, so the rules of the table hold. Leave the column out of
-  `"edit"` when it must not be set by hand: the board or the calendar still shows, and
-  nothing in it can be dragged.
+- When `"edit"` names the `"day"` column, a person can drag an item to another day, and in
+  the week to another hour. Name the `"end"` column too when the calendar has one: the
+  item then keeps its length, and in the week a person can pull its lower edge to change
+  when it ends. When the list also lets rows be added, a click on a day, or on an hour in
+  the week, opens the new-row form with the day and the time filled in.
+- When `"edit"` names the `"start"` column, and the `"end"` column when the timeline has
+  one, a person can drag a bar to other days and pull either end to make it longer or
+  shorter.
+- When `"edit"` names the `"after"` column, a person can draw an arrow from one bar to
+  another and take one away. Write it as any other entry, with the column of the view as
+  its name: `"after_job_id": "after_id"`.
+- All of these are changes by hand, so the rules of the table hold. A time of day is kept
+  when a row is moved to another day. Leave a column out of `"edit"` when it must not be
+  set by hand: the view still shows, and that part of it cannot be dragged.
 
-The search field, the filters and the list's tabs narrow a board and a calendar as they
-narrow the table. A board shows up to 500 rows, a calendar up to 500 for a month.
+The search field, the filters and the list's tabs narrow all three as they narrow the
+table. A board and a timeline show up to 500 rows, a calendar up to 500 for the month or
+the week shown.
 
-Give a board to a list whose rows move through steps, such as a stage or a status. Give
-a calendar to a list whose rows have a day people plan by, such as a start, a visit or
-a due date. Leave `"show_as"` out for a list with neither. A view that names a column
-the list does not have is left out, and the other one stays.
+Give a board to a list whose rows move through steps, such as a stage or a status. Give a
+calendar to a list whose rows have a day people plan by, such as a visit or a due date.
+Give a timeline to a list whose rows last and run beside or after one another, such as
+jobs, projects or bookings. Leave `"show_as"` out for a list with none of these. A view
+that names a column the list does not have is left out, and the others stay.
 
-When a person asks for a board or a calendar of what a list holds, this is the answer.
-Do not make a second list or a page for the same rows.
+When a person asks for a board, a calendar, a timeline or a Gantt chart of what a list
+holds, this is the answer. Do not make a second list or a page for the same rows.
 
 Before you propose it, try the change and look at the list with `"as"` (the guide on
 `layout`).
@@ -140,7 +176,7 @@ All are optional, inside `{"list": {...}}`.
 - `"order"`: a number. Lists stand in the top bar lowest first.
 - `"layout"`: how you arrange the list's columns (above) and its new-row form
   (the guide on `editing`).
-- `"show_as"`: the list also shown as a board, a calendar or both (above).
+- `"show_as"`: the list also shown as a board, a calendar, a timeline or several (above).
 - `"formats"`: a `to_char` pattern for a number or date column, by column name:
   `"FM$999,999,990"` writes whole dollars, `"FM$999,999,990.00"` writes the cents too.
 - `"links"`: the cells that open a sheet. `{"Customer": {"sheet": "customer", "key":

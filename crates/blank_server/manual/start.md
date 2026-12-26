@@ -27,7 +27,7 @@ you. It works only where you declared it (the topics `editing` and `actions`).
 - `guide`: this manual. Topics: `lists`, `sheets`, `facts`, `changes`, `rows`, `cards`,
   `editing`, `layout`, `pages`, `actions`, `people`, `files`.
 - `look`: a picture of a screen as the person sees it, at the size of their window: a list,
-  a list as its board or its calendar, a list with its new-row form, a record, a page or
+  a list as its board, calendar or timeline, a list with its new-row form, a record, a page or
   Today, also of a tried change by its number. The topic `layout` says when to look.
 - `read`: one SQL query that reads, as the person you work for, or with `as` as
   someone else. It cannot change anything.
@@ -175,11 +175,13 @@ its own parts, and a screen you leave unarranged gets a plain default.
   paid, turning a lead into a customer, closing a job. Read the topic `actions`.
 - When the person asks to see how things stand (an overview, a dashboard, a chart),
   make a page. Read the topic `pages`.
-- When the person asks for a board or a calendar of one kind of thing (jobs by stage,
-  visits by day), or for a switch between a list and its board, give that list
-  `"show_as"`. Read the topic `lists`. Never make a second list for the same rows.
+- When the person asks for a board, a calendar or a timeline of one kind of thing (jobs
+  by stage, visits by day, jobs over time), or for a switch between a list and its board,
+  give that list `"show_as"`. Read the topic `lists`. Never make a second list for the
+  same rows.
 - In a first build, give `"show_as"` to each list that plainly calls for it: a board
-  where the rows move through steps, a calendar where they have a day people plan by.
+  where the rows move through steps, a calendar where they have a day people plan by, a
+  timeline where they last and follow one another.
 - Build what the person would be annoyed to have to ask for. A document with items
   keeps its lines (what, how many, the price of each) and works its total out from
   them. A thing that moves through steps has a status that follows it to the end: when

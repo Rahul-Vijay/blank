@@ -168,8 +168,8 @@ column the card lands in. That is a change by hand, so the rules of the table ho
 Leave `"move"` out when a status must not be set by hand.
 
 A board on a page is for an overview beside figures and charts. When the person wants
-the rows of one list as a board, give that list `"show_as"` (the guide on `lists`): it
-needs no function, and the list's search and filters work on it.
+the rows of one list as a board, a calendar or a timeline, give that list `"show_as"` (the
+guide on `lists`): it needs no function, and the list's search and filters work on it.
 
 A calendar: things by their day.
 
@@ -180,6 +180,9 @@ A calendar: things by their day.
 ```
 
 `"day"` is `YYYY-MM-DD`. Give the items of the last month and the next three.
+
+An item that lasts several days says its last day too, as `"end": "2026-12-26"`, and is
+shown as one bar across them.
 
 A calendar on a page only shows. When the person wants to plan the rows of one list by
 day, to move them and to add from a day, give that list `"show_as"` (the guide on
