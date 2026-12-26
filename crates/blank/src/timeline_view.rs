@@ -88,6 +88,13 @@ struct Entry {
     end: Option<i64>,
 }
 
+/// Which way a bar lies outside the days shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrowSide {
+    Left,
+    Right,
+}
+
 fn entry_from(bar: TimelineBar) -> Entry {
     let start = bar
         .start
@@ -432,6 +439,8 @@ pub struct TimelineView {
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The row pressed on, and where, until the button is let go.
     pressed_row: Option<(usize, Point<Pixels>)>,
+    /// The edge arrow pressed, until the button is let go.
+    pressed_arrow: Option<(usize, ArrowSide, Point<Pixels>)>,
     /// The cursor the part asks for at the pointer.
     cursor: CursorStyle,
     /// The words that head the name column.
@@ -480,6 +489,7 @@ impl TimelineView {
             hovered_bar: None,
             body_bounds: Rc::new(Cell::new(None)),
             pressed_row: None,
+            pressed_arrow: None,
             cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
@@ -733,6 +743,44 @@ impl TimelineView {
         (row < self.entries.len()).then_some(row)
     }
 
+    /// Which edge of its row a bar wholly outside the days shown puts its arrow on.
+    fn edge_arrow(&self, row: usize, metrics: &Metrics, left: f64) -> Option<ArrowSide> {
+        let entry = self.entries.get(row)?;
+        let (start, end) = (entry.start?, entry.end?);
+        let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+        let first = left.floor() as i64;
+        let last = (left + shown - 1e-4).floor() as i64;
+        if end < first {
+            Some(ArrowSide::Left)
+        } else if start > last {
+            Some(ArrowSide::Right)
+        } else {
+            None
+        }
+    }
+
+    /// The edge arrow under a pointer at `x_days` and `y_row` in its row, if any.
+    fn arrow_hit(
+        &self,
+        row: usize,
+        metrics: &Metrics,
+        left: f64,
+        x_days: f32,
+        y_row: f32,
+    ) -> Option<ArrowSide> {
+        if y_row < 8.0 || y_row > 28.0 {
+            return None;
+        }
+        let side = self.edge_arrow(row, metrics, left)?;
+        let hit = match side {
+            ArrowSide::Left => (2.0..=22.0).contains(&x_days),
+            ArrowSide::Right => {
+                (metrics.days_width - 22.0..=metrics.days_width - 2.0).contains(&x_days)
+            }
+        };
+        hit.then_some(side)
+    }
+
     /// The cursor at `position`: a hand over a name or bar that opens something.
     fn cursor_at(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> CursorStyle {
         let Some(row) = self.row_at(bounds, position) else {
@@ -745,7 +793,17 @@ impl TimelineView {
             return CursorStyle::Arrow;
         }
         let metrics = Metrics::new(f32::from(bounds.size.width));
-        let name = f32::from(position.x - bounds.left()) < metrics.name_width;
+        let x = f32::from(position.x - bounds.left());
+        if x >= metrics.name_width {
+            let x_days = x - metrics.name_width;
+            let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+                - row as f32 * ROW_HEIGHT;
+            let left = self.shown_left(&metrics);
+            if self.arrow_hit(row, &metrics, left, x_days, y_row).is_some() {
+                return CursorStyle::PointingHand;
+            }
+        }
+        let name = x < metrics.name_width;
         if name || self.bar_under_pointer(bounds, position) == Some(row) {
             CursorStyle::PointingHand
         } else {
@@ -755,21 +813,47 @@ impl TimelineView {
 
     /// Notes a press: on a name or a bar that opens something, it may be a click.
     fn pointer_down(&mut self, bounds: Bounds<Pixels>, position: Point<Pixels>) {
+        self.pressed_row = None;
+        self.pressed_arrow = None;
         let Some(row) = self.row_at(bounds, position) else {
-            self.pressed_row = None;
             return;
         };
         let metrics = Metrics::new(f32::from(bounds.size.width));
-        let name = f32::from(position.x - bounds.left()) < metrics.name_width;
+        let x = f32::from(position.x - bounds.left());
+        if x >= metrics.name_width {
+            let x_days = x - metrics.name_width;
+            let y_row = f32::from(position.y - bounds.top() - self.rows_scroll.offset().y)
+                - row as f32 * ROW_HEIGHT;
+            let left = self.shown_left(&metrics);
+            if let Some(side) = self.arrow_hit(row, &metrics, left, x_days, y_row) {
+                self.pressed_arrow = Some((row, side, position));
+                return;
+            }
+        }
+        let name = x < metrics.name_width;
         if name || self.bar_under_pointer(bounds, position) == Some(row) {
             self.pressed_row = Some((row, position));
-        } else {
-            self.pressed_row = None;
         }
     }
 
     /// Lets the button go: a press and release in place on a name or bar opens its sheet.
     fn pointer_up(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some((row, _, press)) = self.pressed_arrow.take() {
+            let still = (position.x - press.x).abs() <= px(CLICK_SLOP)
+                && (position.y - press.y).abs() <= px(CLICK_SLOP);
+            if still
+                && let Some(entry) = self.entries.get(row)
+                && let Some(start) = entry.start
+                && let Some((width, _)) = self.measured
+            {
+                let metrics = Metrics::new(width);
+                let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+                self.left_day = start as f64 - 0.2 * shown;
+                self.opening = false;
+                cx.notify();
+            }
+            return;
+        }
         let Some((row, press)) = self.pressed_row.take() else {
             return;
         };
@@ -842,6 +926,26 @@ impl TimelineView {
                         }),
                 );
             }
+        }
+        if let Some(side) = self.edge_arrow(index, &metrics, left) {
+            let (icon, x) = match side {
+                ArrowSide::Left => (icons::CHEVRON_LEFT, 5.0),
+                ArrowSide::Right => (icons::CHEVRON_RIGHT, metrics.days_width - 19.0),
+            };
+            days = days.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px((ROW_HEIGHT - 14.0) * 0.5))
+                    .size(px(14.0))
+                    .child(
+                        gpui::svg()
+                            .data(icon)
+                            .flex_none()
+                            .size(px(14.0))
+                            .text_color(colors.soft),
+                    ),
+            );
         }
         let mut name = div()
             .flex()
