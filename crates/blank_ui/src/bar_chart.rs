@@ -139,7 +139,7 @@ fn draw_bar_chart(
     let fit_bar =
         (max_group_width - pair_gap * series_count.saturating_sub(1) as f32) / series_count as f32;
     let (bar_width, visible) = if fit_bar >= 1.0 {
-        (fit_bar.min(44.0), 0..count)
+        (fit_bar.min(24.0), 0..count)
     } else {
         let visible = fitting_labels(count, width, 1.5 * group_width_for(1.0));
         (1.0_f32, visible)
@@ -174,7 +174,7 @@ fn draw_bar_chart(
             if height <= px(0.0) {
                 continue;
             }
-            let radius = px(2.0_f32.min(f32::from(height) * 0.5));
+            let radius = px(4.0_f32.min(f32::from(height) * 0.5));
             let corners = if value > 0.0 {
                 Corners {
                     top_left: radius,
