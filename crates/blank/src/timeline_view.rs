@@ -7,7 +7,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles, icons};
 use gpui::{Context, Entity, Render, Subscription, Window, canvas, div, prelude::*, px};
 
-use crate::days::{MONTH_NAMES, day_from_days, days_from_civil, parse_day};
+use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day};
 
 /// One job of a timeline: its row, its days and the bars that come before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,14 +59,20 @@ const NAME_WIDTH: f32 = 240.0;
 const NAME_WIDTH_NARROW: f32 = 180.0;
 /// The height of the heading line.
 const HEADING_HEIGHT: f32 = 32.0;
+/// The heights of the two lines over the days: months and years, then days.
+const LINE_ONE: f32 = 18.0;
+const LINE_TWO: f32 = 22.0;
+/// The height of both lines over the days.
+const HEADER_HEIGHT: f32 = LINE_ONE + LINE_TWO;
 
 /// The short name of a month, such as `Jan`.
 fn short_month(month: u8) -> &'static str {
     &MONTH_NAMES[usize::from(month - 1)][..3]
 }
 
-/// The widths the part is laid out with.
 struct Metrics {
+    /// How wide the name column is.
+    name_width: f32,
     /// How wide the days are.
     days_width: f32,
 }
@@ -80,6 +86,7 @@ impl Metrics {
             NAME_WIDTH
         };
         Self {
+            name_width,
             days_width: (width - name_width).max(1.0),
         }
     }
@@ -89,6 +96,8 @@ impl Metrics {
 pub struct TimelineView {
     /// Today's day as days from 1 January 1970.
     today: Option<i64>,
+    /// The words that head the name column.
+    name_heading: String,
     /// The days' width.
     scale: Scale,
     /// The day at the left edge of the days, as a fractional day number.
@@ -108,7 +117,7 @@ pub struct TimelineView {
 impl TimelineView {
     /// Makes a timeline for `today`, written `YYYY-MM-DD`, with `name_heading` over the
     /// names. It opens on `Weeks`.
-    pub fn new(today: &str, _name_heading: &str, cx: &mut Context<Self>) -> Self {
+    pub fn new(today: &str, name_heading: &str, cx: &mut Context<Self>) -> Self {
         let segmented = cx.new(|cx| {
             Segmented::new(cx)
                 .with_choices(vec![
@@ -127,6 +136,7 @@ impl TimelineView {
         );
         Self {
             today: parse_day(today).map(days_from_civil),
+            name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
             left_day: 0.0,
             initialized: false,
@@ -214,6 +224,56 @@ impl TimelineView {
         }
     }
 
+    /// The month and year (or year, on `Months`) where each period starts, with the one
+    /// running at the left edge pinned there: text, left x and width in the days.
+    fn period_labels(&self, metrics: &Metrics, left: f64) -> Vec<(String, f32, f32)> {
+        let dw = self.scale.day_width();
+        let first = day_from_days(left.floor() as i64);
+        let yearly = self.scale == Scale::Months;
+        let mut anchor = days_from_civil(Day {
+            year: first.year,
+            month: if yearly { 1 } else { first.month },
+            day: 1,
+        });
+        let mut raw = Vec::new();
+        loop {
+            let x = ((anchor as f64 - left) * f64::from(dw)) as f32;
+            if x >= metrics.days_width {
+                break;
+            }
+            let day = day_from_days(anchor);
+            let text = if yearly {
+                day.year.to_string()
+            } else {
+                format!("{} {}", MONTH_NAMES[usize::from(day.month - 1)], day.year)
+            };
+            raw.push((text, x.max(0.0)));
+            anchor = if yearly || day.month == 12 {
+                days_from_civil(Day {
+                    year: day.year + 1,
+                    month: 1,
+                    day: 1,
+                })
+            } else {
+                days_from_civil(Day {
+                    year: day.year,
+                    month: day.month + 1,
+                    day: 1,
+                })
+            };
+        }
+        let mut labels = Vec::new();
+        for (index, (text, x)) in raw.iter().enumerate() {
+            let next = raw
+                .get(index + 1)
+                .map_or(metrics.days_width, |(_, next_x)| *next_x);
+            if next > *x {
+                labels.push((text.clone(), *x, next - *x));
+            }
+        }
+        labels
+    }
+
     /// Turns the view by `direction` times three quarters of what is shown.
     fn turn(&mut self, direction: f64, window: &Window, cx: &mut Context<Self>) {
         let metrics = self.metrics(window);
@@ -252,6 +312,68 @@ impl Render for TimelineView {
             .plain()
             .icon_only(icons::CHEVRON_RIGHT)
             .on_click(cx.listener(|this, _, window, cx| this.turn(1.0, window, cx)));
+        let labels = self.period_labels(&metrics, left);
+        let line_one = div()
+            .relative()
+            .flex_none()
+            .h(px(LINE_ONE))
+            .w_full()
+            .overflow_hidden()
+            .children(labels.into_iter().map(|(text, x, width)| {
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top_0()
+                    .h_full()
+                    .w(px(width))
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(text),
+                    )
+            }));
+        let header = div()
+            .flex_none()
+            .h(px(HEADER_HEIGHT))
+            .flex()
+            .border_b_1()
+            .border_color(colors.edge)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(metrics.name_width))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_none().h(px(LINE_ONE)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(LINE_TWO))
+                            .flex()
+                            .items_center()
+                            .px(px(6.0))
+                            .min_w_0()
+                            .truncate()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(self.name_heading.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(metrics.days_width))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(line_one),
+            );
         let view = cx.entity().downgrade();
         let size_state = self.size_state.clone();
         let measure = canvas(
@@ -307,6 +429,7 @@ impl Render for TimelineView {
                             .child(next),
                     ),
             )
+            .child(header)
             .child(div().flex_1().min_h_0())
             .child(measure)
     }
