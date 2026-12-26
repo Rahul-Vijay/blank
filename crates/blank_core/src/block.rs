@@ -594,12 +594,31 @@ impl Block {
     /// kind that is not in `sheets`, so that whatever still has a link can be opened.
     pub fn keep_links_to(&mut self, sheets: &[String], lists: &[String]) {
         self.keep_sheet_links_to(sheets);
+        let keeps = |open: &Open| match open {
+            Open::List { list, .. } => lists.contains(list),
+            Open::Sheet { sheet, .. } => sheets.contains(sheet),
+        };
         match self {
             Block::Number { opens, .. } | Block::Rows { opens, .. } => {
-                if let Some(Open::List { list, .. }) = opens
-                    && !lists.contains(list)
-                {
+                if opens.as_ref().is_some_and(|open| !keeps(open)) {
                     *opens = None;
+                }
+            }
+            Block::Chart {
+                opens,
+                opens_each,
+                periods,
+                ..
+            } => {
+                if opens.as_ref().is_some_and(|open| !keeps(open)) {
+                    *opens = None;
+                }
+                let entries = std::iter::once(opens_each)
+                    .chain(periods.iter_mut().map(|period| &mut period.opens_each));
+                for entry in entries.flatten() {
+                    if entry.as_ref().is_some_and(|open| !keeps(open)) {
+                        *entry = None;
+                    }
                 }
             }
             _ => {}
@@ -2000,5 +2019,50 @@ mod tests {
                 ],
             })
         );
+    }
+
+    #[test]
+    fn a_chart_drops_the_links_a_person_may_not_open() {
+        let mut block = Block::from_value(&json!({
+            "kind": "chart",
+            "shape": "bar",
+            "title": "Jobs",
+            "labels": ["Sep", "Oct"],
+            "series": [{"name": "Jobs", "values": [1, 2]}],
+            "opens": {"list": "hidden_list"},
+            "opens_each": [{"list": "visible_list"}, {"list": "hidden_list"}],
+            "periods": [
+                {"name": "This year", "labels": ["Sep", "Oct"],
+                 "series": [{"name": "Jobs", "values": [1, 2]}],
+                 "opens_each": [{"list": "visible_list"}, {"list": "hidden_list"}]},
+                {"name": "Last year", "labels": ["Sep"],
+                 "series": [{"name": "Jobs", "values": [1]}],
+                 "opens_each": [{"list": "visible_list"}]}
+            ]
+        }))
+        .unwrap();
+        block.keep_links_to(&[], &["visible_list".to_string()]);
+        let Block::Chart {
+            opens,
+            opens_each,
+            periods,
+            ..
+        } = block
+        else {
+            panic!("expected a chart");
+        };
+        assert!(opens.is_none());
+        assert_eq!(
+            opens_each[0],
+            Some(Open::List {
+                list: "visible_list".to_string(),
+                scope: None,
+                filters: Vec::new(),
+            })
+        );
+        assert!(opens_each[1].is_none());
+        assert!(periods[0].opens_each[0].is_some());
+        assert!(periods[0].opens_each[1].is_none());
+        assert!(periods[1].opens_each[0].is_some());
     }
 }
