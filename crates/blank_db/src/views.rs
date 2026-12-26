@@ -206,16 +206,18 @@ pub(crate) async fn read_board(
         filters: &filters,
         kinds: &kinds,
     };
-    let mut values: Vec<String> = Vec::new();
+    let mut values: Option<Vec<String>> = None;
     if type_kind == "e" {
-        values = sqlx::query_scalar::<_, String>(
-            "SELECT enumlabel::text FROM pg_enum \
-              WHERE enumtypid = $1::bigint::oid ORDER BY enumsortorder",
-        )
-        .bind(type_id)
-        .fetch_all(&mut *conn)
-        .await
-        .context("read the board column's values")?;
+        values = Some(
+            sqlx::query_scalar::<_, String>(
+                "SELECT enumlabel::text FROM pg_enum \
+                  WHERE enumtypid = $1::bigint::oid ORDER BY enumsortorder",
+            )
+            .bind(type_id)
+            .fetch_all(&mut *conn)
+            .await
+            .context("read the board column's values")?,
+        );
     } else if matches!(type_name.as_str(), "text" | "varchar") {
         let edit = settings.as_ref().and_then(|settings| match settings {
             Json::Object(settings) => match settings.get("edit") {
@@ -225,11 +227,12 @@ pub(crate) async fn read_board(
             _ => None,
         });
         if let Some(choices) = EditDecl::read(edit).and_then(|decl| decl.choices) {
-            values = choices;
+            values = Some(choices);
         }
     }
-    if values.is_empty() {
-        values = sqlx::query_scalar::<_, String>(
+    let values = match values {
+        Some(values) => values,
+        None => sqlx::query_scalar::<_, String>(
             "SELECT value FROM blank.list_board_columns($1, $2, $3::text[], $4::jsonb)",
         )
         .bind(&asked.list)
@@ -239,8 +242,8 @@ pub(crate) async fn read_board(
         .fetch_all(&mut *conn)
         .await
         .map_err(crate::finds::map_find_error)
-        .context("read the board's column values")?;
-    }
+        .context("read the board's column values")?,
+    };
     let showing: std::collections::HashMap<Option<&str>, u32> = asked
         .showing
         .iter()
