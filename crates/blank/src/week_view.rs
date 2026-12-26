@@ -809,10 +809,9 @@ impl WeekView {
         cx.notify();
     }
 
-    /// Lets a dragged timed block go where its preview stands, telling the owner.
+    /// Lets a dragged item go where its preview stands, telling the owner.
     fn drop_move(&mut self, drag: &MoveDrag, cx: &mut Context<Self>) {
-        let Some((day_index, Some(minute))) =
-            self.move_state.as_ref().and_then(|state| state.target)
+        let Some((day_index, minute)) = self.move_state.as_ref().and_then(|state| state.target)
         else {
             self.move_state = None;
             cx.notify();
@@ -824,6 +823,42 @@ impl WeekView {
             return;
         };
         let day = add_days(self.monday, day_index as i64);
+        if !drag.timed {
+            let old_day = parse_day(&item.day);
+            let row = item.row.clone();
+            if old_day != Some(day)
+                && let Some(row) = row
+            {
+                let day_text_value = day_text(day);
+                let span_days = match (old_day, item.end_day.as_deref().and_then(parse_day)) {
+                    (Some(old), Some(end)) if end > old => {
+                        days_from_civil(end) - days_from_civil(old)
+                    }
+                    _ => 0,
+                };
+                let new_end = day_text(add_days(day, span_days));
+                let has_end = item.end_day.is_some();
+                if let Some(item) = self.items.get_mut(drag.index) {
+                    item.day = day_text_value.clone();
+                    if has_end {
+                        item.end_day = Some(new_end);
+                    }
+                }
+                cx.emit(WeekEvent::Moved {
+                    row,
+                    day: day_text_value,
+                    minute: None,
+                });
+            }
+            self.move_state = None;
+            cx.notify();
+            return;
+        }
+        let Some(minute) = minute else {
+            self.move_state = None;
+            cx.notify();
+            return;
+        };
         let from_day = parse_day(&item.day);
         let from_minute = item.minute.unwrap_or(0).min(1439);
         let same_place = from_day == Some(day) && minute == minute_from_y(minute_to_y(from_minute));
