@@ -1,6 +1,6 @@
 //! A list's jobs over time: one row each, a bar from its first day to its last.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -10,8 +10,8 @@ use blank_ui::{
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
     FontWeight, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle, Subscription, Window, canvas,
-    div, fill, point, prelude::*, px, size,
+    PathBuilder, Pixels, Point, Render, ScrollEvent, ScrollHandle, Subscription, Task, Window,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, day_text, days_from_civil, parse_day, weekday};
@@ -77,6 +77,9 @@ const HEADER_HEIGHT: f32 = LINE_ONE + LINE_TWO;
 
 /// How far the pointer may move between press and release and still be a click.
 const CLICK_SLOP: f32 = 4.0;
+/// How close to the days' side a dragged bar moves the view along, and how far each tick.
+const EDGE_ZONE: f32 = 48.0;
+const EDGE_STEP: f32 = 9.6;
 
 /// The short name of a month, such as `Jan`.
 fn short_month(month: u8) -> &'static str {
@@ -109,6 +112,8 @@ struct DragState {
     end: i64,
     moved: bool,
     press_on_bar: bool,
+    bounds: Bounds<Pixels>,
+    day_width: f32,
 }
 
 fn entry_from(bar: TimelineBar) -> Entry {
@@ -477,6 +482,8 @@ pub struct TimelineView {
     pressed_arrow: Option<(usize, ArrowSide, Point<Pixels>)>,
     /// The bar being dragged, if one is.
     drag: Option<DragState>,
+    /// Keeps the view following a dragged bar at its side.
+    edge_scroll: Option<Task<()>>,
     /// The cursor the part asks for at the pointer.
     cursor: CursorStyle,
     /// The words that head the name column.
@@ -528,6 +535,7 @@ impl TimelineView {
             pressed_row: None,
             pressed_arrow: None,
             drag: None,
+            edge_scroll: None,
             cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
             scale: Scale::Weeks,
@@ -892,7 +900,12 @@ impl TimelineView {
 
     /// Notes a press: on an edge arrow, on a movable bar to drag it, or on a name or bar
     /// that opens something, which may be a click.
-    fn pointer_down(&mut self, bounds: Bounds<Pixels>, position: Point<Pixels>) {
+    fn pointer_down(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.pressed_row = None;
         self.pressed_arrow = None;
         let Some(row) = self.row_at(bounds, position) else {
@@ -936,10 +949,73 @@ impl TimelineView {
                 end,
                 moved: false,
                 press_on_bar: true,
+                bounds,
+                day_width: self.scale.day_width(),
             });
+            self.start_edge_scroll(cx);
         } else {
             self.pressed_row = Some((row, position));
         }
+    }
+
+    /// Which way a dragged bar at `drag` moves the view along: -1 left, 1 right, 0 still.
+    fn edge_scroll_dir(drag: &DragState) -> i8 {
+        if drag.pointer.y < drag.bounds.top() || drag.pointer.y > drag.bounds.bottom() {
+            return 0;
+        }
+        let metrics = Metrics::new(f32::from(drag.bounds.size.width));
+        let days_left = drag.bounds.left() + px(metrics.name_width);
+        let days_right = days_left + px(metrics.days_width);
+        let left = (drag.pointer.x - days_left).abs();
+        let right = (days_right - drag.pointer.x).abs();
+        let to_left = left <= px(EDGE_ZONE);
+        let to_right = right <= px(EDGE_ZONE);
+        if to_left && (!to_right || left <= right) {
+            -1
+        } else if to_right {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Keeps the view following a dragged bar at its side until the drag ends.
+    fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.edge_scroll.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| this.edge_scroll_step(cx))
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        });
+        self.edge_scroll = Some(task);
+    }
+
+    /// One tick of the view following a dragged bar at its side.
+    fn edge_scroll_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.drag.as_ref() else {
+            return false;
+        };
+        if !drag.moved {
+            return true;
+        }
+        let dir = Self::edge_scroll_dir(drag);
+        let day_width = drag.day_width;
+        if dir != 0 {
+            self.left_day += f64::from(EDGE_STEP * f32::from(dir)) / f64::from(day_width);
+            self.update_drag_days(cx);
+            cx.notify();
+        }
+        true
     }
 
     /// Notes where the pointer moved while a bar is dragged and moves the bar's days.
@@ -987,6 +1063,7 @@ impl TimelineView {
         let Some(drag) = self.drag.take() else {
             return;
         };
+        self.edge_scroll = None;
         if drag.moved {
             if (drag.start != drag.original_start || drag.end != drag.original_end)
                 && let Some(entry) = self.entries.get_mut(drag.row)
@@ -1494,7 +1571,7 @@ impl Render for TimelineView {
                     down_entity
                         .update(cx, |this, cx| {
                             if let Some(bounds) = bounds {
-                                this.pointer_down(bounds, event.position);
+                                this.pointer_down(bounds, event.position, cx);
                             }
                             cx.notify();
                         })
