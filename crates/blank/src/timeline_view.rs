@@ -111,6 +111,7 @@ enum DragMode {
 /// A bar drag in progress.
 struct DragState {
     row: usize,
+    mode: DragMode,
     press: Point<Pixels>,
     pointer: Point<Pixels>,
     press_left_day: f64,
@@ -121,7 +122,9 @@ struct DragState {
     moved: bool,
     press_on_bar: bool,
     bounds: Bounds<Pixels>,
+    days_left: Pixels,
     day_width: f32,
+    edge_grab: f32,
 }
 
 fn entry_from(bar: TimelineBar) -> Entry {
@@ -998,37 +1001,45 @@ impl TimelineView {
             self.pressed_arrow = Some((row, side, position));
             return;
         }
-        let Some((_, _, start, end)) = self.bar_hit(row, left, x_days, y_row) else {
+        let Some((mode, on_bar)) = self.drag_zone(row, left, x_days, y_row) else {
+            if self.bar_hit(row, left, x_days, y_row).is_some() {
+                self.pressed_row = Some((row, position));
+            }
             return;
         };
-        let draggable = self.move_enabled
-            && self
-                .entries
-                .get(row)
-                .is_some_and(|entry| entry.bar.row.is_some());
-        if draggable {
-            if self.opening {
-                self.left_day = left;
-                self.opening = false;
-            }
-            self.drag = Some(DragState {
-                row,
-                press: position,
-                pointer: position,
-                press_left_day: left,
-                original_start: start,
-                original_end: end,
-                start,
-                end,
-                moved: false,
-                press_on_bar: true,
-                bounds,
-                day_width: self.scale.day_width(),
-            });
-            self.start_edge_scroll(cx);
-        } else {
-            self.pressed_row = Some((row, position));
+        let Some((start, end)) = self.effective_days(row) else {
+            return;
+        };
+        let (x, width) = bar_rect(start, end, left, self.scale.day_width());
+        if self.opening {
+            self.left_day = left;
+            self.opening = false;
         }
+        let days_left = bounds.left() + px(metrics.name_width);
+        let press_x = f32::from(position.x - days_left);
+        let edge_grab = match mode {
+            DragMode::Move => 0.0,
+            DragMode::StretchStart => press_x - x,
+            DragMode::StretchEnd => press_x - (x + width),
+        };
+        self.drag = Some(DragState {
+            row,
+            mode,
+            press: position,
+            pointer: position,
+            press_left_day: left,
+            original_start: start,
+            original_end: end,
+            start,
+            end,
+            moved: false,
+            press_on_bar: on_bar,
+            bounds,
+            days_left,
+            day_width: self.scale.day_width(),
+            edge_grab,
+        });
+        self.start_edge_scroll(cx);
     }
 
     /// Which way a dragged bar at `drag` moves the view along: -1 left, 1 right, 0 still.
@@ -1116,11 +1127,24 @@ impl TimelineView {
         if !drag.moved {
             return;
         }
-        let dw = f64::from(self.scale.day_width());
-        let dx = f64::from(drag.pointer.x - drag.press.x);
-        let shift = (dx / dw + (self.left_day - drag.press_left_day)).round() as i64;
-        let start = drag.original_start + shift;
-        let end = drag.original_end + shift;
+        let dw = f64::from(drag.day_width);
+        let (start, end) = match drag.mode {
+            DragMode::Move => {
+                let dx = f64::from(drag.pointer.x - drag.press.x);
+                let shift = (dx / dw + (self.left_day - drag.press_left_day)).round() as i64;
+                (drag.original_start + shift, drag.original_end + shift)
+            }
+            DragMode::StretchStart => {
+                let edge = f32::from(drag.pointer.x - drag.days_left) - drag.edge_grab;
+                let wanted = (self.left_day + f64::from(edge) / dw).round() as i64;
+                (wanted.min(drag.original_end), drag.original_end)
+            }
+            DragMode::StretchEnd => {
+                let edge = f32::from(drag.pointer.x - drag.days_left) - drag.edge_grab;
+                let boundary = (self.left_day + f64::from(edge) / dw).round() as i64;
+                (drag.original_start, (boundary - 1).max(drag.original_start))
+            }
+        };
         if let Some(drag) = self.drag.as_mut()
             && (drag.start != start || drag.end != end)
         {
@@ -1600,8 +1624,11 @@ impl Render for TimelineView {
                             let bar = bounds
                                 .and_then(|bounds| this.bar_under_pointer(bounds, event.position));
                             let cursor = match this.drag.as_ref() {
-                                Some(drag) if drag.moved => CursorStyle::ClosedHand,
-                                Some(_) => CursorStyle::OpenHand,
+                                Some(drag) => match (drag.mode, drag.moved) {
+                                    (DragMode::Move, true) => CursorStyle::ClosedHand,
+                                    (DragMode::Move, false) => CursorStyle::OpenHand,
+                                    _ => CursorStyle::ResizeLeftRight,
+                                },
                                 None => bounds.map_or(CursorStyle::Arrow, |b| {
                                     this.cursor_at(b, event.position)
                                 }),
