@@ -163,6 +163,8 @@ pub struct ThemeColors {
     pub past: Hsla,
     /// Graph: middle share.
     pub mid: Hsla,
+    /// Chart series colours: blue, amber, teal, red, violet, green.
+    pub chart: [Hsla; 6],
     /// Text on `mid`.
     pub on_mid: Hsla,
     /// A switch that is off.
@@ -239,6 +241,14 @@ impl ThemeColors {
             then: rgb(0x666d76).into(),
             past: rgb(0x495058).into(),
             mid: rgb(0x858c95).into(),
+            chart: [
+                rgb(0x6295d4).into(),
+                rgb(0xb7983c).into(),
+                rgb(0x32ada7).into(),
+                rgb(0xd67064).into(),
+                rgb(0x9882d4).into(),
+                rgb(0x62a565).into(),
+            ],
             on_mid: rgb(0x16181b).into(),
             slot: rgb(0x575d64).into(),
             knob: rgb(0xeceef0).into(),
@@ -306,6 +316,14 @@ impl ThemeColors {
             then: rgb(0xa0a8b2).into(),
             past: rgb(0xcdd3da).into(),
             mid: rgb(0x677181).into(),
+            chart: [
+                rgb(0x4073b3).into(),
+                rgb(0xb08e21).into(),
+                rgb(0x14938d).into(),
+                rgb(0xbb584d).into(),
+                rgb(0x7a64b3).into(),
+                rgb(0x509253).into(),
+            ],
             on_mid: rgb(0xffffff).into(),
             slot: rgb(0xbac1ca).into(),
             knob: rgb(0xffffff).into(),
