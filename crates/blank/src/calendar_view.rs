@@ -93,7 +93,21 @@ fn rows_that_fit(grid_height: f32, weeks: usize) -> usize {
 /// left out.
 struct Entry {
     day: Day,
+    /// The last day the item covers; `day` for a one-day item.
+    end: Day,
     item: CalendarItem,
+}
+
+impl Entry {
+    /// Whether the item lasts later than its first day.
+    fn is_bar(&self) -> bool {
+        self.end > self.day
+    }
+
+    /// Whether the item covers `day`.
+    fn covers(&self, day: Day) -> bool {
+        self.day <= day && day <= self.end
+    }
 }
 
 /// The items of a calendar block whose day can be read, in the order the block gives them.
@@ -102,12 +116,34 @@ fn entries_from(items: &[CalendarItem]) -> Vec<Entry> {
         .iter()
         .filter_map(|item| {
             let day = parse_day(&item.day)?;
+            let end = item
+                .end
+                .as_deref()
+                .and_then(parse_day)
+                .filter(|end| *end >= day)
+                .unwrap_or(day);
             Some(Entry {
                 day,
+                end,
                 item: item.clone(),
             })
         })
         .collect()
+}
+
+/// The items listed when `day` is opened: the bars covering it first, then its one-day
+/// items, each in the order the block gives them.
+fn rows_on_day(entries: &[Entry], day: Day) -> Vec<&Entry> {
+    let mut rows: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| entry.is_bar() && entry.covers(day))
+        .collect();
+    rows.extend(
+        entries
+            .iter()
+            .filter(|entry| !entry.is_bar() && entry.day == day),
+    );
+    rows
 }
 
 /// What a calendar tells its owner.
@@ -604,9 +640,9 @@ impl CalendarView {
     /// Opens the day the keys are on, or closes it when it is the opened one. On a focused
     /// row of the opened day, opens the row's sheet.
     fn on_enter(&mut self, _: &CalendarEnter, window: &mut Window, cx: &mut Context<Self>) {
-        let opened_rows = self.opened.map_or(0, |day| {
-            self.entries.iter().filter(|entry| entry.day == day).count()
-        });
+        let opened_rows = self
+            .opened
+            .map_or(0, |day| rows_on_day(&self.entries, day).len());
         if let Some(index) = self
             .row_handles
             .iter()
@@ -643,10 +679,8 @@ impl CalendarView {
     /// The sheet opened by the row at `row_index` of the opened day, when it has one.
     fn opened_sheet(&self, row_index: usize) -> Option<SheetRef> {
         let opened = self.opened?;
-        self.entries
-            .iter()
-            .filter(|entry| entry.day == opened)
-            .nth(row_index)
+        rows_on_day(&self.entries, opened)
+            .get(row_index)
             .and_then(|entry| item_sheet(&entry.item))
     }
 }
@@ -681,11 +715,7 @@ impl Render for CalendarView {
                 let Some(opened) = this.opened else {
                     return;
                 };
-                let rows = this
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.day == opened)
-                    .count();
+                let rows = rows_on_day(&this.entries, opened).len();
                 if rows == 0 {
                     window.focus(&this.focus_handle, cx);
                 } else if let Some(handle) = this.row_handles.get(rows - 1) {
@@ -707,7 +737,7 @@ impl Render for CalendarView {
             .unwrap_or_else(|| f32::from(_window.viewport_size().height));
         let opened_height = match self.opened {
             None => 0.0,
-            Some(day) => match self.entries.iter().filter(|entry| entry.day == day).count() {
+            Some(day) => match rows_on_day(&self.entries, day).len() {
                 0 => 16.0 + 18.0 + 8.0 + 18.0,
                 rows => 16.0 + 18.0 + 8.0 + OPENED_ROW_HEIGHT * rows as f32,
             },
@@ -1032,11 +1062,7 @@ impl Render for CalendarView {
             .child(grid);
 
         if let Some(opened) = self.opened {
-            let rows: Vec<&Entry> = self
-                .entries
-                .iter()
-                .filter(|entry| entry.day == opened)
-                .collect();
+            let rows = rows_on_day(&self.entries, opened);
             while self.row_handles.len() < rows.len() {
                 let index = self.row_handles.len();
                 let opens = item_sheet(&rows[index].item).is_some();
