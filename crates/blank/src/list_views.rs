@@ -606,6 +606,11 @@ impl ListView {
                 column,
                 value,
             } => {
+                if let Some(row) = &card.row
+                    && !self.views.board_include.contains(row)
+                {
+                    self.views.board_include.push(row.clone());
+                }
                 let Some(Json::Object(key)) = card.row.clone() else {
                     return;
                 };
