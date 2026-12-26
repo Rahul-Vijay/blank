@@ -7,8 +7,8 @@ use gpui::{
 
 use crate::charts::{
     ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, ChartTarget, DrawContext,
-    FigureFormat, PlotArea, axis_labels, build_scale, draw_chart_box, draw_grid, draw_header,
-    draw_no_data, draw_target_label, draw_target_line, draw_x_labels, figure_text,
+    FigureFormat, PlotArea, Scale, axis_labels, build_scale, draw_chart_box, draw_grid,
+    draw_header, draw_no_data, draw_target_label, draw_target_line, draw_x_labels, figure_text,
     format_figure_with, on_label_click, series_color, tap, target_row, track_pointer,
 };
 
@@ -409,39 +409,20 @@ fn draw_bar_chart(
         draw_target_label(window, cx, plot, &scale, target, ctx.format, ctx.colors);
     }
     if let (Some(pointer), Some(index)) = (pointer, hovered) {
-        let mut rows: Vec<ChartBoxRow> = series
-            .iter()
-            .enumerate()
-            .filter_map(|(series_index, item)| {
-                let v = item.values.get(index).copied().filter(|v| v.is_finite())?;
-                let color = Some(series_color(ctx.colors, item, series_index));
-                Some((
-                    color,
-                    item.name.clone(),
-                    figure_text(item, index, v, ctx.format),
-                    None,
-                ))
-            })
-            .collect();
-        if is_stacked {
-            let total = totals.get(index).copied().unwrap_or(0.0);
-            let figure: SharedString = total_texts
-                .get(index)
-                .and_then(|text| text.clone())
-                .unwrap_or_else(|| {
-                    let decimals = ctx.format.decimal_places().max(scale.step_decimals);
-                    format_figure_with(total, ctx.format, decimals).into()
-                });
-            rows.push((None, "Total".into(), figure, None));
-        }
-        if let Some(target) = target {
-            rows.push(target_row(target, ctx.format, &scale));
-        }
-        let content = ChartBox {
-            label: labels.get(index).cloned(),
-            rows,
-        };
-        draw_chart_box(window, cx, ctx.bounds, pointer, &content, ctx.colors);
+        draw_bar_box(
+            ctx,
+            labels,
+            series,
+            index,
+            pointer,
+            is_stacked,
+            &totals,
+            total_texts,
+            &scale,
+            target,
+            window,
+            cx,
+        );
     }
     draw_x_labels(
         window,
@@ -452,4 +433,55 @@ fn draw_bar_chart(
         plot.bottom + px(6.0),
         ctx.colors,
     );
+}
+
+/// Draws the box under the pointer for the label at `index`.
+#[allow(clippy::too_many_arguments)]
+fn draw_bar_box(
+    ctx: &DrawContext<'_>,
+    labels: &[SharedString],
+    series: &[ChartSeries],
+    index: usize,
+    pointer: Point<Pixels>,
+    is_stacked: bool,
+    totals: &[f64],
+    total_texts: &[Option<SharedString>],
+    scale: &Scale,
+    target: Option<&ChartTarget>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut rows: Vec<ChartBoxRow> = series
+        .iter()
+        .enumerate()
+        .filter_map(|(series_index, item)| {
+            let v = item.values.get(index).copied().filter(|v| v.is_finite())?;
+            let color = Some(series_color(ctx.colors, item, series_index));
+            Some((
+                color,
+                item.name.clone(),
+                figure_text(item, index, v, ctx.format),
+                None,
+            ))
+        })
+        .collect();
+    if is_stacked {
+        let total = totals.get(index).copied().unwrap_or(0.0);
+        let figure: SharedString = total_texts
+            .get(index)
+            .and_then(|text| text.clone())
+            .unwrap_or_else(|| {
+                let decimals = ctx.format.decimal_places().max(scale.step_decimals);
+                format_figure_with(total, ctx.format, decimals).into()
+            });
+        rows.push((None, "Total".into(), figure, None));
+    }
+    if let Some(target) = target {
+        rows.push(target_row(target, ctx.format, scale));
+    }
+    let content = ChartBox {
+        label: labels.get(index).cloned(),
+        rows,
+    };
+    draw_chart_box(window, cx, ctx.bounds, pointer, &content, ctx.colors);
 }
