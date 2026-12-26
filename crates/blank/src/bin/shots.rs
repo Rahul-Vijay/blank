@@ -12656,6 +12656,8 @@ mod macos {
     struct BoardOutcome {
         /// Clicking Board and the cards shown.
         opened: Option<String>,
+        /// A column's true count beside how many of its cards are shown.
+        counted: Option<String>,
         /// Moving a card through its menu.
         moved: Option<String>,
         /// Taking the card's move back with Cmd+Z.
@@ -13862,6 +13864,18 @@ mod macos {
                 .map(|column| column.cards.len())
                 .sum();
             board.opened = Some(format!("clicked Board on \"{name}\", {cards} cards"));
+            if let Some(column) = board_before
+                .columns
+                .iter()
+                .find(|column| !column.cards.is_empty())
+            {
+                let column_name = column.value.as_deref().unwrap_or("Not set");
+                board.counted = Some(format!(
+                    "{name} board column \"{column_name}\": count {}, {} cards",
+                    column.count,
+                    column.cards.len()
+                ));
+            }
             if board_before.move_to.is_some() {
                 let has_unset = board_before
                     .columns
@@ -15253,6 +15267,9 @@ mod macos {
         println!("page: {}", hand.dragged);
         println!("page: {}", hand.action);
         if let Some(line) = board.opened {
+            println!("list board: {line}");
+        }
+        if let Some(line) = board.counted {
             println!("list board: {line}");
         }
         if let Some(line) = board.moved {
