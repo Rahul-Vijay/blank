@@ -8,7 +8,9 @@ use gpui::{
     Window, div, point, prelude::*, px,
 };
 
-use crate::days::{Day, MONTH_NAMES, WEEKDAY_SHORT, add_days, day_text, parse_day, weekday};
+use crate::days::{
+    Day, MONTH_NAMES, WEEKDAY_SHORT, add_days, day_text, days_from_civil, parse_day, weekday,
+};
 
 /// The width of the hours gutter at the left of the week.
 const GUTTER_WIDTH: f32 = 56.0;
@@ -19,6 +21,9 @@ const ALL_DAY_BAR_HEIGHT: f32 = 22.0;
 const HOUR_HEIGHT: f32 = 48.0;
 const HOURS: usize = 24;
 const INITIAL_HOUR: u16 = 7;
+const PX_PER_MINUTE: f32 = HOUR_HEIGHT / 60.0;
+const MIN_BLOCK_HEIGHT: f32 = 22.0;
+const TWO_LINE_HEIGHT: f32 = 34.0;
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +85,126 @@ fn hour_words(hour: u8) -> String {
         other => other,
     };
     format!("{shown} {suffix}")
+}
+
+/// The time a minute after midnight is written, such as `9:12 am` or `12:00 pm`.
+fn time_text(minute: u16) -> String {
+    let hour = minute / 60;
+    let suffix = if hour < 12 { "am" } else { "pm" };
+    let shown = match hour % 12 {
+        0 => 12,
+        other => other,
+    };
+    format!("{shown}:{:02} {suffix}", minute % 60)
+}
+
+/// One timed item in its day's column.
+struct TimedBlock {
+    index: usize,
+    day_index: usize,
+    start: u16,
+    end: u16,
+}
+
+/// The timed items of the shown week, with the minute each starts and ends on.
+fn timed_blocks(items: &[WeekItem], monday: Day) -> Vec<TimedBlock> {
+    let mut blocks = Vec::new();
+    let monday_number = days_from_civil(monday);
+    for (index, item) in items.iter().enumerate() {
+        let Some(day) = parse_day(&item.day) else {
+            continue;
+        };
+        let Some(minute) = item.minute else {
+            continue;
+        };
+        let offset = days_from_civil(day) - monday_number;
+        if !(0..7).contains(&offset) {
+            continue;
+        }
+        let end_day = item.end_day.as_deref().and_then(parse_day);
+        if end_day.is_some_and(|end| end > day) {
+            continue;
+        }
+        let start = minute.min(1439);
+        let end = if end_day == Some(day) {
+            item.end_minute
+                .filter(|&end| end > start)
+                .unwrap_or(start + 60)
+        } else {
+            start + 60
+        };
+        blocks.push(TimedBlock {
+            index,
+            day_index: offset as usize,
+            start,
+            end,
+        });
+    }
+    blocks
+}
+
+/// One timed item as drawn in its column.
+fn timed_block(
+    inner_id: (&'static str, usize),
+    item: &WeekItem,
+    block: &TimedBlock,
+    colors: ThemeColors,
+    cx: &mut Context<WeekView>,
+) -> gpui::Stateful<gpui::Div> {
+    let height = (f32::from(block.end - block.start) * PX_PER_MINUTE).max(MIN_BLOCK_HEIGHT);
+    let time = item.time.clone().unwrap_or_else(|| time_text(block.start));
+    let detail = if item.detail.is_empty() {
+        time
+    } else {
+        format!("{time}, {}", item.detail)
+    };
+    let mut element = div()
+        .id(inner_id)
+        .absolute()
+        .top(px(f32::from(block.start) * PX_PER_MINUTE))
+        .left(px(1.0))
+        .right(px(1.0))
+        .h(px(height))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .overflow_hidden()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(colors.fill)
+        .bg(colors.fill)
+        .hover(move |style| style.border_color(colors.edge_over))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(item.name.clone()),
+        );
+    if height >= TWO_LINE_HEIGHT {
+        element = element.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_meta()
+                .text_color(colors.soft_on)
+                .child(detail),
+        );
+    }
+    if let Some(sheet) = &item.opens {
+        let sheet = sheet.clone();
+        element = element
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(WeekEvent::Opened(sheet.clone()));
+            }));
+    }
+    element
 }
 
 /// The hour the hours open at: 7, or the week's earliest timed item when earlier.
@@ -309,8 +434,9 @@ impl WeekView {
     }
 
     /// The grid of 24 hours across the seven days, with the hours in the gutter.
-    fn hours_view(&self, colors: ThemeColors) -> gpui::Div {
+    fn hours_view(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
         let height = HOURS as f32 * HOUR_HEIGHT;
+        let blocks = timed_blocks(&self.items, self.monday);
         let mut gutter = div().relative().flex_none().w(px(GUTTER_WIDTH)).h_full();
         for hour in 1..HOURS as u8 {
             gutter = gutter.child(
@@ -371,6 +497,16 @@ impl WeekView {
                         .h(px(1.0))
                         .bg(colors.line),
                 );
+            }
+            for block in blocks.iter().filter(|block| block.day_index == index) {
+                let item = &self.items[block.index];
+                column = column.child(timed_block(
+                    ("week-item", block.index),
+                    item,
+                    block,
+                    colors,
+                    cx,
+                ));
             }
             grid = grid.child(column);
         }
@@ -456,7 +592,7 @@ impl Render for WeekView {
         let heading = self.heading_line(colors, cx);
         let heads = self.day_heads(colors);
         let all_day = self.all_day_line(colors);
-        let hours = self.hours_view(colors);
+        let hours = self.hours_view(colors, cx);
         div()
             .id("week-view")
             .track_focus(&self.focus_handle)
