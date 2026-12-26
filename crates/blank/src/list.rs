@@ -1551,6 +1551,9 @@ impl ListView {
             }
             Ok(changed) => {
                 tracing::info!("a list change was refused");
+                if matches!(outcome, ChangeOutcome::MoveItem) {
+                    self.restore_week_items(cx);
+                }
                 self.tell(
                     outcome.refused_words(changed.refusal),
                     ToastTone::Bad,
@@ -1560,6 +1563,9 @@ impl ListView {
             }
             Err(_) => {
                 tracing::warn!("a list change did not go through");
+                if matches!(outcome, ChangeOutcome::MoveItem) {
+                    self.restore_week_items(cx);
+                }
                 self.tell(outcome.failed_words(), ToastTone::Bad, None, cx);
             }
         }

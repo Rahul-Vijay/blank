@@ -453,6 +453,7 @@ impl ListView {
                 view.update(cx, |view, cx| {
                     view.set_items(items, cx);
                     view.set_add_enabled(add, cx);
+                    view.set_move_enabled(moving, cx);
                 });
             }
         } else if let Some(entry) = self.views.calendar_view.as_ref() {
@@ -614,14 +615,15 @@ impl ListView {
             .as_ref()
             .map(week_items)
             .unwrap_or_default();
-        let add = self
-            .views
-            .calendar
-            .as_ref()
-            .is_some_and(|calendar| calendar.add.is_some());
+        let end_declared = self.calendar_end_declared();
+        let calendar = self.views.calendar.as_ref();
+        let add = calendar.is_some_and(|calendar| calendar.add.is_some());
+        let moving =
+            calendar.is_some_and(|calendar| list_calendar::can_move(calendar, end_declared));
         let view = cx.new(|cx| {
             let mut view = WeekView::new(&today, items, cx);
             view.set_add_enabled(add, cx);
+            view.set_move_enabled(moving, cx);
             view
         });
         let events = cx.subscribe_in(
@@ -647,7 +649,33 @@ impl ListView {
             WeekEvent::AddAt { day, minute } => {
                 self.add_week_row(day, *minute, window, cx);
             }
-            WeekEvent::Moved { .. } | WeekEvent::Stretched { .. } | WeekEvent::Shown { .. } => {}
+            WeekEvent::Moved { row, day, minute } => {
+                let change = self.views.calendar.as_ref().and_then(|calendar| {
+                    let move_day = calendar.move_day.as_ref()?;
+                    let item = calendar
+                        .items
+                        .iter()
+                        .find(|item| item.row_key.as_ref() == Some(row))?;
+                    list_calendar::move_change(move_day, item, day, *minute)
+                });
+                if let Some(change) = change {
+                    self.send_changes(vec![change], ChangeOutcome::MoveItem, cx);
+                }
+            }
+            WeekEvent::Stretched { .. } | WeekEvent::Shown { .. } => {}
+        }
+    }
+
+    /// Puts the week's items back as the list last read them, after a refused change.
+    pub(super) fn restore_week_items(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.views.week_view.clone() {
+            let items = self
+                .views
+                .calendar
+                .as_ref()
+                .map(week_items)
+                .unwrap_or_default();
+            view.update(cx, |view, cx| view.set_items(items, cx));
         }
     }
 
