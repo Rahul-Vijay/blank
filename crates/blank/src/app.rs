@@ -155,9 +155,6 @@ pub struct BlankWindow {
     _first_run_events: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
-    /// The read of the rows after the ones the open list shows. Dropping it stops waiting
-    /// for its answer.
-    list_more: Option<Task<()>>,
     /// How many rows of the open list are read when it is read again.
     list_rows: u32,
     _list_events: Subscription,
@@ -285,7 +282,6 @@ impl BlankWindow {
             window,
             |this, _, event: &ListEvent, window, cx| match event {
                 ListEvent::Opened(at) => this.open_list_row(at.clone(), cx),
-                ListEvent::NearEnd => this.load_more(cx),
                 ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
                 ListEvent::Arranged {
                     list,
@@ -356,7 +352,6 @@ impl BlankWindow {
             _first_run_events: first_run_events,
             list,
             list_load: None,
-            list_more: None,
             list_rows: LIST_ROWS,
             _list_events: list_events,
             page,
@@ -2224,8 +2219,6 @@ impl BlankWindow {
     /// or without a workspace.
     fn load_list(&mut self, cx: &mut Context<Self>) {
         self.list_load = None;
-        // Rows that are on their way would be added to rows that are about to be replaced.
-        self.list_more = None;
         if self.list_notices.is_none() {
             self.list_notices = Some(cx.subscribe(
                 &self.list,
@@ -2309,14 +2302,11 @@ impl BlankWindow {
                     }
                 };
                 let board_declared = page.views.board.is_some();
-                // A read that comes back full may have rows after it.
-                let more = page.rows.len() as u64 >= u64::from(rows);
                 let mut board_showing = Vec::new();
                 let mut board_include = Vec::new();
                 this.list.update(cx, |list, cx| {
                     list.set_list(id.clone(), cx);
                     list.show(page, cx);
-                    list.set_more(more, cx);
                     board_showing = list.board_showing();
                     board_include = list.board_include();
                 });
@@ -2651,70 +2641,6 @@ impl BlankWindow {
                 self.open_sheet(SheetRef { kind: sheet, key }, cx);
             }
         }
-    }
-
-    /// Reads the rows after the ones the open list shows, and adds them to it.
-    fn load_more(&mut self, cx: &mut Context<Self>) {
-        // While the list is being read again, its answer says whether there is more to read.
-        if self.list_load.is_some() || self.list_more.is_some() {
-            return;
-        }
-        let Place::List(id) = self.current_place() else {
-            return;
-        };
-        let Some(store) = self.store.as_ref() else {
-            return;
-        };
-        let Some(offset) = self
-            .list
-            .read(cx)
-            .row_count()
-            .and_then(|rows| u32::try_from(rows).ok())
-        else {
-            return;
-        };
-        let scope = self.current_scope();
-        let query = self
-            .chosen_finds
-            .borrow()
-            .get(&id)
-            .map(|choices| choices.query())
-            .unwrap_or_default();
-        let Some(read) =
-            store
-                .read(cx)
-                .list_find(&id, scope.as_deref(), LIST_ROWS, offset, query, cx)
-        else {
-            return;
-        };
-        self.list_more = Some(cx.spawn(async move |this, cx| {
-            let result = read.await;
-            this.update(cx, |this: &mut BlankWindow, cx| {
-                this.list_more = None;
-                match result {
-                    Ok(page) => {
-                        let more = page.rows.len() as u64 >= u64::from(LIST_ROWS);
-                        let added = this.list.update(cx, |list, cx| {
-                            let added = list.append(page, cx);
-                            if added {
-                                list.set_more(more, cx);
-                            }
-                            added
-                        });
-                        if added {
-                            this.list_rows = this.list_rows.saturating_add(LIST_ROWS);
-                        } else {
-                            // The list changed while its next rows were read: read it again.
-                            this.load_list(cx);
-                        }
-                    }
-                    Err(error) => this
-                        .list
-                        .update(cx, |list, cx| list.fail(format!("{error:#}"), cx)),
-                }
-            })
-            .ok();
-        }));
     }
 
     /// The process chosen in the open list. `None` on Today, when the whole list is

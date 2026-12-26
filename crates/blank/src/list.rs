@@ -60,11 +60,7 @@ const COLUMNS_EDGE: f32 = ROW_EDGE + COLUMN_GAP + COLUMNS_ACTION_ROOM;
 /// How long after the last change to a list's search text its rows are read again.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// How close to the last row that has been read the rows on screen may come before the
-/// rows after it are asked for.
-const ROWS_AHEAD: usize = 100;
-
-/// What a list tells the window besides a sheet, the next rows or a toast.
+/// What a list tells the window besides a sheet or a toast.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListNotice {
     /// Something on the list was clicked and points to a place to open.
@@ -84,8 +80,6 @@ impl EventEmitter<ListNotice> for ListView {}
 pub enum ListEvent {
     /// Something that opens a sheet was clicked.
     Opened(SheetRef),
-    /// The rows on screen are close to the last row that has been read, and the list holds more.
-    NearEnd,
     /// Something changed or was refused; the window may show these words and take back `undo`.
     Told {
         words: String,
@@ -260,10 +254,6 @@ pub struct ListView {
     cursor: Option<usize>,
     /// The row whose record is open beside the list, when one is.
     picked_row: Option<usize>,
-    /// Whether the list holds rows after the ones that have been read.
-    more: bool,
-    /// Whether the rows after these have been asked for and have not come yet.
-    asked: bool,
     /// The switch between the list's views and the board it shows.
     views: list_views::ListViewState,
 }
@@ -307,8 +297,6 @@ impl Default for ListView {
             scroll: UniformListScrollHandle::new(),
             cursor: None,
             picked_row: None,
-            more: false,
-            asked: false,
             views: list_views::ListViewState::default(),
         }
     }
@@ -868,8 +856,6 @@ impl ListView {
         self.matching.set(page.matching);
         self.page = Some(page);
         self.problem = None;
-        self.more = false;
-        self.asked = false;
         self.sync_views_after_show();
         self.reload_calendar(cx);
         self.refresh_filter_count(cx);
@@ -898,8 +884,6 @@ impl ListView {
         self.problem = None;
         self.cursor = None;
         self.picked_row = None;
-        self.more = false;
-        self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
@@ -1046,38 +1030,6 @@ impl ListView {
         self.page.as_ref().map(|page| page.rows.len())
     }
 
-    /// Says whether the list holds rows after the ones shown. When it does, the view asks
-    /// for them once the rows on screen come near the last one.
-    pub fn set_more(&mut self, more: bool, cx: &mut Context<Self>) {
-        self.more = more;
-        self.asked = false;
-        cx.notify();
-    }
-
-    /// Adds the rows that follow the ones shown. Returns false, and adds nothing, when
-    /// they do not belong under the same columns or nothing is shown.
-    pub fn append(&mut self, more: ListPage, cx: &mut Context<Self>) -> bool {
-        let matching = more.matching;
-        let added = self.page.as_mut().is_some_and(|page| page.append(more));
-        if added {
-            if matching.is_some() {
-                self.matching.set(matching);
-            }
-            cx.notify();
-        }
-        added
-    }
-
-    /// Asks once for the rows after the ones that have been read, when the rows on screen
-    /// end close to the last of them.
-    fn ask_for_more(&mut self, last_in_view: usize, cx: &mut Context<Self>) {
-        let read = self.page.as_ref().map_or(0, |page| page.rows.len());
-        if self.more && !self.asked && last_in_view + ROWS_AHEAD >= read {
-            self.asked = true;
-            cx.emit(ListEvent::NearEnd);
-        }
-    }
-
     /// Puts the keyboard on `row`, or on the last row when the list has fewer, and keeps
     /// that row in view.
     fn set_cursor(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -1192,8 +1144,6 @@ impl ListView {
         self.name_column = None;
         self.cursor = None;
         self.picked_row = None;
-        self.more = false;
-        self.asked = false;
         // Another list starts at its top.
         self.scroll = UniformListScrollHandle::new();
         self.form_scroll = ScrollHandle::new();
@@ -2457,7 +2407,6 @@ impl Render for ListView {
             row_count,
             cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
                 let colors = cx.theme().colors;
-                this.ask_for_more(range.end, cx);
                 let Some(page) = this.page.as_ref() else {
                     return Vec::new();
                 };
