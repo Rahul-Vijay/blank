@@ -16820,6 +16820,43 @@ mod macos {
                 ));
             }
 
+            let week_page = cx
+                .read(|cx| list_view.read(cx).calendar_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the list's week rows were not there"))?;
+            let next_week = (
+                calendar_day_add(&week_span.0, 7)
+                    .ok_or_else(|| anyhow::anyhow!("the week does not start on a day"))?,
+                calendar_day_add(&week_span.1, 7)
+                    .ok_or_else(|| anyhow::anyhow!("the week does not end on a day"))?,
+            );
+            cx.simulate_click(window, point(px(1400.0), px(122.0)), Modifiers::default());
+            wait_until(cx, "the calendar to turn to the next week", |cx| {
+                let list = list_view.read(cx);
+                list.calendar_span(cx).as_ref() == Some(&next_week)
+                    && list.calendar_page() != Some(&week_page)
+            })?;
+            settle(cx);
+            cx.simulate_click(window, point(px(1364.0), px(122.0)), Modifiers::default());
+            wait_until(cx, "the calendar to turn back to the week shown", |cx| {
+                let list = list_view.read(cx);
+                list.calendar_span(cx).as_ref() == Some(&week_span)
+                    && list.calendar_page() == Some(&week_page)
+            })?;
+            settle(cx);
+            calendar.week_turned = Some(format!(
+                "turned to the week of {} to {} and back",
+                next_week.0, next_week.1
+            ));
+
+            cx.simulate_click(window, point(px(1181.0), px(122.0)), Modifiers::default());
+            wait_until(cx, "the calendar to show the month as it was", |cx| {
+                let list = list_view.read(cx);
+                list.calendar_span(cx).as_ref() == Some(&span)
+                    && list.calendar_page() == month_page.as_ref()
+            })?;
+            settle(cx);
+            calendar.month_back = Some("clicked Month, the month is as it was".to_string());
+
             cx.simulate_click(
                 window,
                 point(px(list_click.0), px(list_click.1)),
