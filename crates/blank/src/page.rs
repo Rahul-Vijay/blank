@@ -18,6 +18,7 @@ use crate::{
     board_view::{BoardEvent, BoardView},
     calendar_view::{CalendarEvent, CalendarView},
     page_chart::chart_block,
+    page_timeline::{PageTimeline, show_timelines},
 };
 
 /// The space between two rows and between two blocks of a row.
@@ -119,6 +120,10 @@ pub struct PageView {
     _calendar_events: Vec<Subscription>,
     /// The workspace's day the calendars were last made with, as `YYYY-MM-DD`.
     calendar_day: Option<String>,
+    /// The timeline views, in the order their blocks stand on the page.
+    timelines: Vec<Entity<PageTimeline>>,
+    /// Keeps each timeline's events connected to this page.
+    _timeline_events: Vec<Subscription>,
     /// The action blocks whose action is running right now, by block place.
     running_actions: HashSet<usize>,
     /// The period chosen on each chart block, by block place.
@@ -140,6 +145,8 @@ impl PageView {
             calendars: Vec::new(),
             _calendar_events: Vec::new(),
             calendar_day: None,
+            timelines: Vec::new(),
+            _timeline_events: Vec::new(),
             running_actions: HashSet::new(),
             chosen_periods: HashMap::new(),
             period_switches: Vec::new(),
@@ -173,6 +180,13 @@ impl PageView {
         self.show_boards(&page, cx);
         self.show_calendars(&page, today, cx);
         self.show_period_switches(&page, cx);
+        show_timelines(
+            &mut self.timelines,
+            &mut self._timeline_events,
+            &page,
+            today,
+            cx,
+        );
         self.state = State::Shown(page);
         cx.notify();
     }
@@ -426,6 +440,8 @@ impl PageView {
         self.calendars.clear();
         self._calendar_events.clear();
         self.calendar_day = None;
+        self.timelines.clear();
+        self._timeline_events.clear();
         self.running_actions.clear();
         self.chosen_periods.clear();
         self.period_switches.clear();
@@ -561,6 +577,8 @@ struct BlockPlace<'a> {
     board: Option<&'a Entity<BoardView>>,
     /// The calendar view showing the block, when it is a calendar.
     calendar: Option<&'a Entity<CalendarView>>,
+    /// The timeline view showing the block, when it is a timeline.
+    timeline: Option<&'a Entity<PageTimeline>>,
     /// Whether the block's action is running right now.
     action_running: bool,
     /// The height the block's layout gives it, when it gives one.
@@ -584,6 +602,7 @@ fn block_cell(
     let BlockPlace {
         board,
         calendar,
+        timeline,
         action_running,
         height,
         max_rows,
@@ -827,7 +846,10 @@ fn block_cell(
         }
         Block::Timeline { .. } => {
             let height = height.unwrap_or(CALENDAR_BLOCK_HEIGHT);
-            frame(div()).h(px(height)).into_any_element()
+            match timeline {
+                Some(timeline) => frame(timeline.clone()).h(px(height)).into_any_element(),
+                None => frame(div()).h(px(height)).into_any_element(),
+            }
         }
         Block::Action { label, act, ask } => {
             if !ask.is_empty() {
@@ -942,6 +964,7 @@ impl Render for PageView {
                 let mut line_index = 0usize;
                 let mut board_index = 0usize;
                 let mut calendar_index = 0usize;
+                let mut timeline_index = 0usize;
                 for (row_index, row) in page.rows.iter().enumerate() {
                     let mut lines = Vec::new();
                     for &(start, end) in &row_lines[row_index] {
@@ -971,6 +994,13 @@ impl Render for PageView {
                                 let calendar = self.calendars.get(calendar_index);
                                 calendar_index += 1;
                                 calendar
+                            } else {
+                                None
+                            };
+                            let timeline = if matches!(block, Block::Timeline { .. }) {
+                                let timeline = self.timelines.get(timeline_index);
+                                timeline_index += 1;
+                                timeline
                             } else {
                                 None
                             };
@@ -1005,6 +1035,7 @@ impl Render for PageView {
                                 BlockPlace {
                                     board,
                                     calendar,
+                                    timeline,
                                     action_running,
                                     height: layout.height_px(),
                                     max_rows: layout.max_rows(),

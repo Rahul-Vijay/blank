@@ -1,13 +1,17 @@
 //! A timeline block on a page: its title over the timeline part, which only shows.
 
-use blank_core::{Block, SheetRef};
+use blank_core::{Block, Open, Page, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, div,
+    prelude::*, px,
 };
 
-use crate::timeline_view::{TimelineBar, TimelineView};
+use crate::{
+    page::{PageEvent, PageView},
+    timeline_view::{TimelineBar, TimelineEvent, TimelineView},
+};
 
 /// One timeline block of a page: its title over the timeline part.
 pub struct PageTimeline {
@@ -92,5 +96,46 @@ impl Render for PageTimeline {
                     .child(self.title.clone()),
             )
             .child(self.view.clone())
+    }
+}
+
+/// Gives each timeline block on `page` its view, keeping the views already made and giving
+/// them the new blocks instead of making them again.
+pub(crate) fn show_timelines(
+    timelines: &mut Vec<Entity<PageTimeline>>,
+    events: &mut Vec<Subscription>,
+    page: &Page,
+    today: Option<&str>,
+    cx: &mut Context<PageView>,
+) {
+    let blocks: Vec<Block> = page
+        .rows
+        .iter()
+        .flatten()
+        .filter(|block| matches!(block, Block::Timeline { .. }))
+        .cloned()
+        .collect();
+    let kept = blocks.len().min(timelines.len());
+    for (index, block) in blocks.iter().take(kept).enumerate() {
+        timelines[index].update(cx, |timeline, cx| timeline.show(block, cx));
+    }
+    if blocks.len() < timelines.len() {
+        timelines.truncate(blocks.len());
+        events.truncate(blocks.len());
+    }
+    for block in blocks.into_iter().skip(kept) {
+        let timeline = cx.new(|cx| PageTimeline::new(&block, today, cx));
+        let view = timeline.read(cx).view().clone();
+        let subscription = cx.subscribe(&view, |_: &mut PageView, _, event: &TimelineEvent, cx| {
+            let TimelineEvent::Opened(at) = event else {
+                return;
+            };
+            cx.emit(PageEvent::Opened(Open::Sheet {
+                sheet: at.kind.clone(),
+                key: at.key.clone(),
+            }));
+        });
+        timelines.push(timeline);
+        events.push(subscription);
     }
 }
