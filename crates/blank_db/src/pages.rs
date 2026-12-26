@@ -42,7 +42,7 @@ pub(crate) async fn read_page(conn: &mut PgConnection, id: &str) -> anyhow::Resu
         return Ok(None);
     };
     let kinds = sheet_kinds(&mut *conn).await?;
-    let lists: Vec<String> = sqlx::query_scalar("SELECT id FROM blank.lists()")
+    let lists: Vec<String> = sqlx::query_scalar("SELECT id FROM blank.list_ids()")
         .fetch_all(&mut *conn)
         .await?;
     page.keep_links_to(&kinds, &lists);
