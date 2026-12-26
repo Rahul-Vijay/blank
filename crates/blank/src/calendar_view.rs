@@ -266,11 +266,30 @@ pub enum CalendarEvent {
 #[derive(Clone)]
 struct CalendarDrag {
     row: Json,
-    day: Day,
+    /// The day the drag was taken at.
+    day: Rc<Cell<Day>>,
+    /// The item's first day.
+    start: Day,
+    /// The first day of the piece the drag was taken from.
+    piece_start: Day,
+    /// How many days wide that piece is, or 0 when taken from an opened row.
+    piece_days: usize,
     name: String,
     detail: String,
     opened: bool,
     width: Rc<Cell<f32>>,
+}
+
+impl CalendarDrag {
+    /// The item's new first day when let go on `day`, if that moves it.
+    fn moved_first_day(&self, day: Day) -> Option<Day> {
+        let taken = self.day.get();
+        if taken == day {
+            return None;
+        }
+        let delta = days_from_civil(day) - days_from_civil(taken);
+        Some(add_days(self.start, delta))
+    }
 }
 
 /// The copy of an item that follows the pointer while it is dragged.
@@ -346,10 +365,16 @@ fn item_block(name: &str, detail: &str, colors: ThemeColors) -> gpui::Div {
 }
 
 /// The face of one piece of a bar, with its own rounded ends where the bar starts and ends.
-fn bar_block(name: &str, detail: &str, piece: &BarPiece, colors: ThemeColors) -> gpui::Div {
+fn bar_block(
+    name: &str,
+    detail: &str,
+    rounds_start: bool,
+    rounds_end: bool,
+    colors: ThemeColors,
+) -> gpui::Div {
     let mut block = div()
         .flex_none()
-        .h_full()
+        .h(px(BAR_HEIGHT))
         .w_full()
         .min_w_0()
         .flex()
@@ -359,8 +384,8 @@ fn bar_block(name: &str, detail: &str, piece: &BarPiece, colors: ThemeColors) ->
         .border_1()
         .border_color(colors.fill)
         .bg(colors.fill)
-        .when(piece.rounds_start, |this| this.rounded_l(px(4.0)))
-        .when(piece.rounds_end, |this| this.rounded_r(px(4.0)))
+        .when(rounds_start, |this| this.rounded_l(px(4.0)))
+        .when(rounds_end, |this| this.rounded_r(px(4.0)))
         .child(
             div()
                 .min_w_0()
@@ -1146,7 +1171,10 @@ impl Render for CalendarView {
                                 let entity = cx.entity().downgrade();
                                 let drag = CalendarDrag {
                                     row,
-                                    day,
+                                    day: Rc::new(Cell::new(day)),
+                                    start: entry.day,
+                                    piece_start: day,
+                                    piece_days: 0,
                                     name: entry.item.name.clone(),
                                     detail: entry.item.detail.clone(),
                                     opened: false,
@@ -1203,10 +1231,10 @@ impl Render for CalendarView {
                     if self.move_enabled {
                         cell =
                             cell.on_drop(cx.listener(move |this, drag: &CalendarDrag, _, cx| {
-                                if drag.day != day {
+                                if let Some(first) = drag.moved_first_day(day) {
                                     cx.emit(CalendarEvent::Moved {
                                         row: drag.row.clone(),
-                                        day: day_text(day),
+                                        day: day_text(first),
                                     });
                                 }
                                 this.dragging = None;
@@ -1223,7 +1251,7 @@ impl Render for CalendarView {
                                 .left_0()
                                 .size_full()
                                 .drag_over::<CalendarDrag>(move |style, drag, _, _| {
-                                    if drag.day != day {
+                                    if drag.day.get() != day {
                                         style.border_2().border_color(focus)
                                     } else {
                                         style
@@ -1248,21 +1276,49 @@ impl Render for CalendarView {
                     let entry = &self.entries[*entry_index];
                     let left = piece.first as f32 / 7.0;
                     let width = (piece.last - piece.first + 1) as f32 / 7.0;
-                    let mut face = bar_block(&entry.item.name, &entry.item.detail, piece, colors)
-                        .id((
-                            gpui::ElementId::from(("calendar-bar", *entry_index)),
-                            piece.week.to_string(),
-                        ))
-                        .hover(move |style| style.border_color(colors.edge));
+                    let movable = self.move_enabled && entry.item.row.is_some();
+                    let faint = self.dragging.is_some() && self.dragging == entry.item.row;
+                    let mut face = bar_block(
+                        &entry.item.name,
+                        &entry.item.detail,
+                        piece.rounds_start,
+                        piece.rounds_end,
+                        colors,
+                    )
+                    .id((
+                        gpui::ElementId::from(("calendar-bar", *entry_index)),
+                        piece.week.to_string(),
+                    ))
+                    .hover(move |style| style.border_color(colors.edge))
+                    .when(faint, |this| this.opacity(0.4));
                     if let Some(sheet) = item_sheet(&entry.item) {
-                        face = face
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.emit(CalendarEvent::Opened(sheet.clone()));
-                            }));
+                        if !movable {
+                            face = face.cursor_pointer();
+                        }
+                        face = face.on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(CalendarEvent::Opened(sheet.clone()));
+                        }));
                     }
-                    overlay = overlay.child(
+                    let element: AnyElement = if movable {
+                        let row = entry.item.row.clone().expect("a bar with a row");
+                        let measure_width = Rc::new(Cell::new(0.0));
+                        let measure = measure_width.clone();
+                        let entity = cx.entity().downgrade();
+                        let piece_start =
+                            add_days(grid_start, week as i64 * 7 + piece.first as i64);
+                        let piece_days = piece.last - piece.first + 1;
+                        let drag = CalendarDrag {
+                            row,
+                            day: Rc::new(Cell::new(piece_start)),
+                            start: entry.day,
+                            piece_start,
+                            piece_days,
+                            name: entry.item.name.clone(),
+                            detail: entry.item.detail.clone(),
+                            opened: false,
+                            width: measure_width,
+                        };
                         div()
                             .absolute()
                             .top(px(lane as f32 * (BAR_HEIGHT + ITEM_GAP)))
@@ -1270,8 +1326,46 @@ impl Render for CalendarView {
                             .w(gpui::relative(width))
                             .h(px(BAR_HEIGHT))
                             .px(px(6.0))
-                            .child(face),
-                    );
+                            .on_children_prepainted(move |children, _, _| {
+                                if let Some(bounds) = children.first() {
+                                    measure.set(f32::from(bounds.size.width));
+                                }
+                            })
+                            .child(face.cursor_grab().on_drag(
+                                drag,
+                                move |drag: &CalendarDrag, offset, window, cx| {
+                                    if drag.piece_days > 1 {
+                                        let face_width = drag.width.get();
+                                        let cell_width =
+                                            (face_width + 12.0) / drag.piece_days as f32;
+                                        let index = (((f32::from(offset.x) + 6.0) / cell_width)
+                                            .floor()
+                                            as i64)
+                                            .clamp(0, drag.piece_days as i64 - 1);
+                                        drag.day.set(add_days(drag.piece_start, index));
+                                    }
+                                    let _ = entity.update(cx, |this, cx| {
+                                        this.dragging = Some(drag.row.clone());
+                                        window.focus(&this.focus_handle, cx);
+                                        cx.notify();
+                                    });
+                                    let name = drag.name.clone();
+                                    let detail = drag.detail.clone();
+                                    let opened = drag.opened;
+                                    let width = drag.width.clone();
+                                    cx.new(|_| DragCopy {
+                                        name,
+                                        detail,
+                                        opened,
+                                        width,
+                                    })
+                                },
+                            ))
+                            .into_any_element()
+                    } else {
+                        face.into_any_element()
+                    };
+                    overlay = overlay.child(element);
                 }
                 row = row.child(overlay);
             }
@@ -1402,7 +1496,10 @@ impl Render for CalendarView {
                         let entity = cx.entity().downgrade();
                         let drag = CalendarDrag {
                             row: row_value,
-                            day: opened,
+                            day: Rc::new(Cell::new(opened)),
+                            start: entry.day,
+                            piece_start: opened,
+                            piece_days: 0,
                             name: entry.item.name.clone(),
                             detail: entry.item.detail.clone(),
                             opened: true,
