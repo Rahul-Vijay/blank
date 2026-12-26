@@ -14076,6 +14076,31 @@ mod macos {
         let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
         Some(era * 146_097 + day_of_era - 719_468)
     }
+    /// A day written `YYYY-MM-DD` from days since 1 January 1970.
+    fn day_text_from_number(days: i64) -> String {
+        let shifted = days + 719_468;
+        let era = if shifted >= 0 {
+            shifted
+        } else {
+            shifted - 146_096
+        } / 146_097;
+        let day_of_era = shifted - era * 146_097;
+        let year_of_era =
+            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let year = year_of_era + era * 400;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let month_part = (5 * day_of_year + 2) / 153;
+        let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+        let month = month_part + if month_part < 10 { 3 } else { -9 };
+        let year = year + i64::from(month <= 2);
+        format!("{year:04}-{month:02}-{day:02}")
+    }
+
+    /// The day `delta` days after `text`, written `YYYY-MM-DD`.
+    fn day_shifted(text: &str, delta: i64) -> Option<String> {
+        Some(day_text_from_number(calendar_day_number(text)? + delta))
+    }
+
     /// Where a day's cell sits in a list's calendar at 1440 × 900: left, top, width, height.
     fn calendar_cell_box(day: &str, span: &(String, String)) -> Option<(f32, f32, f32, f32)> {
         let start = calendar_day_number(&span.0)?;
@@ -14240,6 +14265,10 @@ mod macos {
     struct TimelineOutcome {
         /// Clicking Timeline and the rows shown.
         opened: Option<String>,
+        /// Dragging a bar three days later and the notice.
+        moved: Option<String>,
+        /// Taking the bar's move back with Cmd+Z.
+        moved_back: Option<String>,
     }
 
     /// What the steps on a list with a board did.
@@ -16167,6 +16196,101 @@ mod macos {
                 "clicked Timeline on \"{name}\", {} rows",
                 page.rows.len()
             ));
+            let span = cx
+                .read(|cx| list_view.read(cx).timeline_span(cx))
+                .ok_or_else(|| anyhow::anyhow!("the list's timeline did not say its days"))?;
+            let source_index = page.rows.iter().position(|row| {
+                row.row_key.is_some()
+                    && row
+                        .start
+                        .as_deref()
+                        .is_some_and(|start| start >= span.0.as_str())
+                    && row.end.as_deref().is_some_and(|end| end <= span.1.as_str())
+            });
+            let (source_index, source) = source_index
+                .map(|index| (index, page.rows[index].clone()))
+                .ok_or_else(|| anyhow::anyhow!("the timeline has no bar to drag"))?;
+            let source_key = source
+                .row_key
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("the bar to drag has no row key"))?;
+            let old_start = source
+                .start
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("the bar to drag has no start day"))?;
+            let old_end = source
+                .end
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("the bar to drag has no end day"))?;
+            let row_now = |cx: &App| -> Option<(usize, String, String)> {
+                let page = list_view.read(cx).timeline_page()?;
+                let index = page
+                    .rows
+                    .iter()
+                    .position(|row| row.row_key.as_ref() == Some(&source_key))?;
+                let row = &page.rows[index];
+                Some((index, row.start.clone()?, row.end.clone()?))
+            };
+
+            let moved_start = day_shifted(&old_start, 3)
+                .ok_or_else(|| anyhow::anyhow!("the bar's start day could not be shifted"))?;
+            let moved_end = day_shifted(&old_end, 3)
+                .ok_or_else(|| anyhow::anyhow!("the bar's end day could not be shifted"))?;
+            let (press, release) = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .timeline_drag_points_for_scene(source_index, 3, false, cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the list's timeline did not place its bars"))?;
+            cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(
+                window,
+                point(press.x + px(20.0), press.y),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                window,
+                release,
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_up(window, release, MouseButton::Left, Modifiers::default());
+            wait_until(cx, "the dragged timeline bar to move", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Saved."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                let moved = row_now(cx)
+                    .is_some_and(|(_, start, end)| start == moved_start && end == moved_end);
+                told && moved
+            })?;
+            settle(cx);
+            timeline.moved = Some(format!(
+                "dragged \"{}\" three days later to {moved_start} to {moved_end}: \"Saved.\" with Undo, the row's days read {moved_start} to {moved_end}",
+                source.name
+            ));
+            cx.simulate_keystrokes(window, "cmd-z");
+            wait_until(
+                cx,
+                "taking the dragged timeline bar back with Cmd+Z",
+                |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Taken back."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.is_none()
+                    });
+                    let back = row_now(cx)
+                        .is_some_and(|(_, start, end)| start == old_start && end == old_end);
+                    told && back
+                },
+            )?;
+            settle(cx);
+            timeline.moved_back = Some(format!(
+                "took it back with Cmd+Z: \"Taken back.\", the row's days are {old_start} to {old_end}"
+            ));
         }
         cx.update_window(window, |_, window, _| window.remove_window())?;
 
@@ -17409,6 +17533,12 @@ mod macos {
             println!("list calendar: {line}");
         }
         if let Some(line) = timeline.opened {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.moved {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.moved_back {
             println!("list timeline: {line}");
         }
         if let Some(line) = open_filters {
