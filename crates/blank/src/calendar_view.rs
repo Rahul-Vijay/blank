@@ -1356,7 +1356,14 @@ impl Render for CalendarView {
                             cx.emit(CalendarEvent::Opened(sheet.clone()));
                         }));
                     }
-                    let element: AnyElement = if movable {
+                    let mut slot = div()
+                        .absolute()
+                        .top(px(lane as f32 * (BAR_HEIGHT + ITEM_GAP)))
+                        .left(gpui::relative(left))
+                        .w(gpui::relative(width))
+                        .h(px(BAR_HEIGHT))
+                        .px(px(6.0));
+                    if movable {
                         let row = entry.item.row.clone().expect("a bar with a row");
                         let measure_width = Rc::new(Cell::new(0.0));
                         let measure = measure_width.clone();
@@ -1377,13 +1384,7 @@ impl Render for CalendarView {
                             opened: false,
                             width: measure_width,
                         };
-                        div()
-                            .absolute()
-                            .top(px(lane as f32 * (BAR_HEIGHT + ITEM_GAP)))
-                            .left(gpui::relative(left))
-                            .w(gpui::relative(width))
-                            .h(px(BAR_HEIGHT))
-                            .px(px(6.0))
+                        slot = slot
                             .on_children_prepainted(move |children, _, _| {
                                 if let Some(bounds) = children.first() {
                                     measure.set(f32::from(bounds.size.width));
@@ -1423,12 +1424,11 @@ impl Render for CalendarView {
                                         width,
                                     })
                                 },
-                            ))
-                            .into_any_element()
+                            ));
                     } else {
-                        face.into_any_element()
-                    };
-                    overlay = overlay.child(element);
+                        slot = slot.child(face);
+                    }
+                    overlay = overlay.child(slot);
                 }
                 row = row.child(overlay);
             }
