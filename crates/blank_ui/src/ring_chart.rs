@@ -8,7 +8,7 @@ use crate::charts::{
     BODY, ChartColor, ChartSeries, FigureFormat, META, draw_title, ellipsize, figure_text,
     shape_line, text_width,
 };
-use crate::share_chart::share_color;
+use crate::share_chart::{share_color, whole_percents};
 
 const MAX_DIAMETER: f32 = 200.0;
 const MIN_BAND: f32 = 14.0;
@@ -105,6 +105,7 @@ impl RenderOnce for RingChart {
 struct RingPart {
     label: SharedString,
     value: f64,
+    percent: u32,
     shown: SharedString,
     color: Hsla,
     start: f32,
@@ -132,6 +133,7 @@ fn draw_ring_chart(
                 parts.push(RingPart {
                     label: label.clone(),
                     value,
+                    percent: 0,
                     shown: figure_text(first, index, value, format),
                     color: share_color(colors, chosen, parts.len(), index),
                     start: 0.0,
@@ -156,6 +158,10 @@ fn draw_ring_chart(
             cx,
         );
         return;
+    }
+    let values: Vec<f64> = parts.iter().map(|part| part.value).collect();
+    for (part, percent) in parts.iter_mut().zip(whole_percents(&values)) {
+        part.percent = percent;
     }
     let room_height = f32::from((bounds.bottom() - title_bottom).max(px(0.0)));
     let room_width = f32::from(bounds.size.width.max(px(0.0)));
@@ -195,14 +201,22 @@ fn draw_ring_chart(
         }
     }
 
+    let pct_texts: Vec<SharedString> = parts
+        .iter()
+        .map(|part| format!("{}%", part.percent).into())
+        .collect();
     let fig_width = parts
         .iter()
         .map(|part| text_width(window, &part.shown, META, colors.ink))
         .fold(px(0.0), Pixels::max);
+    let pct_width = pct_texts
+        .iter()
+        .map(|text| text_width(window, text, META, colors.soft))
+        .fold(px(0.0), Pixels::max);
     let text_offset = px(KEY_SQUARE + KEY_SQUARE_GAP);
     let col_gap = px(KEY_COLUMN_GAP);
     let key_left = bounds.left() + px(diameter) + px(KEY_GAP);
-    let fixed = text_offset + col_gap + fig_width;
+    let fixed = text_offset + col_gap + fig_width + col_gap + pct_width;
     let label_max = (bounds.right() - key_left - fixed).max(px(0.0));
     let names: Vec<SharedString> = parts
         .iter()
@@ -214,6 +228,7 @@ fn draw_ring_chart(
         .fold(px(0.0), Pixels::max);
     let label_left = key_left + text_offset;
     let fig_left = label_left + name_width + col_gap;
+    let pct_left = fig_left + fig_width + col_gap;
     let key_height = px(parts.len() as f32 * KEY_ROW);
     let key_top = px(ring_top) + (px(diameter) - key_height) * 0.5;
     for (ordinal, part) in parts.iter().enumerate() {
@@ -244,6 +259,15 @@ fn draw_ring_chart(
             px(META.line_height),
             TextAlign::Right,
             Some(fig_width),
+            window,
+            cx,
+        );
+        let pct_line = shape_line(window, &pct_texts[ordinal], META, colors.soft);
+        let _ = pct_line.paint(
+            point(pct_left, y),
+            px(META.line_height),
+            TextAlign::Right,
+            Some(pct_width),
             window,
             cx,
         );
