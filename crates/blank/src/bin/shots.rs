@@ -7170,6 +7170,30 @@ mod macos {
         )
     }
 
+    /// The bar items with a table row behind each, so they may be dragged.
+    fn calendar_bar_movable_items() -> Vec<blank_core::CalendarItem> {
+        calendar_bar_items()
+            .into_iter()
+            .map(|mut item| {
+                let key = item.key.clone().unwrap_or_default();
+                item.row = Some(parse_json(&format!(r#"{{"id":"{key}"}}"#)).expect("a row key"));
+                item
+            })
+            .collect()
+    }
+
+    fn calendar_bars_move(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene_with(
+            calendar_block("Visits and due dates", calendar_bar_movable_items()),
+            "2026-12-20",
+            false,
+            false,
+            true,
+            window,
+            cx,
+        )
+    }
+
     fn calendar_bars_more(window: &mut Window, cx: &mut App) -> AnyView {
         let mut items = calendar_bar_items();
         for (key, name, detail) in [
@@ -11619,6 +11643,13 @@ mod macos {
                 build: calendar_move,
                 from: (1050.0, 401.0),
                 to: (1050.0, 450.0),
+            },
+            DragScene {
+                name: "calendar-bars-drag",
+                size: (1200.0, 960.0),
+                build: calendar_bars_move,
+                from: (271.0, 475.0),
+                to: (765.0, 560.0),
             },
         ]
     }
