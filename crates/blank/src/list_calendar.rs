@@ -19,6 +19,11 @@ pub(super) fn week_span(day: &str) -> Option<(String, String)> {
     Some((day_text(monday), day_text(add_days(monday, 6))))
 }
 
+/// The day `delta` days from `day`, written `YYYY-MM-DD`.
+pub(super) fn shift_day(day: &str, delta: i64) -> Option<String> {
+    Some(day_text(add_days(parse_day(day)?, delta)))
+}
+
 /// The time a minute after midnight is written, such as `9:12 am` or `12:00 pm`.
 pub(super) fn time_text(minute: u16) -> String {
     let hour = minute / 60;

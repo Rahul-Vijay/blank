@@ -18,7 +18,7 @@ use gpui::{
 use crate::actions::OpenRow;
 use crate::board_view::{BoardEvent, BoardView};
 use crate::calendar_view::{self, CalendarEvent, CalendarView};
-use crate::week_view::{WeekItem, WeekView};
+use crate::week_view::{WeekEvent, WeekItem, WeekView};
 
 use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE};
 
@@ -106,6 +106,7 @@ pub(super) struct ListViewState {
     pub(super) timeline: super::list_timeline::TimelineState,
     week_view: Option<Entity<WeekView>>,
     week_changes: Option<Subscription>,
+    week_events: Option<Subscription>,
     calendar_mode: CalendarMode,
     calendar_switch: Option<Entity<Segmented>>,
     calendar_switch_events: Option<Subscription>,
@@ -136,6 +137,7 @@ impl ListViewState {
         self.timeline.clear();
         self.week_view = None;
         self.week_changes = None;
+        self.week_events = None;
         self.calendar_mode = CalendarMode::Month;
         self.calendar_switch = None;
         self.calendar_switch_events = None;
@@ -448,7 +450,10 @@ impl ListView {
         if self.views.calendar_mode == CalendarMode::Week {
             if let Some(view) = self.views.week_view.clone() {
                 let items = week_items(&calendar);
-                view.update(cx, |view, cx| view.set_items(items, cx));
+                view.update(cx, |view, cx| {
+                    view.set_items(items, cx);
+                    view.set_add_enabled(add, cx);
+                });
             }
         } else if let Some(entry) = self.views.calendar_view.as_ref() {
             entry.view.update(cx, |view, cx| {
@@ -594,7 +599,11 @@ impl ListView {
         view
     }
 
-    fn ensure_week_view(&mut self, cx: &mut Context<Self>) -> Entity<WeekView> {
+    fn ensure_week_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<WeekView> {
         if let Some(view) = self.views.week_view.as_ref() {
             return view.clone();
         }
@@ -605,12 +614,83 @@ impl ListView {
             .as_ref()
             .map(week_items)
             .unwrap_or_default();
-        let view = cx.new(|cx| WeekView::new(&today, items, cx));
-        self.views.week_view = Some(view.clone());
-        self.views.week_changes = Some(cx.observe(&view, |this: &mut ListView, _, cx| {
+        let add = self
+            .views
+            .calendar
+            .as_ref()
+            .is_some_and(|calendar| calendar.add.is_some());
+        let view = cx.new(|cx| {
+            let mut view = WeekView::new(&today, items, cx);
+            view.set_add_enabled(add, cx);
+            view
+        });
+        let events = cx.subscribe_in(
+            &view,
+            window,
+            |this: &mut ListView, _, event: &WeekEvent, window, cx| {
+                this.week_event(event, window, cx);
+            },
+        );
+        let changes = cx.observe(&view, |this: &mut ListView, _, cx| {
             this.calendar_span_changed(cx);
-        }));
+        });
+        self.views.week_view = Some(view.clone());
+        self.views.week_events = Some(events);
+        self.views.week_changes = Some(changes);
         view
+    }
+
+    /// Takes what the week tells the list.
+    fn week_event(&mut self, event: &WeekEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            WeekEvent::Opened(at) => cx.emit(ListEvent::Opened(at.clone())),
+            WeekEvent::AddAt { day, minute } => {
+                self.add_week_row(day, *minute, window, cx);
+            }
+            WeekEvent::Moved { .. } | WeekEvent::Stretched { .. } | WeekEvent::Shown { .. } => {}
+        }
+    }
+
+    /// Opens the new-row form at `day` and `minute` from the list's week.
+    fn add_week_row(
+        &mut self,
+        day: &str,
+        minute: Option<u16>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(add) = self
+            .views
+            .calendar
+            .as_ref()
+            .and_then(|calendar| calendar.add.clone())
+        else {
+            return;
+        };
+        let mut values = Vec::new();
+        let day_value = match minute {
+            Some(minute) if add.time => format!("{day} {}", list_calendar::time_text(minute)),
+            _ => day.to_string(),
+        };
+        values.push((add.field.clone(), day_value));
+        if let Some(minute) = minute
+            && let Some(end) = add.end.as_ref()
+            && end.time
+        {
+            let total = u32::from(minute) + 60;
+            let end_day = list_calendar::shift_day(day, i64::from(total / 1440))
+                .unwrap_or_else(|| day.to_string());
+            let end_minute = (total % 1440) as u16;
+            values.push((
+                end.field.clone(),
+                format!("{end_day} {}", list_calendar::time_text(end_minute)),
+            ));
+        }
+        let refs: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(field, value)| (field.as_str(), value.as_str()))
+            .collect();
+        self.open_new_row_with_values(&refs, window, cx);
     }
 
     fn calendar_heading_switch(
@@ -676,7 +756,7 @@ impl ListView {
                     today.unwrap_or_default()
                 };
                 self.views.calendar_mode = CalendarMode::Week;
-                let view = self.ensure_week_view(cx);
+                let view = self.ensure_week_view(window, cx);
                 let (first, last) = view.read(cx).shown_span();
                 if list_calendar::week_span(&anchor).is_some_and(|span| span != (first, last)) {
                     view.update(cx, |view, cx| view.show_week(&anchor, cx));
@@ -1052,7 +1132,7 @@ impl ListView {
             });
             view.into_any_element()
         } else {
-            let view = self.ensure_week_view(cx);
+            let view = self.ensure_week_view(window, cx);
             view.update(cx, |view, cx| {
                 view.set_heading_switch(Some(switch.clone().into()), cx)
             });

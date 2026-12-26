@@ -1344,10 +1344,13 @@ fn starting_snapshot(spec: &FieldSpec, value: &str) -> Option<FieldSnapshot> {
             Some(FieldSnapshot::Number(value.to_string()))
         }
         FieldKind::Date => Some(FieldSnapshot::Date(Some(value.to_string()))),
-        FieldKind::Moment => Some(FieldSnapshot::Moment {
-            day: Some(value.to_string()),
-            time: String::new(),
-        }),
+        FieldKind::Moment => {
+            let (day, time) = value.split_once(' ').unwrap_or((value, ""));
+            Some(FieldSnapshot::Moment {
+                day: Some(day.to_string()),
+                time: time.to_string(),
+            })
+        }
         FieldKind::Flag => match value {
             "true" => Some(FieldSnapshot::Flag(true)),
             "false" => Some(FieldSnapshot::Flag(false)),
