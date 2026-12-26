@@ -1876,29 +1876,25 @@ mod macos {
         }
     }
 
-    /// One job-like card of a column of the board count pictures.
+    /// One card of a column of the board count pictures.
     fn board_count_card(number: u64, column: &str) -> BoardCardRow {
         BoardCardRow {
             column: Some(column.to_string()),
-            name: format!("Job {number}"),
+            name: format!("{column} {number}"),
             detail: "North slope replacement".to_string(),
             amount: format!("${}", 1200 + number),
-            row_key: Some(stored(&format!(r#"{{"id": {number}}}"#))),
+            row_key: Some(stored(&format!(r#"{{"id": "{column}-{number}"}}"#))),
             opens: None,
         }
     }
 
     /// A board page whose columns hold `(value, count, shown cards)`.
     fn board_with_counts(columns: &[(&str, u64, usize)]) -> BoardPage {
-        let mut number = 0u64;
         let columns = columns
             .iter()
             .map(|(value, count, shown)| {
-                let cards = (0..*shown)
-                    .map(|_| {
-                        number += 1;
-                        board_count_card(number, value)
-                    })
+                let cards = (1..=*shown as u64)
+                    .map(|number| board_count_card(number, value))
                     .collect();
                 blank_core::BoardColumnPage {
                     value: Some((*value).to_string()),
@@ -1916,10 +1912,10 @@ mod macos {
         }
     }
 
-    /// The Jobs list showing `board`, with one column scrolled to a card when asked.
+    /// The Jobs list showing `board`, with columns scrolled to cards when asked.
     fn jobs_board_window(
         board: BoardPage,
-        scroll: Option<(usize, usize)>,
+        scrolls: &[(usize, usize)],
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
@@ -1932,7 +1928,7 @@ mod macos {
             list.update(cx, |list, cx| {
                 list.show(page, cx);
                 list.show_board(board, cx);
-                if let Some((column, card)) = scroll {
+                for &(column, card) in scrolls {
                     list.scroll_board_column_for_scene(column, card, cx);
                 }
             });
@@ -1948,7 +1944,7 @@ mod macos {
                 ("Waiting", 0, 0),
                 ("Done", 1204, 50),
             ]),
-            None,
+            &[(0, 43), (3, 43)],
             window,
             cx,
         )
@@ -1962,7 +1958,7 @@ mod macos {
                 ("Waiting", 0, 0),
                 ("Done", 1204, 50),
             ]),
-            Some((0, 50)),
+            &[(0, 50)],
             window,
             cx,
         )
@@ -1971,7 +1967,7 @@ mod macos {
     fn blank_window_list_board_twelve(window: &mut Window, cx: &mut App) -> AnyView {
         jobs_board_window(
             board_with_counts(&[("Quoted", 62, 50), ("Scheduled", 31, 31)]),
-            Some((0, 40)),
+            &[(0, 43)],
             window,
             cx,
         )
