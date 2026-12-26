@@ -36,6 +36,7 @@ mod charts;
 pub mod line_chart;
 pub mod number_tile;
 pub mod progress_bar;
+pub mod ring_chart;
 pub mod share_chart;
 pub mod tooltip;
 
@@ -74,6 +75,7 @@ pub use charts::{ChartColor, ChartSeries, ChartTarget, FigureFormat};
 pub use line_chart::LineChart;
 pub use number_tile::{NumberTile, TileTone};
 pub use progress_bar::{ProgressBar, ProgressLine};
+pub use ring_chart::RingChart;
 pub use share_chart::ShareChart;
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
 
@@ -85,7 +87,7 @@ pub mod prelude {
     };
     pub use crate::{
         BarChart, ChartColor, ChartSeries, ChartTarget, FigureFormat, LineChart, NumberTile,
-        ProgressBar, ShareChart, TileTone,
+        ProgressBar, RingChart, ShareChart, TileTone,
     };
     pub use crate::{
         Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint, Logo,
