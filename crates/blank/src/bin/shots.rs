@@ -5970,6 +5970,112 @@ mod macos {
         .into()
     }
 
+    /// Sideways bars of one series with long labels and figures after the ends.
+    fn chart_cb_sideways_one(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels = vec![
+                    "Acme Construction Ltd",
+                    "Brightside Bakery",
+                    "Cedar and Pine Interiors",
+                    "Dunmore Plumbing Co",
+                    "Eastgate Electrical",
+                    "Fairview Landscapes",
+                    "Greenfield Roofing",
+                    "Harbour Print Studio",
+                    "Ivory Dental Practice",
+                    "Juniper Event Hire",
+                ];
+                let values = vec![
+                    48000.0, 36000.0, 29000.0, 24000.0, 21000.0, 18000.0, 15500.0, 13000.0,
+                    11000.0, 9000.0,
+                ];
+                BarChart::new("Top customers")
+                    .labels(labels)
+                    .series(vec![ChartSeries::new("Revenue", values)])
+                    .format(FigureFormat::new().prefix("£"))
+                    .sideways(true)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// Sideways bars with three series in each row.
+    fn chart_cb_sideways_three(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Jobs by month")
+                    .labels(chart_cb_months())
+                    .series(chart_cb_jobs())
+                    .sideways(true)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// Sideways bars with the three series stacked end to end.
+    fn chart_cb_sideways_stacked(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Jobs by month")
+                    .labels(chart_cb_months())
+                    .series(chart_cb_jobs())
+                    .sideways(true)
+                    .stacked(true)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// Sideways bars with forty labels, leaving out labels to fit the rows.
+    fn chart_cb_sideways_forty(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                let labels: Vec<String> = (1..=40).map(|week| format!("Week {week}")).collect();
+                let values = |base: i32, step: i32| -> Vec<f64> {
+                    (1..=40)
+                        .map(|week| (base + ((week * step) % 13)) as f64)
+                        .collect()
+                };
+                BarChart::new("Visits by week")
+                    .labels(labels)
+                    .series(vec![
+                        ChartSeries::new("In", values(18, 7)),
+                        ChartSeries::new("Out", values(12, 5)),
+                    ])
+                    .sideways(true)
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
+    /// Sideways bars with a target line standing upright.
+    fn chart_cb_sideways_target(_window: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| ChartScene {
+            build: || {
+                BarChart::new("Revenue by month")
+                    .labels(chart_cb_months())
+                    .series(vec![ChartSeries::new(
+                        "Revenue",
+                        vec![18000.0, 27000.0, 34000.0, 22000.0, 31000.0, 29000.0],
+                    )])
+                    .format(FigureFormat::new().prefix("£"))
+                    .sideways(true)
+                    .target(
+                        blank_ui::ChartTarget::new(25000.0)
+                            .label("Goal")
+                            .shown("£25,000"),
+                    )
+                    .into_any_element()
+            },
+        })
+        .into()
+    }
+
     /// The model and effort lists Claude Code offers in the Settings pictures, with the
     /// chosen model and effort, when there are any.
     fn settings_ai_choices(
@@ -10776,6 +10882,36 @@ mod macos {
                 size: (700.0, 300.0),
                 build: chart_cb_line_target,
                 hover: Some((435.0, 180.0)),
+            },
+            Scene {
+                name: "chart-cb-sideways-one",
+                size: (700.0, 300.0),
+                build: chart_cb_sideways_one,
+                hover: Some((350.0, 180.0)),
+            },
+            Scene {
+                name: "chart-cb-sideways-three",
+                size: (700.0, 300.0),
+                build: chart_cb_sideways_three,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-sideways-stacked",
+                size: (700.0, 300.0),
+                build: chart_cb_sideways_stacked,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-sideways-forty",
+                size: (700.0, 300.0),
+                build: chart_cb_sideways_forty,
+                hover: None,
+            },
+            Scene {
+                name: "chart-cb-sideways-target",
+                size: (700.0, 300.0),
+                build: chart_cb_sideways_target,
+                hover: None,
             },
             Scene {
                 name: "controls-date",
