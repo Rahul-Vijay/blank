@@ -67,6 +67,8 @@ pub(super) struct Pages {
     pick: Option<Entity<PickList>>,
     /// The subscription to the pick's changes.
     pick_events: Option<Subscription>,
+    /// Whether the page size pick should open once the line has been drawn, for pictures.
+    open_pick: bool,
     /// Counts page size choices so late answers for older choices are ignored.
     size_saves: u64,
 }
@@ -80,6 +82,7 @@ impl Default for Pages {
             per_page: None,
             pick: None,
             pick_events: None,
+            open_pick: false,
             size_saves: 0,
         }
     }
@@ -193,6 +196,13 @@ impl ListView {
         let chosen: gpui::SharedString = chosen_size.to_string().into();
         if pick.read(cx).chosen() != Some(chosen.as_str()) {
             pick.update(cx, |pick, cx| pick.set_chosen(Some(chosen), cx));
+        }
+        if self.pages.open_pick {
+            self.pages.open_pick = false;
+            let pick = pick.clone();
+            window.defer(cx, move |window, cx| {
+                pick.update(cx, |pick, cx| pick.open(window, cx));
+            });
         }
         let pick_box = div().flex_none().w(px(PAGE_SIZE_WIDTH)).child(pick);
         let previous = Button::new("list-page-previous", "")
@@ -328,6 +338,45 @@ impl ListView {
             shown.saturating_sub(1).max(1)
         };
         self.go_to_page(page, cx);
+    }
+
+    /// The words where the person is in the list's pages, once one is shown.
+    pub fn page_words(&self) -> Option<String> {
+        let page = self.page.as_ref()?;
+        let per_page = page.look.per_page;
+        let total = page.matching.unwrap_or(page.rows.len() as u64);
+        Some(page_words(self.pages.shown.max(1), per_page, total))
+    }
+
+    /// The 1-based page on screen, once one is shown.
+    pub fn page_number(&self) -> Option<usize> {
+        self.page.as_ref()?;
+        Some(self.pages.shown.max(1))
+    }
+
+    /// The last page of the list, once one is shown.
+    pub fn last_page(&self) -> Option<usize> {
+        let page = self.page.as_ref()?;
+        let total = page.matching.unwrap_or(page.rows.len() as u64);
+        Some(page_count(total, page.look.per_page))
+    }
+
+    /// How many rows a page holds, once a page is shown.
+    pub fn page_size(&self) -> Option<u32> {
+        self.page.as_ref().map(|page| page.look.per_page)
+    }
+
+    /// The first row's name on the page shown.
+    pub fn first_row_name(&self) -> Option<String> {
+        let page = self.page.as_ref()?;
+        let column = self.name_column?;
+        page.rows.first()?.get(column)?.clone()
+    }
+
+    /// Opens the page size pick once the page line has been drawn, for pictures.
+    pub fn open_page_size_for_scene(&mut self, cx: &mut Context<Self>) {
+        self.pages.open_pick = true;
+        cx.notify();
     }
 
     /// The pick for how many rows a page holds, made the first time the line is drawn.
