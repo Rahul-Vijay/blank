@@ -85,16 +85,8 @@ struct BoardQuery<'a> {
 
 /// Turns one row `blank.list_board_cards` gave into a card. `None` when the row holds no
 /// card, only a column's count.
-fn board_card(
-    by_value: Option<String>,
-    name: Option<String>,
-    detail: Option<String>,
-    amount: Option<String>,
-    row_key: Option<String>,
-    open_kind: Option<String>,
-    open_key: Option<String>,
-    kinds: &[String],
-) -> anyhow::Result<Option<BoardCardRow>> {
+fn board_card(row: BoardCardDb, kinds: &[String]) -> anyhow::Result<Option<BoardCardRow>> {
+    let (by_value, name, detail, amount, row_key, open_kind, open_key, _) = row;
     let Some(name) = name else {
         return Ok(None);
     };
@@ -142,16 +134,10 @@ async fn read_board_column(
     let mut cards = Vec::new();
     for (by_value, name, detail, amount, row_key, open_kind, open_key, count) in rows {
         total = u64::try_from(count).unwrap_or(0);
-        if let Some(card) = board_card(
-            by_value,
-            name,
-            detail,
-            amount,
-            row_key,
-            open_kind,
-            open_key,
-            query.kinds,
-        )? {
+        let row = (
+            by_value, name, detail, amount, row_key, open_kind, open_key, count,
+        );
+        if let Some(card) = board_card(row, query.kinds)? {
             cards.push(card);
         }
     }
@@ -167,16 +153,8 @@ async fn read_board_row(
     key: &Json,
 ) -> anyhow::Result<Option<BoardCardRow>> {
     let key_text = key.to_string();
-    let row: Option<(
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
-        "SELECT by_value, name, detail, amount, row_key::text, open_kind, open_key \
+    let row: Option<BoardCardDb> = sqlx::query_as(
+        "SELECT by_value, name, detail, amount, row_key::text, open_kind, open_key, 0::bigint \
            FROM blank.list_board_row($1, $2::jsonb, $3, $4::text[], $5::jsonb)",
     )
     .bind(query.list)
@@ -188,19 +166,10 @@ async fn read_board_row(
     .await
     .map_err(crate::finds::map_find_error)
     .context("read a board card by its row key")?;
-    let Some((by_value, name, detail, amount, row_key, open_kind, open_key)) = row else {
+    let Some(row) = row else {
         return Ok(None);
     };
-    board_card(
-        by_value,
-        name,
-        detail,
-        amount,
-        row_key,
-        open_kind,
-        open_key,
-        query.kinds,
-    )
+    board_card(row, query.kinds)
 }
 
 /// Reads a list's board on `conn`, each column with its true count and its first cards.
