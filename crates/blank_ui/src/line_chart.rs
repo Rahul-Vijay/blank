@@ -182,7 +182,7 @@ fn draw_line_chart(
         return;
     }
     if let Some(target) = target {
-        draw_target_line(window, plot, &scale, target, ctx.colors);
+        draw_target_line(window, plot, &scale, target, ctx.colors, false);
     }
 
     let count = labels.len();
@@ -289,7 +289,9 @@ fn draw_line_chart(
         }
     }
     if let Some(target) = target {
-        draw_target_label(window, cx, plot, &scale, target, ctx.format, ctx.colors);
+        draw_target_label(
+            window, cx, plot, &scale, target, ctx.format, ctx.colors, false,
+        );
     }
     if let Some(local) = hovered
         .and_then(|index| index.checked_sub(visible.start))

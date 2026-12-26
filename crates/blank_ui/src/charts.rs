@@ -1155,8 +1155,8 @@ pub(crate) fn draw_target_line(
     scale: &Scale,
     target: &ChartTarget,
     colors: &ThemeColors,
+    sideways: bool,
 ) {
-    let y = plot.y_for(target.value, scale);
     let mut builder = PathBuilder::stroke(px(1.5))
         .with_style(PathStyle::Stroke(StrokeOptions {
             line_width: 1.5,
@@ -1165,14 +1165,22 @@ pub(crate) fn draw_target_line(
             ..Default::default()
         }))
         .dash_array(&[px(6.0), px(4.0)]);
-    builder.move_to(point(plot.left, y));
-    builder.line_to(point(plot.right, y));
+    if sideways {
+        let x = plot.x_for(target.value, scale);
+        builder.move_to(point(x, plot.top));
+        builder.line_to(point(x, plot.bottom));
+    } else {
+        let y = plot.y_for(target.value, scale);
+        builder.move_to(point(plot.left, y));
+        builder.line_to(point(plot.right, y));
+    }
     if let Ok(path) = builder.build() {
         window.paint_path(path, colors.soft);
     }
 }
 
-/// Draws a target's name and figure just above its line's right end.
+/// Draws a target's name and figure at its line's right end, or right of its top.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_target_label(
     window: &mut Window,
     cx: &mut App,
@@ -1181,6 +1189,7 @@ pub(crate) fn draw_target_label(
     target: &ChartTarget,
     format: &FigureFormat,
     colors: &ThemeColors,
+    sideways: bool,
 ) {
     let text = format!(
         "{} {}",
@@ -1188,9 +1197,19 @@ pub(crate) fn draw_target_label(
         target_figure(target, format, scale)
     );
     let width = text_width(window, &text, META, colors.soft);
-    let y = plot.y_for(target.value, scale);
-    let left = (plot.right - width).max(plot.left);
-    let top = (y - px(2.0) - px(META.line_height)).max(plot.top);
+    let (left, top) = if sideways {
+        let x = plot.x_for(target.value, scale);
+        (
+            (x + px(4.0)).min(plot.right - width).max(plot.left),
+            plot.top,
+        )
+    } else {
+        let y = plot.y_for(target.value, scale);
+        (
+            (plot.right - width).max(plot.left),
+            (y - px(2.0) - px(META.line_height)).max(plot.top),
+        )
+    };
     let line = shape_line(window, &text, META, colors.soft);
     let _ = line.paint(
         point(left, top),

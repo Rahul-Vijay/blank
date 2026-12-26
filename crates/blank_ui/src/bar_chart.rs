@@ -231,6 +231,7 @@ fn draw_bar_chart(
             is_stacked,
             &totals,
             total_texts,
+            target,
             state,
             on_click,
             hitbox,
@@ -435,8 +436,10 @@ fn draw_bar_chart(
         }
     }
     if let Some(target) = target {
-        draw_target_line(window, plot, &scale, target, ctx.colors);
-        draw_target_label(window, cx, plot, &scale, target, ctx.format, ctx.colors);
+        draw_target_line(window, plot, &scale, target, ctx.colors, false);
+        draw_target_label(
+            window, cx, plot, &scale, target, ctx.format, ctx.colors, false,
+        );
     }
     if let (Some(pointer), Some(index)) = (pointer, hovered) {
         draw_bar_box(
@@ -526,6 +529,7 @@ fn draw_sideways_bars(
     is_stacked: bool,
     totals: &[f64],
     total_texts: &[Option<SharedString>],
+    target: Option<&ChartTarget>,
     state: &Entity<ChartMemory>,
     on_click: Option<ChartTap>,
     hitbox: &Hitbox,
@@ -766,6 +770,12 @@ fn draw_sideways_bars(
             );
         }
     }
+    if let Some(target) = target {
+        draw_target_line(window, plot, scale, target, ctx.colors, true);
+        draw_target_label(
+            window, cx, plot, scale, target, ctx.format, ctx.colors, true,
+        );
+    }
     for index in label_indices {
         let row_center = plot.top + px(row_height * (index as f32 + 0.5));
         let line = shape_line(window, &label_texts[index], META, ctx.colors.soft);
@@ -789,7 +799,7 @@ fn draw_sideways_bars(
             totals,
             total_texts,
             scale,
-            None,
+            target,
             window,
             cx,
         );
