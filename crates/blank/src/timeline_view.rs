@@ -1,9 +1,11 @@
 //! A list's jobs over time: one row each, a bar from its first day to its last.
 
+use std::{cell::Cell, rc::Rc};
+
 use blank_core::{Json, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles, icons};
-use gpui::{Context, Entity, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Render, Subscription, Window, canvas, div, prelude::*, px};
 
 use crate::days::{MONTH_NAMES, day_from_days, days_from_civil, parse_day};
 
@@ -63,6 +65,26 @@ fn short_month(month: u8) -> &'static str {
     &MONTH_NAMES[usize::from(month - 1)][..3]
 }
 
+/// The widths the part is laid out with.
+struct Metrics {
+    /// How wide the days are.
+    days_width: f32,
+}
+
+impl Metrics {
+    /// The widths of a part `width` px wide.
+    fn new(width: f32) -> Self {
+        let name_width = if width < NARROW_BELOW {
+            NAME_WIDTH_NARROW
+        } else {
+            NAME_WIDTH
+        };
+        Self {
+            days_width: (width - name_width).max(1.0),
+        }
+    }
+}
+
 /// A timeline block drawn as rows of bars under a heading of days.
 pub struct TimelineView {
     /// Today's day as days from 1 January 1970.
@@ -73,6 +95,10 @@ pub struct TimelineView {
     left_day: f64,
     /// Whether the left edge was put in its opening place.
     initialized: bool,
+    /// The part's width and height, last measured.
+    measured: Option<(f32, f32)>,
+    /// The size last sent to be kept.
+    size_state: Rc<Cell<Option<(f32, f32)>>>,
     /// The `Days`, `Weeks`, `Months` switch.
     segmented: Entity<Segmented>,
     /// Keeps the switch's picked events connected.
@@ -104,6 +130,8 @@ impl TimelineView {
             scale: Scale::Weeks,
             left_day: 0.0,
             initialized: false,
+            measured: None,
+            size_state: Rc::new(Cell::new(None)),
             segmented,
             _segmented_events: events,
         }
@@ -123,32 +151,52 @@ impl TimelineView {
         }
     }
 
-    /// How wide the days are in `window`, before the part has been measured.
-    fn days_width(&self, window: &Window) -> f32 {
-        let width = f32::from(window.viewport_size().width);
-        let name = if width < NARROW_BELOW {
-            NAME_WIDTH_NARROW
-        } else {
-            NAME_WIDTH
-        };
-        (width - name).max(1.0)
+    /// The widths of the part, measured when it has been.
+    fn metrics(&self, window: &Window) -> Metrics {
+        let width = self
+            .measured
+            .map(|(width, _)| width)
+            .unwrap_or_else(|| f32::from(window.viewport_size().width));
+        Metrics::new(width)
     }
 
-    /// Puts the left edge in its opening place, today one fifth from the left.
-    fn open(&mut self, window: &Window) {
-        if self.initialized {
+    /// Keeps the measured size and puts the view in its opening place the first time.
+    fn layout_measured(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+        if self.measured.is_some_and(|(old_w, old_h)| {
+            (old_w - width).abs() < 0.01 && (old_h - height).abs() < 0.01
+        }) {
             return;
         }
-        let shown = f64::from(self.days_width(window)) / f64::from(self.scale.day_width());
-        self.left_day = self.today.map_or(0.0, |today| today as f64 - 0.2 * shown);
-        self.initialized = true;
+        self.measured = Some((width, height));
+        if !self.initialized {
+            self.left_day = self.shown_left(&Metrics::new(width));
+            self.initialized = true;
+        }
+        cx.notify();
+    }
+
+    /// The day at the left edge, today one fifth from the left before it is put in place.
+    fn shown_left(&self, metrics: &Metrics) -> f64 {
+        if self.initialized {
+            return self.left_day;
+        }
+        self.today.map_or(0.0, |today| {
+            let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+            today as f64 - 0.2 * shown
+        })
+    }
+
+    /// The first and last days shown, as day numbers.
+    fn shown_days(&self, metrics: &Metrics, left: f64) -> (i64, i64) {
+        let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+        (left.floor() as i64, (left + shown - 1e-4).floor() as i64)
     }
 
     /// The days shown, in words: `December 2026` in one month, else `Dec 2026 to Feb 2027`.
-    fn shown_title(&self, window: &Window) -> String {
-        let shown = f64::from(self.days_width(window)) / f64::from(self.scale.day_width());
-        let first = day_from_days(self.left_day.floor() as i64);
-        let last = day_from_days((self.left_day + shown - 1e-4).floor() as i64);
+    fn shown_title(&self, metrics: &Metrics, left: f64) -> String {
+        let (first, last) = self.shown_days(metrics, left);
+        let first = day_from_days(first);
+        let last = day_from_days(last);
         if (first.year, first.month) == (last.year, last.month) {
             format!(
                 "{} {}",
@@ -168,16 +216,21 @@ impl TimelineView {
 
     /// Turns the view by `direction` times three quarters of what is shown.
     fn turn(&mut self, direction: f64, window: &Window, cx: &mut Context<Self>) {
-        let shown = f64::from(self.days_width(window)) / f64::from(self.scale.day_width());
-        self.left_day += direction * 0.75 * shown;
+        let metrics = self.metrics(window);
+        let left = self.shown_left(&metrics);
+        let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
+        self.left_day = left + direction * 0.75 * shown;
+        self.initialized = true;
         cx.notify();
     }
 
     /// Puts today one fifth from the left.
     fn go_today(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(today) = self.today {
-            let shown = f64::from(self.days_width(window)) / f64::from(self.scale.day_width());
+            let metrics = self.metrics(window);
+            let shown = f64::from(metrics.days_width) / f64::from(self.scale.day_width());
             self.left_day = today as f64 - 0.2 * shown;
+            self.initialized = true;
             cx.notify();
         }
     }
@@ -185,8 +238,9 @@ impl TimelineView {
 
 impl Render for TimelineView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.open(window);
         let colors = cx.theme().colors;
+        let metrics = self.metrics(window);
+        let left = self.shown_left(&metrics);
         let today_button = Button::new("timeline-today", "Today")
             .plain()
             .on_click(cx.listener(|this, _, window, cx| this.go_today(window, cx)));
@@ -198,8 +252,28 @@ impl Render for TimelineView {
             .plain()
             .icon_only(icons::CHEVRON_RIGHT)
             .on_click(cx.listener(|this, _, window, cx| this.turn(1.0, window, cx)));
+        let view = cx.entity().downgrade();
+        let size_state = self.size_state.clone();
+        let measure = canvas(
+            move |bounds, _window, cx| {
+                let width = f32::from(bounds.size.width);
+                let height = f32::from(bounds.size.height);
+                if size_state.get() != Some((width, height)) {
+                    size_state.set(Some((width, height)));
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |this, cx| this.layout_measured(width, height, cx));
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         div()
             .id(("timeline-view", cx.entity_id()))
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -219,7 +293,7 @@ impl Render for TimelineView {
                             .truncate()
                             .text_strong()
                             .text_color(colors.ink)
-                            .child(self.shown_title(window)),
+                            .child(self.shown_title(&metrics, left)),
                     )
                     .child(
                         div()
@@ -233,5 +307,7 @@ impl Render for TimelineView {
                             .child(next),
                     ),
             )
+            .child(div().flex_1().min_h_0())
+            .child(measure)
     }
 }
