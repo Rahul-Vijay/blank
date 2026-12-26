@@ -6,9 +6,10 @@ use gpui::{
 };
 
 use crate::charts::{
-    ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, DrawContext, FigureFormat, PlotArea,
-    axis_labels, build_scale, draw_chart_box, draw_grid, draw_header, draw_no_data, draw_x_labels,
-    figure_text, on_label_click, series_color, tap, track_pointer,
+    ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, ChartTarget, DrawContext,
+    FigureFormat, PlotArea, axis_labels, build_scale, draw_chart_box, draw_grid, draw_header,
+    draw_no_data, draw_target_label, draw_target_line, draw_x_labels, figure_text, on_label_click,
+    series_color, tap, target_row, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -19,6 +20,7 @@ pub struct BarChart {
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
     format: FigureFormat,
+    target: Option<ChartTarget>,
     on_click: Option<ChartTap>,
 }
 
@@ -31,6 +33,7 @@ impl BarChart {
             labels: Vec::new(),
             series: Vec::new(),
             format: FigureFormat::default(),
+            target: None,
             on_click: None,
         }
     }
@@ -59,6 +62,12 @@ impl BarChart {
         self
     }
 
+    /// Draws a dashed target line across the plot at the target's value.
+    pub fn target(mut self, target: ChartTarget) -> Self {
+        self.target = Some(target);
+        self
+    }
+
     /// Calls `handler` with a label's index when its column is clicked.
     pub fn on_click(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(tap(handler));
@@ -75,6 +84,7 @@ impl RenderOnce for BarChart {
             labels,
             series,
             format,
+            target,
             on_click,
         } = self;
         let key = id.unwrap_or_else(|| ElementId::from(title.clone()));
@@ -96,7 +106,16 @@ impl RenderOnce for BarChart {
                             format: &format,
                         };
                         draw_bar_chart(
-                            &ctx, &title, &labels, &series, &hitbox, &state, on_click, window, cx,
+                            &ctx,
+                            &title,
+                            &labels,
+                            &series,
+                            &hitbox,
+                            &state,
+                            target.as_ref(),
+                            on_click,
+                            window,
+                            cx,
                         );
                     },
                 )
@@ -118,6 +137,7 @@ fn draw_bar_chart(
     series: &[ChartSeries],
     hitbox: &Hitbox,
     state: &Entity<ChartMemory>,
+    target: Option<&ChartTarget>,
     on_click: Option<ChartTap>,
     window: &mut Window,
     cx: &mut App,
@@ -137,6 +157,12 @@ fn draw_bar_chart(
     if !has_value || labels.is_empty() || series.is_empty() {
         draw_no_data(window, cx, ctx.bounds, title, ctx.colors);
         return;
+    }
+    if let Some(target) = target
+        && target.value.is_finite()
+    {
+        minimum = minimum.min(target.value);
+        maximum = maximum.max(target.value);
     }
 
     let header_bottom = draw_header(window, cx, ctx.bounds, title, series, ctx.colors);
@@ -286,8 +312,12 @@ fn draw_bar_chart(
             );
         }
     }
+    if let Some(target) = target {
+        draw_target_line(window, plot, &scale, target, ctx.colors);
+        draw_target_label(window, cx, plot, &scale, target, ctx.format, ctx.colors);
+    }
     if let (Some(pointer), Some(index)) = (pointer, hovered) {
-        let rows: Vec<ChartBoxRow> = series
+        let mut rows: Vec<ChartBoxRow> = series
             .iter()
             .enumerate()
             .filter_map(|(series_index, item)| {
@@ -301,6 +331,9 @@ fn draw_bar_chart(
                 ))
             })
             .collect();
+        if let Some(target) = target {
+            rows.push(target_row(target, ctx.format, &scale));
+        }
         let content = ChartBox {
             label: labels.get(index).cloned(),
             rows,

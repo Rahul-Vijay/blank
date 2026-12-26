@@ -3,8 +3,9 @@ use std::rc::Rc;
 use blank_theme::ThemeColors;
 use gpui::{
     App, BorderStyle, Bounds, BoxShadow, Corners, DispatchPhase, Entity, Font, FontStyle,
-    FontWeight, Hsla, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ShapedLine, SharedString, TextAlign, TextRun, Window, fill, outline, point, px, size,
+    FontWeight, Hsla, LineCap, LineJoin, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    PathBuilder, PathStyle, Pixels, Point, ShapedLine, SharedString, StrokeOptions, TextAlign,
+    TextRun, Window, fill, outline, point, px, size,
 };
 
 use crate::{UI_FONT, ui_font_features};
@@ -1082,9 +1083,9 @@ fn spread_label_indices(
 /// A line across a bar or line chart at one value.
 #[derive(Clone, Debug)]
 pub struct ChartTarget {
-    pub value: f64,
-    pub label: Option<SharedString>,
-    pub shown: Option<SharedString>,
+    pub(crate) value: f64,
+    pub(crate) label: Option<SharedString>,
+    pub(crate) shown: Option<SharedString>,
 }
 
 impl ChartTarget {
@@ -1108,6 +1109,97 @@ impl ChartTarget {
         self.shown = Some(shown.into());
         self
     }
+}
+
+/// The words that name a target: its own label, or `Target` without one.
+pub(crate) fn target_label(target: &ChartTarget) -> SharedString {
+    match &target.label {
+        Some(label) if !label.is_empty() => label.clone(),
+        _ => "Target".into(),
+    }
+}
+
+/// The figure of a target ready to read, written like the scale's figures without one.
+pub(crate) fn target_figure(
+    target: &ChartTarget,
+    format: &FigureFormat,
+    scale: &Scale,
+) -> SharedString {
+    if let Some(shown) = &target.shown
+        && !shown.is_empty()
+    {
+        return shown.clone();
+    }
+    let decimals = format.decimal_places().max(scale.step_decimals);
+    format_figure_with(target.value, format, decimals).into()
+}
+
+/// The box row that names a target and its figure.
+pub(crate) fn target_row(
+    target: &ChartTarget,
+    format: &FigureFormat,
+    scale: &Scale,
+) -> ChartBoxRow {
+    (
+        None,
+        target_label(target),
+        target_figure(target, format, scale),
+        None,
+    )
+}
+
+/// Draws a target's dashed line across the whole plot.
+pub(crate) fn draw_target_line(
+    window: &mut Window,
+    plot: PlotArea,
+    scale: &Scale,
+    target: &ChartTarget,
+    colors: &ThemeColors,
+) {
+    let y = plot.y_for(target.value, scale);
+    let mut builder = PathBuilder::stroke(px(1.5))
+        .with_style(PathStyle::Stroke(StrokeOptions {
+            line_width: 1.5,
+            line_cap: LineCap::Butt,
+            line_join: LineJoin::Miter,
+            ..Default::default()
+        }))
+        .dash_array(&[px(6.0), px(4.0)]);
+    builder.move_to(point(plot.left, y));
+    builder.line_to(point(plot.right, y));
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, colors.soft);
+    }
+}
+
+/// Draws a target's name and figure just above its line's right end.
+pub(crate) fn draw_target_label(
+    window: &mut Window,
+    cx: &mut App,
+    plot: PlotArea,
+    scale: &Scale,
+    target: &ChartTarget,
+    format: &FigureFormat,
+    colors: &ThemeColors,
+) {
+    let text = format!(
+        "{} {}",
+        target_label(target),
+        target_figure(target, format, scale)
+    );
+    let width = text_width(window, &text, META, colors.soft);
+    let y = plot.y_for(target.value, scale);
+    let left = (plot.right - width).max(plot.left);
+    let top = (y - px(2.0) - px(META.line_height)).max(plot.top);
+    let line = shape_line(window, &text, META, colors.soft);
+    let _ = line.paint(
+        point(left, top),
+        px(META.line_height),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
 }
 
 #[cfg(test)]
