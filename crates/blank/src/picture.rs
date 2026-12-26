@@ -1,8 +1,8 @@
 //! Draws a screen of the app into a PNG picture without showing a window.
 
 use blank_core::{
-    BoardPage, CalendarPage, History, ListPage, ListViewKind, Page, Sheet, SheetRef, TodayItem,
-    Workspace,
+    BoardPage, CalendarPage, History, ListPage, ListViewKind, Page, Sheet, SheetRef, TimelinePage,
+    TodayItem, Workspace,
 };
 use blank_theme::ThemeMode;
 
@@ -25,8 +25,12 @@ pub enum Screen {
         board: Option<Box<BoardPage>>,
         /// The list's calendar rows, when the look asked for its calendar.
         calendar: Option<Box<CalendarPage>>,
-        /// The month the calendar shows, as `YYYY-MM`.
+        /// The list's timeline rows, when the look asked for its timeline.
+        timeline: Option<Box<TimelinePage>>,
+        /// The month the calendar shows, or the timeline opens on, as `YYYY-MM`.
         month: Option<String>,
+        /// Any day of the week to show for a calendar, as `YYYY-MM-DD`.
+        week: Option<String>,
         /// Today's date as `YYYY-MM-DD`, for the calendar's today mark.
         day: Option<String>,
     },
@@ -189,7 +193,9 @@ mod macos {
                 view,
                 board,
                 calendar,
+                timeline,
                 month,
+                week,
                 day,
             } => {
                 root.update(cx, |root, cx| {
@@ -207,8 +213,19 @@ mod macos {
                         if let Some(calendar) = calendar {
                             list_view.show_calendar(*calendar, cx);
                         }
+                        if let Some(timeline) = timeline {
+                            list_view.show_timeline(*timeline, cx);
+                        }
                         if let Some(month) = month {
-                            list_view.show_calendar_month_for_picture(&month, window, cx);
+                            if view == Some(ListViewKind::Timeline) {
+                                list_view.show_timeline_month_for_picture(&month, cx);
+                            } else {
+                                list_view.show_calendar_month_for_picture(&month, window, cx);
+                            }
+                        }
+                        if let Some(week) = week {
+                            list_view.show_calendar_week_for_picture(&week, window, cx);
+                            list_view.scroll_calendar_week_first_item_for_picture(cx);
                         }
                         if new_row_form_open {
                             list_view.open_new_row(window, cx);

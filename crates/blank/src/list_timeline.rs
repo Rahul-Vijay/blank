@@ -132,6 +132,18 @@ impl ListView {
             .map(|entry| entry.view.clone())
     }
 
+    /// Opens the timeline with the first day of `month`, written `YYYY-MM`, at the left,
+    /// for a picture.
+    pub fn show_timeline_month_for_picture(&mut self, month: &str, cx: &mut Context<Self>) {
+        let Some((year, month)) = crate::days::parse_month(month) else {
+            return;
+        };
+        let first = format!("{year:04}-{month:02}-01");
+        let view = self.ensure_timeline_view(cx);
+        view.update(cx, |view, cx| view.open_at_day(&first, cx));
+        cx.notify();
+    }
+
     /// Shows the timeline at `scale`, `days`, `weeks` or `months`, for a picture.
     pub fn show_timeline_scale_for_picture(&mut self, scale: &str, cx: &mut Context<Self>) {
         let view = self.ensure_timeline_view(cx);

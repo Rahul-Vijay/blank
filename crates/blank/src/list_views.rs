@@ -384,6 +384,13 @@ impl ListView {
         cx.notify();
     }
 
+    /// Scrolls the week's hours to its first timed item, for a picture.
+    pub(crate) fn scroll_calendar_week_first_item_for_picture(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.views.week_view.clone() {
+            view.update(cx, |view, cx| view.scroll_to_first_item_for_picture(cx));
+        }
+    }
+
     /// Fixes the week's now line to minutes after midnight, for a picture.
     pub fn set_calendar_now_for_picture(&mut self, minute: u16, cx: &mut Context<Self>) {
         if let Some(view) = self.views.week_view.clone() {

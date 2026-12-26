@@ -616,8 +616,8 @@ fn timed_block(
     frame
 }
 
-/// The hour the hours open at: 7, or the week's earliest timed item when earlier.
-fn initial_hour(items: &[WeekItem], monday: Day) -> u16 {
+/// The first minute after midnight of a timed item in the shown week, when one has a time.
+fn first_timed_minute(items: &[WeekItem], monday: Day) -> Option<u16> {
     let sunday = add_days(monday, 6);
     let mut earliest = None;
     for item in items {
@@ -641,7 +641,12 @@ fn initial_hour(items: &[WeekItem], monday: Day) -> u16 {
         let minute = minute.min(1439);
         earliest = Some(earliest.map_or(minute, |earlier: u16| earlier.min(minute)));
     }
-    earliest.map_or(INITIAL_HOUR, |minute| (minute / 60).min(INITIAL_HOUR))
+    earliest
+}
+
+/// The hour the hours open at: 7, or the week's earliest timed item when earlier.
+fn initial_hour(items: &[WeekItem], monday: Day) -> u16 {
+    first_timed_minute(items, monday).map_or(INITIAL_HOUR, |minute| (minute / 60).min(INITIAL_HOUR))
 }
 
 /// The shown week in words, such as `Dec 21 to 27, 2026`.
@@ -817,6 +822,15 @@ impl WeekView {
             self.heading_switch = switch;
             cx.notify();
         }
+    }
+
+    /// Scrolls the hours to the first timed item of the shown week, or to 7 am when none
+    /// has a time, for a picture.
+    pub fn scroll_to_first_item_for_picture(&mut self, cx: &mut Context<Self>) {
+        let minute = first_timed_minute(&self.items, self.monday).unwrap_or(INITIAL_HOUR * 60);
+        self.scroll
+            .set_offset(point(px(0.0), px(-(f32::from(minute) * PX_PER_MINUTE))));
+        cx.notify();
     }
 
     /// Gives the view the items it shows next, and forgets where a moved item was put.

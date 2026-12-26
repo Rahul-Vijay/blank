@@ -1073,6 +1073,18 @@ impl TimelineView {
         cx.notify();
     }
 
+    /// Opens the timeline with `day`, written `YYYY-MM-DD`, at the left edge, for a
+    /// picture.
+    pub fn open_at_day(&mut self, day: &str, cx: &mut Context<Self>) {
+        let Some(day) = parse_day(day) else {
+            return;
+        };
+        self.opening = false;
+        self.left_day = days_from_civil(day) as f64;
+        self.announce_shown(cx);
+        cx.notify();
+    }
+
     /// The first and last days shown, as `YYYY-MM-DD`, once the part has been measured.
     pub fn shown_span(&self) -> Option<(String, String)> {
         let (first, last) = self.current_shown()?;
