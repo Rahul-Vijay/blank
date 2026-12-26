@@ -1,14 +1,19 @@
 //! A calendar block drawn as a month, with each day's items and an opened day beneath it.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use blank_core::{Block, CalendarItem, CalendarItemRow, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles, UI_FONT, icons, ui_font_features};
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Render,
-    ScrollHandle, SharedString, Stateful, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Pixels, Point,
+    Render, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div,
+    point, prelude::*, px,
 };
 
 use crate::days::{
@@ -498,6 +503,18 @@ pub fn order_items_by_time(items: &mut [CalendarItemRow]) {
     });
 }
 
+/// Where the calendar drew things, kept for the walk-through and the pictures.
+#[derive(Default)]
+struct MonthScene {
+    /// The cell of each day, by its `YYYY-MM-DD`.
+    days: HashMap<String, Bounds<Pixels>>,
+    /// Each drawn item on each day, by its row key as text and the day.
+    items: HashMap<(String, String), Bounds<Pixels>>,
+    previous: Option<Bounds<Pixels>>,
+    next: Option<Bounds<Pixels>>,
+    switch: Option<Bounds<Pixels>>,
+}
+
 /// The day written as Today's title writes it, such as `Wednesday, December 23`.
 fn day_heading(day: Day) -> String {
     format!(
@@ -541,6 +558,8 @@ pub struct CalendarView {
     drag_bar: Option<(Day, Day, Day)>,
     /// A small view to stand left of `Today` in the heading.
     heading_switch: Option<AnyView>,
+    /// Where the calendar drew its days, items and buttons, for scenes.
+    scene: Rc<RefCell<MonthScene>>,
 }
 
 impl CalendarView {
@@ -579,7 +598,45 @@ impl CalendarView {
             drag_hover: None,
             drag_bar: None,
             heading_switch: None,
+            scene: Rc::new(RefCell::new(MonthScene::default())),
         }
+    }
+
+    /// Where the cell of `day` was drawn, for the walk-through.
+    pub fn day_bounds_for_scene(&self, day: &str) -> Option<Bounds<Pixels>> {
+        self.scene.borrow().days.get(day).copied()
+    }
+
+    /// Where item `row` was drawn on `day`, for the walk-through.
+    pub fn item_bounds_for_scene(&self, row: &Json, day: &str) -> Option<Bounds<Pixels>> {
+        self.scene
+            .borrow()
+            .items
+            .get(&(row.to_string(), day.to_string()))
+            .copied()
+    }
+
+    /// Where the month's previous button was drawn, for the walk-through.
+    pub fn previous_button_bounds_for_scene(&self) -> Option<Bounds<Pixels>> {
+        self.scene.borrow().previous
+    }
+
+    /// Where the month's next button was drawn, for the walk-through.
+    pub fn next_button_bounds_for_scene(&self) -> Option<Bounds<Pixels>> {
+        self.scene.borrow().next
+    }
+
+    /// Where a choice of the heading switch was drawn, for the walk-through.
+    pub fn switch_choice_point_for_scene(&self, key: &str) -> Option<Point<Pixels>> {
+        let bounds = self.scene.borrow().switch?;
+        let width = f32::from(bounds.size.width);
+        let x = f32::from(bounds.left())
+            + if key == "week" {
+                width * 0.75
+            } else {
+                width * 0.25
+            };
+        Some(point(px(x), bounds.center().y))
     }
 
     /// Puts a small view left of `Today` in the heading, or takes it away.
@@ -931,6 +988,14 @@ impl Render for CalendarView {
                 }
             }));
         }
+        {
+            let mut scene = self.scene.borrow_mut();
+            scene.days.clear();
+            scene.items.clear();
+            scene.previous = None;
+            scene.next = None;
+            scene.switch = None;
+        }
         let colors = cx.theme().colors;
         let calendar_id = cx.entity_id().as_non_zero_u64().get();
         let year = self.selected.year;
@@ -992,6 +1057,28 @@ impl Render for CalendarView {
             .icon_only(icons::CHEVRON_RIGHT)
             .on_click(cx.listener(|this, _, window, cx| this.turn_month(1, window, cx)));
 
+        let has_switch = self.heading_switch.is_some();
+        let controls_scene = self.scene.clone();
+        let controls = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .when_some(self.heading_switch.clone(), |this, switch| {
+                this.child(switch)
+            })
+            .child(today_button)
+            .child(previous_button)
+            .child(next_button)
+            .on_children_prepainted(move |children, _, _| {
+                let mut scene = controls_scene.borrow_mut();
+                let offset = usize::from(has_switch);
+                if has_switch {
+                    scene.switch = children.first().copied();
+                }
+                scene.previous = children.get(offset + 1).copied();
+                scene.next = children.get(offset + 2).copied();
+            });
         let month_line = div()
             .flex_none()
             .mt(px(8.0))
@@ -1007,19 +1094,7 @@ impl Render for CalendarView {
                     .text_color(colors.ink)
                     .child(format!("{} {}", MONTH_NAMES[usize::from(month - 1)], year)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.0))
-                    .when_some(self.heading_switch.clone(), |this, switch| {
-                        this.child(switch)
-                    })
-                    .child(today_button)
-                    .child(previous_button)
-                    .child(next_button),
-            );
+            .child(controls);
 
         let weekday_line = div()
             .flex_none()
@@ -1208,6 +1283,9 @@ impl Render for CalendarView {
                             let sheet = item_sheet(&entry.item);
                             let movable = self.move_enabled && entry.item.row.is_some();
                             let faint = self.dragging.is_some() && self.dragging == entry.item.row;
+                            let item_scene = self.scene.clone();
+                            let item_row = entry.item.row.as_ref().map(|row| row.to_string());
+                            let item_day = day_text(day);
                             let mut block =
                                 item_block(&entry.item.name, &entry.item.detail, colors)
                                     .id((
@@ -1249,6 +1327,12 @@ impl Render for CalendarView {
                                     .on_children_prepainted(move |children, _, _| {
                                         if let Some(bounds) = children.first() {
                                             measure.set(f32::from(bounds.size.width));
+                                            if let Some(row) = &item_row {
+                                                item_scene.borrow_mut().items.insert(
+                                                    (row.clone(), item_day.clone()),
+                                                    *bounds,
+                                                );
+                                            }
                                         }
                                     })
                                     .child(block.cursor_grab().on_drag(
@@ -1311,6 +1395,20 @@ impl Render for CalendarView {
                             }));
                     }
                     cell = cell.child(inner);
+                    let scene_days = self.scene.clone();
+                    let day_key = day_text(day);
+                    cell = cell.child(
+                        canvas(
+                            move |bounds, _, _| {
+                                scene_days.borrow_mut().days.insert(day_key.clone(), bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    );
                     if self.move_enabled {
                         let focus = colors.focus;
                         let covered =
@@ -1404,6 +1502,11 @@ impl Render for CalendarView {
                         let piece_start =
                             add_days(grid_start, week as i64 * 7 + piece.first as i64);
                         let piece_days = piece.last - piece.first + 1;
+                        let piece_day_names: Vec<String> = (piece.first..=piece.last)
+                            .map(|col| day_text(add_days(grid_start, week as i64 * 7 + col as i64)))
+                            .collect();
+                        let bar_scene = self.scene.clone();
+                        let bar_row = row.to_string();
                         let drag = CalendarDrag {
                             row,
                             day: Rc::new(Cell::new(piece_start)),
@@ -1421,6 +1524,12 @@ impl Render for CalendarView {
                             .on_children_prepainted(move |children, _, _| {
                                 if let Some(bounds) = children.first() {
                                     measure.set(f32::from(bounds.size.width));
+                                    let mut scene = bar_scene.borrow_mut();
+                                    for day_name in &piece_day_names {
+                                        scene
+                                            .items
+                                            .insert((bar_row.clone(), day_name.clone()), *bounds);
+                                    }
                                 }
                             })
                             .child(face.cursor_grab().on_drag(
