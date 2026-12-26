@@ -4,7 +4,8 @@ use gpui::{
     canvas, div, point, prelude::*, px,
 };
 
-use crate::charts::{ChartSeries, draw_title};
+use crate::charts::{ChartColor, ChartSeries, draw_title};
+use crate::share_chart::share_color;
 
 const MAX_DIAMETER: f32 = 200.0;
 const MIN_BAND: f32 = 14.0;
@@ -13,7 +14,9 @@ const MIN_BAND: f32 = 14.0;
 #[derive(IntoElement)]
 pub struct RingChart {
     title: SharedString,
+    labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
+    colors: Vec<Option<ChartColor>>,
 }
 
 impl RingChart {
@@ -21,8 +24,16 @@ impl RingChart {
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
+            labels: Vec::new(),
             series: Vec::new(),
+            colors: Vec::new(),
         }
+    }
+
+    /// Sets the label of each part.
+    pub fn labels(mut self, labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.labels = labels.into_iter().map(Into::into).collect();
+        self
     }
 
     /// Sets the series; the ring chart uses the first one only.
@@ -30,12 +41,24 @@ impl RingChart {
         self.series = series.into_iter().collect();
         self
     }
+
+    /// Sets the colour of each part, one for each label in the labels' order. A part
+    /// without a named colour takes the next of the six, then grey.
+    pub fn colors(mut self, colors: impl IntoIterator<Item = Option<ChartColor>>) -> Self {
+        self.colors = colors.into_iter().collect();
+        self
+    }
 }
 
 impl RenderOnce for RingChart {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let RingChart { title, series } = self;
+        let RingChart {
+            title,
+            labels,
+            series,
+            colors: chosen,
+        } = self;
         div()
             .relative()
             .w_full()
@@ -47,7 +70,9 @@ impl RenderOnce for RingChart {
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
                     move |bounds, _hitbox, window, cx| {
-                        draw_ring_chart(&colors, bounds, &title, &series, window, cx);
+                        draw_ring_chart(
+                            &colors, bounds, &title, &labels, &series, &chosen, window, cx,
+                        );
                     },
                 )
                 .absolute()
@@ -60,19 +85,22 @@ impl RenderOnce for RingChart {
 }
 
 /// Draws a whole ring chart in `bounds`.
+#[allow(clippy::too_many_arguments)]
 fn draw_ring_chart(
     colors: &blank_theme::ThemeColors,
     bounds: Bounds<Pixels>,
     title: &str,
+    labels: &[SharedString],
     series: &[ChartSeries],
+    chosen: &[Option<ChartColor>],
     window: &mut Window,
     cx: &mut App,
 ) {
     let mut parts: Vec<(f64, Hsla)> = Vec::new();
     if let Some(first) = series.first() {
-        for value in &first.values {
+        for (index, value) in first.values.iter().take(labels.len()).enumerate() {
             if value.is_finite() && *value > 0.0 {
-                let color = colors.chart.get(parts.len()).copied().unwrap_or(colors.mid);
+                let color = share_color(colors, chosen, parts.len(), index);
                 parts.push((*value, color));
             }
         }
