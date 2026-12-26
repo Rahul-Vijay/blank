@@ -420,6 +420,12 @@ pub enum Block {
         /// The colour of each part of a share or ring, empty or one for each label.
         #[serde(default, skip_serializing_if = "colors_say_nothing")]
         colors: Vec<Option<ChartColor>>,
+        /// What a click on the chart opens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opens: Option<Open>,
+        /// What a click on each label opens, empty or one for each label.
+        #[serde(default, skip_serializing_if = "opens_say_nothing")]
+        opens_each: Vec<Option<Open>>,
     },
     /// A short list.
     Rows {
@@ -686,6 +692,28 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// Whether a chart's per-label clicks say nothing and are left out of its JSON.
+fn opens_say_nothing(opens: &[Option<Open>]) -> bool {
+    opens.iter().all(Option::is_none)
+}
+
+/// Reads what a click on each label opens, one for each label. A list of the wrong
+/// length is ignored.
+fn chart_opens_each(value: Option<&Value>, labels: usize) -> Vec<Option<Open>> {
+    let Some(Value::Array(entries)) = value else {
+        return Vec::new();
+    };
+    if entries.len() != labels {
+        return Vec::new();
+    }
+    let opens: Vec<Option<Open>> = entries.iter().map(|entry| open_from(Some(entry))).collect();
+    if opens.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        opens
+    }
+}
+
 /// Reads a chart's target line. A target without a number is ignored.
 fn chart_target(value: Option<&Value>, format: Option<&str>) -> Option<ChartTarget> {
     let object = value?.as_object()?;
@@ -786,6 +814,8 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
     let stacked = matches!(object.get("stacked"), Some(Value::Bool(true)));
     let sideways = matches!(object.get("sideways"), Some(Value::Bool(true)));
     let colors = chart_colors(object.get("colors"), labels.len());
+    let opens = open_from(object.get("opens"));
+    let opens_each = chart_opens_each(object.get("opens_each"), labels.len());
     Some(Block::Chart {
         shape,
         title,
@@ -796,6 +826,8 @@ fn chart_block(object: &Map<String, Value>) -> Option<Block> {
         sideways,
         target,
         colors,
+        opens,
+        opens_each,
     })
 }
 
