@@ -9,8 +9,8 @@ use crate::charts::{
     ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, ChartTarget, DrawContext,
     FigureFormat, META, PlotArea, Scale, axis_labels, build_scale, draw_chart_box, draw_grid,
     draw_header, draw_no_data, draw_side_grid, draw_target_label, draw_target_line, draw_x_labels,
-    ellipsize, figure_text, format_figure_with, on_label_click, series_color, shape_line, tap,
-    target_row, text_width, track_pointer,
+    ellipsize, even_spaced_indices, figure_text, format_figure_with, on_label_click, series_color,
+    shape_line, tap, target_row, text_width, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -228,6 +228,9 @@ fn draw_bar_chart(
             labels,
             series,
             &scale,
+            is_stacked,
+            &totals,
+            total_texts,
             state,
             on_click,
             hitbox,
@@ -520,6 +523,9 @@ fn draw_sideways_bars(
     labels: &[SharedString],
     series: &[ChartSeries],
     scale: &Scale,
+    is_stacked: bool,
+    totals: &[f64],
+    total_texts: &[Option<SharedString>],
     state: &Entity<ChartMemory>,
     on_click: Option<ChartTap>,
     hitbox: &Hitbox,
@@ -589,17 +595,69 @@ fn draw_sideways_bars(
         window.paint_quad(fill(wash, ctx.colors.hover));
     }
     let series_count = series.len();
-    let gap = if series_count > 1 { 2.0 } else { 0.0 };
-    let thickness = ((row_height - gap * series_count.saturating_sub(1) as f32)
-        / series_count as f32)
+    let bar_count = if is_stacked { 1 } else { series_count };
+    let gap = if bar_count > 1 { 2.0 } else { 0.0 };
+    let thickness = ((row_height - gap * bar_count.saturating_sub(1) as f32) / bar_count as f32)
         .clamp(0.0, 24.0);
     let zero_x = plot.x_for(0.0, scale);
     if thickness > 0.0 {
         let rounded = thickness >= 8.0;
-        let group_height =
-            thickness * series_count as f32 + gap * series_count.saturating_sub(1) as f32;
+        let group_height = thickness * bar_count as f32 + gap * bar_count.saturating_sub(1) as f32;
         for index in 0..count {
             let row_center = plot.top + px(row_height * (index as f32 + 0.5));
+            if is_stacked {
+                let total = totals.get(index).copied().unwrap_or(0.0);
+                if total <= 0.0 {
+                    continue;
+                }
+                let length = (plot.x_for(total, scale) - zero_x).max(px(0.0));
+                let pieces: Vec<(usize, f64)> = series
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(series_index, item)| {
+                        let value = item.values.get(index).copied()?;
+                        (value.is_finite() && value > 0.0).then_some((series_index, value))
+                    })
+                    .collect();
+                if pieces.is_empty() || length <= px(0.0) {
+                    continue;
+                }
+                let piece_gap = px(if pieces.len() > 1 { 2.0 } else { 0.0 });
+                let available =
+                    (length - piece_gap * pieces.len().saturating_sub(1) as f32).max(px(0.0));
+                let bar_top = row_center - px(thickness * 0.5);
+                let mut cumulative = 0.0_f64;
+                for (piece_index, (series_index, value)) in pieces.iter().enumerate() {
+                    let offset = piece_gap * piece_index as f32;
+                    let start = zero_x + offset + available * (cumulative / total) as f32;
+                    cumulative += *value;
+                    let end = zero_x + offset + available * (cumulative / total) as f32;
+                    let width = end - start;
+                    let is_top = piece_index + 1 == pieces.len();
+                    let radius = if rounded && is_top {
+                        px(4.0_f32.min(thickness * 0.5).min(f32::from(width) * 0.5))
+                    } else {
+                        px(0.0)
+                    };
+                    let corners = Corners {
+                        top_left: px(0.0),
+                        top_right: radius,
+                        bottom_right: radius,
+                        bottom_left: px(0.0),
+                    };
+                    if width > px(0.0) {
+                        let bar = Bounds::new(point(start, bar_top), size(width, px(thickness)));
+                        window.paint_quad(
+                            fill(
+                                bar,
+                                series_color(ctx.colors, &series[*series_index], *series_index),
+                            )
+                            .corner_radii(corners),
+                        );
+                    }
+                }
+                continue;
+            }
             let group_top = row_center - px(group_height * 0.5);
             for (series_index, item) in series.iter().enumerate() {
                 let Some(value) = item.values.get(index).copied() else {
@@ -650,9 +708,14 @@ fn draw_sideways_bars(
             }
         }
     }
-    for (index, label) in label_texts.iter().enumerate() {
+    let label_indices: Vec<usize> = if row_height < 16.0 {
+        even_spaced_indices(count, (16.0 / row_height).ceil() as usize)
+    } else {
+        (0..count).collect()
+    };
+    for index in label_indices {
         let row_center = plot.top + px(row_height * (index as f32 + 0.5));
-        let line = shape_line(window, label, META, ctx.colors.soft);
+        let line = shape_line(window, &label_texts[index], META, ctx.colors.soft);
         let _ = line.paint(
             point(ctx.bounds.left(), row_center - px(META.line_height * 0.5)),
             px(META.line_height),
@@ -669,9 +732,9 @@ fn draw_sideways_bars(
             series,
             index,
             pointer,
-            false,
-            &[],
-            &[],
+            is_stacked,
+            totals,
+            total_texts,
             scale,
             None,
             window,

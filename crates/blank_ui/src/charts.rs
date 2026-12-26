@@ -1249,6 +1249,22 @@ pub(crate) fn draw_side_grid(
     }
 }
 
+/// Picks indices spread evenly across `0..count`, at least `stride` apart, keeping
+/// the first and the last.
+pub(crate) fn even_spaced_indices(count: usize, stride: usize) -> Vec<usize> {
+    if count == 0 {
+        return Vec::new();
+    }
+    if count == 1 {
+        return vec![0];
+    }
+    let stride = stride.max(1);
+    let keep = ((count - 1) / stride + 1).clamp(2, count);
+    (0..keep)
+        .map(|step| ((step as f64 * (count - 1) as f64) / (keep - 1) as f64).round() as usize)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1309,6 +1325,18 @@ mod tests {
         assert_eq!(format_figure_with(0.0001, &format, 4), "0.0001");
         assert_eq!(format_figure_with(-0.0002, &format, 4), "-0.0002");
         assert_eq!(build_scale(0.0, 0.000004, true).step_decimals, 4);
+    }
+
+    /// Labels left out for space are spread evenly and keep the first and the last.
+    #[test]
+    fn even_spaced_indices_keep_the_ends() {
+        let picked = even_spaced_indices(40, 4);
+        assert_eq!(picked.first(), Some(&0));
+        assert_eq!(picked.last(), Some(&39));
+        assert_eq!(picked.len(), 10);
+        assert!(picked.windows(2).all(|pair| pair[1] - pair[0] >= 4));
+        assert_eq!(even_spaced_indices(5, 20), vec![0, 4]);
+        assert_eq!(even_spaced_indices(0, 1), Vec::<usize>::new());
     }
 
     /// Labels are left out evenly, keeping the first and the last, until none overlap.
