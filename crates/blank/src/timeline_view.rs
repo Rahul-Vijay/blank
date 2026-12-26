@@ -442,6 +442,38 @@ fn paint_line(
     }
 }
 
+/// Paints a line of `width` px between two points at any angle.
+fn paint_slanted_line(
+    window: &mut Window,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    color: Hsla,
+    width: f32,
+) {
+    let dx = f32::from(to.x - from.x);
+    let dy = f32::from(to.y - from.y);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length <= 0.0 {
+        return;
+    }
+    let half = width * 0.5;
+    let ox = px(-dy / length * half);
+    let oy = px(dx / length * half);
+    let mut builder = PathBuilder::fill();
+    builder.add_polygon(
+        &[
+            point(from.x + ox, from.y + oy),
+            point(to.x + ox, to.y + oy),
+            point(to.x - ox, to.y - oy),
+            point(from.x - ox, from.y - oy),
+        ],
+        true,
+    );
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
 /// Paints a small arrowhead with its tip at `tip`, pointing right.
 fn paint_arrowhead(window: &mut Window, tip: Point<Pixels>, color: Hsla) {
     let mut builder = PathBuilder::fill();
@@ -2525,7 +2557,7 @@ impl Render for TimelineView {
                             + line_scroll.offset().y
                             + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5),
                     );
-                    paint_line(window, from, pointer, colors.main, 1.0);
+                    paint_slanted_line(window, from, pointer, colors.main, 1.5);
                 }
                 let entity = hover_entity.clone();
                 let bounds_cell = hover_read.clone();
