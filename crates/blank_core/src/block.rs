@@ -1671,6 +1671,111 @@ mod tests {
     }
 
     #[test]
+    fn a_chart_reads_its_new_keys_leniently() {
+        let raw = json!({
+            "kind": "chart",
+            "shape": "bar",
+            "title": "Jobs by month",
+            "format": "FM999,990",
+            "stacked": true,
+            "sideways": true,
+            "target": {"value": 99, "label": "Ignored"},
+            "colors": ["blue", "purple", null, "green"],
+            "opens": {"list": "job_list"},
+            "opens_each": [{"list": "ignored"}, null, null, null],
+            "periods": [
+                {
+                    "name": "This year",
+                    "labels": ["Sep", "Oct", "Nov", "Dec"],
+                    "series": [
+                        {"name": "Started", "values": [6, 9, 7, 11], "color": "blue"},
+                        {"name": "Finished", "values": [5, 8, 8, 6], "color": "purple"}
+                    ],
+                    "target": {"value": 8, "label": "Goal"},
+                    "opens_each": [
+                        {"list": "job_list", "filters": [{"column": "Month", "keep": ["Sep"]}]},
+                        null,
+                        "bad",
+                        null
+                    ]
+                },
+                {
+                    "name": "Bad",
+                    "labels": ["Sep"],
+                    "series": [{"name": "Broken", "values": ["five"]}]
+                },
+                {
+                    "name": "Last year",
+                    "labels": ["Sep", "Oct"],
+                    "series": [{"name": "Started", "values": [4, 5]}]
+                }
+            ]
+        });
+        let Some(Block::Chart {
+            shape,
+            labels,
+            series,
+            target,
+            colors,
+            opens,
+            opens_each,
+            periods,
+            stacked,
+            sideways,
+            ..
+        }) = Block::from_value(&raw)
+        else {
+            panic!("expected a chart");
+        };
+        assert_eq!(shape, ChartShape::Bar);
+        assert!(stacked && sideways);
+        assert_eq!(periods.len(), 2);
+        assert_eq!(periods[0].name, "This year");
+        assert_eq!(periods[1].name, "Last year");
+        assert_eq!(labels, ["Sep", "Oct", "Nov", "Dec"]);
+        assert_eq!(series.len(), 2);
+        assert_eq!(series[0].color, Some(ChartColor::Blue));
+        assert_eq!(series[1].color, None);
+        let target = target.unwrap();
+        assert_eq!(target.value, Number::from(8));
+        assert_eq!(target.label.as_deref(), Some("Goal"));
+        assert_eq!(target.shown, "8");
+        assert_eq!(
+            colors,
+            [Some(ChartColor::Blue), None, None, Some(ChartColor::Green)]
+        );
+        assert_eq!(opens, open_from(Some(&raw["opens"])));
+        assert_eq!(opens_each.len(), 4);
+        assert_eq!(
+            opens_each[0],
+            open_from(Some(&json!({
+                "list": "job_list",
+                "filters": [{"column": "Month", "keep": ["Sep"]}]
+            })))
+        );
+        assert!(opens_each[1].is_none());
+        assert!(opens_each[2].is_none());
+        assert!(opens_each[3].is_none());
+        assert_eq!(periods[0].opens_each.len(), 4);
+        assert!(periods[0].opens_each[1].is_none());
+        assert_eq!(periods[0].series[1].color, None);
+        assert_eq!(periods[0].target.as_ref().unwrap().shown, "8");
+
+        let short = json!({
+            "kind": "chart",
+            "shape": "line",
+            "title": "Short",
+            "labels": ["A", "B"],
+            "series": [{"name": "S", "values": [1, 2]}],
+            "opens_each": [{"list": "only_one"}]
+        });
+        let Some(Block::Chart { opens_each, .. }) = Block::from_value(&short) else {
+            panic!("expected a chart");
+        };
+        assert!(opens_each.is_empty());
+    }
+
+    #[test]
     fn what_is_over_a_limit_is_cut() {
         let labels: Vec<String> = (0..65).map(|at| format!("L{at}")).collect();
         let series: Vec<Value> = (0..8)
