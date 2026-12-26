@@ -19,6 +19,7 @@ const SCROLLBAR_ROOM: f32 = 10.0;
 /// The height of one bar in the all-day line.
 const ALL_DAY_BAR_HEIGHT: f32 = 22.0;
 const ALL_DAY_GAP: f32 = 2.0;
+const ALL_DAY_MAX_ROWS: usize = 4;
 const HOUR_HEIGHT: f32 = 48.0;
 const HOURS: usize = 24;
 const INITIAL_HOUR: u16 = 7;
@@ -603,11 +604,39 @@ impl WeekView {
     fn all_day_line(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
         let bars = all_day_bars(&self.items, self.monday);
         let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0);
-        let rows = lanes.max(1);
+        let overflow = lanes > ALL_DAY_MAX_ROWS;
+        let rows = if overflow {
+            ALL_DAY_MAX_ROWS
+        } else {
+            lanes.max(1)
+        };
         let height = rows as f32 * ALL_DAY_BAR_HEIGHT + (rows - 1) as f32 * ALL_DAY_GAP;
         let mut content = div().relative().flex_1().min_w_0().h_full();
         for bar in &bars {
+            if overflow && bar.lane >= ALL_DAY_MAX_ROWS - 1 {
+                continue;
+            }
             content = content.child(all_day_bar(bar, &self.items[bar.index], colors, cx));
+        }
+        if overflow {
+            let hidden = bars
+                .iter()
+                .filter(|bar| bar.lane >= ALL_DAY_MAX_ROWS - 1)
+                .count();
+            content = content.child(
+                div()
+                    .absolute()
+                    .top(px(
+                        (ALL_DAY_MAX_ROWS - 1) as f32 * (ALL_DAY_BAR_HEIGHT + ALL_DAY_GAP)
+                    ))
+                    .left(px(6.0))
+                    .h(px(ALL_DAY_BAR_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(format!("{hidden} more")),
+            );
         }
         div()
             .flex_none()
