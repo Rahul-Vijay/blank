@@ -9,6 +9,8 @@ use std::{
 mod list_columns;
 #[path = "list_pages.rs"]
 mod list_pages;
+#[path = "list_timeline.rs"]
+mod list_timeline;
 #[path = "list_views.rs"]
 mod list_views;
 
@@ -2195,7 +2197,8 @@ impl Render for ListView {
         let finding = choices.is_finding();
         let board_shown = self.shows_board();
         let calendar_shown = self.shows_calendar();
-        let rows_view_hidden = board_shown || calendar_shown;
+        let timeline_shown = self.shows_timeline();
+        let rows_view_hidden = board_shown || calendar_shown || timeline_shown;
         let list_width = self.list_room_width(window);
         let mut page_line = if rows_view_hidden {
             None
@@ -2299,7 +2302,7 @@ impl Render for ListView {
         };
 
         let can_add = page.edit.as_ref().is_some_and(|edit| edit.can_add);
-        if page.rows.is_empty() {
+        if page.rows.is_empty() && !timeline_shown {
             if finding {
                 let body = div().flex().flex_col().flex_1().min_h_0().child(
                     div()
@@ -2380,6 +2383,9 @@ impl Render for ListView {
         }
         if calendar_shown {
             return root.child(self.render_calendar_body(window, cx));
+        }
+        if timeline_shown {
+            return root.child(self.render_timeline_body(cx));
         }
 
         if let Some(form) = self.form.clone() {

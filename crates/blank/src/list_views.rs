@@ -91,6 +91,8 @@ pub(super) struct ListViewState {
     calendar_reads: u64,
     /// The span of days the calendar was last asked for.
     calendar_span: Option<(String, String)>,
+    /// What a list keeps for its timeline.
+    pub(super) timeline: super::list_timeline::TimelineState,
     /// Today's day for pictures, when the window has no store.
     scene_today: Option<String>,
 }
@@ -115,6 +117,7 @@ impl ListViewState {
         self.calendar_problem = None;
         self.calendar_reads = self.calendar_reads.wrapping_add(1);
         self.calendar_span = None;
+        self.timeline.clear();
     }
 }
 
@@ -384,7 +387,7 @@ impl ListView {
     }
 
     /// Today's day as `YYYY-MM-DD` from the store, or the day set for pictures.
-    fn calendar_today(&self, cx: &App) -> Option<String> {
+    pub(super) fn calendar_today(&self, cx: &App) -> Option<String> {
         self.store
             .as_ref()
             .and_then(|store| store.read(cx).date().map(str::to_string))
