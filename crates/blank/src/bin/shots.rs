@@ -16104,6 +16104,45 @@ mod macos {
         )))
     }
 
+    /// Where a block's chart draws at a page 1440 wide: left and right content edges, the
+    /// top of its row and the block's height.
+    fn chart_block_place(page: &blank_core::Page, index: usize) -> Option<(f32, f32, f32, f32)> {
+        let height_of = |row: usize, col: usize, block: &blank_core::Block| {
+            let fallback = match block {
+                blank_core::Block::Chart { .. } => 280.0,
+                blank_core::Block::Board { .. } => 420.0,
+                blank_core::Block::Calendar { .. } => 700.0,
+                _ => 0.0,
+            };
+            page.layout_of(row, col)
+                .and_then(|layout| layout.height_px())
+                .unwrap_or(fallback)
+        };
+        let mut top = 96.0;
+        let mut at = 0usize;
+        for (row_index, row) in page.rows.iter().enumerate() {
+            let row_height = row
+                .iter()
+                .enumerate()
+                .map(|(col, block)| 14.0 + height_of(row_index, col, block) + 18.0)
+                .fold(0.0, f32::max);
+            if index < at + row.len() {
+                let col = index - at;
+                let width = 1440.0 / row.len() as f32;
+                let height = height_of(row_index, col, &row[col]);
+                return Some((
+                    width * col as f32 + 26.0,
+                    width * (col + 1) as f32 - 26.0,
+                    top,
+                    height,
+                ));
+            }
+            at += row.len();
+            top += row_height;
+        }
+        None
+    }
+
     /// Clicks the second period of a chart and a label that opens a list, on pages that
     /// have them. Empty when the workspace has no such chart.
     fn live_page_charts(
@@ -16131,9 +16170,6 @@ mod macos {
             let page = cx
                 .read(|cx| view.read(cx).page().read(cx).shown_page().cloned())
                 .ok_or_else(|| anyhow::anyhow!("the page was not shown"))?;
-            let Some(first_row) = page.rows.first() else {
-                continue;
-            };
             let blocks: Vec<&blank_core::Block> = page.rows.iter().flatten().collect();
             let periods_at = blocks.iter().position(|block| {
                 matches!(block, blank_core::Block::Chart { periods, .. } if periods.len() >= 2)
@@ -16144,24 +16180,14 @@ mod macos {
                     .flatten()
                     .any(|open| matches!(open, blank_core::Open::List { list, .. } if lists.iter().any(|(id, _)| id == list))))
             });
-            let cell = |index: usize| -> Option<(f32, f32)> {
-                if index >= first_row.len() {
-                    return None;
-                }
-                let width = 1440.0 / first_row.len() as f32;
-                Some((
-                    index as f32 * width + 26.0,
-                    (index as f32 + 1.0) * width - 26.0,
-                ))
-            };
             if let Some(index) = periods_at
-                && let Some((_, right)) = cell(index)
+                && let Some((_, right, top, _)) = chart_block_place(&page, index)
                 && let blank_core::Block::Chart { title, periods, .. } = blocks[index]
                 && let Some(second) = periods.get(1).map(|period| period.name.clone())
             {
                 cx.simulate_click(
                     window,
-                    point(px(right - 42.0), px(124.0)),
+                    point(px(right - 36.0), px(top + 14.0 + 12.0)),
                     Modifiers::default(),
                 );
                 wait_until(cx, "the chart's second period to be chosen", |cx| {
@@ -16172,7 +16198,7 @@ mod macos {
                 lines.push(format!("clicked \"{second}\" on \"{title}\""));
             }
             if let Some(index) = opens_at
-                && let Some((left, right)) = cell(index)
+                && let Some((left, right, _, _)) = chart_block_place(&page, index)
                 && let blank_core::Block::Chart {
                     title,
                     shape,
