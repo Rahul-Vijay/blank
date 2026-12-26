@@ -418,29 +418,22 @@ fn can_take_arrow(entries: &[Entry], from: usize, to: usize) -> bool {
 }
 
 /// Paints a horizontal or vertical line from one point to another.
-fn paint_line(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color: Hsla) {
+fn paint_line(
+    window: &mut Window,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    color: Hsla,
+    width: f32,
+) {
+    let half = px(width * 0.5);
     if from.y == to.y {
         let left = from.x.min(to.x);
         let right = from.x.max(to.x);
-        paint_rect(
-            window,
-            left,
-            from.y - px(0.5),
-            right,
-            from.y + px(0.5),
-            color,
-        );
+        paint_rect(window, left, from.y - half, right, from.y + half, color);
     } else {
         let top = from.y.min(to.y);
         let bottom = from.y.max(to.y);
-        paint_rect(
-            window,
-            from.x - px(0.5),
-            top,
-            from.x + px(0.5),
-            bottom,
-            color,
-        );
+        paint_rect(window, from.x - half, top, from.x + half, bottom, color);
     }
 }
 
@@ -565,8 +558,9 @@ fn paint_dependencies(
             } else {
                 colors.off_ink
             };
+            let width = if is_marked { 2.0 } else { 1.0 };
             for &(from, to) in &shape.segments {
-                paint_line(window, from, to, color);
+                paint_line(window, from, to, color, width);
             }
             paint_arrowhead(window, shape.tip, color);
         }
@@ -2412,7 +2406,7 @@ impl Render for TimelineView {
                             + line_scroll.offset().y
                             + px(row as f32 * ROW_HEIGHT + ROW_HEIGHT * 0.5),
                     );
-                    paint_line(window, from, pointer, colors.main);
+                    paint_line(window, from, pointer, colors.main, 1.0);
                 }
                 let entity = hover_entity.clone();
                 let bounds_cell = hover_read.clone();
