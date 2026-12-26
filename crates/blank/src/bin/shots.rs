@@ -1614,6 +1614,15 @@ mod macos {
         view.into()
     }
 
+    /// Every card of a board, across its columns.
+    fn board_card<'a>(board: &'a BoardPage, key: &Json) -> Option<&'a BoardCardRow> {
+        board
+            .paged
+            .iter()
+            .flat_map(|column| column.cards.iter())
+            .find(|card| card.row_key.as_ref() == Some(key))
+    }
+
     /// The sample leads with a board by stage and the view `view` chosen.
     fn leads_with_board(view: ListViewKind) -> ListPage {
         let mut page = sample_leads();
@@ -1633,30 +1642,45 @@ mod macos {
 
     /// The sample leads' rows as a board by stage, with the move menu for each card.
     fn sample_leads_board() -> BoardPage {
+        let names = ["New", "Talking", "Quote sent", "Signed", "Deposit paid"];
+        let mut columns: Vec<blank_core::BoardColumnPage> = names
+            .iter()
+            .map(|value| blank_core::BoardColumnPage {
+                value: Some(value.to_string()),
+                count: 0,
+                cards: Vec::new(),
+            })
+            .collect();
+        for (index, row) in sample_leads().rows.iter().enumerate() {
+            let card = BoardCardRow {
+                column: row[1].clone(),
+                name: row[0].clone().unwrap_or_default(),
+                detail: row[2].clone().unwrap_or_default(),
+                amount: row[5].clone().unwrap_or_default(),
+                row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
+                opens: None,
+            };
+            if let Some(column) = columns
+                .iter_mut()
+                .find(|column| column.value == card.column)
+            {
+                column.count += 1;
+                column.cards.push(card);
+            } else {
+                columns.push(blank_core::BoardColumnPage {
+                    value: card.column.clone(),
+                    count: 1,
+                    cards: vec![card],
+                });
+            }
+        }
         BoardPage {
-            columns: ["New", "Talking", "Quote sent", "Signed", "Deposit paid"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-            cards: sample_leads()
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| BoardCardRow {
-                    column: row[1].clone(),
-                    name: row[0].clone().unwrap_or_default(),
-                    detail: row[2].clone().unwrap_or_default(),
-                    amount: row[5].clone().unwrap_or_default(),
-                    row_key: Some(stored(&format!(r#"{{"id": {}}}"#, index + 1))),
-                    opens: None,
-                })
-                .collect(),
+            paged: columns,
             move_to: Some(blank_core::BoardMove {
                 table: "leads".to_string(),
                 column: "process".to_string(),
             }),
-            total: None,
-            paged: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -1718,10 +1742,20 @@ mod macos {
 
     fn leads_board_named(names: &[&str], total: Option<u64>) -> BoardPage {
         let mut board = sample_leads_board();
-        board
-            .cards
-            .retain(|card| names.contains(&card.name.as_str()));
-        board.total = total;
+        for column in &mut board.paged {
+            column
+                .cards
+                .retain(|card| names.contains(&card.name.as_str()));
+            column.count = column.cards.len() as u64;
+        }
+        if let Some(total) = total
+            && let Some(column) = board
+                .paged
+                .iter_mut()
+                .find(|column| !column.cards.is_empty())
+        {
+            column.count = total;
+        }
         board
     }
 
@@ -1741,7 +1775,23 @@ mod macos {
 
     fn blank_window_list_views_board_not_set(window: &mut Window, cx: &mut App) -> AnyView {
         let mut board = sample_leads_board();
-        board.cards[0].column = None;
+        if let Some(source) = board
+            .paged
+            .iter_mut()
+            .find(|column| !column.cards.is_empty())
+        {
+            let mut card = source.cards.remove(0);
+            card.column = None;
+            source.count = source.cards.len() as u64;
+            board.paged.insert(
+                0,
+                blank_core::BoardColumnPage {
+                    value: None,
+                    count: 1,
+                    cards: vec![card],
+                },
+            );
+        }
         views_list_window(
             sample_workspace(),
             leads_with_board(ListViewKind::Board),
@@ -1769,9 +1819,33 @@ mod macos {
     fn blank_window_list_views_board_scopes(window: &mut Window, cx: &mut App) -> AnyView {
         let scopes = ["Commercial", "Repairs", "Renewals"];
         let mut board = sample_leads_board();
-        board.columns = scopes.iter().map(|name| (*name).to_string()).collect();
-        for (index, card) in board.cards.iter_mut().enumerate() {
+        let cards: Vec<BoardCardRow> = board
+            .paged
+            .iter_mut()
+            .flat_map(|column| {
+                column.cards.iter_mut().for_each(|card| card.column = None);
+                std::mem::take(&mut column.cards)
+            })
+            .collect();
+        board.paged = scopes
+            .iter()
+            .enumerate()
+            .map(|(index, name)| blank_core::BoardColumnPage {
+                value: Some((*name).to_string()),
+                count: 0,
+                cards: Vec::new(),
+            })
+            .collect();
+        for (index, mut card) in cards.into_iter().enumerate() {
             card.column = Some(scopes[index % scopes.len()].to_string());
+            if let Some(column) = board
+                .paged
+                .iter_mut()
+                .find(|column| column.value == card.column)
+            {
+                column.count += 1;
+                column.cards.push(card);
+            }
         }
         board.move_to = Some(blank_core::BoardMove {
             table: "leads".to_string(),
