@@ -6,8 +6,8 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles, icons};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Render, Subscription, Window, canvas, div, prelude::*,
-    px,
+    AnyElement, Bounds, ContentMask, Context, Entity, FontWeight, Hsla, Pixels, Render,
+    Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
@@ -73,6 +73,8 @@ fn short_month(month: u8) -> &'static str {
     &MONTH_NAMES[usize::from(month - 1)][..3]
 }
 
+/// The widths the part is laid out with.
+#[derive(Clone, Copy)]
 struct Metrics {
     /// How wide the name column is.
     name_width: f32,
@@ -93,6 +95,123 @@ impl Metrics {
             days_width: (width - name_width).max(1.0),
         }
     }
+}
+
+/// Paints a solid rectangle between two corners, when it has room.
+fn paint_rect(
+    window: &mut Window,
+    left: Pixels,
+    top: Pixels,
+    right: Pixels,
+    bottom: Pixels,
+    color: Hsla,
+) {
+    if right <= left || bottom <= top {
+        return;
+    }
+    window.paint_quad(fill(
+        Bounds::new(point(left, top), size(right - left, bottom - top)),
+        color,
+    ));
+}
+
+/// Paints the day grid in the body of the timeline: weekend wash and day lines.
+fn paint_grid(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    metrics: Metrics,
+    scale: Scale,
+    left: f64,
+    colors: ThemeColors,
+) {
+    let dw = scale.day_width();
+    let shown = f64::from(metrics.days_width) / f64::from(dw);
+    let first = left.floor() as i64;
+    let last = (left + shown - 1e-4).floor() as i64;
+    let days_left = bounds.left() + px(metrics.name_width);
+    let days = Bounds::new(
+        point(days_left, bounds.top()),
+        size(px(metrics.days_width), bounds.size.height),
+    );
+    window.with_content_mask(Some(ContentMask { bounds: days }), |window| {
+        if scale == Scale::Days {
+            for number in first..=last {
+                if weekday(day_from_days(number)) < 5 {
+                    continue;
+                }
+                let x = days_left + px(((number as f64 - left) * f64::from(dw)) as f32);
+                paint_rect(
+                    window,
+                    x,
+                    bounds.top(),
+                    x + px(dw),
+                    bounds.bottom(),
+                    colors.shut,
+                );
+            }
+        }
+        match scale {
+            Scale::Days | Scale::Weeks => {
+                for number in first..=last {
+                    let day = day_from_days(number);
+                    let x = ((number as f64 - left) * f64::from(dw)) as f32;
+                    if x < 0.0 || x >= metrics.days_width {
+                        continue;
+                    }
+                    let line = match scale {
+                        Scale::Days => true,
+                        Scale::Weeks => weekday(day) == 0 || day.day == 1,
+                        Scale::Months => false,
+                    };
+                    if line {
+                        let color = if day.day == 1 {
+                            colors.edge
+                        } else {
+                            colors.line
+                        };
+                        let x = days_left + px(x);
+                        paint_rect(window, x, bounds.top(), x + px(1.0), bounds.bottom(), color);
+                    }
+                }
+            }
+            Scale::Months => {
+                let first_day = day_from_days(first);
+                let mut anchor = days_from_civil(Day {
+                    year: first_day.year,
+                    month: first_day.month,
+                    day: 1,
+                });
+                while anchor <= last {
+                    let x = ((anchor as f64 - left) * f64::from(dw)) as f32;
+                    if x >= 0.0 && x < metrics.days_width {
+                        let x = days_left + px(x);
+                        paint_rect(
+                            window,
+                            x,
+                            bounds.top(),
+                            x + px(1.0),
+                            bounds.bottom(),
+                            colors.line,
+                        );
+                    }
+                    let day = day_from_days(anchor);
+                    anchor = if day.month == 12 {
+                        days_from_civil(Day {
+                            year: day.year + 1,
+                            month: 1,
+                            day: 1,
+                        })
+                    } else {
+                        days_from_civil(Day {
+                            year: day.year,
+                            month: day.month + 1,
+                            day: 1,
+                        })
+                    };
+                }
+            }
+        }
+    });
 }
 
 /// A timeline block drawn as rows of bars under a heading of days.
@@ -513,6 +632,17 @@ impl Render for TimelineView {
         .top_0()
         .left_0()
         .size_full();
+        let scale = self.scale;
+        let grid = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                paint_grid(bounds, window, metrics, scale, left, colors);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         div()
             .id(("timeline-view", cx.entity_id()))
             .relative()
@@ -550,7 +680,16 @@ impl Render for TimelineView {
                     ),
             )
             .child(header)
-            .child(div().flex_1().min_h_0())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(grid),
+            )
             .child(measure)
     }
 }
