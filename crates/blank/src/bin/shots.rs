@@ -89,6 +89,10 @@ mod macos {
     /// Where the `Timeline` choice of a list's view switch sits in a 1440 × 900 window.
     const TIMELINE_VIEW_CLICK: (f32, f32) = (1135.0, 72.0);
 
+    /// Where the `Months` and `Weeks` choices of a list's timeline sit in a 1440 × 900 window.
+    const TIMELINE_MONTHS_CLICK: (f32, f32) = (1236.0, 111.0);
+    const TIMELINE_WEEKS_CLICK: (f32, f32) = (1169.0, 111.0);
+
     /// Where the view switch's choices sit when the list also has a timeline, in a
     /// 1440 × 900 window.
     const TIMELINE_LIST_CLICK: (f32, f32) = (880.0, 72.0);
@@ -14269,6 +14273,14 @@ mod macos {
         moved: Option<String>,
         /// Taking the bar's move back with Cmd+Z.
         moved_back: Option<String>,
+        /// Stretching a bar's end two days and the notice.
+        stretched: Option<String>,
+        /// Taking the stretch back with Cmd+Z.
+        stretched_back: Option<String>,
+        /// Switching the timeline to Months and back to Weeks.
+        scaled: Option<String>,
+        /// Clicking List and finding the list as it was.
+        listed: Option<String>,
     }
 
     /// What the steps on a list with a board did.
@@ -16175,6 +16187,7 @@ mod macos {
             }
         }
         if let Some((name, list_view)) = with_timeline {
+            let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
             cx.simulate_click(
                 window,
                 point(px(TIMELINE_VIEW_CLICK.0), px(TIMELINE_VIEW_CLICK.1)),
@@ -16290,6 +16303,111 @@ mod macos {
             settle(cx);
             timeline.moved_back = Some(format!(
                 "took it back with Cmd+Z: \"Taken back.\", the row's days are {old_start} to {old_end}"
+            ));
+            let stretched_end = day_shifted(&old_end, 2)
+                .ok_or_else(|| anyhow::anyhow!("the bar's end day could not be shifted"))?;
+            let stretch_index = cx
+                .read(|cx| row_now(cx).map(|(index, _, _)| index))
+                .ok_or_else(|| anyhow::anyhow!("the stretched bar was not found"))?;
+            let (press, release) = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .timeline_drag_points_for_scene(stretch_index, 2, true, cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the list's timeline did not place its bars"))?;
+            cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(
+                window,
+                point(press.x + px(20.0), press.y),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                window,
+                release,
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.simulate_mouse_up(window, release, MouseButton::Left, Modifiers::default());
+            wait_until(cx, "the stretched timeline end to move", |cx| {
+                let told = view.read(cx).last_toast().is_some_and(|toast| {
+                    toast.words == "Saved."
+                        && toast.tone == blank_ui::ToastTone::Good
+                        && toast.action.as_deref() == Some(blank::attention::UNDO)
+                });
+                let stretched = row_now(cx)
+                    .is_some_and(|(_, start, end)| start == old_start && end == stretched_end);
+                told && stretched
+            })?;
+            settle(cx);
+            timeline.stretched = Some(format!(
+                "stretched \"{}\" end two days to {stretched_end}: \"Saved.\" with Undo",
+                source.name
+            ));
+            cx.simulate_keystrokes(window, "cmd-z");
+            wait_until(
+                cx,
+                "taking the stretched timeline end back with Cmd+Z",
+                |cx| {
+                    let told = view.read(cx).last_toast().is_some_and(|toast| {
+                        toast.words == "Taken back."
+                            && toast.tone == blank_ui::ToastTone::Good
+                            && toast.action.is_none()
+                    });
+                    let back = row_now(cx)
+                        .is_some_and(|(_, start, end)| start == old_start && end == old_end);
+                    told && back
+                },
+            )?;
+            settle(cx);
+            timeline.stretched_back = Some(format!(
+                "took it back with Cmd+Z: \"Taken back.\", the row's end is {old_end} again"
+            ));
+
+            let weeks_span = cx
+                .read(|cx| list_view.read(cx).timeline_span(cx))
+                .ok_or_else(|| anyhow::anyhow!("the list's timeline did not say its days"))?;
+            cx.simulate_click(
+                window,
+                point(px(TIMELINE_MONTHS_CLICK.0), px(TIMELINE_MONTHS_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the timeline to show months", |cx| {
+                list_view
+                    .read(cx)
+                    .timeline_span(cx)
+                    .is_some_and(|shown| shown != weeks_span)
+            })?;
+            settle(cx);
+            cx.simulate_click(
+                window,
+                point(px(TIMELINE_WEEKS_CLICK.0), px(TIMELINE_WEEKS_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the timeline to show weeks again", |cx| {
+                list_view
+                    .read(cx)
+                    .timeline_span(cx)
+                    .is_some_and(|shown| shown == weeks_span)
+            })?;
+            settle(cx);
+            timeline.scaled = Some("switched to Months and back to Weeks".to_string());
+
+            cx.simulate_click(
+                window,
+                point(px(TIMELINE_LIST_CLICK.0), px(TIMELINE_LIST_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list to be shown again after its timeline", |cx| {
+                let list = list_view.read(cx);
+                !list.shows_timeline()
+                    && list.saved_view() == Some(ListViewKind::List)
+                    && list.row_count() == Some(rows_before)
+            })?;
+            settle(cx);
+            timeline.listed = Some(format!(
+                "clicked List on \"{name}\", the list shows its {rows_before} rows again"
             ));
         }
         cx.update_window(window, |_, window, _| window.remove_window())?;
@@ -17539,6 +17657,18 @@ mod macos {
             println!("list timeline: {line}");
         }
         if let Some(line) = timeline.moved_back {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.stretched {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.stretched_back {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.scaled {
+            println!("list timeline: {line}");
+        }
+        if let Some(line) = timeline.listed {
             println!("list timeline: {line}");
         }
         if let Some(line) = open_filters {
