@@ -6,9 +6,9 @@ use blank_core::{Block, CalendarItem, CalendarItemRow, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{Button, TextStyles, UI_FONT, icons, ui_font_features};
 use gpui::{
-    AnyElement, App, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter, FocusHandle,
-    Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Render, ScrollHandle,
-    SharedString, Stateful, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, AnyView, App, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Render,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, actions, div, prelude::*, px,
 };
 
 use crate::days::{
@@ -539,6 +539,8 @@ pub struct CalendarView {
     drag_hover: Option<Day>,
     /// The day a dragged bar was taken at and its first and last days.
     drag_bar: Option<(Day, Day, Day)>,
+    /// A small view to stand left of `Today` in the heading.
+    heading_switch: Option<AnyView>,
 }
 
 impl CalendarView {
@@ -576,6 +578,15 @@ impl CalendarView {
             dragging: None,
             drag_hover: None,
             drag_bar: None,
+            heading_switch: None,
+        }
+    }
+
+    /// Puts a small view left of `Today` in the heading, or takes it away.
+    pub fn set_heading_switch(&mut self, switch: Option<AnyView>, cx: &mut Context<Self>) {
+        if self.heading_switch != switch {
+            self.heading_switch = switch;
+            cx.notify();
         }
     }
 
@@ -983,6 +994,9 @@ impl Render for CalendarView {
                     .flex_none()
                     .items_center()
                     .gap(px(8.0))
+                    .when_some(self.heading_switch.clone(), |this, switch| {
+                        this.child(switch)
+                    })
                     .child(today_button)
                     .child(previous_button)
                     .child(next_button),
