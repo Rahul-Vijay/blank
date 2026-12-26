@@ -8,8 +8,8 @@ use blank_ui::{Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextSty
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
     FontWeight, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, ScrollHandle, Subscription, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    Pixels, Point, Render, ScrollEvent, ScrollHandle, Subscription, Window, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, days_from_civil, parse_day, weekday};
@@ -126,6 +126,24 @@ impl Metrics {
             name_width,
             days_width: (width - name_width).max(1.0),
         }
+    }
+}
+
+/// How far a scroll event moves the view sideways, if it does: its sideways part, or the
+/// wheel's part with Shift held.
+fn sideways_delta(delta: Point<Pixels>, shift: bool) -> Option<Pixels> {
+    if shift {
+        if delta.x != px(0.0) {
+            Some(delta.x)
+        } else if delta.y != px(0.0) {
+            Some(delta.y)
+        } else {
+            None
+        }
+    } else if delta.x != px(0.0) {
+        Some(delta.x)
+    } else {
+        None
     }
 }
 
@@ -960,6 +978,8 @@ impl Render for TimelineView {
         let down_entity = cx.entity().downgrade();
         let down_read = body_bounds.clone();
         let up_entity = cx.entity().downgrade();
+        let scroll_entity = cx.entity().downgrade();
+        let scroll_read = body_bounds.clone();
         let tracker = canvas(
             move |bounds, _, _| {
                 body_bounds.set(Some(bounds));
@@ -1031,6 +1051,38 @@ impl Render for TimelineView {
                     up_entity
                         .update(cx, |this, cx| this.pointer_up(event.position, cx))
                         .ok();
+                });
+                let scroll_entity = scroll_entity.clone();
+                let scroll_read = scroll_read.clone();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let bounds = scroll_read.get();
+                    if bounds.is_some_and(|bounds| !bounds.contains(&event.position)) {
+                        return;
+                    }
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    let Some(delta) = sideways_delta(delta, event.modifiers.shift) else {
+                        return;
+                    };
+                    let moved = scroll_entity
+                        .update(cx, |this, cx| {
+                            let Some(bounds) = bounds else {
+                                return false;
+                            };
+                            let metrics = Metrics::new(f32::from(bounds.size.width));
+                            let left = this.shown_left(&metrics);
+                            let dw = f64::from(this.scale.day_width());
+                            this.left_day = left - f64::from(delta) / dw;
+                            this.opening = false;
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if moved {
+                        cx.stop_propagation();
+                    }
                 });
             },
         )
