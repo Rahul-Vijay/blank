@@ -11644,6 +11644,82 @@ mod macos {
         .into()
     }
 
+    /// One day of a test list calendar with `count` rows in all and `shown` rows to read.
+    fn calendar_day_with_jobs(
+        day: &str,
+        count: u64,
+        shown: usize,
+        first_id: usize,
+    ) -> CalendarDayPage {
+        let items = (0..shown)
+            .map(|index| {
+                let minute = 480 + (index as u16 % 8) * 60;
+                let time = clock_words(minute);
+                let id = first_id + index;
+                CalendarItemRow {
+                    day: day.to_string(),
+                    time: Some(time),
+                    minute: Some(minute),
+                    end_day: None,
+                    end_time: None,
+                    end_minute: None,
+                    name: format!("Job {}", id + 1),
+                    detail: "Crew visit".to_string(),
+                    row_key: Some(stored(&format!(r#"{{"id": {}}}"#, id + 100))),
+                    opens: Some(SheetRef {
+                        kind: "job".to_string(),
+                        key: (id + 100).to_string(),
+                    }),
+                }
+            })
+            .collect();
+        CalendarDayPage {
+            day: day.to_string(),
+            count,
+            items,
+        }
+    }
+
+    /// A month whose days hold 0, 3, 55 and 1,204 rows, with the day of 55 showing 8
+    /// rows or its first 50.
+    fn counted_month_calendar(opened: bool) -> CalendarPage {
+        let mut page = sample_jobs_calendar(None);
+        page.days = vec![
+            calendar_day_with_jobs("2026-12-08", 3, 3, 10),
+            calendar_day_with_jobs("2026-12-15", 55, if opened { 50 } else { 8 }, 20),
+            calendar_day_with_jobs("2026-12-22", 1204, 8, 80),
+        ];
+        page
+    }
+
+    fn blank_window_list_views_calendar_counts(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_list_window(
+            jobs_with_calendar(ListViewKind::Calendar, true),
+            counted_month_calendar(false),
+            "2026-12-20",
+            window,
+            cx,
+        )
+        .into()
+    }
+
+    fn blank_window_list_views_calendar_counts_open(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = calendar_list_window(
+            jobs_with_calendar(ListViewKind::Calendar, true),
+            counted_month_calendar(true),
+            "2026-12-20",
+            window,
+            cx,
+        );
+        view.update(cx, |view, cx| {
+            let list = view.list().clone();
+            list.update(cx, |list, cx| {
+                list.open_calendar_day_for_picture("2026-12-15", window, cx);
+            });
+        });
+        view.into()
+    }
+
     fn sample_calendar_only_page() -> blank_core::Page {
         blank_core::Page {
             rows: vec![vec![calendar_block(
@@ -13896,6 +13972,18 @@ mod macos {
                 name: "window-page-calendar",
                 size: (1440.0, 900.0),
                 build: page_calendar_only,
+                hover: None,
+            },
+            Scene {
+                name: "list-calendar-counts",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_counts,
+                hover: None,
+            },
+            Scene {
+                name: "list-calendar-counts-open",
+                size: (1440.0, 900.0),
+                build: blank_window_list_views_calendar_counts_open,
                 hover: None,
             },
         ]
