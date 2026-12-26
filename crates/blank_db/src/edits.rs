@@ -1007,6 +1007,7 @@ async fn column_spec(
             "date" => (FieldKind::Date, Vec::new()),
             "timestamp" | "timestamptz" => (FieldKind::Moment, Vec::new()),
             "bool" => (FieldKind::Flag, Vec::new()),
+            "uuid" => (FieldKind::Text, Vec::new()),
             _ if type_kind == "e" => {
                 let labels: Vec<String> = sqlx::query_scalar(
                     "SELECT enumlabel::text FROM pg_enum \
