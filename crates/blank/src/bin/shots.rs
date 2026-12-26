@@ -2142,6 +2142,7 @@ mod macos {
                 time: false,
                 end: None,
             }),
+            days: Vec::new(),
             total,
         }
     }

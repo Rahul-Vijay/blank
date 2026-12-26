@@ -28,10 +28,11 @@ pub use edit::{
 pub use find::{Filter, ListQuery, SavedView, SortBy, ValueCount};
 pub use history::{History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
 pub use list::{
-    BOARD_CARDS, BoardCardRow, BoardColumnPage, BoardPage, BoardView, CalendarAdd, CalendarAddEnd,
-    CalendarItemRow, CalendarPage, CalendarView, ColumnKind, ColumnRoom, DayMove, LinkMove,
-    ListColumn, ListPage, ListViewKind, ListViews, SpanColumn, SpanMove, TimelinePage, TimelineRow,
-    TimelineView, columns_that_fit,
+    BOARD_CARDS, BoardCardRow, BoardColumnPage, BoardPage, BoardView, CALENDAR_DAY_ITEMS,
+    CALENDAR_MORE_ITEMS, CalendarAdd, CalendarAddEnd, CalendarDayPage, CalendarItemRow,
+    CalendarPage, CalendarView, ColumnKind, ColumnRoom, DayMove, LinkMove, ListColumn, ListPage,
+    ListViewKind, ListViews, SpanColumn, SpanMove, TimelinePage, TimelineRow, TimelineView,
+    columns_that_fit,
 };
 pub use list::{ListLook, LookRefusal};
 pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};

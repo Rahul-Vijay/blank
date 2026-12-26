@@ -471,6 +471,7 @@ pub(crate) async fn read_calendar(
     let total = (matched > items.len() as i64).then_some(matched.max(0) as u64);
     Ok(CalendarPage {
         items,
+        days: Vec::new(),
         move_day,
         add,
         total,

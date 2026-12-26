@@ -626,10 +626,19 @@ pub struct BoardCardRow {
     pub opens: Option<SheetRef>,
 }
 
-/// A calendar's items, as the window draws it: the items in a span of days, and how an
-/// item may be moved or a row added from a day.
+/// How many items a calendar day of a month reads at first.
+pub const CALENDAR_DAY_ITEMS: u32 = 8;
+/// How many more items of a calendar day a click reads, and how many an opened day shows
+/// at first.
+pub const CALENDAR_MORE_ITEMS: u32 = 50;
+
+/// A calendar's days, as the window draws it: each day in the span with its true count
+/// and its first items, and how an item may be moved or a row added from a day.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarPage {
+    /// The days that hold rows, each with its count and first items.
+    #[serde(default)]
+    pub days: Vec<CalendarDayPage>,
     /// One entry per row whose day falls in the span, at most 500.
     #[serde(default)]
     pub items: Vec<CalendarItemRow>,
@@ -642,6 +651,20 @@ pub struct CalendarPage {
     /// How many rows fall in the span in all, when more than `items` holds.
     #[serde(default)]
     pub total: Option<u64>,
+}
+
+/// One day of a list's calendar, read on its own: how many rows cover the day and its
+/// first items in the calendar's order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarDayPage {
+    /// The day as `YYYY-MM-DD`.
+    pub day: String,
+    /// How many rows cover the day under the process, search and filters.
+    #[serde(default)]
+    pub count: u64,
+    /// The day's first items, in the calendar's order.
+    #[serde(default)]
+    pub items: Vec<CalendarItemRow>,
 }
 
 /// One item of a list's calendar, from one row of its list.
