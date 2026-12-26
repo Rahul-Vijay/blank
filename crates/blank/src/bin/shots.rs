@@ -14475,17 +14475,6 @@ mod macos {
         format!("{shown}:{:02} {suffix}", minute % 60)
     }
 
-    /// The middle across day `index` of a list's week at 1440 × 900.
-    fn live_week_day_x(index: usize) -> f32 {
-        let width = (1440.0 - 52.0 - 10.0 - 56.0) / 7.0;
-        82.0 + (index as f32 + 0.5) * width
-    }
-
-    /// Where a minute sits down a list's week at 1440 × 900, scrolled to 7 am.
-    fn live_week_minute_y(minute: u16) -> f32 {
-        186.0 + (f32::from(minute) - 420.0) * 0.8
-    }
-
     fn settle(cx: &VisualTestAppContext) {
         for _ in 0..25 {
             cx.run_until_parked();
@@ -16468,7 +16457,14 @@ mod macos {
                         .map(|add| add.time)
                 })
                 .unwrap_or(false);
-            let half_hour = point(px(554.0), px(330.0));
+            let slot = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_week_time_bounds_for_scene(&target_day, 600, cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the week did not place its half hours"))?;
+            let half_hour = slot.center();
             cx.simulate_mouse_move(window, half_hour, None, Modifiers::default());
             settle(cx);
             cx.simulate_mouse_down(window, half_hour, MouseButton::Left, Modifiers::default());
@@ -16607,18 +16603,22 @@ mod macos {
             let source = page
                 .items
                 .iter()
-                .find(|item| {
-                    item.row_key.is_some()
-                        && calendar_day_number(&item.day).is_some_and(|number| {
-                            (first_number..first_number + 7).contains(&number)
-                        })
+                .find_map(|item| {
+                    let row_key = item.row_key.as_ref()?;
+                    if !calendar_day_number(&item.day)
+                        .is_some_and(|number| (first_number..first_number + 7).contains(&number))
+                    {
+                        return None;
+                    }
+                    let bounds = cx.read(|cx| {
+                        list_view
+                            .read(cx)
+                            .calendar_week_item_bounds_for_scene(row_key, cx)
+                    })?;
+                    Some((item.clone(), row_key.clone(), bounds))
                 })
-                .cloned()
                 .ok_or_else(|| anyhow::anyhow!("the week has no block to drag"))?;
-            let source_key = source
-                .row_key
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("the week block to drag has no row key"))?;
+            let (source, source_key, source_bounds) = source;
             let source_index = (calendar_day_number(&source.day).unwrap_or(first_number)
                 - first_number)
                 .clamp(0, 6) as usize;
@@ -16635,12 +16635,31 @@ mod macos {
                     minute - 60
                 }
             });
-            let press_y = source
-                .minute
-                .map_or(174.0, |minute| live_week_minute_y(minute) + 8.0);
-            let drop_y = target_minute.map_or(press_y, |minute| live_week_minute_y(minute) + 8.0);
-            let press = point(px(live_week_day_x(source_index)), px(press_y));
-            let drop = point(px(live_week_day_x(target_index)), px(drop_y));
+            let (press, drop) = if let Some(minute) = source.minute {
+                let minute = target_minute.unwrap_or(minute);
+                let slot = cx
+                    .read(|cx| {
+                        list_view.read(cx).calendar_week_time_bounds_for_scene(
+                            &target_day,
+                            minute,
+                            cx,
+                        )
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("the week did not place the target time"))?;
+                (
+                    point(source_bounds.center().x, source_bounds.top() + px(8.0)),
+                    point(slot.center().x, slot.top() + px(8.0)),
+                )
+            } else {
+                let drop = cx
+                    .read(|cx| {
+                        list_view
+                            .read(cx)
+                            .calendar_week_all_day_point_for_scene(&target_day, cx)
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("the week did not place the target day"))?;
+                (source_bounds.center(), drop)
+            };
             cx.simulate_mouse_down(window, press, MouseButton::Left, Modifiers::default());
             cx.simulate_mouse_move(
                 window,
@@ -16740,16 +16759,19 @@ mod macos {
                     .row_key
                     .clone()
                     .ok_or_else(|| anyhow::anyhow!("the week block to stretch has no row key"))?;
-                let day_index = (calendar_day_number(&source.day).unwrap_or(first_number)
-                    - first_number)
-                    .clamp(0, 6) as usize;
                 let start = source.minute.unwrap_or(0);
                 let end = source.end_minute.unwrap_or(start + 60);
-                let top = live_week_minute_y(start);
-                let height = ((end - start) as f32 * 0.8).max(22.0);
-                let x = live_week_day_x(day_index);
-                let from = point(px(x), px(top + height - 3.0));
-                let to = point(px(x), px(top + height + 21.0));
+                let bounds = cx
+                    .read(|cx| {
+                        list_view
+                            .read(cx)
+                            .calendar_week_item_bounds_for_scene(&source_key, cx)
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("the week did not place the block to stretch")
+                    })?;
+                let from = point(bounds.center().x, bounds.bottom() - px(3.0));
+                let to = point(from.x, from.y + px(24.0));
                 cx.simulate_mouse_down(window, from, MouseButton::Left, Modifiers::default());
                 cx.simulate_mouse_move(
                     window,
@@ -16834,14 +16856,24 @@ mod macos {
                 calendar_day_add(&week_span.1, 7)
                     .ok_or_else(|| anyhow::anyhow!("the week does not end on a day"))?,
             );
-            cx.simulate_click(window, point(px(1400.0), px(122.0)), Modifiers::default());
+            let next = cx
+                .read(|cx| list_view.read(cx).calendar_week_next_bounds_for_scene(cx))
+                .ok_or_else(|| anyhow::anyhow!("the week did not place its next button"))?;
+            cx.simulate_click(window, next.center(), Modifiers::default());
             wait_until(cx, "the calendar to turn to the next week", |cx| {
                 let list = list_view.read(cx);
                 list.calendar_span(cx).as_ref() == Some(&next_week)
                     && list.calendar_page() != Some(&week_page)
             })?;
             settle(cx);
-            cx.simulate_click(window, point(px(1364.0), px(122.0)), Modifiers::default());
+            let previous = cx
+                .read(|cx| {
+                    list_view
+                        .read(cx)
+                        .calendar_week_previous_bounds_for_scene(cx)
+                })
+                .ok_or_else(|| anyhow::anyhow!("the week did not place its previous button"))?;
+            cx.simulate_click(window, previous.center(), Modifiers::default());
             wait_until(cx, "the calendar to turn back to the week shown", |cx| {
                 let list = list_view.read(cx);
                 list.calendar_span(cx).as_ref() == Some(&week_span)
