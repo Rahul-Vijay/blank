@@ -335,6 +335,43 @@ impl FigureFormat {
         self
     }
 
+    /// Reads a `to_char` pattern such as `FM$999,990.00` as the words before and after a
+    /// figure and its number of decimals. A pattern with no digit says nothing.
+    pub fn from_pattern(pattern: &str) -> Self {
+        let cleaned = pattern.replace("FM", "");
+        let chars: Vec<char> = cleaned.chars().collect();
+        let Some(first) = chars.iter().position(|c| *c == '9' || *c == '0') else {
+            return Self::default();
+        };
+        let Some(last) = chars.iter().rposition(|c| *c == '9' || *c == '0') else {
+            return Self::default();
+        };
+        let prefix: String = chars[..first].iter().collect();
+        let suffix: String = chars[last + 1..].iter().collect();
+        let middle: String = chars[first..=last].iter().collect();
+        let decimals = middle
+            .split_once(['.', 'D'])
+            .map(|(_, fraction)| {
+                fraction
+                    .chars()
+                    .filter(|c| *c == '9' || *c == '0')
+                    .count()
+                    .min(2) as u8
+            })
+            .unwrap_or(0);
+        let mut format = Self::new();
+        if !prefix.is_empty() {
+            format = format.prefix(prefix);
+        }
+        if !suffix.is_empty() {
+            format = format.suffix(suffix);
+        }
+        if decimals > 0 {
+            format = format.decimals(decimals);
+        }
+        format
+    }
+
     /// The number of decimal places to show, kept between 0 and 2.
     pub(crate) fn decimal_places(&self) -> u8 {
         self.decimals.min(2)
