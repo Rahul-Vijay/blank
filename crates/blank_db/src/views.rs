@@ -215,7 +215,6 @@ async fn read_board_row(
 }
 
 /// Reads a list's board on `conn`, each column with its true count and its first cards.
-#[allow(dead_code)]
 async fn read_board_paged(
     conn: &mut PgConnection,
     asked: &BoardNarrow,
@@ -370,6 +369,7 @@ async fn read_board_paged(
 }
 
 /// Reads a list's board rows on `conn`.
+#[allow(dead_code)]
 pub(crate) async fn read_board(
     conn: &mut PgConnection,
     asked: &BoardNarrow,
@@ -789,7 +789,7 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<BoardPage>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            crate::lists::read_only(&db, async |conn| read_board(&mut *conn, &asked).await)
+            crate::lists::read_only(&db, async |conn| read_board_paged(&mut *conn, &asked).await)
                 .await
                 .context("read the list's board")
         })
