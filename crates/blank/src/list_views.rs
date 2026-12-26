@@ -1269,6 +1269,14 @@ impl ListView {
         if !self.shows_calendar() {
             return false;
         }
+        if self.views.calendar_mode == CalendarMode::Week {
+            if let Some(view) = self.views.week_view.as_ref() {
+                let handle = view.read(cx).focus_handle(cx);
+                handle.focus(window, cx);
+                cx.notify();
+            }
+            return true;
+        }
         if let Some(entry) = self.views.calendar_view.as_ref() {
             let handle = entry.view.read(cx).focus_handle(cx);
             handle.focus(window, cx);
