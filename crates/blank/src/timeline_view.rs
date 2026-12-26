@@ -117,6 +117,8 @@ const CLICK_SLOP: f32 = 4.0;
 const LINK_DOT: f32 = 8.0;
 const LINK_DOT_OFFSET: f32 = 8.0;
 const LINK_DOT_RING: f32 = 2.0;
+/// How close a click must be to an arrow's line to mark it.
+const ARROW_HIT: f32 = 5.0;
 /// How close to the days' side a dragged bar moves the view along, and how far each tick.
 const EDGE_ZONE: f32 = 48.0;
 const EDGE_STEP: f32 = 9.6;
@@ -353,6 +355,13 @@ fn render_more(
         .into_any_element()
 }
 
+/// The arrow marked for deleting: the earlier bar's id and the later row's key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MarkedArrow {
+    earlier_id: String,
+    later_row: Json,
+}
+
 /// One bar as the arrows between bars need it: its row, days, id and the bars before it.
 struct ArrowBar {
     row: usize,
@@ -360,6 +369,7 @@ struct ArrowBar {
     end: i64,
     id: Option<String>,
     after: Vec<String>,
+    key: Option<Json>,
 }
 
 /// Whether the bar at `to` may take a link from the bar at `from`: it cannot be itself,
@@ -452,6 +462,8 @@ fn paint_arrowhead(window: &mut Window, tip: Point<Pixels>, color: Hsla) {
 
 /// The line an arrow takes from one bar to another, and its tip.
 struct ArrowShape {
+    later: usize,
+    earlier_id: String,
     late: bool,
     segments: Vec<(Point<Pixels>, Point<Pixels>)>,
     tip: Point<Pixels>,
@@ -509,6 +521,8 @@ fn arrow_shapes(
                 segments.push((point(x2, yb), point(b_left, yb)));
             }
             shapes.push(ArrowShape {
+                later: later_index,
+                earlier_id: id.clone(),
                 late: later.start <= earlier.end,
                 segments,
                 tip: point(b_left, yb),
@@ -528,6 +542,7 @@ fn paint_dependencies(
     day_width: f32,
     scroll_y: f32,
     bars: &[ArrowBar],
+    marked: Option<&MarkedArrow>,
     colors: ThemeColors,
 ) {
     let days_left = bounds.left() + px(metrics.name_width);
@@ -538,7 +553,14 @@ fn paint_dependencies(
     let shapes = arrow_shapes(bounds, metrics, left, day_width, scroll_y, bars);
     window.with_content_mask(Some(ContentMask { bounds: days }), |window| {
         for shape in &shapes {
-            let color = if shape.late {
+            let is_marked = marked.is_some_and(|mark| {
+                mark.earlier_id == shape.earlier_id
+                    && bars.get(shape.later).and_then(|bar| bar.key.as_ref())
+                        == Some(&mark.later_row)
+            });
+            let color = if is_marked {
+                colors.main
+            } else if shape.late {
                 colors.bad
             } else {
                 colors.off_ink
@@ -549,6 +571,23 @@ fn paint_dependencies(
             paint_arrowhead(window, shape.tip, color);
         }
     });
+}
+
+/// How far a point is from a line segment.
+fn point_segment_distance(p: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>) -> f32 {
+    let px = f32::from(p.x - a.x);
+    let py = f32::from(p.y - a.y);
+    let bx = f32::from(b.x - a.x);
+    let by = f32::from(b.y - a.y);
+    let length = bx * bx + by * by;
+    let t = if length > 0.0 {
+        ((px * bx + py * by) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = px - bx * t;
+    let dy = py - by * t;
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// Paints a solid rectangle between two corners, when it has room.
@@ -731,6 +770,8 @@ pub struct TimelineView {
     link_drag: Option<LinkDrag>,
     /// The bar under the pointer that may take the dragged link.
     link_target: Option<usize>,
+    /// The arrow marked for deleting, if one is.
+    marked: Option<MarkedArrow>,
     /// Keeps the view following a dragged bar at its side.
     edge_scroll: Option<Task<()>>,
     /// The cursor the part asks for at the pointer.
@@ -795,6 +836,7 @@ impl TimelineView {
             drag: None,
             link_drag: None,
             link_target: None,
+            marked: None,
             edge_scroll: None,
             cursor: CursorStyle::Arrow,
             name_heading: name_heading.to_string(),
@@ -944,6 +986,7 @@ impl TimelineView {
             if !enabled {
                 self.link_drag = None;
                 self.link_target = None;
+                self.marked = None;
                 self.edge_scroll = None;
             }
             cx.notify();
@@ -1459,6 +1502,81 @@ impl TimelineView {
         CursorStyle::Arrow
     }
 
+    /// The bars as the arrows between them need them.
+    fn arrow_bars(&self) -> Vec<ArrowBar> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(row, entry)| {
+                let (start, end) = self.effective_days(row)?;
+                Some(ArrowBar {
+                    row,
+                    start,
+                    end,
+                    id: entry.bar.id.clone(),
+                    after: entry.bar.after.clone(),
+                    key: entry.bar.row.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The arrow under `position` that a click would mark, when linking is on.
+    fn arrow_mark_at(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        metrics: &Metrics,
+    ) -> Option<MarkedArrow> {
+        if !self.link_enabled {
+            return None;
+        }
+        let days_left = bounds.left() + px(metrics.name_width);
+        let days_right = days_left + px(metrics.days_width);
+        if position.x < days_left
+            || position.x > days_right
+            || position.y < bounds.top()
+            || position.y > bounds.bottom()
+        {
+            return None;
+        }
+        let left = self.shown_left(metrics);
+        let scroll_y = f32::from(self.rows_scroll.offset().y);
+        let bars = self.arrow_bars();
+        let shapes = arrow_shapes(
+            bounds,
+            *metrics,
+            left,
+            self.scale.day_width(),
+            scroll_y,
+            &bars,
+        );
+        let mut nearest: Option<(f32, MarkedArrow)> = None;
+        for shape in &shapes {
+            let Some(later_row) = bars.get(shape.later).and_then(|bar| bar.key.clone()) else {
+                continue;
+            };
+            let mut distance = f32::INFINITY;
+            for &(from, to) in &shape.segments {
+                distance = distance.min(point_segment_distance(position, from, to));
+            }
+            if distance <= ARROW_HIT
+                && nearest
+                    .as_ref()
+                    .is_none_or(|(closest, _)| distance < *closest)
+            {
+                nearest = Some((
+                    distance,
+                    MarkedArrow {
+                        earlier_id: shape.earlier_id.clone(),
+                        later_row,
+                    },
+                ));
+            }
+        }
+        nearest.map(|(_, mark)| mark)
+    }
+
     /// Notes a press: on an edge arrow, on a movable bar to drag it, or on a name or bar
     /// that opens something, which may be a click.
     fn pointer_down(
@@ -1469,6 +1587,9 @@ impl TimelineView {
     ) {
         self.pressed_row = None;
         self.pressed_arrow = None;
+        if self.marked.take().is_some() {
+            cx.notify();
+        }
         let Some(row) = self.row_at(bounds, position) else {
             return;
         };
@@ -1501,6 +1622,11 @@ impl TimelineView {
         }
         if let Some(side) = self.arrow_hit(row, &metrics, left, x_days, y_row) {
             self.pressed_arrow = Some((row, side, position));
+            return;
+        }
+        if let Some(mark) = self.arrow_mark_at(bounds, position, &metrics) {
+            self.marked = Some(mark);
+            cx.notify();
             return;
         }
         let Some((mode, on_bar)) = self.drag_zone(row, left, x_days, y_row) else {
@@ -2232,23 +2358,10 @@ impl Render for TimelineView {
                 .child(Tooltip::new(text))
                 .into_any_element()
         });
-        let arrow_bars: Vec<ArrowBar> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(row, entry)| {
-                let (start, end) = self.effective_days(row)?;
-                Some(ArrowBar {
-                    row,
-                    start,
-                    end,
-                    id: entry.bar.id.clone(),
-                    after: entry.bar.after.clone(),
-                })
-            })
-            .collect();
+        let arrow_bars = self.arrow_bars();
         let arrow_scroll = self.rows_scroll.clone();
         let arrow_width = scale.day_width();
+        let marked = self.marked.clone();
         let dependencies = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -2261,6 +2374,7 @@ impl Render for TimelineView {
                     arrow_width,
                     scroll_y,
                     &arrow_bars,
+                    marked.as_ref(),
                     colors,
                 );
             },
