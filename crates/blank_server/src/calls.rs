@@ -130,11 +130,25 @@ pub(crate) async fn answer(
         name if name == call::Board::NAME => {
             reply::<call::Board, _, _>(params, |asked: BoardOf| async move {
                 open(shared)?
-                    .board(blank_db::ListNarrow {
+                    .board(blank_db::BoardNarrow {
                         list: asked.list,
                         scope: asked.scope,
                         search: asked.search,
                         filters: asked.filters,
+                        showing: asked
+                            .showing
+                            .into_iter()
+                            .map(|column| blank_db::BoardColumnAsk {
+                                column: column.column,
+                                count: column.count,
+                            })
+                            .collect(),
+                        include: asked.include,
+                        more: asked.more.map(|more| blank_db::BoardColumnMore {
+                            column: more.column,
+                            offset: more.offset,
+                            limit: more.limit,
+                        }),
                     })
                     .await
                     .map_err(find_failed)

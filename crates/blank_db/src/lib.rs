@@ -48,7 +48,7 @@ pub use org_schema::SchemaItem;
 pub use owner::{Account, OwnerClaim};
 pub use proposals::{NewProposal, Proposal, ProposalStatus};
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
-pub use views::ListNarrow;
+pub use views::{BoardColumnAsk, BoardColumnMore, BoardNarrow, ListNarrow};
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
 /// The newest PostgreSQL 17 release available from the server archive.

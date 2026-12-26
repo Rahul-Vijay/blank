@@ -24,6 +24,44 @@ pub struct ListNarrow {
     pub filters: Vec<Filter>,
 }
 
+/// How many cards to read from the start of one board column.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BoardColumnAsk {
+    /// The column's value; `None` for rows with no value.
+    pub column: Option<String>,
+    /// How many cards to read from the start of the column.
+    pub count: u32,
+}
+
+/// One board column's cards to read after the cards already shown.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BoardColumnMore {
+    /// The column's value; `None` for rows with no value.
+    pub column: Option<String>,
+    /// How many cards of the column are already shown.
+    pub offset: u32,
+    /// How many cards to read after them.
+    pub limit: u32,
+}
+
+/// Which rows of a list's board to read, and how many cards of each column.
+pub struct BoardNarrow {
+    /// The list's id.
+    pub list: String,
+    /// The process whose rows to read, when only one.
+    pub scope: Option<String>,
+    /// Words every matching row must show.
+    pub search: Option<String>,
+    /// The conditions every matching row must hold.
+    pub filters: Vec<Filter>,
+    /// How many cards to read from each column's start; columns not named read 50.
+    pub showing: Vec<BoardColumnAsk>,
+    /// Row keys to keep among their column's cards even when beyond its first.
+    pub include: Vec<Json>,
+    /// When set, read one column's cards after the ones already shown.
+    pub more: Option<BoardColumnMore>,
+}
+
 type BoardRow = (
     Option<String>,
     String,
@@ -37,7 +75,7 @@ type BoardRow = (
 /// Reads a list's board rows on `conn`.
 pub(crate) async fn read_board(
     conn: &mut PgConnection,
-    asked: &ListNarrow,
+    asked: &BoardNarrow,
 ) -> anyhow::Result<BoardPage> {
     let settings = crate::lists::list_settings(&mut *conn, &asked.list).await?;
     let views = crate::lists::list_views_with(&mut *conn, &asked.list, settings.as_ref()).await?;
@@ -450,7 +488,7 @@ impl Database {
     /// Reads a list's board rows, narrowed by a process, search words and filters.
     pub fn board(
         &self,
-        asked: ListNarrow,
+        asked: BoardNarrow,
     ) -> impl Future<Output = anyhow::Result<BoardPage>> + Send + 'static {
         let db = self.clone();
         self.run(async move {

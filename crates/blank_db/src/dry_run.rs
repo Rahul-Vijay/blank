@@ -1146,11 +1146,14 @@ async fn load_screen(
                     if page.views.board.is_none() {
                         return Ok(Err(ScreenProblem::NoBoard));
                     }
-                    let narrow = crate::views::ListNarrow {
+                    let narrow = crate::views::BoardNarrow {
                         list: list.clone(),
                         scope: None,
                         search: None,
                         filters: Vec::new(),
+                        showing: Vec::new(),
+                        include: Vec::new(),
+                        more: None,
                     };
                     board = Some(Box::new(
                         crate::views::read_board(&mut *conn, &narrow).await?,
