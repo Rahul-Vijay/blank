@@ -8269,6 +8269,103 @@ mod macos {
         overview_window(window, cx).into()
     }
 
+    /// The page shown in the chart-period pictures: a bar chart with three periods and
+    /// a line chart with two beside a line chart without any.
+    fn sample_chart_periods_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [
+            [
+              {"kind":"chart","shape":"bar","title":"Jobs by month","periods":[
+                 {"name":"This year","labels":["Sep","Oct","Nov","Dec"],"series":[{"name":"Started","values":[6,9,7,11]},{"name":"Finished","values":[5,8,8,6]}]},
+                 {"name":"Last year","labels":["Sep","Oct","Nov","Dec"],"series":[{"name":"Started","values":[4,7,9,8]},{"name":"Finished","values":[3,6,7,7]}]},
+                 {"name":"Two years ago","labels":["Sep","Oct","Nov","Dec"],"series":[{"name":"Started","values":[5,5,8,10]},{"name":"Finished","values":[4,5,6,9]}]}
+              ]}
+            ],
+            [
+              {"kind":"chart","shape":"line","title":"Money in and out","periods":[
+                 {"name":"This year","labels":["Jul","Aug","Sep","Oct","Nov","Dec"],
+                  "series":[{"name":"In","values":[8200,9100,7600,10400,11800,12400]}]},
+                 {"name":"Last year","labels":["Jul","Aug","Sep","Oct","Nov","Dec"],
+                  "series":[{"name":"In","values":[7300,7800,8100,9200,10100,10900]}]}
+              ]},
+              {"kind":"chart","shape":"line","title":"Cash balance",
+               "labels":["Jul","Aug","Sep","Oct","Nov","Dec"],
+               "series":[{"name":"Balance","values":[4200,5100,4800,5900,6400,7100]}]}
+            ]
+          ]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample chart periods page reads")
+    }
+
+    fn page_chart_periods(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_chart_periods_page(), cx));
+        });
+        view.into()
+    }
+
+    fn page_chart_periods_third(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page().clone().update(cx, |page, cx| {
+                page.show(sample_chart_periods_page(), cx);
+                page.choose_period_for_scene(0, "Two years ago", cx);
+            });
+        });
+        view.into()
+    }
+
+    /// The page shown in the chart-title picture: a chart whose title opens the jobs list.
+    fn sample_chart_title_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [[
+            {"kind":"chart","shape":"bar","title":"Jobs by month","opens":{"list":"jobs"},
+             "labels":["Sep","Oct","Nov","Dec"],
+             "series":[{"name":"Started","values":[6,9,7,11]},{"name":"Finished","values":[5,8,8,6]}]}
+          ]]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample chart title page reads")
+    }
+
+    fn page_chart_title(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_chart_title_page(), cx));
+        });
+        view.into()
+    }
+
+    /// The page shown in the narrow chart picture: a 240 px chart whose period switch
+    /// does not fit beside its title.
+    fn sample_narrow_chart_page() -> blank_core::Page {
+        let built = r#"{
+          "rows": [[
+            {"kind":"chart","shape":"bar","title":"Jobs by month","width":240,"periods":[
+               {"name":"This year","labels":["Sep","Oct","Nov","Dec"],
+                "series":[{"name":"Started","values":[6,9,7,11]},{"name":"Finished","values":[5,8,8,6]}]},
+               {"name":"Last year","labels":["Sep","Oct","Nov","Dec"],
+                "series":[{"name":"Started","values":[4,7,9,8]},{"name":"Finished","values":[3,6,7,7]}]}
+            ]}
+          ]]
+        }"#;
+        blank_core::Page::from_json(built).expect("the sample narrow chart page reads")
+    }
+
+    fn page_chart_narrow(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = overview_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.page()
+                .clone()
+                .update(cx, |page, cx| page.show(sample_narrow_chart_page(), cx));
+        });
+        view.into()
+    }
+
     /// A field spec for the editable order sheet's pictures.
     fn edit_field(column: &str, kind: FieldKind, required: bool, choices: &[&str]) -> FieldSpec {
         FieldSpec {
@@ -12121,6 +12218,30 @@ mod macos {
                 name: "page-opening",
                 size: (1440.0, 900.0),
                 build: page_opening,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-periods",
+                size: (1440.0, 900.0),
+                build: page_chart_periods,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-periods-third",
+                size: (1440.0, 900.0),
+                build: page_chart_periods_third,
+                hover: None,
+            },
+            Scene {
+                name: "page-chart-title",
+                size: (1440.0, 900.0),
+                build: page_chart_title,
+                hover: Some((65.0, 120.0)),
+            },
+            Scene {
+                name: "page-chart-narrow",
+                size: (640.0, 480.0),
+                build: page_chart_narrow,
                 hover: None,
             },
             Scene {

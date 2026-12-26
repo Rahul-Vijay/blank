@@ -473,6 +473,34 @@ impl PageView {
         self.boards.first().cloned()
     }
 
+    /// Chooses the period `name` on the chart block at `index`, for the picture tool.
+    /// Returns whether the chart has that period.
+    pub fn choose_period_for_scene(
+        &mut self,
+        index: usize,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let State::Shown(page) = &self.state else {
+            return false;
+        };
+        let page = page.clone();
+        let has = page.rows.iter().flatten().nth(index).is_some_and(|block| {
+            matches!(
+                block,
+                Block::Chart { periods, .. }
+                    if periods.len() >= 2 && periods.iter().any(|period| period.name == name)
+            )
+        });
+        if !has {
+            return false;
+        }
+        self.chosen_periods.insert(index, name.to_string());
+        self.show_period_switches(&page, cx);
+        cx.notify();
+        true
+    }
+
     /// Starts the action block at `index` when it asks nothing, for the picture tool.
     /// Returns whether the action was started.
     pub fn run_action_for_scene(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
