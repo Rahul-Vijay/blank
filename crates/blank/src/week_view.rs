@@ -709,6 +709,9 @@ fn week_words(monday: Day) -> String {
 struct WeekScene {
     /// Each drawn item, by its row key as text.
     items: HashMap<String, Bounds<Pixels>>,
+    previous: Option<Bounds<Pixels>>,
+    next: Option<Bounds<Pixels>>,
+    switch: Option<Bounds<Pixels>>,
 }
 
 /// A week drawn with its days across and its hours down.
@@ -889,6 +892,29 @@ impl WeekView {
         let day = parse_day(day)?;
         let offset = days_from_civil(day) - days_from_civil(self.monday);
         (0..7).contains(&offset).then_some(offset as usize)
+    }
+
+    /// Where the week's previous button was drawn, for the walk-through.
+    pub fn previous_button_bounds_for_scene(&self) -> Option<Bounds<Pixels>> {
+        self.scene.borrow().previous
+    }
+
+    /// Where the week's next button was drawn, for the walk-through.
+    pub fn next_button_bounds_for_scene(&self) -> Option<Bounds<Pixels>> {
+        self.scene.borrow().next
+    }
+
+    /// Where a choice of the heading switch was drawn, for the walk-through.
+    pub fn switch_choice_point_for_scene(&self, key: &str) -> Option<Point<Pixels>> {
+        let bounds = self.scene.borrow().switch?;
+        let width = f32::from(bounds.size.width);
+        let x = f32::from(bounds.left())
+            + if key == "week" {
+                width * 0.75
+            } else {
+                width * 0.25
+            };
+        Some(point(px(x), bounds.center().y))
     }
 
     /// Puts a small view left of `Today` in the heading, or takes it away.
@@ -1772,6 +1798,28 @@ impl WeekView {
             .plain()
             .icon_only(icons::CHEVRON_RIGHT)
             .on_click(cx.listener(|this, _, window, cx| this.turn_week(1, window, cx)));
+        let has_switch = self.heading_switch.is_some();
+        let controls_scene = self.scene.clone();
+        let controls = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .when_some(self.heading_switch.clone(), |this, switch| {
+                this.child(switch)
+            })
+            .child(today_button)
+            .child(previous_button)
+            .child(next_button)
+            .on_children_prepainted(move |children, _, _| {
+                let mut scene = controls_scene.borrow_mut();
+                let offset = usize::from(has_switch);
+                if has_switch {
+                    scene.switch = children.first().copied();
+                }
+                scene.previous = children.get(offset + 1).copied();
+                scene.next = children.get(offset + 2).copied();
+            });
         div()
             .flex_none()
             .mt(px(8.0))
@@ -1787,19 +1835,7 @@ impl WeekView {
                     .text_color(colors.ink)
                     .child(week_words(self.monday)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.0))
-                    .when_some(self.heading_switch.clone(), |this, switch| {
-                        this.child(switch)
-                    })
-                    .child(today_button)
-                    .child(previous_button)
-                    .child(next_button),
-            )
+            .child(controls)
     }
 }
 
@@ -1833,6 +1869,9 @@ impl Render for WeekView {
         {
             let mut scene = self.scene.borrow_mut();
             scene.items.clear();
+            scene.previous = None;
+            scene.next = None;
+            scene.switch = None;
         }
         let colors = cx.theme().colors;
         let heading = self.heading_line(colors, cx);
