@@ -6,9 +6,9 @@ use gpui::{
 };
 
 use crate::charts::{
-    ChartMemory, ChartSeries, DrawContext, FigureFormat, PlotArea, axis_labels, build_scale,
-    draw_grid, draw_header, draw_no_data, draw_x_labels, fitting_labels, series_color,
-    track_pointer,
+    ChartBox, ChartBoxRow, ChartMemory, ChartSeries, DrawContext, FigureFormat, PlotArea,
+    axis_labels, build_scale, draw_chart_box, draw_grid, draw_header, draw_no_data, draw_x_labels,
+    fitting_labels, format_figure_with, series_color, track_pointer,
 };
 
 /// A line chart: one line per series through its values in label order.
@@ -183,7 +183,10 @@ fn draw_line_chart(
         }
         Some(first + nearest)
     });
-    let hovered = state.read(cx).hovered;
+    let (hovered, pointer) = {
+        let memory = state.read(cx);
+        (memory.hovered, memory.pointer)
+    };
     for (series_index, item) in series.iter().enumerate() {
         let color = series_color(ctx.colors, item, series_index);
         let mut builder =
@@ -263,6 +266,28 @@ fn draw_line_chart(
             window.paint_quad(
                 fill(inner, series_color(ctx.colors, item, series_index)).corner_radii(px(4.0)),
             );
+        }
+        if let Some(pointer) = pointer {
+            let fmt = ctx.format;
+            let rows: Vec<ChartBoxRow> = series
+                .iter()
+                .enumerate()
+                .filter_map(|(series_index, item)| {
+                    let v = item.values.get(index).copied().filter(|v| v.is_finite())?;
+                    let shown = item.shown.as_ref().and_then(|s| s.get(index));
+                    let figure = match shown.and_then(|text| text.as_ref()) {
+                        Some(text) => text.clone(),
+                        None => format_figure_with(v, fmt, fmt.decimal_places()).into(),
+                    };
+                    let color = Some(series_color(ctx.colors, item, series_index));
+                    Some((color, item.name.clone(), figure))
+                })
+                .collect();
+            let content = ChartBox {
+                label: labels.get(index).cloned(),
+                rows,
+            };
+            draw_chart_box(window, cx, ctx.bounds, pointer, &content, ctx.colors);
         }
     }
     draw_x_labels(

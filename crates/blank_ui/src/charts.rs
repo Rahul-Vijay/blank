@@ -1,8 +1,8 @@
 use blank_theme::ThemeColors;
 use gpui::{
-    App, Bounds, DispatchPhase, Entity, Font, FontStyle, FontWeight, Hsla, MouseExitEvent,
-    MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun, Window, fill,
-    point, px, size,
+    App, BorderStyle, Bounds, BoxShadow, Corners, DispatchPhase, Entity, Font, FontStyle,
+    FontWeight, Hsla, MouseExitEvent, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString,
+    TextAlign, TextRun, Window, fill, outline, point, px, size,
 };
 
 use crate::{UI_FONT, ui_font_features};
@@ -53,6 +53,114 @@ pub(crate) fn track_pointer(
         });
         window.refresh();
     });
+}
+
+const BOX_GAP: f32 = 12.0;
+const BOX_PAD: f32 = 8.0;
+const BOX_CORNER: f32 = 6.0;
+const BOX_STROKE: f32 = 12.0;
+const BOX_INNER_GAP: f32 = 6.0;
+const BOX_COLUMN_GAP: f32 = 12.0;
+const BOX_LINE_GAP: f32 = 4.0;
+const ZERO: Pixels = px(0.0);
+
+/// One row of the box: its colour stroke, name and figure.
+pub(crate) type ChartBoxRow = (Option<Hsla>, SharedString, SharedString);
+
+pub(crate) struct ChartBox {
+    pub label: Option<SharedString>,
+    pub rows: Vec<ChartBoxRow>,
+}
+
+fn box_position(pointer: Pixels, gap: Pixels, length: Pixels, low: Pixels, high: Pixels) -> Pixels {
+    let mut start = pointer + gap;
+    if start + length > high {
+        start = pointer - gap - length;
+    }
+    start.clamp(low, (high - length).max(low))
+}
+
+pub(crate) fn draw_chart_box(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    pointer: Point<Pixels>,
+    content: &ChartBox,
+    colors: &ThemeColors,
+) {
+    let pad = px(BOX_PAD);
+    let gap = px(BOX_GAP);
+    let soft = colors.soft;
+    let ink = colors.ink;
+    let on = |yes: bool| if yes { 1.0_f32 } else { 0.0_f32 };
+    let max = (bounds.size.width - pad * 2.0).max(ZERO);
+    let lbl = content
+        .label
+        .as_ref()
+        .map(|t| ellipsize(window, t, max, META, soft));
+    let lbl_w = lbl
+        .as_ref()
+        .map_or(ZERO, |t| text_width(window, t, META, soft));
+    let fig_w = content
+        .rows
+        .iter()
+        .map(|r| text_width(window, &r.2, STRONG, ink))
+        .fold(ZERO, Pixels::max);
+    let (stroke, gap_in) = (px(BOX_STROKE), px(BOX_INNER_GAP));
+    let fig_part = fig_w + px(BOX_COLUMN_GAP) * on(fig_w > ZERO);
+    let fixed = stroke + gap_in + fig_part;
+    let name_max = (max - fixed).max(ZERO);
+    let mut names = Vec::with_capacity(content.rows.len());
+    let mut names_w = ZERO;
+    for row in &content.rows {
+        let name = ellipsize(window, &row.1, name_max, BODY, soft);
+        names_w = names_w.max(text_width(window, &name, BODY, soft));
+        names.push(name);
+    }
+    let inner_w = lbl_w.max(fixed + names_w).min(max);
+    let box_w = inner_w + pad * 2.0;
+    let lbl_h = px(META.line_height) * on(lbl.is_some());
+    let gap_h = px(BOX_LINE_GAP) * on(lbl.is_some() && !content.rows.is_empty());
+    let box_h = pad * 2.0 + lbl_h + gap_h + px(BODY.line_height * content.rows.len() as f32);
+    let left = box_position(pointer.x, gap, box_w, bounds.left(), bounds.right());
+    let top = box_position(pointer.y, gap, box_h, bounds.top(), bounds.bottom());
+    let corner: Corners<Pixels> = px(BOX_CORNER).into();
+    let box_bounds = Bounds::new(point(left, top), size(box_w, box_h));
+    let shadow = [BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0))];
+    window.paint_drop_shadows(box_bounds, corner, &shadow);
+    window.paint_quad(fill(box_bounds, colors.raise).corner_radii(corner));
+    let border = outline(box_bounds, colors.edge, BorderStyle::Solid).corner_radii(corner);
+    window.paint_quad(border);
+    macro_rules! box_text {
+        ($text:expr, $style:expr, $color:expr, $at:expr) => {{
+            let line = shape_line(window, $text, $style, $color);
+            let _ = line.paint(
+                $at,
+                px($style.line_height),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }};
+    }
+    let mut y = top + pad;
+    if let Some(label) = &lbl {
+        box_text!(label, META, soft, point(left + pad, y));
+        y += lbl_h + gap_h;
+    }
+    let figure_x = left + pad + inner_w - fig_w;
+    for (index, (color, _, figure)) in content.rows.iter().enumerate() {
+        if let Some(color) = color {
+            let stroke_y = y + px((BODY.line_height - 2.0) * 0.5);
+            let mark = Bounds::new(point(left + pad, stroke_y), size(stroke, px(2.0)));
+            window.paint_quad(fill(mark, *color).corner_radii(px(1.0)));
+        }
+        let name_x = left + pad + stroke + gap_in;
+        box_text!(&names[index], BODY, soft, point(name_x, y));
+        box_text!(figure, STRONG, ink, point(figure_x, y));
+        y += px(BODY.line_height);
+    }
 }
 
 /// The painted text styles shared by the charts.
