@@ -86,6 +86,12 @@ mod macos {
     /// Where the `List` choice of a list's view switch sits in a 1440 × 900 window.
     const LIST_VIEW_CLICK: (f32, f32) = (974.0, 72.0);
 
+    /// Where the view switch's choices sit when the list also has a timeline, in a
+    /// 1440 × 900 window.
+    const TIMELINE_LIST_CLICK: (f32, f32) = (880.0, 72.0);
+    const TIMELINE_BOARD_CLICK: (f32, f32) = (952.0, 72.0);
+    const TIMELINE_CALENDAR_CLICK: (f32, f32) = (1040.0, 72.0);
+
     /// The list the first-run stand-in prepares.
     const FIRST_RUN_LIST_NAME: &str = "Orders";
 
@@ -15386,9 +15392,20 @@ mod macos {
         }
         if let Some((id, name, list_view)) = with_board {
             let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
+            let timeline_added = cx.read(|cx| list_view.read(cx).has_timeline());
+            let board_click = if timeline_added {
+                TIMELINE_BOARD_CLICK
+            } else {
+                BOARD_VIEW_CLICK
+            };
+            let list_click = if timeline_added {
+                TIMELINE_LIST_CLICK
+            } else {
+                LIST_VIEW_CLICK
+            };
             cx.simulate_click(
                 window.into(),
-                point(px(BOARD_VIEW_CLICK.0), px(BOARD_VIEW_CLICK.1)),
+                point(px(board_click.0), px(board_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list's board to be chosen", |cx| {
@@ -15606,7 +15623,7 @@ mod macos {
             }
             cx.simulate_click(
                 window.into(),
-                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                point(px(list_click.0), px(list_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list to be shown again", |cx| {
@@ -15621,7 +15638,7 @@ mod macos {
             ));
             cx.simulate_click(
                 window.into(),
-                point(px(BOARD_VIEW_CLICK.0), px(BOARD_VIEW_CLICK.1)),
+                point(px(board_click.0), px(board_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list's board to be chosen again", |cx| {
@@ -15653,7 +15670,7 @@ mod macos {
             ));
             cx.simulate_click(
                 again_window,
-                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                point(px(list_click.0), px(list_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "returning the list to its rows", |cx| {
@@ -15687,9 +15704,20 @@ mod macos {
         }
         if let Some((name, list_view)) = with_calendar {
             let rows_before = cx.read(|cx| list_view.read(cx).row_count()).unwrap_or(0);
+            let timeline_added = cx.read(|cx| list_view.read(cx).has_timeline());
+            let calendar_click = if timeline_added {
+                TIMELINE_CALENDAR_CLICK
+            } else {
+                CALENDAR_VIEW_CLICK
+            };
+            let list_click = if timeline_added {
+                TIMELINE_LIST_CLICK
+            } else {
+                LIST_VIEW_CLICK
+            };
             cx.simulate_click(
                 window,
-                point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
+                point(px(calendar_click.0), px(calendar_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list's calendar to be chosen", |cx| {
@@ -15768,7 +15796,7 @@ mod macos {
             ));
             cx.simulate_click(
                 window,
-                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                point(px(list_click.0), px(list_click.1)),
                 Modifiers::default(),
             );
             wait_until(
@@ -15823,7 +15851,7 @@ mod macos {
 
             cx.simulate_click(
                 window,
-                point(px(CALENDAR_VIEW_CLICK.0), px(CALENDAR_VIEW_CLICK.1)),
+                point(px(calendar_click.0), px(calendar_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list's calendar again for dragging", |cx| {
@@ -15961,7 +15989,7 @@ mod macos {
 
             cx.simulate_click(
                 window,
-                point(px(LIST_VIEW_CLICK.0), px(LIST_VIEW_CLICK.1)),
+                point(px(list_click.0), px(list_click.1)),
                 Modifiers::default(),
             );
             wait_until(cx, "the list to be shown again after its calendar", |cx| {
