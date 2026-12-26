@@ -72,6 +72,103 @@ type BoardRow = (
     Option<String>,
     i64,
 );
+
+type BoardCardDb = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+/// What every board column read narrows by.
+#[allow(dead_code)]
+struct BoardQuery<'a> {
+    list: &'a str,
+    scope: Option<&'a str>,
+    words: &'a [String],
+    filters: &'a str,
+    kinds: &'a [String],
+}
+
+/// Turns one row `blank.list_board_cards` gave into a card. `None` when the row holds no
+/// card, only a column's count.
+fn board_card(
+    by_value: Option<String>,
+    name: Option<String>,
+    detail: Option<String>,
+    amount: Option<String>,
+    row_key: Option<String>,
+    open_kind: Option<String>,
+    open_key: Option<String>,
+    kinds: &[String],
+) -> anyhow::Result<Option<BoardCardRow>> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let opens = match (open_kind, open_key) {
+        (Some(kind), Some(key)) if kinds.iter().any(|known| known == &kind) => {
+            Some(SheetRef { kind, key })
+        }
+        _ => None,
+    };
+    Ok(Some(BoardCardRow {
+        column: by_value,
+        name,
+        detail: detail.unwrap_or_default(),
+        amount: amount.unwrap_or_default(),
+        row_key: crate::edits::parse_row_key(row_key.as_deref())?,
+        opens,
+    }))
+}
+
+/// Reads one page of one board column's cards and how many rows the column holds in all.
+#[allow(dead_code)]
+async fn read_board_column(
+    conn: &mut PgConnection,
+    query: &BoardQuery<'_>,
+    column: Option<&str>,
+    offset: u32,
+    limit: u32,
+) -> anyhow::Result<(u64, Vec<BoardCardRow>)> {
+    let rows: Vec<BoardCardDb> = sqlx::query_as(
+        "SELECT by_value, name, detail, amount, row_key::text, open_kind, open_key, total \
+           FROM blank.list_board_cards($1, $2, $3, $4::text[], $5::jsonb, $6, $7)",
+    )
+    .bind(query.list)
+    .bind(column)
+    .bind(query.scope)
+    .bind(query.words)
+    .bind(query.filters)
+    .bind(i32::try_from(offset).unwrap_or(i32::MAX))
+    .bind(i32::try_from(limit).unwrap_or(i32::MAX))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(crate::finds::map_find_error)
+    .context("read a board column's cards")?;
+    let mut total = 0u64;
+    let mut cards = Vec::new();
+    for (by_value, name, detail, amount, row_key, open_kind, open_key, count) in rows {
+        total = u64::try_from(count).unwrap_or(0);
+        if let Some(card) = board_card(
+            by_value,
+            name,
+            detail,
+            amount,
+            row_key,
+            open_kind,
+            open_key,
+            query.kinds,
+        )? {
+            cards.push(card);
+        }
+    }
+    Ok((total, cards))
+}
+
 /// Reads a list's board rows on `conn`.
 pub(crate) async fn read_board(
     conn: &mut PgConnection,

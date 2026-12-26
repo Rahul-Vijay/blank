@@ -28,7 +28,7 @@ pub use edit::{
 pub use find::{Filter, ListQuery, SavedView, SortBy, ValueCount};
 pub use history::{History, HistoryChange, HistoryEntry, HistoryWhat, HistoryWho};
 pub use list::{
-    BoardCardRow, BoardColumnPage, BoardPage, BoardView, CalendarAdd, CalendarAddEnd,
+    BOARD_CARDS, BoardCardRow, BoardColumnPage, BoardPage, BoardView, CalendarAdd, CalendarAddEnd,
     CalendarItemRow, CalendarPage, CalendarView, ColumnKind, ColumnRoom, DayMove, LinkMove,
     ListColumn, ListPage, ListViewKind, ListViews, SpanColumn, SpanMove, TimelinePage, TimelineRow,
     TimelineView, columns_that_fit,

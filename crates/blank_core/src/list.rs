@@ -518,6 +518,10 @@ pub struct ListPage {
     pub views: Box<ListViews>,
 }
 
+/// How many cards each column of a list's board reads at first, and how many more a
+/// click reads.
+pub const BOARD_CARDS: u32 = 50;
+
 /// A board's rows, as the window draws it: the board's columns in order, its cards, and
 /// how a card may be moved.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
