@@ -689,6 +689,9 @@ pub(crate) fn draw_title(
     title: &str,
     colors: &ThemeColors,
 ) -> Pixels {
+    if title.is_empty() {
+        return bounds.top();
+    }
     paint_title(window, cx, bounds, title, bounds.size.width, colors);
     bounds.top() + px(STRONG.line_height)
 }
@@ -793,10 +796,14 @@ pub(crate) fn draw_header(
     colors: &ThemeColors,
 ) -> Pixels {
     let title_top = bounds.top();
+    let has_title = !title.is_empty();
     let title_bottom = title_top + px(STRONG.line_height);
     if series.len() <= 1 {
-        paint_title(window, cx, bounds, title, bounds.size.width, colors);
-        return title_bottom;
+        if has_title {
+            paint_title(window, cx, bounds, title, bounds.size.width, colors);
+            return title_bottom;
+        }
+        return title_top;
     }
     let max_name_width = (bounds.size.width - px(LEGEND_SQUARE + LEGEND_TEXT_GAP)).max(px(0.0));
     let names: Vec<SharedString> = series
@@ -810,8 +817,7 @@ pub(crate) fn draw_header(
     let entries_width = widths.iter().copied().sum::<Pixels>()
         + px(LEGEND_ENTRY_GAP) * (widths.len().saturating_sub(1) as f32);
     let title_width = bounds.size.width - entries_width - px(16.0);
-    let fits_on_title =
-        entries_width <= bounds.size.width && (title.is_empty() || title_width >= px(80.0));
+    let fits_on_title = has_title && entries_width <= bounds.size.width && title_width >= px(80.0);
     if fits_on_title {
         paint_title(window, cx, bounds, title, title_width, colors);
         let mut left = bounds.right() - entries_width;
@@ -823,8 +829,14 @@ pub(crate) fn draw_header(
         }
         return title_bottom;
     }
-    paint_title(window, cx, bounds, title, bounds.size.width, colors);
-    let legend_top = title_bottom + px(6.0);
+    if has_title {
+        paint_title(window, cx, bounds, title, bounds.size.width, colors);
+    }
+    let legend_top = if has_title {
+        title_bottom + px(6.0)
+    } else {
+        title_top
+    };
     let mut cursor = LegendCursor {
         x: bounds.left(),
         line: 0,
