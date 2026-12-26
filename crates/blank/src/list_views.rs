@@ -1222,7 +1222,7 @@ fn calendar_block(page: &CalendarPage) -> Block {
             };
             CalendarItem {
                 day: row.day.clone(),
-                end: None,
+                end: row.end_day.clone(),
                 name: row.name.clone(),
                 detail,
                 sheet: row.opens.as_ref().map(|at| at.kind.clone()),
