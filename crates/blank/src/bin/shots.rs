@@ -11074,6 +11074,59 @@ mod macos {
         timeline_view_scene(timeline_sample_bars(), Some("weeks"), true, true, cx)
     }
 
+    /// The bars of the link pictures: two come after the first, one stands alone.
+    fn timeline_link_bars() -> Vec<blank::timeline_view::TimelineBar> {
+        timeline_bars(&[
+            (
+                1,
+                "crestline",
+                "Crestline Roof",
+                "North slope replacement",
+                Some("2026-12-14"),
+                Some("2026-12-18"),
+                &[],
+            ),
+            (
+                2,
+                "kestrel",
+                "Kestrel Foods",
+                "Flat roof coating",
+                Some("2026-12-20"),
+                Some("2026-12-24"),
+                &["crestline"],
+            ),
+            (
+                3,
+                "harbor",
+                "Harbor Plumbing",
+                "Yearly inspection",
+                Some("2026-12-27"),
+                Some("2026-12-30"),
+                &[],
+            ),
+            (
+                4,
+                "marlow",
+                "Marlow Bakery",
+                "Skylight leak",
+                Some("2026-12-28"),
+                Some("2027-01-02"),
+                &["crestline", "kestrel"],
+            ),
+        ])
+    }
+
+    fn timeline_link_scene(_window: &mut Window, cx: &mut App) -> AnyView {
+        let bars = timeline_link_bars();
+        let timeline = cx.new(move |cx| {
+            let mut view = blank::timeline_view::TimelineView::new("2026-12-20", "Job", cx);
+            view.show(&bars, cx);
+            view.set_link_enabled(true, cx);
+            view
+        });
+        cx.new(|_| TimelineScene { timeline }).into()
+    }
+
     /// One page of the long leads list: `total` matching rows, `per_page` a page.
     fn long_list_page(page_no: usize, per_page: u32, total: u64) -> ListPage {
         let cell = |value: &str| Some(value.to_string());
@@ -13546,6 +13599,12 @@ mod macos {
                 build: page_timeline_window,
                 hover: Some((430.0, 325.0)),
             },
+            Scene {
+                name: "timeline-link-dot",
+                size: (1440.0, 900.0),
+                build: timeline_link_scene,
+                hover: Some((452.4, 114.0)),
+            },
         ]
     }
 
@@ -13918,6 +13977,27 @@ mod macos {
                 build: week_stretch,
                 from: (175.0, 517.0),
                 to: (175.0, 616.0),
+            },
+            DragScene {
+                name: "timeline-link-draw",
+                size: (1440.0, 900.0),
+                build: timeline_link_scene,
+                from: (490.4, 114.0),
+                to: (602.4, 186.0),
+            },
+            DragScene {
+                name: "timeline-link-draw-blocked",
+                size: (1440.0, 900.0),
+                build: timeline_link_scene,
+                from: (562.4, 150.0),
+                to: (626.4, 222.0),
+            },
+            DragScene {
+                name: "timeline-link-marked",
+                size: (1440.0, 900.0),
+                build: timeline_link_scene,
+                from: (490.4, 168.0),
+                to: (490.4, 168.0),
             },
         ]
     }
