@@ -63,6 +63,11 @@ pub enum TimelineEvent {
         row: Json,
         after: String,
     },
+    /// A marked arrow is to go: the later row and the earlier bar's id.
+    Unlinked {
+        row: Json,
+        after: String,
+    },
 }
 
 /// The quiet button and count under a timeline's last row.
@@ -1969,31 +1974,49 @@ impl TimelineView {
         self.go_today(window, cx);
     }
 
-    /// Escape stops a drag in progress and puts the bar or link back.
+    /// Escape stops a drag in progress or takes the mark away; Backspace or Delete takes
+    /// a marked arrow away.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key != "escape" {
-            return;
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                let mut handled = false;
+                if self.link_drag.take().is_some() {
+                    self.edge_scroll = None;
+                    self.link_target = None;
+                    handled = true;
+                }
+                if self.marked.take().is_some() {
+                    handled = true;
+                }
+                if self.drag.take().is_some() {
+                    self.edge_scroll = None;
+                    handled = true;
+                }
+                if !handled {
+                    return;
+                }
+                self.cursor = CursorStyle::Arrow;
+                cx.notify();
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+            "backspace" | "delete" => {
+                if !self.link_enabled {
+                    return;
+                }
+                let Some(mark) = self.marked.take() else {
+                    return;
+                };
+                cx.notify();
+                cx.stop_propagation();
+                window.prevent_default();
+                cx.emit(TimelineEvent::Unlinked {
+                    row: mark.later_row,
+                    after: mark.earlier_id,
+                });
+            }
+            _ => {}
         }
-        let mut handled = false;
-        if self.link_drag.take().is_some() {
-            self.edge_scroll = None;
-            self.link_target = None;
-            handled = true;
-        }
-        if self.marked.take().is_some() {
-            handled = true;
-        }
-        if self.drag.take().is_some() {
-            self.edge_scroll = None;
-            handled = true;
-        }
-        if !handled {
-            return;
-        }
-        self.cursor = CursorStyle::Arrow;
-        cx.notify();
-        cx.stop_propagation();
-        window.prevent_default();
     }
 
     /// One row: its name and detail at the left, its bar at its days.

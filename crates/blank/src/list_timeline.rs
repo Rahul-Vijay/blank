@@ -483,6 +483,7 @@ impl ListView {
             }
             TimelineEvent::ShowMore => self.timeline_more(cx),
             TimelineEvent::Linked { row, after } => self.timeline_linked(row, after, cx),
+            TimelineEvent::Unlinked { row, after } => self.timeline_unlinked(row, after, cx),
         }
     }
 
@@ -641,6 +642,24 @@ impl ListView {
         };
         let mut set = JsonMap::new();
         set.insert(link.column.clone(), Json::String(after.to_string()));
+        let mut change = JsonMap::new();
+        change.insert("op".to_string(), Json::String("update".to_string()));
+        change.insert("table".to_string(), Json::String(link.table));
+        change.insert("key".to_string(), row.clone());
+        change.insert("set".to_string(), Json::Object(set));
+        self.send_timeline_change(Json::Object(change), cx);
+    }
+
+    /// Sends the change that takes a row out from after the arrow marked on it.
+    fn timeline_unlinked(&mut self, row: &Json, _after: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.views.timeline.page.clone() else {
+            return;
+        };
+        let Some(link) = page.link.clone() else {
+            return;
+        };
+        let mut set = JsonMap::new();
+        set.insert(link.column.clone(), Json::Null);
         let mut change = JsonMap::new();
         change.insert("op".to_string(), Json::String("update".to_string()));
         change.insert("table".to_string(), Json::String(link.table));
