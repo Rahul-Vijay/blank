@@ -1,11 +1,13 @@
 //! How a chart block on a page is drawn.
 
 use blank_core::{
-    ChartColor as CoreChartColor, ChartPeriod, ChartSeries as CoreChartSeries, ChartShape, Open,
+    ChartColor as CoreChartColor, ChartPeriod, ChartSeries as CoreChartSeries, ChartShape,
+    ChartTarget as CoreChartTarget, Open,
 };
 use blank_theme::ThemeColors;
 use blank_ui::{
-    BarChart, ChartColor, ChartSeries, FigureFormat, LineChart, Segmented, ShareChart, TextStyles,
+    BarChart, ChartColor, ChartSeries, ChartTarget, FigureFormat, LineChart, Segmented, ShareChart,
+    TextStyles,
 };
 use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*, px};
 
@@ -25,6 +27,18 @@ fn chart_color(color: CoreChartColor) -> ChartColor {
         CoreChartColor::Green => ChartColor::Green,
         CoreChartColor::Grey => ChartColor::Grey,
     }
+}
+
+/// A target handed from a chart block to its drawing.
+fn chart_target(target: &CoreChartTarget) -> ChartTarget {
+    let mut drawn = ChartTarget::new(target.value.as_f64().unwrap_or(0.0));
+    if let Some(label) = &target.label {
+        drawn = drawn.label(label.clone());
+    }
+    if !target.shown.is_empty() {
+        drawn = drawn.shown(target.shown.clone());
+    }
+    drawn
 }
 
 /// The title line of a chart whose title the page draws, as a short list's heading
@@ -100,6 +114,7 @@ pub(crate) fn chart_block(
     core_series: &[CoreChartSeries],
     core_colors: &[Option<CoreChartColor>],
     format: Option<&str>,
+    target: Option<&CoreChartTarget>,
     opens: Option<&Open>,
     opens_each: &[Option<Open>],
     periods: &[ChartPeriod],
@@ -110,15 +125,20 @@ pub(crate) fn chart_block(
     cx: &mut Context<PageView>,
 ) -> AnyElement {
     let has_periods = periods.len() >= 2;
-    let (labels, core_series, opens_each): (&[String], &[CoreChartSeries], &[Option<Open>]) =
-        if has_periods {
-            let period = periods
-                .get(chosen_period.unwrap_or(0))
-                .unwrap_or(&periods[0]);
-            (&period.labels, &period.series, &period.opens_each)
-        } else {
-            (labels, core_series, opens_each)
-        };
+    let period = has_periods.then(|| {
+        periods
+            .get(chosen_period.unwrap_or(0))
+            .unwrap_or(&periods[0])
+    });
+    let (labels, core_series, opens_each) = match period {
+        Some(period) => (
+            period.labels.as_slice(),
+            period.series.as_slice(),
+            period.opens_each.as_slice(),
+        ),
+        None => (labels, core_series, opens_each),
+    };
+    let target = period.and_then(|period| period.target.as_ref()).or(target);
     let series: Vec<ChartSeries> = core_series
         .iter()
         .map(|series| {
@@ -159,6 +179,9 @@ pub(crate) fn chart_block(
                 .labels(labels)
                 .series(series)
                 .format(figure_format.clone());
+            if let Some(target) = target {
+                chart = chart.target(chart_target(target));
+            }
             if clickable {
                 chart = chart.on_click(open_label(clicks.clone(), cx));
             }
@@ -170,6 +193,9 @@ pub(crate) fn chart_block(
                 .labels(labels)
                 .series(series)
                 .format(figure_format.clone());
+            if let Some(target) = target {
+                chart = chart.target(chart_target(target));
+            }
             if clickable {
                 chart = chart.on_click(open_label(clicks.clone(), cx));
             }
