@@ -7097,6 +7097,97 @@ mod macos {
         )
     }
 
+    /// The items of the month pictures with bars: one began before the grid, one runs
+    /// over a weekend into the next week, and two share days.
+    fn calendar_bar_items() -> Vec<blank_core::CalendarItem> {
+        let bar = |day: &str, end: &str, name: &str, detail: &str, key: &str| {
+            let mut item = calendar_item(day, name, detail, key);
+            item.end = Some(end.to_string());
+            item
+        };
+        vec![
+            bar(
+                "2026-11-25",
+                "2026-12-02",
+                "Harbor Plumbing yearly inspection",
+                "North wing",
+                "t4-1",
+            ),
+            bar(
+                "2026-12-09",
+                "2026-12-15",
+                "Crestline Roof north slope",
+                "Crew of three",
+                "t4-2",
+            ),
+            bar(
+                "2026-12-14",
+                "2026-12-18",
+                "Bayside Freight gutter run",
+                "East warehouse",
+                "t4-3",
+            ),
+            calendar_item(
+                "2026-12-04",
+                "Kestrel Foods inspection",
+                "Site visit, 9:00",
+                "t4-4",
+            ),
+            calendar_item("2026-12-09", "Invoice 1039 due", "£725", "t4-5"),
+            calendar_item(
+                "2026-12-15",
+                "Crestline Roof site check",
+                "Confirm access",
+                "t4-6",
+            ),
+            calendar_item("2026-12-17", "Summit HVAC site visit", "Plant room", "t4-7"),
+            calendar_item(
+                "2026-12-23",
+                "Northstar Co. invoice 1041 due",
+                "£2,400",
+                "t4-8",
+            ),
+        ]
+    }
+
+    fn calendar_bars(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_bar_items()),
+            "2026-12-20",
+            false,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_bars_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        calendar_scene(
+            calendar_block("Visits and due dates", calendar_bar_items()),
+            "2026-12-20",
+            true,
+            window,
+            cx,
+        )
+    }
+
+    fn calendar_bars_more(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut items = calendar_bar_items();
+        for (key, name, detail) in [
+            ("t4-9", "Alder & Finch Dental roof check", "Second visit"),
+            ("t4-10", "Ironwood Storage quote", "Follow up"),
+            ("t4-11", "Redwood Solar panel mounts", "Roof check"),
+        ] {
+            items.push(calendar_item("2026-12-15", name, detail, key));
+        }
+        calendar_scene(
+            calendar_block("Visits and due dates", items),
+            "2026-12-20",
+            false,
+            window,
+            cx,
+        )
+    }
+
     /// The sample workspace with an Overview page after Today and before its lists.
     fn overview_workspace() -> Workspace {
         let mut workspace = sample_workspace();
@@ -10641,6 +10732,18 @@ mod macos {
                 hover: None,
             },
             Scene {
+                name: "calendar-bars",
+                size: (1200.0, 960.0),
+                build: calendar_bars,
+                hover: None,
+            },
+            Scene {
+                name: "calendar-bars-more",
+                size: (1200.0, 960.0),
+                build: calendar_bars_more,
+                hover: None,
+            },
+            Scene {
                 name: "page-overview",
                 size: (1440.0, 900.0),
                 build: page_overview,
@@ -11424,6 +11527,12 @@ mod macos {
                 size: (1200.0, 760.0),
                 build: calendar_next_month,
                 keys: "pagedown",
+            },
+            KeyScene {
+                name: "calendar-bars-day-open",
+                size: (1200.0, 960.0),
+                build: calendar_bars_keys,
+                keys: "up right right enter",
             },
             KeyScene {
                 name: "page-number-tile-focused",
