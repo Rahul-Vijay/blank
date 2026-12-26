@@ -86,6 +86,9 @@ mod macos {
     /// Where the `List` choice of a list's view switch sits in a 1440 × 900 window.
     const LIST_VIEW_CLICK: (f32, f32) = (974.0, 72.0);
 
+    /// Where the `Timeline` choice of a list's view switch sits in a 1440 × 900 window.
+    const TIMELINE_VIEW_CLICK: (f32, f32) = (1135.0, 72.0);
+
     /// Where the view switch's choices sit when the list also has a timeline, in a
     /// 1440 × 900 window.
     const TIMELINE_LIST_CLICK: (f32, f32) = (880.0, 72.0);
@@ -14232,6 +14235,13 @@ mod macos {
         listed: Option<String>,
     }
 
+    /// What the steps on a list with a timeline did.
+    #[derive(Default)]
+    struct TimelineOutcome {
+        /// Clicking Timeline and the rows shown.
+        opened: Option<String>,
+    }
+
     /// What the steps on a list with a board did.
     #[derive(Default)]
     struct BoardOutcome {
@@ -14267,6 +14277,7 @@ mod macos {
         HandOutcome,
         BoardOutcome,
         CalendarOutcome,
+        TimelineOutcome,
         Option<String>,
         Vec<String>,
     );
@@ -16114,6 +16125,51 @@ mod macos {
             cx.update_window(window, |_, window, _| window.remove_window())?;
         }
 
+        let (timeline_window, timeline_view) = open_live_window(cx, store)?;
+        let window = timeline_window;
+        let view = timeline_view;
+        let mut timeline = TimelineOutcome::default();
+        let mut with_timeline = None;
+        for list in &lists {
+            let id = list.id.clone();
+            cx.update(|cx| {
+                view.update(cx, |view, cx| view.go_to(Place::List(id.clone()), cx));
+            });
+            wait_until(cx, "reading a list to find one with a timeline", |cx| {
+                !view.read(cx).is_reading_list()
+            })?;
+            settle(cx);
+            let list_view = cx.read(|cx| view.read(cx).list().clone());
+            if cx.read(|cx| list_view.read(cx).has_timeline()) {
+                with_timeline = Some((list.name.clone(), list_view));
+                break;
+            }
+        }
+        if let Some((name, list_view)) = with_timeline {
+            cx.simulate_click(
+                window,
+                point(px(TIMELINE_VIEW_CLICK.0), px(TIMELINE_VIEW_CLICK.1)),
+                Modifiers::default(),
+            );
+            wait_until(cx, "the list's timeline to be chosen", |cx| {
+                let list = list_view.read(cx);
+                list.shows_timeline()
+                    && list.saved_view() == Some(ListViewKind::Timeline)
+                    && list
+                        .timeline_page()
+                        .is_some_and(|page| !page.rows.is_empty())
+            })?;
+            settle(cx);
+            let page = cx
+                .read(|cx| list_view.read(cx).timeline_page().cloned())
+                .ok_or_else(|| anyhow::anyhow!("the list's timeline rows were not there"))?;
+            timeline.opened = Some(format!(
+                "clicked Timeline on \"{name}\", {} rows",
+                page.rows.len()
+            ));
+        }
+        cx.update_window(window, |_, window, _| window.remove_window())?;
+
         let open_filters = live_open_with_filters(cx, store)?;
         let page_charts = live_page_charts(cx, store)?;
 
@@ -16145,6 +16201,7 @@ mod macos {
             },
             board,
             calendar,
+            timeline,
             open_filters,
             page_charts,
         ))
@@ -17203,6 +17260,7 @@ mod macos {
             hand,
             board,
             calendar,
+            timeline,
             open_filters,
             page_charts,
         ) = result?;
@@ -17349,6 +17407,9 @@ mod macos {
         }
         if let Some(line) = calendar.listed {
             println!("list calendar: {line}");
+        }
+        if let Some(line) = timeline.opened {
+            println!("list timeline: {line}");
         }
         if let Some(line) = open_filters {
             println!("open filters: {line}");
