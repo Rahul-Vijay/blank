@@ -1258,6 +1258,10 @@ impl Database {
                     .execute(&mut *tx)
                     .await
                     .context("set the trial statement timeout")?;
+                sqlx::query("SET LOCAL jit = off")
+                    .execute(&mut *tx)
+                    .await
+                    .context("turn just-in-time compiling off for the trial's screen")?;
                 sqlx::query(
                     "SELECT set_config('role', 'org', true) \
                      WHERE pg_has_role(session_user, 'org', 'SET')",

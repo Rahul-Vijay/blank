@@ -65,7 +65,8 @@ fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
 }
 
 /// Runs `work` on an org connection inside a read-only transaction with a statement
-/// timeout, then closes the connection instead of returning it to the pool.
+/// timeout and no just-in-time compiling, then closes the connection instead of
+/// returning it to the pool.
 pub(crate) async fn read_only<T>(
     db: &Database,
     work: impl AsyncFnOnce(&mut PgConnection) -> anyhow::Result<T>,
@@ -83,6 +84,10 @@ pub(crate) async fn read_only<T>(
             .execute(&mut *tx)
             .await
             .context("set the read statement timeout")?;
+        sqlx::query("SET LOCAL jit = off")
+            .execute(&mut *tx)
+            .await
+            .context("turn just-in-time compiling off")?;
         let value = work(&mut tx).await?;
         tx.rollback()
             .await
