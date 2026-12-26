@@ -267,11 +267,12 @@ impl ListView {
     /// Shows the board rows read for this list.
     pub fn show_board(&mut self, board: BoardPage, cx: &mut Context<Self>) {
         let block = board_block(&board);
+        let counts = board.paged.iter().map(|column| column.count).collect();
         self.views.board = Some(board);
         self.views.board_block = Some(block.clone());
         self.views.board_problem = None;
         let view = self.ensure_board_view(cx);
-        view.update(cx, |view, cx| view.show(block, cx));
+        view.update(cx, |view, cx| view.show_counted(block, counts, cx));
         cx.notify();
     }
 
@@ -607,21 +608,6 @@ impl ListView {
                             .mt(px(-32.0))
                             .child(view),
                     ),
-            );
-        }
-        if let Some(total) = self.views.board.as_ref().and_then(|board| board.total) {
-            let colors = cx.theme().colors;
-            body = body.child(
-                div()
-                    .flex_none()
-                    .px(px(ROW_EDGE))
-                    .pb(px(8.0))
-                    .text_meta()
-                    .text_color(colors.soft)
-                    .child(format!(
-                        "Showing the first 500 of {}. Search or filter to find the rest.",
-                        grouped(total)
-                    )),
             );
         }
         if can_add && self.form.is_none() {
@@ -1003,50 +989,35 @@ fn empty_board_block() -> Block {
     }
 }
 
-/// A board's columns of cards as the board view draws them. A card with no value goes in
-/// a `Not set` column first, when there is one.
+/// A board's columns of cards as the board view draws them, one column for each column
+/// the board read gave, with `Not set` for the column of rows with no value.
 fn board_block(page: &BoardPage) -> Block {
-    let card = |row: &blank_core::BoardCardRow| BoardCard {
-        name: row.name.clone(),
-        detail: row.detail.clone(),
-        amount: row.amount.clone(),
-        sheet: row.opens.as_ref().map(|at| at.kind.clone()),
-        key: row.opens.as_ref().map(|at| at.key.clone()),
-        row: row.row_key.clone(),
-    };
-    let mut unset = Vec::new();
-    let mut keyed: Vec<(String, Vec<BoardCard>)> = page
-        .columns
+    let columns = page
+        .paged
         .iter()
-        .map(|value| (value.clone(), Vec::new()))
+        .map(|column| BoardColumn {
+            name: column
+                .value
+                .clone()
+                .unwrap_or_else(|| NOT_SET_NAME.to_string()),
+            value: column
+                .value
+                .clone()
+                .unwrap_or_else(|| NOT_SET_VALUE.to_string()),
+            cards: column
+                .cards
+                .iter()
+                .map(|row| BoardCard {
+                    name: row.name.clone(),
+                    detail: row.detail.clone(),
+                    amount: row.amount.clone(),
+                    sheet: row.opens.as_ref().map(|at| at.kind.clone()),
+                    key: row.opens.as_ref().map(|at| at.key.clone()),
+                    row: row.row_key.clone(),
+                })
+                .collect(),
+        })
         .collect();
-    for row in &page.cards {
-        match &row.column {
-            None => unset.push(card(row)),
-            Some(value) => {
-                if let Some((_, cards)) = keyed.iter_mut().find(|(name, _)| name == value) {
-                    cards.push(card(row));
-                } else {
-                    keyed.push((value.clone(), vec![card(row)]));
-                }
-            }
-        }
-    }
-    let mut columns = Vec::new();
-    if !unset.is_empty() {
-        columns.push(BoardColumn {
-            name: NOT_SET_NAME.to_string(),
-            value: NOT_SET_VALUE.to_string(),
-            cards: unset,
-        });
-    }
-    for (value, cards) in keyed {
-        columns.push(BoardColumn {
-            name: value.clone(),
-            value,
-            cards,
-        });
-    }
     Block::Board {
         title: String::new(),
         columns,
