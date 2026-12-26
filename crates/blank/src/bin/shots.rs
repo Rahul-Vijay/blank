@@ -16217,6 +16217,35 @@ mod macos {
         ))
     }
 
+    /// The point in the middle of the sideways bar row for `label`, on a sideways bar
+    /// chart drawn in `bounds` (left, top, width, height).
+    fn sideways_row_point(
+        bounds: (f32, f32, f32, f32),
+        title_inside: bool,
+        series_count: usize,
+        labels_count: usize,
+        label: usize,
+    ) -> Option<(f32, f32)> {
+        let (left, top, width, height) = bounds;
+        let header = if title_inside {
+            18.0
+        } else if series_count > 1 {
+            16.0
+        } else {
+            0.0
+        };
+        let plot_top = top + header + 12.0;
+        let plot_bottom = top + height - 22.0;
+        if plot_bottom <= plot_top || labels_count == 0 || label >= labels_count {
+            return None;
+        }
+        let row_height = (plot_bottom - plot_top) / labels_count as f32;
+        Some((
+            left + width * 0.5,
+            plot_top + row_height * (label as f32 + 0.5),
+        ))
+    }
+
     /// Clicks the second period of a chart and a label that opens a list, on pages that
     /// have them. Empty when the workspace has no such chart.
     fn live_page_charts(
@@ -16254,6 +16283,21 @@ mod macos {
                     .flatten()
                     .any(|open| matches!(open, blank_core::Open::List { list, .. } if lists.iter().any(|(id, _)| id == list))))
             });
+            let sideways_at = blocks.iter().position(|block| {
+                matches!(
+                    block,
+                    blank_core::Block::Chart {
+                        shape: blank_core::ChartShape::Bar,
+                        sideways: true,
+                        opens_each,
+                        ..
+                    } if opens_each.iter().flatten().any(|open| matches!(
+                        open,
+                        blank_core::Open::List { list, .. }
+                            if lists.iter().any(|(id, _)| id == list)
+                    ))
+                )
+            });
             if let Some(index) = periods_at
                 && let Some((_, right, top, _)) = chart_block_place(&page, index)
                 && let blank_core::Block::Chart { title, periods, .. } = blocks[index]
@@ -16270,6 +16314,66 @@ mod macos {
                 })?;
                 settle(cx);
                 lines.push(format!("clicked \"{second}\" on \"{title}\""));
+            }
+            if let Some(index) = sideways_at
+                && let Some((left, right, top, height)) = chart_block_place(&page, index)
+                && let blank_core::Block::Chart {
+                    title,
+                    labels,
+                    series,
+                    opens,
+                    opens_each,
+                    periods,
+                    ..
+                } = blocks[index]
+            {
+                let Some(label) = opens_each.iter().position(|entry| {
+                    matches!(entry, Some(blank_core::Open::List { list, .. }) if lists.iter().any(|(id, _)| id == list))
+                }) else {
+                    continue;
+                };
+                let Some(blank_core::Open::List { list, .. }) = opens_each[label].as_ref() else {
+                    continue;
+                };
+                let (list_id, list_name) = lists
+                    .iter()
+                    .find(|(id, _)| id == list)
+                    .cloned()
+                    .unwrap_or_else(|| (list.clone(), list.clone()));
+                let page_title = periods.len() >= 2 || opens.is_some();
+                let top = top + 14.0 + if page_title { 24.0 } else { 0.0 };
+                let height = height - if page_title { 24.0 } else { 0.0 };
+                let title_inside = !page_title;
+                let (x, y) = sideways_row_point(
+                    (left, top, right - left, height),
+                    title_inside,
+                    series.len(),
+                    labels.len(),
+                    label,
+                )
+                .ok_or_else(|| anyhow::anyhow!("the sideways chart has no row for \"{label}\""))?;
+                cx.simulate_click(window, point(px(x), px(y)), Modifiers::default());
+                wait_until(cx, "the list a sideways chart row opens", |cx| {
+                    let shown = view.read(cx);
+                    let list = shown.list().read(cx);
+                    shown.page().read(cx).shown_page().is_none()
+                        && !shown.is_reading_list()
+                        && list.list_id() == Some(list_id.as_str())
+                        && list.row_count().is_some()
+                })?;
+                settle(cx);
+                let rows = cx
+                    .read(|cx| view.read(cx).list().read(cx).row_count())
+                    .unwrap_or(0);
+                let label_text = labels.get(label).cloned().unwrap_or_default();
+                lines.push(format!(
+                    "clicked row \"{label_text}\" on \"{title}\": opened \"{list_name}\", {rows} rows"
+                ));
+                cx.update(|cx| view.update(cx, |view, cx| view.go_to(place.clone(), cx)));
+                wait_until(cx, "the page shown again for its other chart", |cx| {
+                    view.read(cx).page().read(cx).shown_page().is_some()
+                })?;
+                settle(cx);
             }
             if let Some(index) = opens_at
                 && let Some((left, right, top, height)) = chart_block_place(&page, index)
