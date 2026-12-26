@@ -11981,6 +11981,24 @@ mod macos {
                 build: list_open_filters_scene,
                 hover: None,
             },
+            Scene {
+                name: "window-list-board-counts",
+                size: (1440.0, 900.0),
+                build: blank_window_list_board_counts,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-board-next",
+                size: (1440.0, 900.0),
+                build: blank_window_list_board_next,
+                hover: None,
+            },
+            Scene {
+                name: "window-list-board-twelve",
+                size: (1440.0, 900.0),
+                build: blank_window_list_board_twelve,
+                hover: None,
+            },
         ]
     }
 
